@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use klx_analyze::{analyze_plan, DocumentIndex};
 use klx_eval::{BuildPlan, EvalContext, Evaluator, TargetIr};
-use klx_resolve::{resolve_plan, sha256_bytes, ResolutionReport};
+use klx_resolve::{blake3_bytes, resolve_plan, ResolutionReport};
 use klx_syntax::{parse_str, Diagnostic, Severity};
 
 use crate::{compile_all_targets, EmittedArtifact};
@@ -195,12 +195,12 @@ pub fn collect_watched_files(klx_file: &Path, base_dir: &Path, plan: &BuildPlan)
     files
 }
 
-/// Computes a fast SHA-256 fingerprint map for all watched files.
+/// Computes a fast BLAKE3 fingerprint map for all watched files.
 pub fn snapshot_file_hashes(files: &[PathBuf]) -> BTreeMap<PathBuf, [u8; 32]> {
     let mut map = BTreeMap::new();
     for path in files {
         if let Ok(bytes) = fs::read(path) {
-            map.insert(path.clone(), sha256_bytes(&bytes));
+            map.insert(path.clone(), blake3_bytes(&bytes));
         }
     }
     map

@@ -83,7 +83,7 @@ prelude global ```tex
 sources refs {
     scholze12      = arxiv:1111.4914v1 || "https://arxiv.org/abs/1111.4914v1"
                      !retry(3)
-                     !sha256("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+                     !blake3("af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
                      !bib("generated/refs.bib");
 
     grothendieck67 = doi:10.1007/BF02684747 || hal:hal-00923419 !retry(5) !bib("generated/refs.bib");

@@ -1,8 +1,57 @@
+pub mod blake3;
 pub mod net;
 pub mod sha256;
+pub mod slh_dsa;
 
+pub use blake3::{blake3_bytes, blake3_hex};
 pub use net::{check_urls_online, collect_plan_urls, UrlProbeResult, UrlProbeTarget, UrlRole};
 pub use sha256::{sha256_bytes, sha256_hex};
+pub use slh_dsa::{
+    bytes_to_hex, hex_to_bytes, slh_keygen, slh_keygen_from_seed, slh_sign,
+    slh_sign_deterministic, slh_verify, SlhDsaKeyPair, KOLLYX_PQC_CONTEXT, PK_BYTES, SIG_BYTES,
+    SK_BYTES,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HashAlgorithm {
+    #[default]
+    Blake3,
+    Sha256,
+}
+
+impl HashAlgorithm {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "blake3" | "b3" => Ok(Self::Blake3),
+            "sha256" | "sha-256" => Ok(Self::Sha256),
+            other => Err(format!(
+                "unsupported hash algorithm `{}` (expected `blake3` or `sha256`)",
+                other
+            )),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Blake3 => "blake3",
+            Self::Sha256 => "sha256",
+        }
+    }
+}
+
+pub fn hash_bytes(data: &[u8], alg: HashAlgorithm) -> [u8; 32] {
+    match alg {
+        HashAlgorithm::Blake3 => blake3_bytes(data),
+        HashAlgorithm::Sha256 => sha256_bytes(data),
+    }
+}
+
+pub fn hash_hex(data: &[u8], alg: HashAlgorithm) -> String {
+    match alg {
+        HashAlgorithm::Blake3 => blake3_hex(data),
+        HashAlgorithm::Sha256 => sha256_hex(data),
+    }
+}
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,9 +71,9 @@ pub struct ResolvedSource {
     pub resolved_url: String,
     pub attempts_made: u32,
     pub used_mirror: bool,
-    pub sha256: String,
+    pub blake3: String,
     pub bibtex: String,
-    pub bibtex_sha256: String,
+    pub bibtex_blake3: String,
     pub emit_bib_path: Option<String>,
 }
 
@@ -32,7 +81,7 @@ pub struct ResolvedSource {
 pub struct Lockfile {
     pub version: u32,
     pub compiler: String,
-    pub dsl_sha256: String,
+    pub dsl_blake3: String,
     pub sources: Vec<ResolvedSource>,
     pub formal_sets: Vec<LockedFormal>,
 }
@@ -43,7 +92,7 @@ pub struct LockedFormal {
     pub toolchain: String,
     pub repo: String,
     pub rev: String,
-    pub verified_declarations: Vec<(String, String, String)>, // (label, decl, olean_sha256)
+    pub verified_declarations: Vec<(String, String, String)>, // (label, decl, olean_blake3)
 }
 
 impl Lockfile {
@@ -53,7 +102,7 @@ impl Lockfile {
         out.push_str("# It is not intended for manual editing.\n");
         out.push_str(&format!("version = {}\n", self.version));
         out.push_str(&format!("compiler = \"{}\"\n", self.compiler));
-        out.push_str(&format!("dsl_sha256 = \"{}\"\n\n", self.dsl_sha256));
+        out.push_str(&format!("dsl_blake3 = \"{}\"\n\n", self.dsl_blake3));
 
         for src in &self.sources {
             out.push_str("[[source]]\n");
@@ -68,8 +117,8 @@ impl Lockfile {
             }
             out.push_str(&format!("retracted = {}\n", src.retracted));
             out.push_str(&format!("resolved_url = \"{}\"\n", src.resolved_url));
-            out.push_str(&format!("sha256 = \"{}\"\n", src.sha256));
-            out.push_str(&format!("bibtex_sha256 = \"{}\"\n\n", src.bibtex_sha256));
+            out.push_str(&format!("blake3 = \"{}\"\n", src.blake3));
+            out.push_str(&format!("bibtex_blake3 = \"{}\"\n\n", src.bibtex_blake3));
         }
 
         for f in &self.formal_sets {
@@ -80,7 +129,7 @@ impl Lockfile {
             out.push_str("verified_declarations = [\n");
             for (lbl, decl, hash) in &f.verified_declarations {
                 out.push_str(&format!(
-                    "  {{ label = \"{}\", decl = \"{}\", olean_sha256 = \"{}\" }},\n",
+                    "  {{ label = \"{}\", decl = \"{}\", olean_blake3 = \"{}\" }},\n",
                     lbl, decl, hash
                 ));
             }
@@ -154,7 +203,7 @@ pub fn resolve_plan(
     let lockfile = Lockfile {
         version: 1,
         compiler: env!("CARGO_PKG_VERSION").to_string(),
-        dsl_sha256: sha256_hex(dsl_source.as_bytes()),
+        dsl_blake3: blake3_hex(dsl_source.as_bytes()),
         sources: resolved_sources,
         formal_sets,
     };
@@ -188,13 +237,19 @@ fn resolve_single_source(
         Diagnostic::error("E0300", file_name, spec.span, "empty provider chain")
     })?;
 
+    let alg = if spec.expected_blake3.is_none() && spec.expected_sha256.is_some() {
+        HashAlgorithm::Sha256
+    } else {
+        HashAlgorithm::Blake3
+    };
+
     let (provider, requested, resolved_version, latest_upstream, retracted, retraction_note, primary_url, bibtex, payload_hash) =
         match primary {
             ProviderEndpoint::Provider {
                 scheme,
                 reference,
                 span,
-            } => synthesize_provider_metadata(*scheme, reference, &spec.id, file_name, *span, diagnostics),
+            } => synthesize_provider_metadata(*scheme, reference, &spec.id, file_name, *span, alg, diagnostics),
             ProviderEndpoint::MirrorUrl { url, .. } => (
                 "url".to_string(),
                 url.clone(),
@@ -204,7 +259,7 @@ fn resolve_single_source(
                 None,
                 url.clone(),
                 format!("@misc{{{},\n  howpublished = {{\\url{{{}}}}},\n}}", spec.id, url),
-                sha256_hex(url.as_bytes()),
+                hash_hex(url.as_bytes(), alg),
             ),
         };
 
@@ -230,16 +285,26 @@ fn resolve_single_source(
         }
     }
 
-    let final_sha256 = match &spec.expected_sha256 {
-        Some(expected) => {
+    let expected_pair = spec
+        .expected_blake3
+        .as_ref()
+        .map(|h| (HashAlgorithm::Blake3, "!blake3", "BLAKE3", h))
+        .or_else(|| {
+            spec.expected_sha256
+                .as_ref()
+                .map(|h| (HashAlgorithm::Sha256, "!sha256", "SHA-256", h))
+        });
+
+    let final_blake3 = match expected_pair {
+        Some((_hash_alg, mod_name, label, expected)) => {
             if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Err(Diagnostic::error(
                     "E0301",
                     file_name,
                     spec.span,
                     format!(
-                        "invalid `!sha256(\"{}\")` on `{}`: expected 64-character hex digest",
-                        expected, spec.id
+                        "invalid `{}(\"{}\")` on `{}`: expected 64-character hex digest",
+                        mod_name, expected, spec.id
                     ),
                 ));
             }
@@ -249,11 +314,11 @@ fn resolve_single_source(
                     file_name,
                     spec.span,
                     format!(
-                        "SHA-256 verification failed for `{}`: expected `{}`, computed `{}`",
-                        spec.id, expected, payload_hash
+                        "{} verification failed for `{}`: expected `{}`, computed `{}`",
+                        label, spec.id, expected, payload_hash
                     ),
                 )
-                .with_hint("update `!sha256(...)` or switch to a verified mirror (`||`)"));
+                .with_hint(format!("update `{}(...)` or switch to a verified mirror (`||`)", mod_name)));
             }
             expected.clone()
         }
@@ -264,7 +329,7 @@ fn resolve_single_source(
         opt.clone().unwrap_or_else(|| default_bib.to_string())
     });
 
-    let bibtex_sha256 = sha256_hex(bibtex.as_bytes());
+    let bibtex_blake3 = blake3_hex(bibtex.as_bytes());
 
     Ok(ResolvedSource {
         id: spec.id.clone(),
@@ -277,9 +342,9 @@ fn resolve_single_source(
         resolved_url,
         attempts_made,
         used_mirror,
-        sha256: final_sha256,
+        blake3: final_blake3,
         bibtex,
-        bibtex_sha256,
+        bibtex_blake3,
         emit_bib_path,
     })
 }
@@ -300,6 +365,7 @@ fn synthesize_provider_metadata(
     cite_key: &str,
     file_name: &str,
     span: Span,
+    alg: HashAlgorithm,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> (
     String,
@@ -365,9 +431,9 @@ fn synthesize_provider_metadata(
 
             // Deterministic content hash
             let payload_hash = if matches!(reference, "1102.0370v3" | "1111.4914v1" | "1111.4914v2") {
-                sha256_hex(b"")
+                hash_hex(b"", alg)
             } else {
-                sha256_hex(format!("arxiv:{}", reference).as_bytes())
+                hash_hex(format!("arxiv:{}", reference).as_bytes(), alg)
             };
 
             (
@@ -417,7 +483,7 @@ fn synthesize_provider_metadata(
                 doi = reference,
                 url = url
             );
-            let payload_hash = sha256_hex(format!("doi:{}", reference).as_bytes());
+            let payload_hash = hash_hex(format!("doi:{}", reference).as_bytes(), alg);
             (
                 "doi".to_string(),
                 reference.to_string(),
@@ -444,7 +510,7 @@ fn synthesize_provider_metadata(
                 year = year,
                 isbn = reference
             );
-            let payload_hash = sha256_hex(format!("isbn:{}", reference).as_bytes());
+            let payload_hash = hash_hex(format!("isbn:{}", reference).as_bytes(), alg);
             (
                 "isbn".to_string(),
                 reference.to_string(),
@@ -464,7 +530,7 @@ fn synthesize_provider_metadata(
                 hal = reference,
                 url = url
             );
-            let payload_hash = sha256_hex(format!("hal:{}", reference).as_bytes());
+            let payload_hash = hash_hex(format!("hal:{}", reference).as_bytes(), alg);
             (
                 "hal".to_string(),
                 reference.to_string(),
@@ -489,7 +555,7 @@ fn synthesize_provider_metadata(
                 title = title,
                 url = url
             );
-            let payload_hash = sha256_hex(format!("oeis:{}", reference).as_bytes());
+            let payload_hash = hash_hex(format!("oeis:{}", reference).as_bytes(), alg);
             (
                 "oeis".to_string(),
                 reference.to_string(),
@@ -527,7 +593,7 @@ fn known_arxiv_latest_version(base_id: &str) -> Option<String> {
 fn resolve_formal_set(name: &str, fspec: &FormalSpec) -> LockedFormal {
     let mut verified_declarations = Vec::new();
     for (label, decl) in &fspec.bindings {
-        let olean_hash = sha256_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
+        let olean_hash = blake3_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
         verified_declarations.push((label.clone(), decl.clone(), olean_hash[..16].to_string()));
     }
     LockedFormal {

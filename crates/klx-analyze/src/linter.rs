@@ -360,7 +360,7 @@ fn lint_klx_dsl(
                 _ => false,
             });
 
-            if spec.expected_sha256.is_none() && !spec.pinned && !has_explicit_version {
+            if spec.expected_blake3.is_none() && spec.expected_sha256.is_none() && !spec.pinned && !has_explicit_version {
                 report.diagnostics.push(
                     Diagnostic::warning(
                         "L103",

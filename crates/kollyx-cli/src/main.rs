@@ -10,14 +10,15 @@ use klx_analyze::{
 };
 use klx_backend::{
     build_registry_chain, bundle_project, compile_all_targets, default_local_registry,
-    install_packages_with_mirrors, parse_journal_checked, parse_template_checked, publish_project,
+    default_pqc_key_dir, generate_and_save_pqc_keypair, install_packages_with_mirrors,
+    load_pqc_secret_key, parse_journal_checked, parse_template_checked, publish_project,
     render_project_docs_markdown, run_watch_loop, scaffold_project, search_registry_with_mirrors,
     serve_kpm_registry, sync_registry, BundleOptions, InitOptions, KpmRegistry, PublishOptions,
     WatchConfig,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
-use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
+use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan, HashAlgorithm};
 use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ enum Command {
     Install,
     Search,
     Registry,
+    Keygen,
     Watch,
     Fmt,
     Check,
@@ -66,6 +68,8 @@ struct CliArgs {
     pkg_spec: Option<String>,
     pkg_kind: Option<String>,
     token: Option<String>,
+    signing_key: Option<PathBuf>,
+    hash_alg: HashAlgorithm,
     dry_run: bool,
     solutions: bool,
     locked: bool,
@@ -104,6 +108,8 @@ impl Default for CliArgs {
             pkg_spec: None,
             pkg_kind: None,
             token: None,
+            signing_key: None,
+            hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
             solutions: false,
             locked: false,
@@ -179,6 +185,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "urls" | "ping" => {
                 cfg.command = Command::Urls;
                 cfg.online = true;
+            }
+            "keygen" => {
+                cfg.command = Command::Keygen;
+                cfg.online = false;
             }
             "graph" => cfg.command = Command::Graph,
             "lock" => cfg.command = Command::Lock,
@@ -261,6 +271,20 @@ fn apply_flag(
                 Diagnostic::error("E0027", "cli", Span::NONE, "missing token string after `--token`")
             })?;
             cfg.token = Some(val);
+        }
+        "--key" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0030", "cli", Span::NONE, "missing SLH-DSA secret key path after `--key`")
+            })?;
+            cfg.signing_key = Some(PathBuf::from(val));
+        }
+        "--hash" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0031", "cli", Span::NONE, "missing hash algorithm (`blake3` or `sha256`) after `--hash`")
+            })?;
+            cfg.hash_alg = HashAlgorithm::parse(&val).map_err(|msg| {
+                Diagnostic::error("E0031", "cli", Span::NONE, msg)
+            })?;
         }
         "--force" => cfg.force = true,
         "-j" | "--journal" => {
@@ -545,6 +569,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Install => "install",
             Command::Search => "search",
             Command::Registry => "registry",
+            Command::Keygen => "keygen",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
             Command::Check => "check",
@@ -677,19 +702,41 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(false);
     }
 
+    if args.command == Command::Keygen {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let key_dir = args
+            .init_dir
+            .clone()
+            .unwrap_or_else(|| default_pqc_key_dir(&cwd));
+        let (kp, pub_path, sec_path) =
+            generate_and_save_pqc_keypair(&key_dir).map_err(|d| (d, String::new()))?;
+        println!("✓ Generated post-quantum SLH-DSA-SHA2-128s (NIST FIPS 205) keypair:");
+        println!("  • Key ID:     {}", kp.key_id());
+        println!("  • Public key: {} (32 bytes)", pub_path.display());
+        println!("  • Secret key: {} (64 bytes)", sec_path.display());
+        println!("  • Note:       `kollyx publish` will automatically sign packages/papers with this key.");
+        return Ok(false);
+    }
+
     if args.command == Command::Install && args.pkg_spec.is_some() {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
         let reports = install_packages_with_mirrors(args.pkg_spec.as_deref(), None, &chain, &cwd)
             .map_err(|d| (d, String::new()))?;
         for r in reports {
+            let pqc_badge = if r.pqc_verified {
+                format!(" [PQC SLH-DSA ✓ {}]", r.pqc_key_id.as_deref().unwrap_or(""))
+            } else {
+                String::new()
+            };
             println!(
-                "✓ Installed [{}] {}@{} from `{}` ({} files) -> {}",
+                "✓ Installed [{}] {}@{} from `{}` ({} files){} -> {}",
                 r.kind,
                 r.name,
                 r.version,
                 r.registry_used,
                 r.files_extracted,
+                pqc_badge,
                 r.install_dir.display()
             );
         }
@@ -1134,11 +1181,23 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 }
             }
             let kind_override = args.pkg_kind.as_deref().map(PackageKind::parse);
+            let signing_key = if let Some(key_path) = &args.signing_key {
+                Some(load_pqc_secret_key(key_path).map_err(|d| (d, dsl_source.clone()))?)
+            } else {
+                let default_key = default_pqc_key_dir(base_dir).join("slh-dsa-128s.key");
+                if default_key.exists() {
+                    Some(load_pqc_secret_key(&default_key).map_err(|d| (d, dsl_source.clone()))?)
+                } else {
+                    None
+                }
+            };
             let opts = PublishOptions {
                 kind_override,
                 registry: reg,
                 mirrors: mirror_regs,
                 token: args.token.clone(),
+                signing_key,
+                hash_alg: args.hash_alg,
                 dry_run: args.dry_run,
             };
             let rep = publish_project(&args.file, &plan, &index, &resolution, base_dir, &opts)
@@ -1160,7 +1219,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     Err(e) => println!("  • Mirror ✗:  {} ({})", m_disp, e),
                 }
             }
-            println!("  • SHA-256:   {}", rep.entry.sha256);
+            println!("  • BLAKE3:    {}", rep.entry.blake3);
+            if let Some(sha) = &rep.entry.sha256 {
+                println!("  • SHA-256:   {}", sha);
+            }
+            if let Some(alg) = &rep.entry.pqc_alg {
+                println!("  • PQC Sig:   {} (signed)", alg);
+            }
             println!(
                 "  • Proofs:    Formalization Coverage {}% | CAS {}/{}",
                 rep.entry.formal_coverage_pct, rep.entry.cas_passed, rep.entry.cas_total
@@ -1205,7 +1270,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Doc
         | Command::Install
         | Command::Search
-        | Command::Registry => unreachable!(),
+        | Command::Registry
+        | Command::Keygen => unreachable!(),
     }
 
     Ok(error_count > 0)

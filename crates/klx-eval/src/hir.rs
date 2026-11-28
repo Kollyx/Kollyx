@@ -234,6 +234,7 @@ pub struct SourceSpec {
     pub id: String,
     pub chain: Vec<ProviderEndpoint>,
     pub retries: u32,
+    pub expected_blake3: Option<String>,
     pub expected_sha256: Option<String>,
     pub emit_bib: Option<Option<String>>,
     pub pinned: bool,

@@ -14,9 +14,11 @@ pub use init::{
     InitTemplate, ScaffoldedFile,
 };
 pub use pm::{
-    build_registry_chain, default_local_registry, default_registry, install_packages,
-    install_packages_with_mirrors, publish_project, search_registry, search_registry_with_mirrors,
-    serve_kpm_registry, sync_registry, InstallReport, KpmEntry, KpmRegistry, PublishOptions,
+    build_registry_chain, default_local_registry, default_pqc_key_dir, default_registry,
+    generate_and_save_pqc_keypair, install_packages, install_packages_with_mirrors,
+    kpm_signing_payload, load_pqc_public_key, load_pqc_secret_key, publish_project,
+    search_registry, search_registry_with_mirrors, serve_kpm_registry, sign_kpm_entry,
+    sync_registry, verify_kpm_entry_pqc, InstallReport, KpmEntry, KpmRegistry, PublishOptions,
     PublishReport, SyncReport, DEFAULT_REMOTE_REGISTRY,
 };
 pub use watch::{
@@ -322,7 +324,7 @@ fn compile_extract(
                     lockfile: klx_resolve::Lockfile {
                         version: 1,
                         compiler: "0.1.0".to_string(),
-                        dsl_sha256: String::new(),
+                        dsl_blake3: String::new(),
                         sources: Vec::new(),
                         formal_sets: Vec::new(),
                     },

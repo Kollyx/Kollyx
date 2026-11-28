@@ -127,6 +127,7 @@ pub enum ProviderEndpoint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modifier {
     Retry(u32),
+    Blake3(String),
     Sha256(String),
     Bib(Option<String>),
     Pin,

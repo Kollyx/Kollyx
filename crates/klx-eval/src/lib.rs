@@ -601,6 +601,7 @@ impl Evaluator {
         for entry in &s.entries {
             self.record_item_doc("source", entry.id.clone(), entry.span.start);
             let mut retries = 1;
+            let mut expected_blake3 = None;
             let mut expected_sha256 = None;
             let mut emit_bib = None;
             let mut pinned = false;
@@ -608,6 +609,7 @@ impl Evaluator {
             for m in &entry.modifiers {
                 match m {
                     Modifier::Retry(n) => retries = *n,
+                    Modifier::Blake3(h) => expected_blake3 = Some(h.clone()),
                     Modifier::Sha256(h) => expected_sha256 = Some(h.clone()),
                     Modifier::Bib(path) => emit_bib = Some(path.clone()),
                     Modifier::Pin => pinned = true,
@@ -618,6 +620,7 @@ impl Evaluator {
                 id: entry.id.clone(),
                 chain: entry.chain.clone(),
                 retries,
+                expected_blake3,
                 expected_sha256,
                 emit_bib,
                 pinned,

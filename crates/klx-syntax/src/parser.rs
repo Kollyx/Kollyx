@@ -311,6 +311,12 @@ impl Parser {
                     self.expect(&TokenKind::RParen, "expected `)` after `!retry(n)`")?;
                     modifiers.push(Modifier::Retry(count));
                 }
+                "blake3" => {
+                    self.expect(&TokenKind::LParen, "expected `(` after `!blake3`")?;
+                    let digest = self.expect_string("expected hex BLAKE3 string inside `!blake3(\"...\")`")?;
+                    self.expect(&TokenKind::RParen, "expected `)` after `!blake3(...)`")?;
+                    modifiers.push(Modifier::Blake3(digest));
+                }
                 "sha256" => {
                     self.expect(&TokenKind::LParen, "expected `(` after `!sha256`")?;
                     let digest = self.expect_string("expected hex SHA-256 string inside `!sha256(\"...\")`")?;

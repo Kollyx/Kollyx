@@ -8,7 +8,11 @@ use std::process::{Command, Stdio};
 
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, PackageKind, TargetIr};
-use klx_resolve::{sha256_bytes, sha256_hex, ResolutionReport};
+use klx_resolve::{
+    blake3_bytes, blake3_hex, bytes_to_hex, hex_to_bytes, sha256_bytes, sha256_hex, slh_keygen,
+    slh_sign, slh_verify, HashAlgorithm, ResolutionReport, SlhDsaKeyPair, KOLLYX_PQC_CONTEXT,
+    PK_BYTES, SK_BYTES,
+};
 use klx_syntax::{Diagnostic, Span};
 
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
@@ -53,6 +57,123 @@ pub fn default_registry(_base_dir: &Path) -> KpmRegistry {
         return KpmRegistry::LocalDir(PathBuf::from(custom));
     }
     KpmRegistry::RemoteHttp(DEFAULT_REMOTE_REGISTRY.to_string())
+}
+
+pub fn default_pqc_key_dir(base_dir: &Path) -> PathBuf {
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base_dir.to_path_buf());
+    home.join(".kollyx").join("keys")
+}
+
+pub fn generate_and_save_pqc_keypair(
+    dir: &Path,
+) -> Result<(SlhDsaKeyPair, PathBuf, PathBuf), Diagnostic> {
+    fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let kp = slh_keygen();
+    let pub_path = dir.join("slh-dsa-128s.pub");
+    let sec_path = dir.join("slh-dsa-128s.key");
+    fs::write(&pub_path, format!("{}\n", kp.public_key_hex()))
+        .map_err(|e| Diagnostic::file_error("E0971", &pub_path, &e))?;
+    fs::write(&sec_path, format!("{}\n", kp.secret_key_hex()))
+        .map_err(|e| Diagnostic::file_error("E0971", &sec_path, &e))?;
+    Ok((kp, pub_path, sec_path))
+}
+
+pub fn load_pqc_secret_key(path: &Path) -> Result<[u8; SK_BYTES], Diagnostic> {
+    let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0978", path, &e))?;
+    let bytes = hex_to_bytes(&raw).map_err(|e| {
+        Diagnostic::error(
+            "E0978",
+            "kollyx pqc",
+            Span::NONE,
+            format!("invalid SLH-DSA secret key `{}`: {}", path.display(), e),
+        )
+    })?;
+    bytes.try_into().map_err(|v: Vec<u8>| {
+        Diagnostic::error(
+            "E0978",
+            "kollyx pqc",
+            Span::NONE,
+            format!(
+                "invalid SLH-DSA-SHA2-128s secret key length in `{}` (expected {} bytes, got {})",
+                path.display(),
+                SK_BYTES,
+                v.len()
+            ),
+        )
+    })
+}
+
+pub fn load_pqc_public_key(path: &Path) -> Result<[u8; PK_BYTES], Diagnostic> {
+    let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0978", path, &e))?;
+    let bytes = hex_to_bytes(&raw).map_err(|e| {
+        Diagnostic::error(
+            "E0978",
+            "kollyx pqc",
+            Span::NONE,
+            format!("invalid SLH-DSA public key `{}`: {}", path.display(), e),
+        )
+    })?;
+    bytes.try_into().map_err(|v: Vec<u8>| {
+        Diagnostic::error(
+            "E0978",
+            "kollyx pqc",
+            Span::NONE,
+            format!(
+                "invalid SLH-DSA-SHA2-128s public key length in `{}` (expected {} bytes, got {})",
+                path.display(),
+                PK_BYTES,
+                v.len()
+            ),
+        )
+    })
+}
+
+pub fn kpm_signing_payload(entry: &KpmEntry) -> Vec<u8> {
+    format!(
+        "kollyx-kpm-v1|{}|{}|{}|{}|{}",
+        entry.name, entry.version, entry.kind, entry.blake3, entry.size_bytes
+    )
+    .into_bytes()
+}
+
+pub fn sign_kpm_entry(entry: &mut KpmEntry, sk: &[u8; SK_BYTES]) -> Result<(), Diagnostic> {
+    let payload = kpm_signing_payload(entry);
+    let sig = slh_sign(&payload, KOLLYX_PQC_CONTEXT, sk).map_err(|e| {
+        Diagnostic::error("E0978", "kollyx pqc", Span::NONE, format!("SLH-DSA sign failed: {}", e))
+    })?;
+    let pk: [u8; PK_BYTES] = sk[2 * 16..4 * 16].try_into().unwrap();
+    entry.pqc_alg = Some("SLH-DSA-SHA2-128s".to_string());
+    entry.pqc_pubkey = Some(bytes_to_hex(&pk));
+    entry.pqc_sig = Some(bytes_to_hex(&sig));
+    Ok(())
+}
+
+/// Verifies a KPM entry's post-quantum SLH-DSA-SHA2-128s signature if present.
+/// Returns `Ok(Some(key_id))` when signed & valid, `Ok(None)` when unsigned,
+/// or `Err(reason)` when signed with an invalid/tampered signature or key.
+pub fn verify_kpm_entry_pqc(entry: &KpmEntry) -> Result<Option<String>, String> {
+    let (Some(pk_hex), Some(sig_hex)) = (entry.pqc_pubkey.as_deref(), entry.pqc_sig.as_deref()) else {
+        return Ok(None);
+    };
+    if let Some(alg) = entry.pqc_alg.as_deref() {
+        if alg != "SLH-DSA-SHA2-128s" {
+            return Err(format!("unsupported PQC algorithm `{}`", alg));
+        }
+    }
+    let pk_vec = hex_to_bytes(pk_hex).map_err(|e| format!("malformed PQC public key: {}", e))?;
+    let pk: [u8; PK_BYTES] = pk_vec
+        .try_into()
+        .map_err(|_| "invalid PQC public key length".to_string())?;
+    let sig = hex_to_bytes(sig_hex).map_err(|e| format!("malformed PQC signature: {}", e))?;
+    let payload = kpm_signing_payload(entry);
+    if !slh_verify(&payload, KOLLYX_PQC_CONTEXT, &sig, &pk) {
+        return Err("PQC SLH-DSA-SHA2-128s signature verification failed".to_string());
+    }
+    let key_id = bytes_to_hex(&blake3_bytes(&pk)[..8]);
+    Ok(Some(key_id))
 }
 
 pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
@@ -112,11 +233,15 @@ pub struct KpmEntry {
     pub license: String,
     pub homepage: Option<String>,
     pub keywords: Vec<String>,
-    pub sha256: String,
+    pub blake3: String,
+    pub sha256: Option<String>,
     pub size_bytes: usize,
     pub formal_coverage_pct: usize,
     pub cas_passed: usize,
     pub cas_total: usize,
+    pub pqc_alg: Option<String>,
+    pub pqc_pubkey: Option<String>,
+    pub pqc_sig: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +250,8 @@ pub struct PublishOptions {
     pub registry: KpmRegistry,
     pub mirrors: Vec<KpmRegistry>,
     pub token: Option<String>,
+    pub signing_key: Option<[u8; SK_BYTES]>,
+    pub hash_alg: HashAlgorithm,
     pub dry_run: bool,
 }
 
@@ -143,7 +270,9 @@ pub struct InstallReport {
     pub name: String,
     pub version: String,
     pub kind: String,
-    pub sha256: String,
+    pub blake3: String,
+    pub pqc_verified: bool,
+    pub pqc_key_id: Option<String>,
     pub registry_used: String,
     pub install_dir: PathBuf,
     pub files_extracted: usize,
@@ -289,11 +418,15 @@ pub fn publish_project(
         license,
         homepage,
         keywords,
-        sha256: String::new(),
+        blake3: String::new(),
+        sha256: None,
         size_bytes: 0,
         formal_coverage_pct: index.formal_coverage.coverage_pct,
         cas_passed: index.cas_report.passed_checks(),
         cas_total: index.cas_report.total_checks(),
+        pqc_alg: None,
+        pqc_pubkey: None,
+        pqc_sig: None,
     };
 
     // Add `kpm.json` manifest as the first entry
@@ -307,8 +440,14 @@ pub fn publish_project(
     let tar_bytes = build_ustar_archive(&tar_refs);
     let pkg_bytes = compress_gzip(&tar_bytes);
 
-    entry.sha256 = sha256_hex(&sha256_bytes(&pkg_bytes));
+    entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+    if opts.hash_alg == HashAlgorithm::Sha256 {
+        entry.sha256 = Some(sha256_hex(&sha256_bytes(&pkg_bytes)));
+    }
     entry.size_bytes = pkg_bytes.len();
+    if let Some(sk) = &opts.signing_key {
+        sign_kpm_entry(&mut entry, sk)?;
+    }
 
     let dist_pkg_dir = base_dir.join("dist").join("kpm");
     let _ = fs::create_dir_all(&dist_pkg_dir);
@@ -488,16 +627,37 @@ pub fn install_packages_with_mirrors(
                 }
             };
 
-            let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
-            if !matched.sha256.is_empty() && actual_sha != matched.sha256 {
+            let actual_blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+            if !matched.blake3.is_empty() && actual_blake3 != matched.blake3 {
                 failover_errors.push(format!(
-                    "{}: SHA-256 mismatch (expected {}, got {})",
+                    "{}: BLAKE3 mismatch (expected {}, got {})",
                     reg.display(),
-                    matched.sha256,
-                    actual_sha
+                    matched.blake3,
+                    actual_blake3
                 ));
                 continue;
             }
+            if let Some(expected_sha) = &matched.sha256 {
+                let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
+                if !expected_sha.is_empty() && actual_sha != *expected_sha {
+                    failover_errors.push(format!(
+                        "{}: SHA-256 mismatch (expected {}, got {})",
+                        reg.display(),
+                        expected_sha,
+                        actual_sha
+                    ));
+                    continue;
+                }
+            }
+
+            let (pqc_verified, pqc_key_id) = match verify_kpm_entry_pqc(&matched) {
+                Ok(Some(kid)) => (true, Some(kid)),
+                Ok(None) => (false, None),
+                Err(reason) => {
+                    failover_errors.push(format!("{}: {}", reg.display(), reason));
+                    continue;
+                }
+            };
 
             let tar_bytes = match decompress_gzip(&pkg_bytes) {
                 Ok(t) => t,
@@ -534,7 +694,9 @@ pub fn install_packages_with_mirrors(
                 name: matched.name,
                 version: matched.version,
                 kind: matched.kind,
-                sha256: actual_sha,
+                blake3: actual_blake3,
+                pqc_verified,
+                pqc_key_id,
                 registry_used: reg.display(),
                 install_dir,
                 files_extracted,
@@ -624,8 +786,8 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             .join(format!("{}-{}.klxpkg", entry.name, entry.version));
         if local_pkg.exists() {
             if let Ok(existing_bytes) = fs::read(&local_pkg) {
-                let existing_sha = sha256_hex(&sha256_bytes(&existing_bytes));
-                if !entry.sha256.is_empty() && existing_sha == entry.sha256 {
+                let existing_blake3 = blake3_hex(&blake3_bytes(&existing_bytes));
+                if !entry.blake3.is_empty() && existing_blake3 == entry.blake3 {
                     skipped_count += 1;
                     continue;
                 }
@@ -633,17 +795,47 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
         }
 
         let pkg_bytes = fetch_package_bytes(from, &entry.name, &entry.version)?;
-        let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
-        if !entry.sha256.is_empty() && actual_sha != entry.sha256 {
+        let actual_blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+        if !entry.blake3.is_empty() && actual_blake3 != entry.blake3 {
             return Err(Diagnostic::error(
                 "E0974",
                 "kollyx registry sync",
                 Span::NONE,
                 format!(
-                    "SHA-256 mismatch while mirroring `{}@{}` from `{}`",
+                    "BLAKE3 mismatch while mirroring `{}@{}` from `{}`",
                     entry.name,
                     entry.version,
                     from.display()
+                ),
+            ));
+        }
+        if let Some(expected_sha) = &entry.sha256 {
+            let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
+            if !expected_sha.is_empty() && actual_sha != *expected_sha {
+                return Err(Diagnostic::error(
+                    "E0974",
+                    "kollyx registry sync",
+                    Span::NONE,
+                    format!(
+                        "SHA-256 mismatch while mirroring `{}@{}` from `{}`",
+                        entry.name,
+                        entry.version,
+                        from.display()
+                    ),
+                ));
+            }
+        }
+        if let Err(reason) = verify_kpm_entry_pqc(entry) {
+            return Err(Diagnostic::error(
+                "E0974",
+                "kollyx registry sync",
+                Span::NONE,
+                format!(
+                    "PQC signature verification failed while mirroring `{}@{}` from `{}`: {}",
+                    entry.name,
+                    entry.version,
+                    from.display(),
+                    reason
                 ),
             ));
         }
@@ -698,7 +890,7 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
                 cur_kind = v;
             } else if let Some(v) = extract_toml_str(t, "registry") {
                 cur_reg = v;
-            } else if let Some(v) = extract_toml_str(t, "sha256") {
+            } else if let Some(v) = extract_toml_str(t, "blake3") {
                 cur_sha = v;
             }
         }
@@ -714,19 +906,19 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
                 rep.version.clone(),
                 rep.kind.clone(),
                 rep.registry_used.clone(),
-                rep.sha256.clone(),
+                rep.blake3.clone(),
             ),
         );
     }
 
     let mut out = String::from("# Kollyx Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
-    for (name, (ver, kind, reg, sha)) in existing {
+    for (name, (ver, kind, reg, b3)) in existing {
         out.push_str("[[package]]\n");
         out.push_str(&format!("name = \"{}\"\n", name));
         out.push_str(&format!("version = \"{}\"\n", ver));
         out.push_str(&format!("kind = \"{}\"\n", kind));
         out.push_str(&format!("registry = \"{}\"\n", reg.replace('\\', "/")));
-        out.push_str(&format!("sha256 = \"{}\"\n\n", sha));
+        out.push_str(&format!("blake3 = \"{}\"\n\n", b3));
     }
     let _ = fs::write(lock_path, out.as_bytes());
 }
@@ -828,8 +1020,11 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     }
 
     if method == "POST" && path == "/api/publish" {
+        let pqc_alg = extract_http_header(&header_str, "x-kollyx-pqc-alg");
+        let pqc_pubkey = extract_http_header(&header_str, "x-kollyx-pqc-pubkey");
+        let pqc_sig = extract_http_header(&header_str, "x-kollyx-pqc-sig");
         let body = &raw[header_end..(header_end + content_len).min(raw.len())];
-        match ingest_published_archive(reg_dir, body) {
+        match ingest_published_archive(reg_dir, body, pqc_alg, pqc_pubkey, pqc_sig) {
             Ok(entry) => {
                 let json = render_kpm_entry_json(&entry);
                 write_http_response(&mut stream, "200 OK", "application/json", json.as_bytes());
@@ -901,7 +1096,26 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
 }
 
-fn ingest_published_archive(reg_dir: &Path, pkg_bytes: &[u8]) -> Result<KpmEntry, String> {
+fn extract_http_header(headers: &str, name_lower: &str) -> Option<String> {
+    headers.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case(name_lower) {
+            let val = v.trim();
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+        None
+    })
+}
+
+fn ingest_published_archive(
+    reg_dir: &Path,
+    pkg_bytes: &[u8],
+    pqc_alg: Option<String>,
+    pqc_pubkey: Option<String>,
+    pqc_sig: Option<String>,
+) -> Result<KpmEntry, String> {
     let tar_bytes = decompress_gzip(pkg_bytes)?;
     let files = extract_ustar_archive(&tar_bytes);
     let manifest_bytes = files
@@ -912,8 +1126,14 @@ fn ingest_published_archive(reg_dir: &Path, pkg_bytes: &[u8]) -> Result<KpmEntry
     let manifest_str = String::from_utf8_lossy(manifest_bytes);
     let mut entry = parse_single_entry_json(&manifest_str)
         .ok_or_else(|| "invalid `kpm.json` manifest".to_string())?;
-    entry.sha256 = sha256_hex(&sha256_bytes(pkg_bytes));
+    entry.blake3 = blake3_hex(&blake3_bytes(pkg_bytes));
     entry.size_bytes = pkg_bytes.len();
+    if pqc_sig.is_some() {
+        entry.pqc_alg = pqc_alg.or_else(|| Some("SLH-DSA-SHA2-128s".to_string()));
+        entry.pqc_pubkey = pqc_pubkey;
+        entry.pqc_sig = pqc_sig;
+    }
+    verify_kpm_entry_pqc(&entry)?;
     store_package_in_local_registry(reg_dir, &entry, pkg_bytes, &files)
         .map_err(|d| d.message)?;
     Ok(entry)
@@ -990,7 +1210,7 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
             desc = html_esc(&e.description),
             authors = html_esc(&e.authors.join(", ")),
             lic = html_esc(&e.license),
-            sha = &e.sha256[..e.sha256.len().min(12)],
+            sha = &e.blake3[..e.blake3.len().min(12)],
             home_action = home_action,
             paper_actions = paper_actions
         ));
@@ -1093,14 +1313,25 @@ fn publish_over_http(
     let auth_hdr = token
         .map(|t| format!("Authorization: Bearer {}\r\n", t))
         .unwrap_or_default();
+    let mut pqc_hdrs = String::new();
+    if let Some(alg) = &entry.pqc_alg {
+        pqc_hdrs.push_str(&format!("X-Kollyx-PQC-Alg: {}\r\n", alg));
+    }
+    if let Some(pk) = &entry.pqc_pubkey {
+        pqc_hdrs.push_str(&format!("X-Kollyx-PQC-Pubkey: {}\r\n", pk));
+    }
+    if let Some(sig) = &entry.pqc_sig {
+        pqc_hdrs.push_str(&format!("X-Kollyx-PQC-Sig: {}\r\n", sig));
+    }
     let req_hdr = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/gzip\r\nContent-Length: {}\r\nX-Kpm-Name: {}\r\nX-Kpm-Version: {}\r\n{}Connection: close\r\n\r\n",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/gzip\r\nContent-Length: {}\r\nX-Kpm-Name: {}\r\nX-Kpm-Version: {}\r\n{}{}Connection: close\r\n\r\n",
         base_path,
         host_port,
         pkg_bytes.len(),
         entry.name,
         entry.version,
-        auth_hdr
+        auth_hdr,
+        pqc_hdrs
     );
     stream
         .write_all(req_hdr.as_bytes())
@@ -1284,8 +1515,13 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .as_deref()
         .map(|h| format!("\"{}\"", json_esc(h)))
         .unwrap_or_else(|| "null".to_string());
+    let opt_json = |v: &Option<String>| -> String {
+        v.as_deref()
+            .map(|s| format!("\"{}\"", json_esc(s)))
+            .unwrap_or_else(|| "null".to_string())
+    };
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"sha256\": \"{}\",\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -1295,11 +1531,15 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         json_esc(&e.license),
         home_json,
         kw_arr,
-        json_esc(&e.sha256),
+        json_esc(&e.blake3),
+        opt_json(&e.sha256),
         e.size_bytes,
         e.formal_coverage_pct,
         e.cas_passed,
-        e.cas_total
+        e.cas_total,
+        opt_json(&e.pqc_alg),
+        opt_json(&e.pqc_pubkey),
+        opt_json(&e.pqc_sig)
     )
 }
 
@@ -1374,11 +1614,15 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let license = extract_json_str(obj, "license").unwrap_or_else(|| "MIT".to_string());
     let homepage = extract_json_str(obj, "homepage");
     let keywords = extract_json_str_array(obj, "keywords");
-    let sha256 = extract_json_str(obj, "sha256").unwrap_or_default();
+    let blake3 = extract_json_str(obj, "blake3").unwrap_or_default();
+    let sha256 = extract_json_str(obj, "sha256");
     let size_bytes = extract_json_usize(obj, "size_bytes").unwrap_or(0);
     let formal_coverage_pct = extract_json_usize(obj, "formal_coverage_pct").unwrap_or(0);
     let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
     let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
+    let pqc_alg = extract_json_str(obj, "pqc_alg");
+    let pqc_pubkey = extract_json_str(obj, "pqc_pubkey");
+    let pqc_sig = extract_json_str(obj, "pqc_sig");
 
     Some(KpmEntry {
         name,
@@ -1390,11 +1634,15 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         license,
         homepage,
         keywords,
+        blake3,
         sha256,
         size_bytes,
         formal_coverage_pct,
         cas_passed,
         cas_total,
+        pqc_alg,
+        pqc_pubkey,
+        pqc_sig,
     })
 }
 
@@ -1402,10 +1650,13 @@ fn extract_json_str(obj: &str, key: &str) -> Option<String> {
     let pat = format!("\"{}\"", key);
     let pos = obj.find(&pat)? + pat.len();
     let colon = obj[pos..].find(':')? + pos + 1;
-    let q1 = obj[colon..].find('"')? + colon + 1;
+    let rest = obj[colon..].trim_start();
+    if !rest.starts_with('"') {
+        return None;
+    }
     let mut out = String::new();
     let mut esc = false;
-    for ch in obj[q1..].chars() {
+    for ch in rest[1..].chars() {
         if esc {
             out.push(ch);
             esc = false;
@@ -1736,6 +1987,7 @@ mod tests {
         let (index, _) = analyze_plan(&plan, &pkg_dir).unwrap();
 
         let registry = KpmRegistry::LocalDir(reg_dir.clone());
+        let (pqc_kp, _, _) = generate_and_save_pqc_keypair(&tmp_root.join("keys")).unwrap();
         let pub_rep = publish_project(
             &pkg_klx_path,
             &plan,
@@ -1747,23 +1999,29 @@ mod tests {
                 registry: registry.clone(),
                 mirrors: Vec::new(),
                 token: None,
+                signing_key: Some(pqc_kp.secret_key),
+                hash_alg: HashAlgorithm::Blake3,
                 dry_run: false,
             },
         )
         .unwrap();
         assert_eq!(pub_rep.entry.name, "comm-alg");
         assert_eq!(pub_rep.entry.version, "0.2.0");
+        assert_eq!(pub_rep.entry.pqc_alg.as_deref(), Some("SLH-DSA-SHA2-128s"));
+        assert!(pub_rep.entry.pqc_sig.is_some());
         assert_eq!(
             pub_rep.entry.homepage.as_deref(),
             Some("https://kollyx.org/packages/comm-alg")
         );
 
-        // 2. Search and install `comm-alg` into consumer project
+        // 2. Search and install `comm-alg` into consumer project (verifies PQC signature)
         let found = search_registry(Some("comm-alg"), &registry).unwrap();
         assert_eq!(found.len(), 1);
 
         let installed = install_packages(Some("comm-alg@0.2.0"), None, &registry, &consumer_dir).unwrap();
         assert_eq!(installed.len(), 1);
+        assert!(installed[0].pqc_verified);
+        assert_eq!(installed[0].pqc_key_id.as_deref(), Some(pqc_kp.key_id().as_str()));
         assert!(consumer_dir
             .join(".kollyx/packages/comm-alg/0.2.0/kollyx.klx")
             .exists());
@@ -1803,6 +2061,8 @@ mod tests {
                 registry: registry.clone(),
                 mirrors: Vec::new(),
                 token: None,
+                signing_key: None,
+                hash_alg: HashAlgorithm::Sha256,
                 dry_run: false,
             },
         )
