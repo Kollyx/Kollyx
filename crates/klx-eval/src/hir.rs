@@ -114,6 +114,7 @@ pub enum TargetIr {
     Extract(ExtractTarget),
     Anthology(AnthologyTarget),
     Exam(ExamTarget),
+    Slides(SlidesTarget),
 }
 
 impl TargetIr {
@@ -123,6 +124,7 @@ impl TargetIr {
             Self::Extract(t) => &t.name,
             Self::Anthology(t) => &t.name,
             Self::Exam(t) => &t.name,
+            Self::Slides(t) => &t.name,
         }
     }
 }
@@ -212,6 +214,20 @@ pub struct ExamTarget {
     pub shuffle_questions: bool,
     pub shuffle_choices: bool,
     pub include_solutions: bool,
+    pub omr_sheet: bool,
+    pub answer_key: Option<String>,
     pub journal: JournalPreset,
+    pub out_file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlidesTarget {
+    pub name: String,
+    pub from_target: String,
+    pub title: Option<String>,
+    pub theme: String,
+    pub aspect_ratio: String,
+    pub include_envs: Vec<String>,
+    pub outputs: Vec<OutputFormat>,
     pub out_file: String,
 }

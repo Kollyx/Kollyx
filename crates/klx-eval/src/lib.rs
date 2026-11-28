@@ -442,6 +442,11 @@ impl Evaluator {
                     .get("include_solutions")
                     .map(Value::as_bool)
                     .unwrap_or(self.ctx.solutions);
+                let omr_sheet = props.get("omr_sheet").map(Value::as_bool).unwrap_or(true);
+                let answer_key = props
+                    .get("answer_key")
+                    .map(Value::as_string)
+                    .or_else(|| Some("dist/exams/answer_key".to_string()));
                 let journal = props
                     .get("journal")
                     .and_then(|v| JournalPreset::parse(&v.as_string()))
@@ -459,7 +464,55 @@ impl Evaluator {
                     shuffle_questions,
                     shuffle_choices,
                     include_solutions,
+                    omr_sheet,
+                    answer_key,
                     journal,
+                    out_file,
+                }));
+            }
+            TargetKind::Slides => {
+                let from_target = props.get("from").map(Value::as_string).unwrap_or_default();
+                let title = props.get("title").map(Value::as_string);
+                let theme = props
+                    .get("theme")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| "metropolis".to_string());
+                let aspect_ratio = props
+                    .get("aspect_ratio")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| "16:9".to_string());
+                let include_envs = props
+                    .get("include_envs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| {
+                        vec![
+                            "definition".to_string(),
+                            "lemma".to_string(),
+                            "theorem".to_string(),
+                            "corollary".to_string(),
+                            "equation".to_string(),
+                        ]
+                    });
+                let outputs = props
+                    .get("outputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["pdf".to_string(), "web-paper".to_string()])
+                    .into_iter()
+                    .filter_map(|s| OutputFormat::parse(&s))
+                    .collect();
+                let out_file = props
+                    .get("out_file")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| format!("dist/slides/{}", t.name));
+
+                self.plan.targets.push(TargetIr::Slides(SlidesTarget {
+                    name: t.name.clone(),
+                    from_target,
+                    title,
+                    theme,
+                    aspect_ratio,
+                    include_envs,
+                    outputs,
                     out_file,
                 }));
             }
@@ -512,7 +565,18 @@ impl Evaluator {
                 "shuffle_questions",
                 "shuffle_choices",
                 "include_solutions",
+                "omr_sheet",
+                "answer_key",
                 "journal",
+                "out_file",
+            ],
+            TargetKind::Slides => &[
+                "from",
+                "title",
+                "theme",
+                "aspect_ratio",
+                "include_envs",
+                "outputs",
                 "out_file",
             ],
         };

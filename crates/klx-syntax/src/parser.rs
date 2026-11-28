@@ -32,14 +32,16 @@ impl Parser {
             TokenKind::AtIdent(name) if name == "formal" => self.parse_formal().map(Stmt::Formal),
             TokenKind::AtIdent(_) => self.parse_var_decl().map(Stmt::VarDecl),
             TokenKind::Sources => self.parse_sources().map(Stmt::Sources),
-            TokenKind::Paper | TokenKind::Extract | TokenKind::Anthology | TokenKind::Exam => {
-                self.parse_target().map(Stmt::Target)
-            }
+            TokenKind::Paper
+            | TokenKind::Extract
+            | TokenKind::Anthology
+            | TokenKind::Exam
+            | TokenKind::Slides => self.parse_target().map(Stmt::Target),
             TokenKind::For => self.parse_for().map(Stmt::For),
             TokenKind::If => self.parse_if().map(Stmt::If),
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
-                    "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "for", "if",
+                    "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
                 ];
                 let mut diag = self.error_here(format!(
                     "unexpected identifier `{}` at top level",
@@ -260,6 +262,7 @@ impl Parser {
             TokenKind::Extract => TargetKind::Extract,
             TokenKind::Anthology => TargetKind::Anthology,
             TokenKind::Exam => TargetKind::Exam,
+            TokenKind::Slides => TargetKind::Slides,
             _ => unreachable!(),
         };
         let name = self.expect_ident("expected target identifier")?;
@@ -337,6 +340,7 @@ impl Parser {
             TokenKind::Extract => Some("extract".to_string()),
             TokenKind::Anthology => Some("anthology".to_string()),
             TokenKind::Exam => Some("exam".to_string()),
+            TokenKind::Slides => Some("slides".to_string()),
             TokenKind::Import => Some("import".to_string()),
             _ => None,
         }
@@ -413,7 +417,8 @@ impl Parser {
             | TokenKind::Paper
             | TokenKind::Extract
             | TokenKind::Anthology
-            | TokenKind::Exam => self.parse_stmt().map(ScopedItem::Stmt),
+            | TokenKind::Exam
+            | TokenKind::Slides => self.parse_stmt().map(ScopedItem::Stmt),
             TokenKind::For => self.parse_for().map(|f| ScopedItem::Body(BodyItem::For(f))),
             TokenKind::If => self.parse_if().map(|i| ScopedItem::Body(BodyItem::If(i))),
             _ => self.parse_body_item().map(ScopedItem::Body),

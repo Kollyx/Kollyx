@@ -86,6 +86,16 @@ anthology collected_monograph {
     out_file: "dist/collected_monograph";
 }
 
+slides seminar_talk {
+    from: main_manuscript;
+    title: "Adic Descent and Formal Cohomology";
+    theme: "metropolis";
+    aspect_ratio: "16:9";
+    include_envs: ["definition", "lemma", "theorem", "corollary", "equation"];
+    outputs: [pdf, web-paper];
+    out_file: "dist/slides/seminar_talk";
+}
+
 for variant_id in 1..=4 {
     exam midterm_v {
         seed: 20261128 + variant_id;
@@ -94,6 +104,8 @@ for variant_id in 1..=4 {
         shuffle_questions: true;
         shuffle_choices: true;
         include_solutions: cli.solutions;
+        omr_sheet: true;
+        answer_key: "dist/exams/answer_key";
         journal: abnt;
         out_file: "dist/exams/midterm_variant_" + variant_id + ".pdf";
     }

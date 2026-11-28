@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{
     AnthologyTarget, BuildPlan, ExamTarget, ExtractTarget, JournalPreset, OutputFormat,
-    PaperTarget, TargetIr,
+    PaperTarget, SlidesTarget, TargetIr,
 };
-use klx_pdf::{render_latex_to_pdf, BibEntrySummary, LayoutPreset, TypesetConfig};
+use klx_pdf::{
+    build_omr_answer_sheet_page, render_latex_to_pdf, render_latex_to_pdf_with_extra_pages,
+    render_math_to_html, render_mixed_tex_to_html, render_slides_to_pdf, render_tikzcd_to_svg,
+    BibEntrySummary, LayoutPreset, SlideDeckSpec, SlideFrame, TypesetConfig, KLX_MATH_CSS,
+};
 use klx_resolve::ResolutionReport;
 use klx_syntax::{Diagnostic, Span};
 
@@ -33,6 +37,9 @@ pub fn compile_all_targets(
         }
     }
 
+    let mut exam_answer_keys: Vec<ExamVariantAnswerKey> = Vec::new();
+    let mut answer_key_base_path: Option<String> = None;
+
     for target in &plan.targets {
         if let Some(filter) = target_filter {
             if target.name() != filter
@@ -53,9 +60,43 @@ pub fn compile_all_targets(
                 compile_anthology(a, &paper_map, plan, index, resolution, base_dir, &mut artifacts)?;
             }
             TargetIr::Exam(ex) => {
-                compile_exam(ex, plan, base_dir, &mut artifacts)?;
+                if answer_key_base_path.is_none() {
+                    answer_key_base_path = ex.answer_key.clone();
+                }
+                let variant_key = compile_exam(ex, plan, base_dir, &mut artifacts)?;
+                exam_answer_keys.push(variant_key);
+            }
+            TargetIr::Slides(sl) => {
+                compile_slides(sl, &paper_map, plan, index, base_dir, &mut artifacts)?;
             }
         }
+    }
+
+    if !exam_answer_keys.is_empty() {
+        let key_base = base_dir.join(
+            answer_key_base_path
+                .as_deref()
+                .unwrap_or("dist/exams/answer_key"),
+        );
+        let json_path = key_base.with_extension("json");
+        let csv_path = key_base.with_extension("csv");
+
+        let json_content = render_answer_keys_json(&exam_answer_keys);
+        let csv_content = render_answer_keys_csv(&exam_answer_keys);
+
+        write_file_checked(&json_path, json_content.as_bytes())?;
+        write_file_checked(&csv_path, csv_content.as_bytes())?;
+
+        artifacts.push(EmittedArtifact {
+            target_name: "exam_master_key".to_string(),
+            kind: "answer-key-json",
+            path: json_path,
+        });
+        artifacts.push(EmittedArtifact {
+            target_name: "exam_master_key".to_string(),
+            kind: "answer-key-csv",
+            path: csv_path,
+        });
     }
 
     Ok(artifacts)
@@ -373,15 +414,35 @@ fn compile_anthology(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+struct ExamVariantAnswerKey {
+    pub variant_name: String,
+    pub seed: u64,
+    pub items: Vec<ExamQuestionAnswer>,
+}
+
+#[derive(Debug, Clone)]
+struct ExamQuestionAnswer {
+    pub question_no: usize,
+    pub original_bank_id: usize,
+    pub correct_letter: char,
+    pub correct_text: String,
+}
+
 fn compile_exam(
     exam: &ExamTarget,
     plan: &BuildPlan,
     base_dir: &Path,
     artifacts: &mut Vec<EmittedArtifact>,
-) -> Result<(), Diagnostic> {
-    let bank_path = base_dir.join(&exam.bank);
+) -> Result<ExamVariantAnswerKey, Diagnostic> {
+    let mut bank_path = base_dir.join(&exam.bank);
+    if !bank_path.exists() {
+        let cwd_cand = Path::new(".").join(&exam.bank);
+        if cwd_cand.exists() {
+            bank_path = cwd_cand;
+        }
+    }
     let raw_bank = fs::read_to_string(&bank_path).unwrap_or_else(|_| {
-        // Fallback question bank if file doesn't exist
         r#"
 \begin{question}
 Prove that $\operatorname{Spec}(\mathbb{Z})$ is connected.
@@ -410,26 +471,48 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         exam.seed
     );
 
-    for mut q in questions {
+    let letters = ['A', 'B', 'C', 'D', 'E'];
+    let mut max_choices = 3usize;
+    let mut key_items = Vec::with_capacity(questions.len());
+
+    for (q_idx, mut q) in questions.into_iter().enumerate() {
+        let q_no = q_idx + 1;
         if exam.shuffle_choices && !q.choices.is_empty() {
             rng.shuffle(&mut q.choices);
         }
+        max_choices = max_choices.max(q.choices.len());
+
+        let mut correct_letter = 'A';
+        let mut correct_text = String::new();
+
         exam_body.push_str(&format!("\\item {}\n", q.prompt));
         if !q.choices.is_empty() {
             exam_body.push_str("  \\begin{itemize}\n");
-            for ch in &q.choices {
-                exam_body.push_str(&format!("    \\item {}\n", ch));
+            for (c_idx, (is_correct, ch_text)) in q.choices.iter().enumerate() {
+                let letter = letters.get(c_idx).copied().unwrap_or('A');
+                if *is_correct {
+                    correct_letter = letter;
+                    correct_text = ch_text.clone();
+                }
+                exam_body.push_str(&format!("    \\item[({})] {}\n", letter, ch_text));
             }
             exam_body.push_str("  \\end{itemize}\n");
         }
         if exam.include_solutions {
             if let Some(sol) = &q.solution {
                 exam_body.push_str(&format!(
-                    "  \\par\\noindent\\textbf{{Solution:}} \\emph{{{}}}\n",
-                    sol
+                    "  \\par\\noindent\\textbf{{Solution (Answer: {}):}} \\emph{{{}}}\n",
+                    correct_letter, sol
                 ));
             }
         }
+
+        key_items.push(ExamQuestionAnswer {
+            question_no: q_no,
+            original_bank_id: q.original_id,
+            correct_letter,
+            correct_text,
+        });
     }
     exam_body.push_str("\\end{enumerate}\n");
 
@@ -457,7 +540,21 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         path: out_tex,
     });
 
-    let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, exam.journal, &full_tex, None);
+    let mut extra_pages = Vec::new();
+    if exam.omr_sheet {
+        let omr_canvas =
+            build_omr_answer_sheet_page(&title, exam.seed, key_items.len(), max_choices);
+        extra_pages.push(("OMR Answer Sheet".to_string(), omr_canvas));
+    }
+
+    let cfg = TypesetConfig {
+        preset: LayoutPreset::from_str(exam.journal.as_str()),
+        title: title.clone(),
+        authors,
+        anonymize: false,
+        bib_entries: Vec::new(),
+    };
+    let pdf_bytes = render_latex_to_pdf_with_extra_pages(&full_tex, &cfg, extra_pages);
     write_file_checked(&out_pdf, &pdf_bytes)?;
     artifacts.push(EmittedArtifact {
         target_name: exam.name.clone(),
@@ -465,19 +562,25 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         path: out_pdf,
     });
 
-    Ok(())
+    Ok(ExamVariantAnswerKey {
+        variant_name: exam.name.clone(),
+        seed: exam.seed,
+        items: key_items,
+    })
 }
 
 #[derive(Debug, Clone)]
 struct ExamQuestion {
+    original_id: usize,
     prompt: String,
-    choices: Vec<String>,
+    choices: Vec<(bool, String)>, // (is_correct, choice_text)
     solution: Option<String>,
 }
 
 fn parse_exam_questions(raw: &str) -> Vec<ExamQuestion> {
     let mut out = Vec::new();
     let mut cursor = 0;
+    let mut q_id = 0usize;
     while let Some(pos) = raw[cursor..].find("\\begin{question}") {
         let start = cursor + pos + "\\begin{question}".len();
         let Some(end_rel) = raw[start..].find("\\end{question}") else {
@@ -485,27 +588,337 @@ fn parse_exam_questions(raw: &str) -> Vec<ExamQuestion> {
         };
         let block = raw[start..start + end_rel].trim();
         cursor = start + end_rel + "\\end{question}".len();
+        q_id += 1;
 
         let (without_sol, solution) = extract_sub_env(block, "solution");
         let (prompt_raw, choices_block) = extract_sub_env(&without_sol, "choices");
 
         let mut choices = Vec::new();
+        let mut has_explicit_correct = false;
         if let Some(cb) = choices_block {
             for part in cb.split("\\item") {
                 let t = part.trim();
-                if !t.is_empty() {
-                    choices.push(t.to_string());
+                if t.is_empty() {
+                    continue;
                 }
+                let (is_corr, clean_choice) = if let Some(rest) = t.strip_prefix("[correct]") {
+                    has_explicit_correct = true;
+                    (true, rest.trim().to_string())
+                } else if let Some(rest) = t.strip_prefix('*') {
+                    has_explicit_correct = true;
+                    (true, rest.trim().to_string())
+                } else {
+                    (false, t.to_string())
+                };
+                choices.push((is_corr, clean_choice));
             }
+        }
+        // If no choice was explicitly tagged `[correct]` or `*`, the first choice in the bank is the canonical correct answer
+        if !has_explicit_correct && !choices.is_empty() {
+            choices[0].0 = true;
         }
 
         out.push(ExamQuestion {
+            original_id: q_id,
             prompt: prompt_raw.trim().to_string(),
             choices,
             solution,
         });
     }
     out
+}
+
+fn render_answer_keys_json(variants: &[ExamVariantAnswerKey]) -> String {
+    let mut v_strs = Vec::with_capacity(variants.len());
+    for v in variants {
+        let mut q_strs = Vec::with_capacity(v.items.len());
+        for item in &v.items {
+            let escaped_txt = item.correct_text.replace('\\', "\\\\").replace('"', "\\\"");
+            q_strs.push(format!(
+                "      {{\"question\": {}, \"original_bank_id\": {}, \"correct_option\": \"{}\", \"answer_text\": \"{}\"}}",
+                item.question_no, item.original_bank_id, item.correct_letter, escaped_txt
+            ));
+        }
+        v_strs.push(format!(
+            "  {{\n    \"variant\": \"{}\",\n    \"seed\": {},\n    \"answers\": [\n{}\n    ]\n  }}",
+            v.variant_name,
+            v.seed,
+            q_strs.join(",\n")
+        ));
+    }
+    format!("{{\n  \"variants\": [\n{}\n  ]\n}}\n", v_strs.join(",\n"))
+}
+
+fn render_answer_keys_csv(variants: &[ExamVariantAnswerKey]) -> String {
+    let mut out = String::from("variant,seed,question_number,original_bank_id,correct_option\n");
+    for v in variants {
+        for item in &v.items {
+            out.push_str(&format!(
+                "{},{},{},{},{}\n",
+                v.variant_name, v.seed, item.question_no, item.original_bank_id, item.correct_letter
+            ));
+        }
+    }
+    out
+}
+
+fn compile_slides(
+    slides: &SlidesTarget,
+    papers: &BTreeMap<String, PaperTarget>,
+    plan: &BuildPlan,
+    index: &DocumentIndex,
+    base_dir: &Path,
+    artifacts: &mut Vec<EmittedArtifact>,
+) -> Result<(), Diagnostic> {
+    let source_paper = papers.get(&slides.from_target);
+    let title = slides
+        .title
+        .clone()
+        .or_else(|| source_paper.map(|p| p.title.clone()))
+        .unwrap_or_else(|| slides.name.clone());
+    let authors = source_paper
+        .map(|p| p.authors.clone())
+        .unwrap_or_else(|| vec!["Kollyx Speaker".to_string()]);
+    let preludes_tex = source_paper
+        .map(|p| collect_preludes(&p.preludes, plan))
+        .unwrap_or_default();
+
+    let mut frames = Vec::new();
+    for item in &index.items {
+        if slides.include_envs.iter().any(|e| e == &item.env_name) {
+            let heading = item
+                .title
+                .clone()
+                .or_else(|| item.label.clone())
+                .unwrap_or_else(|| item.kind.as_str().to_string());
+            frames.push(SlideFrame {
+                kind_badge: item.kind.as_str().to_string(),
+                heading,
+                label: item.label.clone(),
+                body_tex: item.statement_tex.clone(),
+                is_equation: item.kind == klx_analyze::MathKind::Equation,
+                is_tikzcd: false,
+                formal_decl: item.formal_decl.clone(),
+            });
+        }
+    }
+
+    // Also extract any `\begin{tikzcd}...\end{tikzcd}` commutative diagram from the manuscript into its own slide
+    for src in index.file_sources.values() {
+        if let Some(start) = src.find("\\begin{tikzcd}") {
+            let body_start = start + "\\begin{tikzcd}".len();
+            if let Some(end_rel) = src[body_start..].find("\\end{tikzcd}") {
+                let cd_code = src[body_start..body_start + end_rel].trim().to_string();
+                frames.push(SlideFrame {
+                    kind_badge: "Commutative Diagram".to_string(),
+                    heading: "Cartesian Descent Square".to_string(),
+                    label: Some("cd:descent".to_string()),
+                    body_tex: cd_code,
+                    is_equation: false,
+                    is_tikzcd: true,
+                    formal_decl: None,
+                });
+            }
+        }
+    }
+
+    let deck_spec = SlideDeckSpec {
+        title: title.clone(),
+        authors: authors.clone(),
+        theme: slides.theme.clone(),
+        aspect_ratio: slides.aspect_ratio.clone(),
+        preludes_tex: preludes_tex.clone(),
+        frames,
+    };
+
+    let base_out = base_dir.join(&slides.out_file);
+    let beamer_tex = render_beamer_latex(&deck_spec);
+    let tex_path = base_out.with_extension("tex");
+    write_file_checked(&tex_path, beamer_tex.as_bytes())?;
+    artifacts.push(EmittedArtifact {
+        target_name: slides.name.clone(),
+        kind: "slides-beamer-tex",
+        path: tex_path,
+    });
+
+    for fmt in &slides.outputs {
+        match fmt {
+            OutputFormat::Pdf => {
+                let pdf_path = base_out.with_extension("pdf");
+                let pdf_bytes = render_slides_to_pdf(&deck_spec);
+                write_file_checked(&pdf_path, &pdf_bytes)?;
+                artifacts.push(EmittedArtifact {
+                    target_name: slides.name.clone(),
+                    kind: "slides-pdf-16:9",
+                    path: pdf_path,
+                });
+            }
+            OutputFormat::WebPaper => {
+                let html_path = base_out.with_extension("html");
+                let html = render_slides_html(&deck_spec);
+                write_file_checked(&html_path, html.as_bytes())?;
+                artifacts.push(EmittedArtifact {
+                    target_name: slides.name.clone(),
+                    kind: "slides-web-deck",
+                    path: html_path,
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn render_beamer_latex(spec: &SlideDeckSpec) -> String {
+    let ar = if spec.aspect_ratio == "4:3" { "43" } else { "169" };
+    let mut frames_tex = String::new();
+    for f in &spec.frames {
+        frames_tex.push_str(&format!(
+            "\\begin{{frame}}{{{}: {}}}\n{}\n\\end{{frame}}\n\n",
+            f.kind_badge, f.heading, f.body_tex
+        ));
+    }
+    format!(
+        "\\documentclass[aspectratio={ar}]{{beamer}}\n\
+        \\usetheme{{{theme}}}\n\
+        \\usepackage{{amsmath,amssymb,amsthm,tikz-cd}}\n\
+        {preludes}\n\
+        \\title{{{title}}}\n\
+        \\author{{{authors}}}\n\
+        \\date{{\\today}}\n\n\
+        \\begin{{document}}\n\
+        \\begin{{frame}}\n\\titlepage\n\\end{{frame}}\n\n\
+        \\begin{{frame}}{{Outline}}\n\\tableofcontents\n\\end{{frame}}\n\n\
+        {frames_tex}\
+        \\end{{document}}\n",
+        ar = ar,
+        theme = spec.theme,
+        preludes = spec.preludes_tex,
+        title = spec.title,
+        authors = spec.authors.join(" \\and "),
+        frames_tex = frames_tex
+    )
+}
+
+fn render_slides_html(spec: &SlideDeckSpec) -> String {
+    let total = spec.frames.len() + 1;
+    let mut slides_html = String::new();
+
+    // Slide 1: Title Slide
+    slides_html.push_str(&format!(
+        r#"<section class="slide active" data-index="0">
+  <div class="title-banner">
+    <div class="deck-badge">Kollyx 16:9 Presentation &bull; {theme}</div>
+    <h1>{title}</h1>
+    <p class="authors">{authors}</p>
+    <p class="hint">Use <code>&larr;</code> <code>&rarr;</code> or <code>Space</code> to navigate &bull; <code>F</code> for Fullscreen</p>
+  </div>
+</section>"#,
+        theme = html_escape(&spec.theme),
+        title = html_escape(&spec.title),
+        authors = html_escape(&spec.authors.join(" • "))
+    ));
+
+    for (idx, f) in spec.frames.iter().enumerate() {
+        let slide_idx = idx + 1;
+        let lean_html = f
+            .formal_decl
+            .as_ref()
+            .map(|d| format!("<span class=\"lean-pill\">✓ Lean 4: <code>{}</code></span>", html_escape(d)))
+            .unwrap_or_default();
+        let lbl_html = f
+            .label
+            .as_ref()
+            .map(|l| format!("<code>[{}]</code>", html_escape(l)))
+            .unwrap_or_default();
+
+        let rendered_body = if f.is_tikzcd {
+            render_tikzcd_to_svg(&f.body_tex, &spec.preludes_tex)
+        } else if f.is_equation {
+            render_math_to_html(&f.body_tex, &spec.preludes_tex, true)
+        } else {
+            format!(
+                "<div class=\"math-content\">{}</div>",
+                render_mixed_tex_to_html(&f.body_tex, &spec.preludes_tex)
+            )
+        };
+
+        slides_html.push_str(&format!(
+            r#"<section class="slide" data-index="{idx}">
+  <header class="slide-header">
+    <div><span class="kind-pill">{kind}</span> <strong>{heading}</strong> {lbl}</div>
+    {lean}
+  </header>
+  <div class="slide-card">
+    {body}
+  </div>
+  <footer class="slide-footer">
+    <span>{deck_title}</span>
+    <span>{num} / {total}</span>
+  </footer>
+</section>"#,
+            idx = slide_idx,
+            kind = html_escape(&f.kind_badge),
+            heading = html_escape(&f.heading),
+            lbl = lbl_html,
+            lean = lean_html,
+            body = rendered_body,
+            deck_title = html_escape(&spec.title),
+            num = slide_idx + 1,
+            total = total
+        ));
+    }
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} — Kollyx Interactive Slides</title>
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{ background: #0f172a; color: #0f172a; font-family: "Inter", system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; overflow: hidden; }}
+    .deck-viewport {{ width: min(94vw, calc(90vh * 16 / 9)); aspect-ratio: 16 / 9; background: #ffffff; border-radius: 12px; box-shadow: 0 25px 60px rgba(0,0,0,0.45); position: relative; overflow: hidden; display: flex; flex-direction: column; }}
+    .slide {{ display: none; width: 100%; height: 100%; flex-direction: column; justify-content: space-between; }}
+    .slide.active {{ display: flex; }}
+    .title-banner {{ background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); color: #fff; height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 4rem; }}
+    .title-banner h1 {{ font-size: 2.6rem; margin: 1rem 0; line-height: 1.2; }}
+    .deck-badge {{ color: #60a5fa; text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.85rem; font-weight: 700; }}
+    .authors {{ font-size: 1.25rem; color: #cbd5e1; margin-top: 0.5rem; }}
+    .hint {{ margin-top: 3rem; font-size: 0.9rem; color: #94a3b8; }}
+    .slide-header {{ background: #142346; color: #fff; padding: 1.1rem 2rem; font-size: 1.25rem; display: flex; justify-content: space-between; align-items: center; }}
+    .kind-pill {{ background: #2563eb; color: #fff; font-size: 0.78rem; padding: 0.2rem 0.6rem; border-radius: 4px; text-transform: uppercase; margin-right: 0.6rem; }}
+    .lean-pill {{ background: #dcfce7; color: #166534; font-size: 0.8rem; padding: 0.25rem 0.65rem; border-radius: 4px; font-family: monospace; }}
+    .slide-card {{ flex: 1; margin: 2rem; padding: 2.2rem; background: #f8fafc; border-left: 5px solid #2563eb; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: auto; }}
+    .math-content {{ font-family: "Charter", "Georgia", serif; font-size: 1.45rem; line-height: 1.75; color: #0f172a; width: 100%; }}
+    .slide-footer {{ background: #f1f5f9; color: #475569; padding: 0.65rem 2rem; font-size: 0.88rem; display: flex; justify-content: space-between; border-top: 3px solid #2563eb; }}
+    {math_css}
+  </style>
+</head>
+<body>
+  <div class="deck-viewport">
+    {slides_html}
+  </div>
+  <script>
+    const slides = document.querySelectorAll('.slide');
+    let cur = 0;
+    function show(idx) {{
+      slides[cur].classList.remove('active');
+      cur = (idx + slides.length) % slides.length;
+      slides[cur].classList.add('active');
+    }}
+    window.addEventListener('keydown', e => {{
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') show(cur + 1);
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(cur - 1);
+      if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen?.();
+    }});
+  </script>
+</body>
+</html>"#,
+        title = html_escape(&spec.title),
+        slides_html = slides_html,
+        math_css = KLX_MATH_CSS
+    )
 }
 
 fn extract_sub_env(block: &str, env: &str) -> (String, Option<String>) {
@@ -767,6 +1180,7 @@ fn render_web_paper_html(
 ) -> String {
     // 1. Build <template id="popover-..."> nodes for every labeled theorem/equation and bibliography entry
     let mut templates = String::new();
+    // Also upgrade `web-paper` popovers & theorem cards to render 2D HTML math instead of raw TeX!
     for item in &index.items {
         if let Some(lbl) = &item.label {
             let formal_badge = item
@@ -784,12 +1198,17 @@ fn render_web_paper_html(
                 .as_ref()
                 .map(|t| format!(" ({})", html_escape(t)))
                 .unwrap_or_default();
+            let rendered_stmt = if item.kind == klx_analyze::MathKind::Equation {
+                render_math_to_html(&item.statement_tex, "", true)
+            } else {
+                render_mixed_tex_to_html(&item.statement_tex, "")
+            };
             templates.push_str(&format!(
                 "<template id=\"popover-{id}\">\n  <div class=\"klx-popover-header\"><strong>{kind}{title}</strong> <code>[{id}]</code></div>\n  <div class=\"klx-popover-body\">{stmt}</div>\n  {formal}\n</template>\n",
                 id = html_escape(lbl),
                 kind = item.kind.as_str(),
                 title = title_str,
-                stmt = html_escape(&item.statement_tex),
+                stmt = rendered_stmt,
                 formal = formal_badge
             ));
         }
@@ -824,6 +1243,7 @@ fn render_web_paper_html(
     .klx-lean-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #dcfce7; color: #166534; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
     a[data-klx-popover] {{ color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); font-weight: 500; cursor: pointer; }}
     #klx-hover-card {{ position: fixed; display: none; z-index: 1000; max-width: 440px; background: #fff; border: 1px solid var(--border); box-shadow: 0 10px 25px rgba(15,23,42,0.14); padding: 0.9rem 1rem; border-radius: 0.5rem; font-size: 0.92rem; }}
+    {math_css}
   </style>
 </head>
 <body>
@@ -858,7 +1278,8 @@ fn render_web_paper_html(
         authors = html_escape(&authors.join(", ")),
         preset = journal.as_str(),
         interactive_body = interactive_body,
-        templates = templates
+        templates = templates,
+        math_css = KLX_MATH_CSS
     )
 }
 
@@ -913,12 +1334,17 @@ fn transform_tex_to_interactive_html(body_tex: &str, index: &DocumentIndex) -> S
                 )
             })
             .unwrap_or_default();
+        let rendered_stmt = if item.kind == klx_analyze::MathKind::Equation {
+            render_math_to_html(&item.statement_tex, "", true)
+        } else {
+            render_mixed_tex_to_html(&item.statement_tex, "")
+        };
         cards.push_str(&format!(
-            "<section id=\"{id}\" class=\"klx-thm\"><strong>{kind}{title}</strong> <code>[{id}]</code><p>{stmt}</p>{formal}</section>\n",
+            "<section id=\"{id}\" class=\"klx-thm\"><strong>{kind}{title}</strong> <code>[{id}]</code><div>{stmt}</div>{formal}</section>\n",
             id = html_escape(id_attr),
             kind = item.kind.as_str(),
             title = title_str,
-            stmt = html_escape(&item.statement_tex),
+            stmt = rendered_stmt,
             formal = formal_html
         ));
     }

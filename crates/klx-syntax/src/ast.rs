@@ -108,6 +108,7 @@ pub enum TargetKind {
     Extract,
     Anthology,
     Exam,
+    Slides,
 }
 
 impl TargetKind {
@@ -117,6 +118,7 @@ impl TargetKind {
             Self::Extract => "extract",
             Self::Anthology => "anthology",
             Self::Exam => "exam",
+            Self::Slides => "slides",
         }
     }
 }

@@ -180,6 +180,14 @@ pub struct TypesetConfig {
 }
 
 pub fn render_latex_to_pdf(raw_tex: &str, cfg: &TypesetConfig) -> Vec<u8> {
+    render_latex_to_pdf_with_extra_pages(raw_tex, cfg, Vec::new())
+}
+
+pub fn render_latex_to_pdf_with_extra_pages(
+    raw_tex: &str,
+    cfg: &TypesetConfig,
+    extra_pages: Vec<(String, PdfCanvas)>,
+) -> Vec<u8> {
     // 1. Expand user macros (\newcommand, \DeclareMathOperator)
     let macro_expanded = extract_and_expand_macros(raw_tex);
 
@@ -234,6 +242,18 @@ pub fn render_latex_to_pdf(raw_tex: &str, cfg: &TypesetConfig) -> Vec<u8> {
         resolved_bib_locs,
     );
     final_engine.typeset_all(&blocks);
+    for (outline_title, canvas) in extra_pages {
+        let p_idx = final_engine.pages.len();
+        let h = canvas.height_pt;
+        final_engine.pages.push(canvas);
+        final_engine.toc.push(TocEntry {
+            number: String::new(),
+            title: outline_title,
+            level: 1,
+            page: p_idx + 1,
+            y_pt: h,
+        });
+    }
     final_engine.finish()
 }
 

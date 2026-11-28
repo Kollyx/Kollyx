@@ -26,6 +26,8 @@ rustc-ice-*.txt
 *.pdf
 *.tex
 *.bib
+*.csv
+*.json
 *.html
 
 src/

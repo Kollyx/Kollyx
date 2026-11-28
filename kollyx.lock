@@ -2,7 +2,7 @@
 # It is not intended for manual editing.
 version = 1
 compiler = "0.1.0"
-dsl_sha256 = "7f40718df50a3e6341a8b540d14d3d203720fc17a05e7316402c923cb4d0c8d2"
+dsl_sha256 = "e869bfe34cceddc5a2dd6de88b4d2d5463390021ad76c70e3bb5ac83b5c7ff2d"
 
 [[source]]
 id = "scholze12"

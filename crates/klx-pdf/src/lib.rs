@@ -1,17 +1,26 @@
 pub mod fonts;
+pub mod html_math;
 pub mod macro_expand;
 pub mod math;
+pub mod omr;
 pub mod packages;
+pub mod slides;
 pub mod tikzcd;
 pub mod typesetter;
 pub mod writer;
 
 pub use fonts::{FontId, SymbolClass, SymbolGlyph};
+pub use html_math::{render_math_to_html, render_mixed_tex_to_html, render_tikzcd_to_svg, KLX_MATH_CSS};
 pub use macro_expand::extract_and_expand_macros;
 pub use math::{layout_math_formula, MathBox, MathNode, MathStyle};
+pub use omr::build_omr_answer_sheet_page;
 pub use packages::{preprocess_packages, AcronymDef, PackageContext};
+pub use slides::{render_slides_to_pdf, SlideDeckSpec, SlideFrame};
 pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
-pub use typesetter::{render_latex_to_pdf, BibEntrySummary, LabelMetadata, LayoutPreset, TypesetConfig};
+pub use typesetter::{
+    render_latex_to_pdf, render_latex_to_pdf_with_extra_pages, BibEntrySummary, LabelMetadata,
+    LayoutPreset, TypesetConfig,
+};
 pub use writer::{PdfCanvas, PdfDocument, PdfLinkAnnot, PdfLinkTarget, PdfOutlineEntry};
 
 #[cfg(test)]
