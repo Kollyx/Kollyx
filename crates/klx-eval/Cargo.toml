@@ -3,7 +3,9 @@ name = "klx-eval"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Semantic evaluator and High-Level IR (BuildPlan) lowering for Kollyx"
 
 [dependencies]
-klx-syntax = { path = "../klx-syntax" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }

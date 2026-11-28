@@ -3,8 +3,10 @@ name = "klx-resolve"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Scientific provider resolver (ArXiv, DOI, ISBN, HAL, OEIS), SHA-256 verifier, BibTeX generator, and kollyx.lock manager"
 
 [dependencies]
-klx-syntax = { path = "../klx-syntax" }
-klx-eval = { path = "../klx-eval" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-eval = { path = "../klx-eval", version = "0.1.0" }

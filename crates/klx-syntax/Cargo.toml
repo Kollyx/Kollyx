@@ -3,4 +3,6 @@ name = "klx-syntax"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Lexer, AST, diagnostics, and recursive-descent parser for the Kollyx (.klx) DSL"

@@ -3,6 +3,8 @@ name = "kollyx-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Kollyx CLI and build system for mathematicians and academic researchers"
 build = "build.rs"
 
@@ -11,14 +13,14 @@ name = "kollyx"
 path = "src/main.rs"
 
 [dependencies]
-klx-syntax = { path = "../klx-syntax" }
-klx-eval = { path = "../klx-eval" }
-klx-resolve = { path = "../klx-resolve" }
-klx-analyze = { path = "../klx-analyze" }
-klx-pdf = { path = "../klx-pdf" }
-klx-backend = { path = "../klx-backend" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-eval = { path = "../klx-eval", version = "0.1.0" }
+klx-resolve = { path = "../klx-resolve", version = "0.1.0" }
+klx-analyze = { path = "../klx-analyze", version = "0.1.0" }
+klx-pdf = { path = "../klx-pdf", version = "0.1.0" }
+klx-backend = { path = "../klx-backend", version = "0.1.0" }
 
 [build-dependencies]
-klx-syntax = { path = "../klx-syntax" }
-klx-eval = { path = "../klx-eval" }
-klx-analyze = { path = "../klx-analyze" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-eval = { path = "../klx-eval", version = "0.1.0" }
+klx-analyze = { path = "../klx-analyze", version = "0.1.0" }

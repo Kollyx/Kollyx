@@ -3,11 +3,13 @@ name = "klx-backend"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Multi-target codegen backend (LaTeX, PDF, interactive web-paper HTML, extract, anthology, and deterministic exam generator)"
 
 [dependencies]
-klx-syntax = { path = "../klx-syntax" }
-klx-eval = { path = "../klx-eval" }
-klx-resolve = { path = "../klx-resolve" }
-klx-analyze = { path = "../klx-analyze" }
-klx-pdf = { path = "../klx-pdf" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-eval = { path = "../klx-eval", version = "0.1.0" }
+klx-resolve = { path = "../klx-resolve", version = "0.1.0" }
+klx-analyze = { path = "../klx-analyze", version = "0.1.0" }
+klx-pdf = { path = "../klx-pdf", version = "0.1.0" }

@@ -3,8 +3,10 @@ name = "klx-analyze"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Static analyzer for LaTeX/Markdown manuscripts, theorem dependency DAG extractor (kollyx graph), and Lean 4 proof linker"
 
 [dependencies]
-klx-syntax = { path = "../klx-syntax" }
-klx-eval = { path = "../klx-eval" }
+klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-eval = { path = "../klx-eval", version = "0.1.0" }
