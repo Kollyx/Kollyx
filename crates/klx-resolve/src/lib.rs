@@ -1,9 +1,14 @@
 pub mod blake3;
+pub mod cite;
 pub mod net;
 pub mod sha256;
 pub mod slh_dsa;
 
 pub use blake3::{blake3_bytes, blake3_hex};
+pub use cite::{
+    fetch_citation_metadata, insert_source_into_klx, load_cached_cite_blake3,
+    parse_cite_identifier, CiteMetadata, CiteScheme,
+};
 pub use net::{check_urls_online, collect_plan_urls, UrlProbeResult, UrlProbeTarget, UrlRole};
 pub use sha256::{sha256_bytes, sha256_hex};
 pub use slh_dsa::{
@@ -161,7 +166,8 @@ pub fn resolve_plan(
     for (block_name, entries) in &plan.source_blocks {
         let default_bib = format!("generated/{}.bib", block_name);
         for spec in entries {
-            let resolved = resolve_single_source(spec, file_name, &default_bib, &mut diagnostics)?;
+            let resolved =
+                resolve_single_source(spec, file_name, base_dir, &default_bib, &mut diagnostics)?;
             if let Some(bib_path) = &resolved.emit_bib_path {
                 bib_accum
                     .entry(bib_path.clone())
@@ -230,6 +236,7 @@ pub fn resolve_plan(
 fn resolve_single_source(
     spec: &SourceSpec,
     file_name: &str,
+    base_dir: &Path,
     default_bib: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<ResolvedSource, Diagnostic> {
@@ -284,6 +291,12 @@ fn resolve_single_source(
             }
         }
     }
+
+    let payload_hash = if spec.expected_blake3.is_some() {
+        cite::load_cached_cite_blake3(base_dir, &provider, &requested).unwrap_or(payload_hash)
+    } else {
+        payload_hash
+    };
 
     let expected_pair = spec
         .expected_blake3

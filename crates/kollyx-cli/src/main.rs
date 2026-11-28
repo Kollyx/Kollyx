@@ -18,7 +18,10 @@ use klx_backend::{
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
-use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan, HashAlgorithm};
+use klx_resolve::{
+    check_urls_online, collect_plan_urls, fetch_citation_metadata, insert_source_into_klx,
+    resolve_plan, HashAlgorithm,
+};
 use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,7 @@ enum Command {
     Search,
     Registry,
     Keygen,
+    Cite,
     Watch,
     Fmt,
     Check,
@@ -67,6 +71,8 @@ struct CliArgs {
     sync_from: Option<String>,
     pkg_spec: Option<String>,
     pkg_kind: Option<String>,
+    cite_as: Option<String>,
+    cite_bib: Option<String>,
     token: Option<String>,
     signing_key: Option<PathBuf>,
     hash_alg: HashAlgorithm,
@@ -107,6 +113,8 @@ impl Default for CliArgs {
             sync_from: None,
             pkg_spec: None,
             pkg_kind: None,
+            cite_as: None,
+            cite_bib: None,
             token: None,
             signing_key: None,
             hash_alg: HashAlgorithm::Blake3,
@@ -189,6 +197,16 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "keygen" => {
                 cfg.command = Command::Keygen;
                 cfg.online = false;
+            }
+            "cite" => {
+                cfg.command = Command::Cite;
+                if let Some(id) = args.next() {
+                    if id.starts_with('-') {
+                        apply_flag(&mut cfg, &id, &mut args)?;
+                    } else {
+                        cfg.pkg_spec = Some(id);
+                    }
+                }
             }
             "graph" => cfg.command = Command::Graph,
             "lock" => cfg.command = Command::Lock,
@@ -285,6 +303,18 @@ fn apply_flag(
             cfg.hash_alg = HashAlgorithm::parse(&val).map_err(|msg| {
                 Diagnostic::error("E0031", "cli", Span::NONE, msg)
             })?;
+        }
+        "--as" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0032", "cli", Span::NONE, "missing citation key after `--as`")
+            })?;
+            cfg.cite_as = Some(val);
+        }
+        "--bib" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0033", "cli", Span::NONE, "missing `.bib` path after `--bib`")
+            })?;
+            cfg.cite_bib = Some(val);
         }
         "--force" => cfg.force = true,
         "-j" | "--journal" => {
@@ -570,6 +600,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Search => "search",
             Command::Registry => "registry",
             Command::Keygen => "keygen",
+            Command::Cite => "cite",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
             Command::Check => "check",
@@ -699,6 +730,69 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             return Ok(false);
         }
         serve_kpm_registry(&reg_dir, args.port, args.once).map_err(|d| (d, String::new()))?;
+        return Ok(false);
+    }
+
+    if args.command == Command::Cite {
+        let Some(raw_id) = args.pkg_spec.as_deref() else {
+            return Err((
+                Diagnostic::error(
+                    "E0320",
+                    "kollyx cite",
+                    Span::NONE,
+                    "missing identifier after `kollyx cite`",
+                )
+                .with_hint("usage: `kollyx cite <doi|arxiv|isbn>` (e.g. `kollyx cite 10.1007/BF02684747` or `kollyx cite arxiv:1111.4914v1`)"),
+                String::new(),
+            ));
+        };
+        let mut meta = fetch_citation_metadata(raw_id).map_err(|d| (d, String::new()))?;
+        if let Some(custom_key) = &args.cite_as {
+            meta.cite_key = custom_key.clone();
+        }
+        let bib_path = args
+            .cite_bib
+            .clone()
+            .unwrap_or_else(|| "generated/refs.bib".to_string());
+
+        println!(
+            "✓ Resolved [{}] {} ({})",
+            meta.scheme.as_str(),
+            meta.reference,
+            meta.year
+        );
+        println!("  • Title:   {}", meta.title);
+        println!("  • Authors: {}", meta.authors.join(", "));
+        if let Some(v) = &meta.venue {
+            println!("  • Venue:   {}", v);
+        }
+        println!("  • BLAKE3:  {}", meta.blake3);
+
+        if args.dry_run {
+            println!(
+                "  • Source:  {} = {}:{} !blake3(\"{}\") !bib(\"{}\");",
+                meta.cite_key,
+                meta.scheme.as_str(),
+                meta.reference,
+                meta.blake3,
+                bib_path
+            );
+            println!("\n{}", meta.bibtex);
+            return Ok(false);
+        }
+
+        let klx_path = locate_klx_file(args)?;
+        let (line, inserted) = insert_source_into_klx(&klx_path, &meta, &bib_path)
+            .map_err(|d| (d, String::new()))?;
+        if inserted {
+            println!("  • Added to `{}`:\n    {}", klx_path.display(), line);
+        } else {
+            println!(
+                "  • Already present in `{}` (cache refreshed):\n    {}",
+                klx_path.display(),
+                line
+            );
+        }
         return Ok(false);
     }
 
@@ -1271,7 +1365,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Install
         | Command::Search
         | Command::Registry
-        | Command::Keygen => unreachable!(),
+        | Command::Keygen
+        | Command::Cite => unreachable!(),
     }
 
     Ok(error_count > 0)
