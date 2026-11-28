@@ -10,7 +10,7 @@ use klx_analyze::{
 };
 use klx_backend::{
     bundle_project, compile_all_targets, parse_journal_checked, parse_template_checked,
-    run_watch_loop, scaffold_project, BundleOptions, InitOptions, WatchConfig,
+    run_watch_loop, scaffold_project, render_project_docs_markdown, BundleOptions, InitOptions, WatchConfig,
 };
 use klx_eval::{EvalContext, Evaluator};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -21,6 +21,7 @@ use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 enum Command {
     Build,
     Init,
+    Doc,
     Bundle,
     Watch,
     Fmt,
@@ -104,6 +105,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
     if let Some(first) = args.next() {
         match first.as_str() {
             "build" => cfg.command = Command::Build,
+            "doc" | "docs" => {
+                cfg.command = Command::Doc;
+                cfg.online = false;
+            }
             "init" | "new" => {
                 cfg.command = Command::Init;
                 cfg.online = false;
@@ -157,7 +162,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "init", "doc", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -167,7 +172,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -360,6 +365,7 @@ COMMANDS:\n  \
   init     Scaffold a new Kollyx project from a template (paper, thesis, exam, slides) [--journal ams|abnt]\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
+  doc      Generate Markdown API docs from /// and /** */ docstrings in .klx (-o FILE)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
@@ -448,6 +454,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         let cmd_name = match args.command {
             Command::Build => "build",
             Command::Init => "init",
+            Command::Doc => "doc",
             Command::Bundle => "bundle",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
@@ -593,6 +600,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     let plan = Evaluator::new(eval_ctx, base_dir, &file_str)
         .eval_program(&program)
         .map_err(|d| (d, dsl_source.clone()))?;
+
+    if args.command == Command::Doc {
+        return run_doc_command(args, &plan, &file_str);
+    }
 
     let write_lock = matches!(args.command, Command::Build | Command::Lock) && !args.locked;
     let resolution = resolve_plan(&plan, &dsl_source, &file_str, base_dir, false)
@@ -941,7 +952,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
             }
         }
-        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch | Command::Init => unreachable!(),
+        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch | Command::Init | Command::Doc => unreachable!(),
     }
 
     Ok(error_count > 0)
@@ -993,6 +1004,36 @@ fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     println!("  kollyx build --offline");
     println!("  kollyx watch --serve");
 
+    Ok(false)
+}
+
+fn run_doc_command(
+    args: &CliArgs,
+    plan: &klx_eval::BuildPlan,
+    file_str: &str,
+) -> Result<bool, (Diagnostic, String)> {
+    let project = Path::new(file_str)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("kollyx");
+    let md = render_project_docs_markdown(plan, project);
+
+    if let Some(out) = &args.output {
+        if let Some(parent) = out.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(out, md.as_bytes())
+            .map_err(|e| (Diagnostic::file_error("E0960", out, &e), String::new()))?;
+        let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
+        println!(
+            "✓ kollyx doc: wrote {} ({}/{} items documented)",
+            out.display(),
+            documented,
+            plan.item_docs.len()
+        );
+    } else {
+        print!("{}", md);
+    }
     Ok(false)
 }
 

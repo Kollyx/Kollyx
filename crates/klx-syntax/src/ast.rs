@@ -1,8 +1,14 @@
+use std::collections::BTreeMap;
+
 use crate::diag::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub statements: Vec<Stmt>,
+    /// Docstrings (`///`, `/** */`) keyed by the start byte offset of the item they document.
+    pub docs: BTreeMap<usize, String>,
+    /// File-level docstring from `//!` lines.
+    pub module_doc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

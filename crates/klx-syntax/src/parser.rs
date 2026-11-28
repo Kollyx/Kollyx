@@ -1,11 +1,17 @@
 use crate::ast::*;
 use crate::diag::{suggest_closest, Diagnostic};
+use crate::doc::{extract_doc_comments, DocComment};
 use crate::lexer::{Lexer, Token, TokenKind};
+use std::collections::BTreeMap;
 
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     file: String,
+    src: String,
+    docs: Vec<DocComment>,
+    attached: BTreeMap<usize, String>,
+    module_doc: Option<String>,
 }
 
 impl Parser {
@@ -14,6 +20,49 @@ impl Parser {
             tokens,
             pos: 0,
             file: file.into(),
+            src: String::new(),
+            docs: Vec::new(),
+            attached: BTreeMap::new(),
+            module_doc: None,
+        }
+    }
+
+    /// Enables docstring tracking by scanning `src` for `///`, `//!`, and `/** */` comments.
+    pub fn with_source(mut self, src: &str) -> Self {
+        self.docs = extract_doc_comments(src);
+        let inner: Vec<String> = self
+            .docs
+            .iter()
+            .filter(|d| d.inner)
+            .map(|d| d.text.clone())
+            .collect();
+        if !inner.is_empty() {
+            self.module_doc = Some(inner.join("\n\n"));
+        }
+        self.src = src.to_string();
+        self
+    }
+
+    /// Attaches the docstring that ends right before byte offset `start` (only whitespace between).
+    fn attach_doc(&mut self, start: usize) {
+        if self.docs.is_empty() || self.attached.contains_key(&start) {
+            return;
+        }
+        let found = self
+            .docs
+            .iter()
+            .find(|d| {
+                !d.inner
+                    && d.span.end <= start
+                    && self
+                        .src
+                        .get(d.span.end..start)
+                        .map(|gap| gap.trim().is_empty())
+                        .unwrap_or(false)
+            })
+            .map(|d| d.text.clone());
+        if let Some(text) = found {
+            self.attached.insert(start, text);
         }
     }
 
@@ -22,10 +71,16 @@ impl Parser {
         while !self.at_eof() {
             statements.push(self.parse_stmt()?);
         }
-        Ok(Program { statements })
+        Ok(Program {
+            statements,
+            docs: std::mem::take(&mut self.attached),
+            module_doc: self.module_doc.clone(),
+        })
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        let doc_start = self.current().span.start;
+        self.attach_doc(doc_start);
         match &self.current().kind {
             TokenKind::Import => self.parse_import().map(Stmt::Import),
             TokenKind::Prelude => self.parse_prelude().map(Stmt::Prelude),
@@ -192,6 +247,8 @@ impl Parser {
     }
 
     fn parse_source_entry(&mut self) -> Result<SourceEntry, Diagnostic> {
+        let doc_start = self.current().span.start;
+        self.attach_doc(doc_start);
         let start = self.current().span;
         let id = self.expect_ident("expected citation key identifier in `sources` block")?;
         self.expect(&TokenKind::Assign, "expected `=` after citation key")?;
@@ -315,6 +372,8 @@ impl Parser {
     }
 
     fn parse_body_item(&mut self) -> Result<BodyItem, Diagnostic> {
+        let doc_start = self.current().span.start;
+        self.attach_doc(doc_start);
         match &self.current().kind {
             TokenKind::For => self.parse_for().map(BodyItem::For),
             TokenKind::If => self.parse_if().map(BodyItem::If),
@@ -726,6 +785,6 @@ impl Parser {
 pub fn parse_str(source: &str, file: impl Into<String>) -> Result<Program, Diagnostic> {
     let file_str = file.into();
     let tokens = Lexer::new(source, file_str.clone()).tokenize()?;
-    let mut parser = Parser::new(tokens, file_str);
+    let mut parser = Parser::new(tokens, file_str).with_source(source);
     parser.parse_program()
 }

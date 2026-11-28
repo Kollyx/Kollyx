@@ -1,4 +1,5 @@
 pub mod bundle;
+pub mod docgen;
 pub mod init;
 pub mod watch;
 
@@ -6,6 +7,7 @@ pub use bundle::{
     audit_arxiv_compliance, build_ustar_archive, bundle_project, compress_gzip,
     strip_private_comments, synthesize_static_bbl, BundleFileEntry, BundleOptions, BundleReport,
 };
+pub use docgen::render_project_docs_markdown;
 pub use init::{
     parse_journal_checked, parse_template_checked, scaffold_project, InitOptions, InitReport,
     InitTemplate, ScaffoldedFile,

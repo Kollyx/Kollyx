@@ -63,6 +63,8 @@ pub struct Evaluator {
     pub file: String,
     pub vars: BTreeMap<String, Value>,
     pub plan: BuildPlan,
+    pub docs: BTreeMap<usize, String>,
+    pub cur_file: String,
 }
 
 impl Evaluator {
@@ -73,10 +75,15 @@ impl Evaluator {
             file: file.into(),
             vars: BTreeMap::new(),
             plan: BuildPlan::default(),
+            docs: BTreeMap::new(),
+            cur_file: String::new(),
         }
     }
 
     pub fn eval_program(mut self, program: &Program) -> Result<BuildPlan, Diagnostic> {
+        self.docs = program.docs.clone();
+        self.cur_file = self.file.clone();
+        self.plan.module_doc = program.module_doc.clone();
         for stmt in &program.statements {
             self.eval_stmt(stmt, None)?;
         }
@@ -84,6 +91,7 @@ impl Evaluator {
     }
 
     fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        self.record_doc_for_stmt(stmt, ns);
         match stmt {
             Stmt::Import(imp) => {
                 let mut resolved_path = self.base_dir.join(&imp.path);
@@ -105,10 +113,17 @@ impl Evaluator {
                     .with_hint("check the relative path in `import \"...\"`")
                 })?;
                 let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
+                let saved_docs = std::mem::replace(&mut self.docs, imported_prog.docs.clone());
+                let saved_file = std::mem::replace(
+                    &mut self.cur_file,
+                    resolved_path.to_string_lossy().to_string(),
+                );
                 let alias = imp.alias.as_deref();
                 for sub_stmt in &imported_prog.statements {
                     self.eval_stmt(sub_stmt, alias)?;
                 }
+                self.docs = saved_docs;
+                self.cur_file = saved_file;
             }
             Stmt::Prelude(p) => self.eval_prelude(p, ns),
             Stmt::VarDecl(v) => {
@@ -142,6 +157,41 @@ impl Evaluator {
                 span: p.span,
             },
         );
+    }
+
+    fn record_doc_for_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) {
+        let (kind, name, start) = match stmt {
+            Stmt::Prelude(p) => ("prelude", p.name.clone(), p.span.start),
+            Stmt::VarDecl(v) => ("var", format!("@{}", v.name), v.span.start),
+            Stmt::Formal(f) => ("formal", f.name.clone(), f.span.start),
+            Stmt::Verify(v) => ("verify", v.name.clone(), v.span.start),
+            Stmt::Sources(s) => ("sources", s.name.clone(), s.span.start),
+            Stmt::Target(t) => (t.kind.as_str(), t.name.clone(), t.span.start),
+            _ => return,
+        };
+        let qualified = match ns {
+            Some(prefix) => format!("{}.{}", prefix, name),
+            None => name,
+        };
+        self.record_item_doc(kind, qualified, start);
+    }
+
+    fn record_item_doc(&mut self, kind: &str, name: String, start: usize) {
+        if self
+            .plan
+            .item_docs
+            .iter()
+            .any(|d| d.kind == kind && d.name == name)
+        {
+            return;
+        }
+        let doc = self.docs.get(&start).cloned();
+        self.plan.item_docs.push(ItemDoc {
+            kind: kind.to_string(),
+            name,
+            doc,
+            file: self.cur_file.clone(),
+        });
     }
 
     fn eval_formal(&mut self, f: &FormalDecl) -> Result<(), Diagnostic> {
@@ -450,6 +500,7 @@ impl Evaluator {
     fn eval_sources(&mut self, s: &SourceBlock) {
         let mut specs = Vec::new();
         for entry in &s.entries {
+            self.record_item_doc("source", entry.id.clone(), entry.span.start);
             let mut retries = 1;
             let mut expected_sha256 = None;
             let mut emit_bib = None;

@@ -17,6 +17,19 @@ pub struct BuildPlan {
     pub verify_suites: Vec<VerifySuiteIr>,
     pub source_blocks: BTreeMap<String, Vec<SourceSpec>>,
     pub targets: Vec<TargetIr>,
+    /// Every declared top-level item with its docstring (`///`, `/** */`), if any.
+    pub item_docs: Vec<ItemDoc>,
+    /// File-level docstring from `//!` lines in the main `.klx` file.
+    pub module_doc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDoc {
+    /// `var`, `prelude`, `formal`, `verify`, `sources`, `source`, `paper`, `extract`, `anthology`, `slides`, `exam`.
+    pub kind: String,
+    pub name: String,
+    pub doc: Option<String>,
+    pub file: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -208,6 +208,9 @@ pub fn format_klx_source(src: &str) -> String {
             while i < lines.len() {
                 let b_line = lines[i].trim();
                 out.push_str(&pad);
+                if b_line.starts_with('*') {
+                    out.push(' ');
+                }
                 out.push_str(b_line);
                 out.push('\n');
                 depth += b_line.matches("/*").count() as i32;

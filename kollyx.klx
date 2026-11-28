@@ -1,5 +1,9 @@
+//! Adic Descent and Formal Cohomology — reference project for the Kollyx build system.
+//! Builds the manuscript, handout, anthology, slides and exam variants.
+
 import "./shared/macros.klx" as shared;
 
+/// Project year, used in anthology titles.
 @project_year = 2026;
 @authors = ["C. Almeida", "E. Noether"];
 @journals = [ams, arxiv, ieee, abnt];
@@ -87,6 +91,10 @@ sources refs {
     catalan_seq    = oeis:A000108 !pin !bib("generated/refs.bib");
 }
 
+/**
+ * Main research manuscript.
+ * Compiled for every journal preset in `@journals` (PDF + interactive web-paper).
+ */
 paper main_manuscript {
     title: "Adic Descent and Formal Cohomology";
     inputs: ["src/01_intro.tex", "src/02_descent.md", "src/03_applications.tex"];
@@ -122,6 +130,7 @@ paper main_manuscript {
     }
 }
 
+/// Statements-only handout (definitions, theorems, lemmas, corollaries).
 extract quick_reference {
     from: main_manuscript;
     include_envs: ["definition", "theorem", "lemma", "corollary"];

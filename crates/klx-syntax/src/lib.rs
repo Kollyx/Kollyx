@@ -1,10 +1,12 @@
 pub mod ast;
 pub mod diag;
+pub mod doc;
 pub mod lexer;
 pub mod parser;
 
 pub use ast::*;
 pub use diag::{edit_distance, locate_line, suggest_closest, Diagnostic, Severity, Span};
+pub use doc::{extract_doc_comments, DocComment};
 pub use lexer::{Lexer, Token, TokenKind};
 pub use parser::{parse_str, Parser};
 
