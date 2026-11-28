@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -239,6 +239,7 @@ pub struct KpmEntry {
     pub formal_coverage_pct: usize,
     pub cas_passed: usize,
     pub cas_total: usize,
+    pub dependencies: BTreeMap<String, String>,
     pub pqc_alg: Option<String>,
     pub pqc_pubkey: Option<String>,
     pub pqc_sig: Option<String>,
@@ -269,6 +270,7 @@ pub struct PublishReport {
 pub struct InstallReport {
     pub name: String,
     pub version: String,
+    pub requested_req: Option<String>,
     pub kind: String,
     pub blake3: String,
     pub pqc_verified: bool,
@@ -276,6 +278,7 @@ pub struct InstallReport {
     pub registry_used: String,
     pub install_dir: PathBuf,
     pub files_extracted: usize,
+    pub dependencies: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -424,6 +427,11 @@ pub fn publish_project(
         formal_coverage_pct: index.formal_coverage.coverage_pct,
         cas_passed: index.cas_report.passed_checks(),
         cas_total: index.cas_report.total_checks(),
+        dependencies: plan
+            .dependencies
+            .iter()
+            .map(|d| (d.name.clone(), d.version_req.clone()))
+            .collect(),
         pqc_alg: None,
         pqc_pubkey: None,
         pqc_sig: None,
@@ -543,40 +551,41 @@ pub fn install_packages(
     install_packages_with_mirrors(spec, plan, std::slice::from_ref(registry), base_dir)
 }
 
-/// Installs packages using an ordered failover chain of registries/mirrors, verifying SHA-256 on every candidate.
+/// Installs packages using an ordered failover chain of registries/mirrors, resolving SemVer
+/// ranges (`^0.2.0`, `~1.1`, `>=1.0, <2.0`) and transitive dependencies automatically.
 pub fn install_packages_with_mirrors(
     spec: Option<&str>,
     plan: Option<&BuildPlan>,
     registries: &[KpmRegistry],
     base_dir: &Path,
 ) -> Result<Vec<InstallReport>, Diagnostic> {
-    let mut targets: Vec<(String, Option<String>)> = Vec::new();
+    let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
     if let Some(s) = spec {
         let (n, v) = match s.split_once('@') {
             Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
             None => (s.trim().to_string(), None),
         };
-        targets.push((n, v));
+        queue.push_back((n, v, None));
     } else if let Some(pl) = plan {
         for dep in &pl.dependencies {
-            let v = dep.version_req.trim().trim_start_matches('^').trim_start_matches('=');
+            let v = dep.version_req.trim();
             let opt_v = if v == "*" || v.is_empty() {
                 None
             } else {
                 Some(v.to_string())
             };
-            targets.push((dep.name.clone(), opt_v));
+            queue.push_back((dep.name.clone(), opt_v, None));
         }
     }
 
-    if targets.is_empty() {
+    if queue.is_empty() {
         return Err(Diagnostic::error(
             "E0972",
             "kollyx install",
             Span::NONE,
             "no package specified and no `dependencies { ... }` block found in `kollyx.klx`",
         )
-        .with_hint("run `kollyx install <name>` or add a `dependencies { pkg: \"0.1.0\"; }` block"));
+        .with_hint("run `kollyx install <name>` or add a `dependencies { pkg: \"^0.1.0\"; }` block"));
     }
 
     // Fetch index from every reachable registry in the failover chain
@@ -603,8 +612,29 @@ pub fn install_packages_with_mirrors(
     }
 
     let mut reports = Vec::new();
+    let mut resolved_versions: BTreeMap<String, String> = BTreeMap::new();
 
-    for (name, req_ver) in targets {
+    while let Some((name, req_ver, required_by)) = queue.pop_front() {
+        if let Some(existing_ver) = resolved_versions.get(&name) {
+            if let Some(req) = &req_ver {
+                if !semver_matches(existing_ver, req) {
+                    return Err(Diagnostic::error(
+                        "E0979",
+                        "kollyx install",
+                        Span::NONE,
+                        format!(
+                            "version conflict for `{}`: `{}` requires `{}`, but `{}` was already resolved",
+                            name,
+                            required_by.as_deref().unwrap_or("root"),
+                            req,
+                            existing_ver
+                        ),
+                    ));
+                }
+            }
+            continue;
+        }
+
         let mut installed_this: Option<InstallReport> = None;
         let mut failover_errors = Vec::new();
 
@@ -612,8 +642,8 @@ pub fn install_packages_with_mirrors(
             let Some(matched) = entries
                 .iter()
                 .filter(|e| e.name == name)
-                .filter(|e| req_ver.as_ref().is_none_or(|v| &e.version == v))
-                .max_by(|a, b| a.version.cmp(&b.version))
+                .filter(|e| req_ver.as_deref().is_none_or(|req| semver_matches(&e.version, req)))
+                .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
                 .cloned()
             else {
                 continue;
@@ -677,22 +707,45 @@ pub fn install_packages_with_mirrors(
                 .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
 
             let mut files_extracted = 0usize;
-            for (rel_path, content) in extracted {
+            for (rel_path, content) in &extracted {
                 if rel_path.contains("..") || rel_path.starts_with('/') {
                     continue;
                 }
-                let out_p = install_dir.join(&rel_path);
+                let out_p = install_dir.join(rel_path);
                 if let Some(parent) = out_p.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                if fs::write(&out_p, &content).is_ok() {
+                if fs::write(&out_p, content).is_ok() {
                     files_extracted += 1;
                 }
             }
 
+            // Collect transitive dependencies from `kpm.json` / `index.json` (or fallback to `kollyx.klx` inside archive)
+            let mut deps_map = matched.dependencies.clone();
+            if deps_map.is_empty() {
+                if let Some((_, klx_bytes)) = extracted.iter().find(|(p, _)| p == "kollyx.klx") {
+                    let klx_src = String::from_utf8_lossy(klx_bytes);
+                    deps_map = parse_klx_dependencies_fallback(&klx_src);
+                }
+            }
+
+            let mut dep_labels = Vec::new();
+            let parent_label = format!("{}@{}", matched.name, matched.version);
+            for (dep_name, dep_req) in deps_map {
+                dep_labels.push(format!("{}@{}", dep_name, dep_req));
+                let opt_req = if dep_req.trim() == "*" || dep_req.trim().is_empty() {
+                    None
+                } else {
+                    Some(dep_req)
+                };
+                queue.push_back((dep_name, opt_req, Some(parent_label.clone())));
+            }
+
+            resolved_versions.insert(matched.name.clone(), matched.version.clone());
             installed_this = Some(InstallReport {
                 name: matched.name,
                 version: matched.version,
+                requested_req: req_ver.clone(),
                 kind: matched.kind,
                 blake3: actual_blake3,
                 pqc_verified,
@@ -700,6 +753,7 @@ pub fn install_packages_with_mirrors(
                 registry_used: reg.display(),
                 install_dir,
                 files_extracted,
+                dependencies: dep_labels,
             });
             break;
         }
@@ -861,20 +915,21 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
 
 fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
     let lock_path = base_dir.join("kpm.lock");
-    let mut existing: BTreeMap<String, (String, String, String, String)> = BTreeMap::new();
+    let mut existing: BTreeMap<String, (String, String, String, String, Vec<String>)> = BTreeMap::new();
     if let Ok(raw) = fs::read_to_string(&lock_path) {
         let mut cur_name = String::new();
         let mut cur_ver = String::new();
         let mut cur_kind = String::new();
         let mut cur_reg = String::new();
         let mut cur_sha = String::new();
+        let mut cur_deps: Vec<String> = Vec::new();
         for line in raw.lines() {
             let t = line.trim();
             if t == "[[package]]" {
                 if !cur_name.is_empty() {
                     existing.insert(
                         cur_name.clone(),
-                        (cur_ver.clone(), cur_kind.clone(), cur_reg.clone(), cur_sha.clone()),
+                        (cur_ver.clone(), cur_kind.clone(), cur_reg.clone(), cur_sha.clone(), cur_deps.clone()),
                     );
                 }
                 cur_name.clear();
@@ -882,6 +937,7 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
                 cur_kind.clear();
                 cur_reg.clear();
                 cur_sha.clear();
+                cur_deps.clear();
             } else if let Some(v) = extract_toml_str(t, "name") {
                 cur_name = v;
             } else if let Some(v) = extract_toml_str(t, "version") {
@@ -892,10 +948,17 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
                 cur_reg = v;
             } else if let Some(v) = extract_toml_str(t, "blake3") {
                 cur_sha = v;
+            } else if let Some(rest) = t.strip_prefix("dependencies").and_then(|s| s.trim_start().strip_prefix('=')) {
+                let inner = rest.trim().trim_start_matches('[').trim_end_matches(']');
+                cur_deps = inner
+                    .split(',')
+                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
             }
         }
         if !cur_name.is_empty() {
-            existing.insert(cur_name, (cur_ver, cur_kind, cur_reg, cur_sha));
+            existing.insert(cur_name, (cur_ver, cur_kind, cur_reg, cur_sha, cur_deps));
         }
     }
 
@@ -907,18 +970,28 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
                 rep.kind.clone(),
                 rep.registry_used.clone(),
                 rep.blake3.clone(),
+                rep.dependencies.clone(),
             ),
         );
     }
 
     let mut out = String::from("# Kollyx Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
-    for (name, (ver, kind, reg, b3)) in existing {
+    for (name, (ver, kind, reg, b3, deps)) in existing {
         out.push_str("[[package]]\n");
         out.push_str(&format!("name = \"{}\"\n", name));
         out.push_str(&format!("version = \"{}\"\n", ver));
         out.push_str(&format!("kind = \"{}\"\n", kind));
         out.push_str(&format!("registry = \"{}\"\n", reg.replace('\\', "/")));
-        out.push_str(&format!("blake3 = \"{}\"\n\n", b3));
+        out.push_str(&format!("blake3 = \"{}\"\n", b3));
+        if !deps.is_empty() {
+            let deps_arr = deps
+                .iter()
+                .map(|d| format!("\"{}\"", d))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("dependencies = [{}]\n", deps_arr));
+        }
+        out.push('\n');
     }
     let _ = fs::write(lock_path, out.as_bytes());
 }
@@ -1520,8 +1593,14 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
             .map(|s| format!("\"{}\"", json_esc(s)))
             .unwrap_or_else(|| "null".to_string())
     };
+    let deps_json = e
+        .dependencies
+        .iter()
+        .map(|(k, v)| format!("\"{}\": \"{}\"", json_esc(k), json_esc(v)))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -1537,6 +1616,7 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         e.formal_coverage_pct,
         e.cas_passed,
         e.cas_total,
+        deps_json,
         opt_json(&e.pqc_alg),
         opt_json(&e.pqc_pubkey),
         opt_json(&e.pqc_sig)
@@ -1620,6 +1700,7 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let formal_coverage_pct = extract_json_usize(obj, "formal_coverage_pct").unwrap_or(0);
     let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
     let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
+    let dependencies = extract_json_str_map(obj, "dependencies");
     let pqc_alg = extract_json_str(obj, "pqc_alg");
     let pqc_pubkey = extract_json_str(obj, "pqc_pubkey");
     let pqc_sig = extract_json_str(obj, "pqc_sig");
@@ -1640,6 +1721,7 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         formal_coverage_pct,
         cas_passed,
         cas_total,
+        dependencies,
         pqc_alg,
         pqc_pubkey,
         pqc_sig,
@@ -1700,6 +1782,214 @@ fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
         .map(|s| s.trim().trim_matches('"').to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+fn extract_json_str_map(obj: &str, key: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let pat = format!("\"{}\"", key);
+    let Some(pos) = obj.find(&pat) else {
+        return map;
+    };
+    let Some(open) = obj[pos..].find('{') else {
+        return map;
+    };
+    let Some(close) = obj[pos + open..].find('}') else {
+        return map;
+    };
+    let inner = &obj[pos + open + 1..pos + open + close];
+    for pair in inner.split(',') {
+        if let Some((k, v)) = pair.split_once(':') {
+            let clean_k = k.trim().trim_matches('"').to_string();
+            let clean_v = v.trim().trim_matches('"').to_string();
+            if !clean_k.is_empty() && !clean_v.is_empty() {
+                map.insert(clean_k, clean_v);
+            }
+        }
+    }
+    map
+}
+
+fn parse_klx_dependencies_fallback(klx_src: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(start) = klx_src.find("dependencies") else {
+        return map;
+    };
+    let Some(open) = klx_src[start..].find('{') else {
+        return map;
+    };
+    let Some(close) = klx_src[start + open..].find('}') else {
+        return map;
+    };
+    let block = &klx_src[start + open + 1..start + open + close];
+    for stmt in block.split(';') {
+        if let Some((k, v)) = stmt.split_once(':') {
+            let name = k.trim().trim_matches('"').to_string();
+            let req = v.trim().trim_matches('"').to_string();
+            if !name.is_empty() && !req.is_empty() {
+                map.insert(name, req);
+            }
+        }
+    }
+    map
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SemVer {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64, usize)> {
+    let core = raw.trim().split(['-', '+']).next().unwrap_or("").trim();
+    if core.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let major = parts[0].parse::<u64>().ok()?;
+    let minor = parts.get(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let patch = parts.get(2).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    Some((major, minor, patch, parts.len()))
+}
+
+fn cmp_semver_str(a: &str, b: &str) -> std::cmp::Ordering {
+    match (parse_semver_tuple(a), parse_semver_tuple(b)) {
+        (Some((amaj, amin, ap, _)), Some((bmaj, bmin, bp, _))) => {
+            (amaj, amin, ap).cmp(&(bmaj, bmin, bp))
+        }
+        _ => a.cmp(b),
+    }
+}
+
+pub fn semver_matches(version_str: &str, req_str: &str) -> bool {
+    let req = req_str.trim();
+    if req.is_empty() || req == "*" {
+        return true;
+    }
+    let Some((vmaj, vmin, vpat, _)) = parse_semver_tuple(version_str) else {
+        return version_str == req;
+    };
+    let v = SemVer {
+        major: vmaj,
+        minor: vmin,
+        patch: vpat,
+    };
+
+    for clause in req.split(',') {
+        let c = clause.trim();
+        if c.is_empty() || c == "*" {
+            continue;
+        }
+        let ok = if let Some(rest) = c.strip_prefix('^') {
+            if let Some((maj, min, pat, count)) = parse_semver_tuple(rest) {
+                let lower = SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                };
+                let upper = if maj > 0 {
+                    SemVer {
+                        major: maj + 1,
+                        minor: 0,
+                        patch: 0,
+                    }
+                } else if min > 0 || count == 1 {
+                    SemVer {
+                        major: if count == 1 { 1 } else { 0 },
+                        minor: if count == 1 { 0 } else { min + 1 },
+                        patch: 0,
+                    }
+                } else {
+                    SemVer {
+                        major: 0,
+                        minor: 0,
+                        patch: pat + 1,
+                    }
+                };
+                v >= lower && v < upper
+            } else {
+                false
+            }
+        } else if let Some(rest) = c.strip_prefix('~') {
+            if let Some((maj, min, pat, count)) = parse_semver_tuple(rest) {
+                let lower = SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                };
+                let upper = if count == 1 {
+                    SemVer {
+                        major: maj + 1,
+                        minor: 0,
+                        patch: 0,
+                    }
+                } else {
+                    SemVer {
+                        major: maj,
+                        minor: min + 1,
+                        patch: 0,
+                    }
+                };
+                v >= lower && v < upper
+            } else {
+                false
+            }
+        } else if let Some(rest) = c.strip_prefix(">=") {
+            parse_semver_tuple(rest).is_some_and(|(maj, min, pat, _)| {
+                v >= SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                }
+            })
+        } else if let Some(rest) = c.strip_prefix("<=") {
+            parse_semver_tuple(rest).is_some_and(|(maj, min, pat, _)| {
+                v <= SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                }
+            })
+        } else if let Some(rest) = c.strip_prefix('>') {
+            parse_semver_tuple(rest).is_some_and(|(maj, min, pat, _)| {
+                v > SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                }
+            })
+        } else if let Some(rest) = c.strip_prefix('<') {
+            parse_semver_tuple(rest).is_some_and(|(maj, min, pat, _)| {
+                v < SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                }
+            })
+        } else if let Some(rest) = c.strip_prefix('=') {
+            parse_semver_tuple(rest).is_some_and(|(maj, min, pat, _)| {
+                v == SemVer {
+                    major: maj,
+                    minor: min,
+                    patch: pat,
+                }
+            })
+        } else {
+            parse_semver_tuple(c).is_some_and(|(maj, min, pat, count)| match count {
+                1 => vmaj == maj,
+                2 => vmaj == maj && vmin == min,
+                _ => vmaj == maj && vmin == min && vpat == pat,
+            })
+        };
+
+        if !ok {
+            return false;
+        }
+    }
+    true
 }
 
 // ============================================================================
@@ -2092,6 +2382,71 @@ mod tests {
         assert!(mirror_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
         assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.klxpkg").exists());
 
+        // 6. Test SemVer ranges (`^0.2.0`, `~1.1`) & transitive dependency resolution
+        let semver_reg_dir = tmp_root.join("semver_reg");
+        let semver_reg = KpmRegistry::LocalDir(semver_reg_dir.clone());
+        let leaf_dir = tmp_root.join("leaf_pkg");
+        fs::create_dir_all(&leaf_dir).unwrap();
+        let leaf_klx = r#"
+            package leaf-math { version: "0.2.4"; kind: "package"; }
+        "#;
+        fs::write(leaf_dir.join("kollyx.klx"), leaf_klx).unwrap();
+        let lp = parse_str(leaf_klx, "kollyx.klx").unwrap();
+        let lplan = Evaluator::new(EvalContext::default(), &leaf_dir, "kollyx.klx").eval_program(&lp).unwrap();
+        let lres = resolve_plan(&lplan, leaf_klx, "kollyx.klx", &leaf_dir, false).unwrap();
+        let (lidx, _) = analyze_plan(&lplan, &leaf_dir).unwrap();
+        publish_project(&leaf_dir.join("kollyx.klx"), &lplan, &lidx, &lres, &leaf_dir, &PublishOptions {
+            kind_override: None,
+            registry: semver_reg.clone(),
+            mirrors: Vec::new(),
+            token: None,
+            signing_key: None,
+            hash_alg: HashAlgorithm::Blake3,
+            dry_run: false,
+        }).unwrap();
+
+        let mid_dir = tmp_root.join("mid_pkg");
+        fs::create_dir_all(&mid_dir).unwrap();
+        let mid_klx = r#"
+            package mid-alg { version: "1.1.3"; kind: "package"; }
+            dependencies { leaf-math: "^0.2.0"; }
+        "#;
+        fs::write(mid_dir.join("kollyx.klx"), mid_klx).unwrap();
+        let mp = parse_str(mid_klx, "kollyx.klx").unwrap();
+        let mplan = Evaluator::new(EvalContext::default(), &mid_dir, "kollyx.klx").eval_program(&mp).unwrap();
+        let mres = resolve_plan(&mplan, mid_klx, "kollyx.klx", &mid_dir, false).unwrap();
+        let (midx, _) = analyze_plan(&mplan, &mid_dir).unwrap();
+        publish_project(&mid_dir.join("kollyx.klx"), &mplan, &midx, &mres, &mid_dir, &PublishOptions {
+            kind_override: None,
+            registry: semver_reg.clone(),
+            mirrors: Vec::new(),
+            token: None,
+            signing_key: None,
+            hash_alg: HashAlgorithm::Blake3,
+            dry_run: false,
+        }).unwrap();
+
+        let trans_consumer = tmp_root.join("trans_consumer");
+        fs::create_dir_all(&trans_consumer).unwrap();
+        let trans_rep = install_packages(Some("mid-alg@~1.1"), None, &semver_reg, &trans_consumer).unwrap();
+        assert_eq!(trans_rep.len(), 2);
+        assert_eq!(trans_rep[0].name, "mid-alg");
+        assert_eq!(trans_rep[0].version, "1.1.3");
+        assert_eq!(trans_rep[1].name, "leaf-math");
+        assert_eq!(trans_rep[1].version, "0.2.4");
+        let lock_txt = fs::read_to_string(trans_consumer.join("kpm.lock")).unwrap();
+        assert!(lock_txt.contains("leaf-math@^0.2.0"));
+
         let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn semver_range_matching_works() {
+        assert!(semver_matches("0.2.4", "^0.2.0"));
+        assert!(!semver_matches("0.3.0", "^0.2.0"));
+        assert!(semver_matches("1.1.9", "~1.1"));
+        assert!(!semver_matches("1.2.0", "~1.1"));
+        assert!(semver_matches("2.0.0", ">=1.5.0, <2.1.0"));
+        assert!(!semver_matches("2.1.0", ">=1.5.0, <2.1.0"));
     }
 }
