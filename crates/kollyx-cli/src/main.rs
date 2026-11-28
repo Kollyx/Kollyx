@@ -9,10 +9,10 @@ use klx_analyze::{
     run_linter, run_project_formatter, LINT_RULES,
 };
 use klx_backend::{
-    bundle_project, compile_all_targets, parse_journal_checked, parse_template_checked,
-    publish_project, render_project_docs_markdown, run_watch_loop, scaffold_project,
-    search_registry, serve_kpm_registry, install_packages, BundleOptions, InitOptions,
-    KpmRegistry, PublishOptions, WatchConfig,
+    bundle_project, compile_all_targets, default_local_registry, parse_journal_checked,
+    parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
+    scaffold_project, search_registry, serve_kpm_registry, install_packages, BundleOptions,
+    InitOptions, KpmRegistry, PublishOptions, WatchConfig,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -630,10 +630,12 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Registry {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
-        let reg_dir = match reg {
-            KpmRegistry::LocalDir(d) => d,
-            KpmRegistry::RemoteHttp(_) => cwd.join(".kollyx").join("registry"),
+        let reg_dir = match &args.registry {
+            Some(r) => PathBuf::from(r),
+            None => match default_local_registry(&cwd) {
+                KpmRegistry::LocalDir(d) => d,
+                KpmRegistry::RemoteHttp(_) => cwd.join(".kollyx").join("registry"),
+            },
         };
         serve_kpm_registry(&reg_dir, args.port, args.once).map_err(|d| (d, String::new()))?;
         return Ok(false);

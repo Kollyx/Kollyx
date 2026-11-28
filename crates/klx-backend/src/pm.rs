@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, PackageKind, TargetIr};
@@ -12,6 +13,8 @@ use klx_syntax::{Diagnostic, Span};
 
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
 use crate::compile_all_targets;
+
+pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.kollyx.org/packages";
 
 #[derive(Debug, Clone)]
 pub enum KpmRegistry {
@@ -25,8 +28,12 @@ impl KpmRegistry {
             Some(s) if s.starts_with("http://") || s.starts_with("https://") => {
                 Self::RemoteHttp(s.trim_end_matches('/').to_string())
             }
+            Some(s) if s.eq_ignore_ascii_case("local") => default_local_registry(base_dir),
+            Some(s) if !s.contains('\\') && !s.starts_with('.') && !s.starts_with('/') && s.contains('.') => {
+                Self::RemoteHttp(format!("https://{}", s.trim_end_matches('/')))
+            }
             Some(s) => Self::LocalDir(PathBuf::from(s)),
-            None => default_local_registry(base_dir),
+            None => default_registry(base_dir),
         }
     }
 
@@ -38,13 +45,17 @@ impl KpmRegistry {
     }
 }
 
-pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
+pub fn default_registry(_base_dir: &Path) -> KpmRegistry {
     if let Ok(custom) = env::var("KOLLYX_REGISTRY") {
         if custom.starts_with("http://") || custom.starts_with("https://") {
             return KpmRegistry::RemoteHttp(custom.trim_end_matches('/').to_string());
         }
         return KpmRegistry::LocalDir(PathBuf::from(custom));
     }
+    KpmRegistry::RemoteHttp(DEFAULT_REMOTE_REGISTRY.to_string())
+}
+
+pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
     let home = env::var_os("USERPROFILE")
         .or_else(|| env::var_os("HOME"))
         .map(PathBuf::from)
@@ -850,7 +861,12 @@ fn publish_over_http(
     pkg_bytes: &[u8],
     token: Option<&str>,
 ) -> Result<(), Diagnostic> {
-    let (host_port, base_path) = parse_http_host_and_path(&format!("{}/api/publish", base_url))?;
+    let publish_url = format!("{}/api/publish", base_url);
+    if publish_url.starts_with("https://") {
+        return curl_post_bytes(&publish_url, entry, pkg_bytes, token);
+    }
+
+    let (host_port, base_path) = parse_http_host_and_path(&publish_url)?;
     let mut stream = TcpStream::connect(&host_port).map_err(|e| {
         Diagnostic::error(
             "E0977",
@@ -891,6 +907,10 @@ fn publish_over_http(
 }
 
 fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+    if url.starts_with("https://") {
+        return curl_get_bytes(url);
+    }
+
     let (host_port, path) = parse_http_host_and_path(url)?;
     let mut stream = TcpStream::connect(&host_port).map_err(|e| {
         Diagnostic::error(
@@ -924,6 +944,84 @@ fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
         ));
     }
     Ok(resp[pos + 4..].to_vec())
+}
+
+fn curl_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+    let output = Command::new("curl")
+        .args(["-fsSL", "--max-time", "20", url])
+        .output()
+        .map_err(|e| {
+            Diagnostic::error(
+                "E0977",
+                "kollyx kpm",
+                Span::NONE,
+                format!("failed to invoke `curl` for `{}`: {}", url, e),
+            )
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!("HTTPS GET `{}` failed: {}", url, stderr.trim()),
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn curl_post_bytes(
+    url: &str,
+    entry: &KpmEntry,
+    pkg_bytes: &[u8],
+    token: Option<&str>,
+) -> Result<(), Diagnostic> {
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "30",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/gzip",
+        "-H",
+        &format!("X-Kpm-Name: {}", entry.name),
+        "-H",
+        &format!("X-Kpm-Version: {}", entry.version),
+    ]);
+    if let Some(tok) = token {
+        cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
+    }
+    cmd.args(["--data-binary", "@-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        Diagnostic::error(
+            "E0977",
+            "kollyx publish",
+            Span::NONE,
+            format!("failed to invoke `curl` for `{}`: {}", url, e),
+        )
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(pkg_bytes);
+    }
+    let output = child.wait_with_output().map_err(|e| {
+        Diagnostic::error("E0977", "kollyx publish", Span::NONE, e.to_string())
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx publish",
+            Span::NONE,
+            format!("HTTPS publish to `{}` failed: {}", url, stderr.trim()),
+        ));
+    }
+    Ok(())
 }
 
 fn parse_http_host_and_path(url: &str) -> Result<(String, String), Diagnostic> {
