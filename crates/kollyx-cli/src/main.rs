@@ -8,7 +8,10 @@ use klx_analyze::{
     analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, format_standalone_file,
     run_linter, run_project_formatter, LINT_RULES,
 };
-use klx_backend::{bundle_project, compile_all_targets, run_watch_loop, BundleOptions, WatchConfig};
+use klx_backend::{
+    bundle_project, compile_all_targets, parse_journal_checked, parse_template_checked,
+    run_watch_loop, scaffold_project, BundleOptions, InitOptions, WatchConfig,
+};
 use klx_eval::{EvalContext, Evaluator};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
@@ -17,6 +20,7 @@ use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Build,
+    Init,
     Bundle,
     Watch,
     Fmt,
@@ -36,6 +40,12 @@ struct CliArgs {
     file: PathBuf,
     output: Option<PathBuf>,
     explicit_file: bool,
+    init_template: Option<String>,
+    init_dir: Option<PathBuf>,
+    journal: Option<String>,
+    title: Option<String>,
+    author: Option<String>,
+    force: bool,
     arxiv: bool,
     serve: bool,
     port: u16,
@@ -61,6 +71,12 @@ impl Default for CliArgs {
             file: PathBuf::from("kollyx.klx"),
             output: None,
             explicit_file: false,
+            init_template: None,
+            init_dir: None,
+            journal: None,
+            title: None,
+            author: None,
+            force: false,
             arxiv: false,
             serve: false,
             port: 4000,
@@ -88,6 +104,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
     if let Some(first) = args.next() {
         match first.as_str() {
             "build" => cfg.command = Command::Build,
+            "init" | "new" => {
+                cfg.command = Command::Init;
+                cfg.online = false;
+            }
             "bundle" => {
                 cfg.command = Command::Bundle;
                 cfg.arxiv = true;
@@ -137,7 +157,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "init", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -147,7 +167,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -168,6 +188,32 @@ fn apply_flag(
 ) -> Result<(), Diagnostic> {
     match flag {
         "--arxiv" => cfg.arxiv = true,
+        "--force" => cfg.force = true,
+        "-j" | "--journal" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0021", "cli", Span::NONE, "missing journal preset after `--journal`")
+                    .with_hint("example: `kollyx init paper --journal ams` or `kollyx init thesis --journal abnt`")
+            })?;
+            cfg.journal = Some(val);
+        }
+        "-d" | "--dir" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0022", "cli", Span::NONE, "missing directory path after `--dir`")
+            })?;
+            cfg.init_dir = Some(PathBuf::from(val));
+        }
+        "--title" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0023", "cli", Span::NONE, "missing title string after `--title`")
+            })?;
+            cfg.title = Some(val);
+        }
+        "--author" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0024", "cli", Span::NONE, "missing author name after `--author`")
+            })?;
+            cfg.author = Some(val);
+        }
         "--serve" => cfg.serve = true,
         "--once" => cfg.once = true,
         "-p" | "--port" => {
@@ -248,11 +294,24 @@ fn apply_flag(
         }
         "-h" | "--help" => cfg.command = Command::Help,
         other if !other.starts_with('-') => {
-            cfg.file = PathBuf::from(other);
-            cfg.explicit_file = true;
+            if cfg.command == Command::Init {
+                if cfg.init_template.is_none() {
+                    cfg.init_template = Some(other.to_string());
+                } else if cfg.init_dir.is_none() {
+                    cfg.init_dir = Some(PathBuf::from(other));
+                }
+            } else {
+                cfg.file = PathBuf::from(other);
+                cfg.explicit_file = true;
+            }
         }
         other => {
             let flags = [
+                "--journal",
+                "--dir",
+                "--title",
+                "--author",
+                "--force",
                 "--arxiv",
                 "--serve",
                 "--port",
@@ -298,6 +357,7 @@ fn print_help() {
 USAGE:\n  \
   kollyx <COMMAND> [OPTIONS]\n\n\
 COMMANDS:\n  \
+  init     Scaffold a new Kollyx project from a template (paper, thesis, exam, slides) [--journal ams|abnt]\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
@@ -387,6 +447,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         let suggested = &nearby_klx[0];
         let cmd_name = match args.command {
             Command::Build => "build",
+            Command::Init => "init",
             Command::Bundle => "bundle",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
@@ -460,6 +521,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 String::new(),
             ));
         }
+    }
+
+    if args.command == Command::Init {
+        return run_init_command(args);
     }
 
     if args.command == Command::Pdf {
@@ -876,10 +941,59 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
             }
         }
-        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch => unreachable!(),
+        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch | Command::Init => unreachable!(),
     }
 
     Ok(error_count > 0)
+}
+
+fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
+    let raw_tmpl = args.init_template.as_deref().unwrap_or("paper");
+    let template = parse_template_checked(raw_tmpl).map_err(|d| (d, String::new()))?;
+    let journal = match &args.journal {
+        Some(j) => parse_journal_checked(j).map_err(|d| (d, String::new()))?,
+        None => template.default_journal(),
+    };
+    let target_dir = args
+        .init_dir
+        .clone()
+        .or_else(|| args.output.clone())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let opts = InitOptions {
+        template,
+        journal,
+        target_dir,
+        title: args.title.clone(),
+        author: args.author.clone(),
+        force: args.force,
+    };
+
+    let report = scaffold_project(&opts).map_err(|d| (d, String::new()))?;
+
+    println!(
+        "✓ Initialized Kollyx `{}` project (journal preset: `{}`) in `{}`",
+        report.template.as_str(),
+        report.journal.as_str(),
+        report.target_dir.display()
+    );
+    println!("  • Template: {}", report.template.description());
+    println!("  • Generated {} project file(s):", report.files.len());
+    for (i, f) in report.files.iter().enumerate() {
+        let branch = if i + 1 == report.files.len() { "└─" } else { "├─" };
+        println!(
+            "    {} {:<28} ({:>4} bytes) — {}",
+            branch, f.rel_path, f.size_bytes, f.role
+        );
+    }
+    println!("\nNext steps:");
+    if report.target_dir != Path::new(".") {
+        println!("  cd {}", report.target_dir.display());
+    }
+    println!("  kollyx build --offline");
+    println!("  kollyx watch --serve");
+
+    Ok(false)
 }
 
 fn print_lint_rules_table() {
