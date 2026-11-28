@@ -14,9 +14,10 @@ pub use init::{
     InitTemplate, ScaffoldedFile,
 };
 pub use pm::{
-    default_local_registry, default_registry, install_packages, publish_project, search_registry,
-    serve_kpm_registry, InstallReport, KpmEntry, KpmRegistry, PublishOptions, PublishReport,
-    DEFAULT_REMOTE_REGISTRY,
+    build_registry_chain, default_local_registry, default_registry, install_packages,
+    install_packages_with_mirrors, publish_project, search_registry, search_registry_with_mirrors,
+    serve_kpm_registry, sync_registry, InstallReport, KpmEntry, KpmRegistry, PublishOptions,
+    PublishReport, SyncReport, DEFAULT_REMOTE_REGISTRY,
 };
 pub use watch::{
     collect_watched_files, compute_affected_targets, execute_incremental_cycle,

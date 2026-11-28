@@ -44,6 +44,7 @@ pub struct PackageMetaIr {
     pub homepage: Option<String>,
     pub keywords: Vec<String>,
     pub registry: Option<String>,
+    pub mirrors: Vec<String>,
     pub entry: String,
     pub span: Span,
 }

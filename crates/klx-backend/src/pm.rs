@@ -63,6 +63,44 @@ pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
     KpmRegistry::LocalDir(home.join(".kollyx").join("registry"))
 }
 
+/// Builds an ordered failover chain of registries:
+/// 1. Primary (`--registry` / `package.registry` / `KOLLYX_REGISTRY` / `https://api.kollyx.org/packages`)
+/// 2. Explicit `--mirror` flags + `package.mirrors` + `KOLLYX_MIRRORS` env var
+/// 3. Local `~/.kollyx/registry` cache as final offline fallback
+pub fn build_registry_chain(
+    primary: Option<&str>,
+    extra_mirrors: &[String],
+    base_dir: &Path,
+) -> Vec<KpmRegistry> {
+    let mut chain = Vec::new();
+    let mut seen = Vec::new();
+
+    let mut push_unique = |reg: KpmRegistry| {
+        let key = reg.display();
+        if !seen.contains(&key) {
+            seen.push(key);
+            chain.push(reg);
+        }
+    };
+
+    push_unique(KpmRegistry::parse(primary, base_dir));
+    for m in extra_mirrors {
+        if !m.trim().is_empty() {
+            push_unique(KpmRegistry::parse(Some(m.trim()), base_dir));
+        }
+    }
+    if let Ok(env_mirrors) = env::var("KOLLYX_MIRRORS") {
+        for part in env_mirrors.split(|c| c == ',' || c == ';') {
+            let t = part.trim();
+            if !t.is_empty() {
+                push_unique(KpmRegistry::parse(Some(t), base_dir));
+            }
+        }
+    }
+    push_unique(default_local_registry(base_dir));
+    chain
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KpmEntry {
     pub name: String,
@@ -85,6 +123,7 @@ pub struct KpmEntry {
 pub struct PublishOptions {
     pub kind_override: Option<PackageKind>,
     pub registry: KpmRegistry,
+    pub mirrors: Vec<KpmRegistry>,
     pub token: Option<String>,
     pub dry_run: bool,
 }
@@ -94,6 +133,7 @@ pub struct PublishReport {
     pub entry: KpmEntry,
     pub archive_path: PathBuf,
     pub registry_display: String,
+    pub mirror_results: Vec<(String, Result<(), String>)>,
     pub files_included: Vec<String>,
     pub dry_run: bool,
 }
@@ -104,8 +144,18 @@ pub struct InstallReport {
     pub version: String,
     pub kind: String,
     pub sha256: String,
+    pub registry_used: String,
     pub install_dir: PathBuf,
     pub files_extracted: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncReport {
+    pub from_registry: String,
+    pub dest_dir: PathBuf,
+    pub synced_count: usize,
+    pub skipped_count: usize,
+    pub synced_items: Vec<String>,
 }
 
 /// Builds a `.klxpkg` archive (USTAR + GZIP) from the project and publishes it to a local or HTTP KPM registry.
@@ -266,6 +316,7 @@ pub fn publish_project(
     fs::write(&local_pkg_path, &pkg_bytes)
         .map_err(|e| Diagnostic::file_error("E0970", &local_pkg_path, &e))?;
 
+    let mut mirror_results = Vec::new();
     if !opts.dry_run {
         match &opts.registry {
             KpmRegistry::LocalDir(reg_dir) => {
@@ -275,6 +326,19 @@ pub fn publish_project(
                 publish_over_http(base_url, &entry, &pkg_bytes, opts.token.as_deref())?;
             }
         }
+        for mirror in &opts.mirrors {
+            let res = match mirror {
+                KpmRegistry::LocalDir(reg_dir) => {
+                    store_package_in_local_registry(reg_dir, &entry, &pkg_bytes, &payload)
+                        .map_err(|d| d.message)
+                }
+                KpmRegistry::RemoteHttp(base_url) => {
+                    publish_over_http(base_url, &entry, &pkg_bytes, opts.token.as_deref())
+                        .map_err(|d| d.message)
+                }
+            };
+            mirror_results.push((mirror.display(), res));
+        }
     }
 
     let files_included = payload.into_iter().map(|(n, _)| n).collect();
@@ -282,6 +346,7 @@ pub fn publish_project(
         entry,
         archive_path: local_pkg_path,
         registry_display: opts.registry.display(),
+        mirror_results,
         files_included,
         dry_run: opts.dry_run,
     })
@@ -336,6 +401,16 @@ pub fn install_packages(
     registry: &KpmRegistry,
     base_dir: &Path,
 ) -> Result<Vec<InstallReport>, Diagnostic> {
+    install_packages_with_mirrors(spec, plan, std::slice::from_ref(registry), base_dir)
+}
+
+/// Installs packages using an ordered failover chain of registries/mirrors, verifying SHA-256 on every candidate.
+pub fn install_packages_with_mirrors(
+    spec: Option<&str>,
+    plan: Option<&BuildPlan>,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+) -> Result<Vec<InstallReport>, Diagnostic> {
     let mut targets: Vec<(String, Option<String>)> = Vec::new();
     if let Some(s) = spec {
         let (n, v) = match s.split_once('@') {
@@ -365,122 +440,255 @@ pub fn install_packages(
         .with_hint("run `kollyx install <name>` or add a `dependencies { pkg: \"0.1.0\"; }` block"));
     }
 
-    let entries = fetch_registry_index(registry)?;
+    // Fetch index from every reachable registry in the failover chain
+    let mut available_indices: Vec<(&KpmRegistry, Vec<KpmEntry>)> = Vec::new();
+    let mut last_err: Option<Diagnostic> = None;
+    for reg in registries {
+        match fetch_registry_index(reg) {
+            Ok(entries) if !entries.is_empty() => available_indices.push((reg, entries)),
+            Ok(_) => {}
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    if available_indices.is_empty() {
+        if let Some(err) = last_err {
+            return Err(err);
+        }
+        return Err(Diagnostic::error(
+            "E0973",
+            "kollyx install",
+            Span::NONE,
+            "no reachable KPM registries or mirrors returned any packages",
+        ));
+    }
+
     let mut reports = Vec::new();
 
     for (name, req_ver) in targets {
-        let matched = entries
-            .iter()
-            .filter(|e| e.name == name)
-            .filter(|e| req_ver.as_ref().is_none_or(|v| &e.version == v))
-            .max_by(|a, b| a.version.cmp(&b.version))
-            .cloned()
-            .ok_or_else(|| {
-                Diagnostic::error(
+        let mut installed_this: Option<InstallReport> = None;
+        let mut failover_errors = Vec::new();
+
+        for (reg, entries) in &available_indices {
+            let Some(matched) = entries
+                .iter()
+                .filter(|e| e.name == name)
+                .filter(|e| req_ver.as_ref().is_none_or(|v| &e.version == v))
+                .max_by(|a, b| a.version.cmp(&b.version))
+                .cloned()
+            else {
+                continue;
+            };
+
+            let pkg_bytes = match fetch_package_bytes(reg, &matched.name, &matched.version) {
+                Ok(b) => b,
+                Err(e) => {
+                    failover_errors.push(format!("{}: {}", reg.display(), e.message));
+                    continue;
+                }
+            };
+
+            let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
+            if !matched.sha256.is_empty() && actual_sha != matched.sha256 {
+                failover_errors.push(format!(
+                    "{}: SHA-256 mismatch (expected {}, got {})",
+                    reg.display(),
+                    matched.sha256,
+                    actual_sha
+                ));
+                continue;
+            }
+
+            let tar_bytes = match decompress_gzip(&pkg_bytes) {
+                Ok(t) => t,
+                Err(e) => {
+                    failover_errors.push(format!("{}: corrupt `.klxpkg` ({})", reg.display(), e));
+                    continue;
+                }
+            };
+            let extracted = extract_ustar_archive(&tar_bytes);
+
+            let install_dir = base_dir
+                .join(".kollyx")
+                .join("packages")
+                .join(&matched.name)
+                .join(&matched.version);
+            fs::create_dir_all(&install_dir)
+                .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
+
+            let mut files_extracted = 0usize;
+            for (rel_path, content) in extracted {
+                if rel_path.contains("..") || rel_path.starts_with('/') {
+                    continue;
+                }
+                let out_p = install_dir.join(&rel_path);
+                if let Some(parent) = out_p.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::write(&out_p, &content).is_ok() {
+                    files_extracted += 1;
+                }
+            }
+
+            installed_this = Some(InstallReport {
+                name: matched.name,
+                version: matched.version,
+                kind: matched.kind,
+                sha256: actual_sha,
+                registry_used: reg.display(),
+                install_dir,
+                files_extracted,
+            });
+            break;
+        }
+
+        match installed_this {
+            Some(rep) => reports.push(rep),
+            None => {
+                let mut diag = Diagnostic::error(
                     "E0973",
                     "kollyx install",
                     Span::NONE,
                     format!(
-                        "package `{}`{} not found in KPM registry `{}`",
+                        "package `{}`{} could not be installed from any registry/mirror",
                         name,
-                        req_ver.as_ref().map(|v| format!("@{}", v)).unwrap_or_default(),
-                        registry.display()
+                        req_ver.as_ref().map(|v| format!("@{}", v)).unwrap_or_default()
                     ),
                 )
-                .with_hint("run `kollyx search` to list available packages and papers")
-            })?;
+                .with_hint("run `kollyx search` or pass `--mirror <url|local>`");
+                if !failover_errors.is_empty() {
+                    diag = diag.with_note(format!("mirror errors: {}", failover_errors.join(" | ")));
+                }
+                return Err(diag);
+            }
+        }
+    }
 
-        let pkg_bytes = fetch_package_bytes(registry, &matched.name, &matched.version)?;
+    update_kpm_lockfile(base_dir, &reports);
+    Ok(reports)
+}
+
+pub fn search_registry(query: Option<&str>, registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
+    let (entries, _) = search_registry_with_mirrors(query, std::slice::from_ref(registry))?;
+    Ok(entries)
+}
+
+pub fn search_registry_with_mirrors(
+    query: Option<&str>,
+    registries: &[KpmRegistry],
+) -> Result<(Vec<KpmEntry>, String), Diagnostic> {
+    let mut last_err = None;
+    for reg in registries {
+        match fetch_registry_index(reg) {
+            Ok(entries) => {
+                let q = query.unwrap_or("").trim().to_ascii_lowercase();
+                let filtered = if q.is_empty() {
+                    entries
+                } else {
+                    entries
+                        .into_iter()
+                        .filter(|e| {
+                            e.name.to_ascii_lowercase().contains(&q)
+                                || e.title.to_ascii_lowercase().contains(&q)
+                                || e.description.to_ascii_lowercase().contains(&q)
+                                || e.kind.to_ascii_lowercase().contains(&q)
+                                || e.authors.iter().any(|a| a.to_ascii_lowercase().contains(&q))
+                                || e.keywords.iter().any(|k| k.to_ascii_lowercase().contains(&q))
+                        })
+                        .collect()
+                };
+                return Ok((filtered, reg.display()));
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        Diagnostic::error("E0977", "kollyx search", Span::NONE, "no KPM registries available")
+    }))
+}
+
+/// Synchronizes all packages and papers from an upstream KPM registry into a local mirror directory.
+pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, Diagnostic> {
+    let upstream_entries = fetch_registry_index(from)?;
+    fs::create_dir_all(dest_dir).map_err(|e| Diagnostic::file_error("E0971", dest_dir, &e))?;
+
+    let mut synced_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut synced_items = Vec::new();
+
+    for entry in &upstream_entries {
+        let local_pkg = dest_dir
+            .join("packages")
+            .join(&entry.name)
+            .join(&entry.version)
+            .join(format!("{}-{}.klxpkg", entry.name, entry.version));
+        if local_pkg.exists() {
+            if let Ok(existing_bytes) = fs::read(&local_pkg) {
+                let existing_sha = sha256_hex(&sha256_bytes(&existing_bytes));
+                if !entry.sha256.is_empty() && existing_sha == entry.sha256 {
+                    skipped_count += 1;
+                    continue;
+                }
+            }
+        }
+
+        let pkg_bytes = fetch_package_bytes(from, &entry.name, &entry.version)?;
         let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
-        if !matched.sha256.is_empty() && actual_sha != matched.sha256 {
+        if !entry.sha256.is_empty() && actual_sha != entry.sha256 {
             return Err(Diagnostic::error(
                 "E0974",
-                "kollyx install",
+                "kollyx registry sync",
                 Span::NONE,
                 format!(
-                    "SHA-256 checksum mismatch for `{}@{}` (expected {}, got {})",
-                    matched.name, matched.version, matched.sha256, actual_sha
+                    "SHA-256 mismatch while mirroring `{}@{}` from `{}`",
+                    entry.name,
+                    entry.version,
+                    from.display()
                 ),
             ));
         }
 
         let tar_bytes = decompress_gzip(&pkg_bytes).map_err(|e| {
-            Diagnostic::error("E0975", "kollyx install", Span::NONE, format!("corrupt `.klxpkg` archive: {}", e))
+            Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
         })?;
-        let extracted = extract_ustar_archive(&tar_bytes);
+        let payload = extract_ustar_archive(&tar_bytes);
+        store_package_in_local_registry(dest_dir, entry, &pkg_bytes, &payload)?;
 
-        let install_dir = base_dir
-            .join(".kollyx")
-            .join("packages")
-            .join(&matched.name)
-            .join(&matched.version);
-        fs::create_dir_all(&install_dir)
-            .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
-
-        let mut files_extracted = 0usize;
-        for (rel_path, content) in extracted {
-            if rel_path.contains("..") || rel_path.starts_with('/') {
-                continue;
-            }
-            let out_p = install_dir.join(&rel_path);
-            if let Some(parent) = out_p.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if fs::write(&out_p, &content).is_ok() {
-                files_extracted += 1;
-            }
-        }
-
-        reports.push(InstallReport {
-            name: matched.name,
-            version: matched.version,
-            kind: matched.kind,
-            sha256: actual_sha,
-            install_dir,
-            files_extracted,
-        });
+        synced_count += 1;
+        synced_items.push(format!("{}@{}", entry.name, entry.version));
     }
 
-    update_kpm_lockfile(base_dir, &reports, &registry.display());
-    Ok(reports)
+    Ok(SyncReport {
+        from_registry: from.display(),
+        dest_dir: dest_dir.to_path_buf(),
+        synced_count,
+        skipped_count,
+        synced_items,
+    })
 }
 
-pub fn search_registry(query: Option<&str>, registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
-    let entries = fetch_registry_index(registry)?;
-    let q = query.unwrap_or("").trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return Ok(entries);
-    }
-    Ok(entries
-        .into_iter()
-        .filter(|e| {
-            e.name.to_ascii_lowercase().contains(&q)
-                || e.title.to_ascii_lowercase().contains(&q)
-                || e.description.to_ascii_lowercase().contains(&q)
-                || e.kind.to_ascii_lowercase().contains(&q)
-                || e.authors.iter().any(|a| a.to_ascii_lowercase().contains(&q))
-                || e.keywords.iter().any(|k| k.to_ascii_lowercase().contains(&q))
-        })
-        .collect())
-}
-
-fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport], registry: &str) {
+fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
     let lock_path = base_dir.join("kpm.lock");
-    let mut existing: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+    let mut existing: BTreeMap<String, (String, String, String, String)> = BTreeMap::new();
     if let Ok(raw) = fs::read_to_string(&lock_path) {
         let mut cur_name = String::new();
         let mut cur_ver = String::new();
         let mut cur_kind = String::new();
+        let mut cur_reg = String::new();
         let mut cur_sha = String::new();
         for line in raw.lines() {
             let t = line.trim();
             if t == "[[package]]" {
                 if !cur_name.is_empty() {
-                    existing.insert(cur_name.clone(), (cur_ver.clone(), cur_kind.clone(), cur_sha.clone()));
+                    existing.insert(
+                        cur_name.clone(),
+                        (cur_ver.clone(), cur_kind.clone(), cur_reg.clone(), cur_sha.clone()),
+                    );
                 }
                 cur_name.clear();
                 cur_ver.clear();
                 cur_kind.clear();
+                cur_reg.clear();
                 cur_sha.clear();
             } else if let Some(v) = extract_toml_str(t, "name") {
                 cur_name = v;
@@ -488,29 +696,36 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport], registry: &
                 cur_ver = v;
             } else if let Some(v) = extract_toml_str(t, "kind") {
                 cur_kind = v;
+            } else if let Some(v) = extract_toml_str(t, "registry") {
+                cur_reg = v;
             } else if let Some(v) = extract_toml_str(t, "sha256") {
                 cur_sha = v;
             }
         }
         if !cur_name.is_empty() {
-            existing.insert(cur_name, (cur_ver, cur_kind, cur_sha));
+            existing.insert(cur_name, (cur_ver, cur_kind, cur_reg, cur_sha));
         }
     }
 
     for rep in installed {
         existing.insert(
             rep.name.clone(),
-            (rep.version.clone(), rep.kind.clone(), rep.sha256.clone()),
+            (
+                rep.version.clone(),
+                rep.kind.clone(),
+                rep.registry_used.clone(),
+                rep.sha256.clone(),
+            ),
         );
     }
 
     let mut out = String::from("# Kollyx Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
-    for (name, (ver, kind, sha)) in existing {
+    for (name, (ver, kind, reg, sha)) in existing {
         out.push_str("[[package]]\n");
         out.push_str(&format!("name = \"{}\"\n", name));
         out.push_str(&format!("version = \"{}\"\n", ver));
         out.push_str(&format!("kind = \"{}\"\n", kind));
-        out.push_str(&format!("registry = \"{}\"\n", registry.replace('\\', "/")));
+        out.push_str(&format!("registry = \"{}\"\n", reg.replace('\\', "/")));
         out.push_str(&format!("sha256 = \"{}\"\n\n", sha));
     }
     let _ = fs::write(lock_path, out.as_bytes());
@@ -1530,6 +1745,7 @@ mod tests {
             &PublishOptions {
                 kind_override: None,
                 registry: registry.clone(),
+                mirrors: Vec::new(),
                 token: None,
                 dry_run: false,
             },
@@ -1585,6 +1801,7 @@ mod tests {
             &PublishOptions {
                 kind_override: Some(PackageKind::Paper),
                 registry: registry.clone(),
+                mirrors: Vec::new(),
                 token: None,
                 dry_run: false,
             },
@@ -1594,6 +1811,26 @@ mod tests {
         assert!(paper_pub.files_included.contains(&"paper.pdf".to_string()));
         assert!(paper_pub.files_included.contains(&"paper.html".to_string()));
         assert!(reg_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
+
+        // 4. Test mirror failover: dead primary HTTP registry -> falls back to `reg_dir` mirror!
+        let failover_dir = tmp_root.join("failover_consumer");
+        fs::create_dir_all(&failover_dir).unwrap();
+        let chain = vec![
+            KpmRegistry::RemoteHttp("http://127.0.0.1:1".to_string()),
+            registry.clone(),
+        ];
+        let failover_installed =
+            install_packages_with_mirrors(Some("comm-alg@0.2.0"), None, &chain, &failover_dir)
+                .expect("should fail over to working mirror");
+        assert_eq!(failover_installed.len(), 1);
+        assert_eq!(failover_installed[0].registry_used, registry.display());
+
+        // 5. Test `sync_registry` mirroring both `package` and `paper` to a second registry directory
+        let mirror_dir = tmp_root.join("mirror_registry");
+        let sync_rep = sync_registry(&registry, &mirror_dir).expect("sync_registry should succeed");
+        assert_eq!(sync_rep.synced_count, 2);
+        assert!(mirror_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
+        assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.klxpkg").exists());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

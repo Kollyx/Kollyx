@@ -9,10 +9,11 @@ use klx_analyze::{
     run_linter, run_project_formatter, LINT_RULES,
 };
 use klx_backend::{
-    bundle_project, compile_all_targets, default_local_registry, parse_journal_checked,
-    parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
-    scaffold_project, search_registry, serve_kpm_registry, install_packages, BundleOptions,
-    InitOptions, KpmRegistry, PublishOptions, WatchConfig,
+    build_registry_chain, bundle_project, compile_all_targets, default_local_registry,
+    install_packages_with_mirrors, parse_journal_checked, parse_template_checked, publish_project,
+    render_project_docs_markdown, run_watch_loop, scaffold_project, search_registry_with_mirrors,
+    serve_kpm_registry, sync_registry, BundleOptions, InitOptions, KpmRegistry, PublishOptions,
+    WatchConfig,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -60,6 +61,8 @@ struct CliArgs {
     check_fmt: bool,
     anonymize: bool,
     registry: Option<String>,
+    mirrors: Vec<String>,
+    sync_from: Option<String>,
     pkg_spec: Option<String>,
     pkg_kind: Option<String>,
     token: Option<String>,
@@ -96,6 +99,8 @@ impl Default for CliArgs {
             check_fmt: false,
             anonymize: false,
             registry: None,
+            mirrors: Vec::new(),
+            sync_from: None,
             pkg_spec: None,
             pkg_kind: None,
             token: None,
@@ -233,6 +238,18 @@ fn apply_flag(
             })?;
             cfg.registry = Some(val);
         }
+        "--mirror" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0028", "cli", Span::NONE, "missing URL or path after `--mirror`")
+            })?;
+            cfg.mirrors.push(val);
+        }
+        "--from" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0029", "cli", Span::NONE, "missing upstream registry URL/path after `--from`")
+            })?;
+            cfg.sync_from = Some(val);
+        }
         "--kind" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0026", "cli", Span::NONE, "missing `package` or `paper` after `--kind`")
@@ -358,10 +375,10 @@ fn apply_flag(
                     cfg.init_dir = Some(PathBuf::from(other));
                 }
             } else if matches!(cfg.command, Command::Install | Command::Search | Command::Registry) {
-                if cfg.pkg_spec.is_none() && other != "serve" {
-                    cfg.pkg_spec = Some(other.to_string());
-                } else if other == "serve" {
+                if other == "serve" {
                     cfg.serve = true;
+                } else if cfg.pkg_spec.is_none() {
+                    cfg.pkg_spec = Some(other.to_string());
                 }
             } else {
                 cfg.file = PathBuf::from(other);
@@ -377,6 +394,8 @@ fn apply_flag(
                 "--force",
                 "--arxiv",
                 "--registry",
+                "--mirror",
+                "--from",
                 "--kind",
                 "--token",
                 "--dry-run",
@@ -606,11 +625,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Search {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
-        let matches = search_registry(args.pkg_spec.as_deref(), &reg).map_err(|d| (d, String::new()))?;
+        let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
+        let (matches, used_reg) =
+            search_registry_with_mirrors(args.pkg_spec.as_deref(), &chain)
+                .map_err(|d| (d, String::new()))?;
         println!(
             "Kollyx Package & Paper Registry (`{}`) — {} result(s):\n",
-            reg.display(),
+            used_reg,
             matches.len()
         );
         for e in &matches {
@@ -637,21 +658,37 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 KpmRegistry::RemoteHttp(_) => cwd.join(".kollyx").join("registry"),
             },
         };
+        if args.pkg_spec.as_deref() == Some("sync") || args.sync_from.is_some() {
+            let from_reg = KpmRegistry::parse(args.sync_from.as_deref(), &cwd);
+            let rep = sync_registry(&from_reg, &reg_dir).map_err(|d| (d, String::new()))?;
+            println!(
+                "✓ Synchronized KPM mirror from `{}` -> `{}` ({} new/updated, {} up-to-date)",
+                rep.from_registry,
+                rep.dest_dir.display(),
+                rep.synced_count,
+                rep.skipped_count
+            );
+            for item in &rep.synced_items {
+                println!("  • mirrored {}", item);
+            }
+            return Ok(false);
+        }
         serve_kpm_registry(&reg_dir, args.port, args.once).map_err(|d| (d, String::new()))?;
         return Ok(false);
     }
 
     if args.command == Command::Install && args.pkg_spec.is_some() {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
-        let reports = install_packages(args.pkg_spec.as_deref(), None, &reg, &cwd)
+        let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
+        let reports = install_packages_with_mirrors(args.pkg_spec.as_deref(), None, &chain, &cwd)
             .map_err(|d| (d, String::new()))?;
         for r in reports {
             println!(
-                "✓ Installed [{}] {}@{} ({} files) -> {}",
+                "✓ Installed [{}] {}@{} from `{}` ({} files) -> {}",
                 r.kind,
                 r.name,
                 r.version,
+                r.registry_used,
                 r.files_extracted,
                 r.install_dir.display()
             );
@@ -731,15 +768,24 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
 
     if args.command == Command::Install {
-        let reg = KpmRegistry::parse(args.registry.as_deref(), base_dir);
-        let reports = install_packages(args.pkg_spec.as_deref(), Some(&plan), &reg, base_dir)
+        let mut all_mirrors = args.mirrors.clone();
+        if let Some(pkg) = &plan.package {
+            all_mirrors.extend(pkg.mirrors.clone());
+        }
+        let primary = args
+            .registry
+            .as_deref()
+            .or_else(|| plan.package.as_ref().and_then(|p| p.registry.as_deref()));
+        let chain = build_registry_chain(primary, &all_mirrors, base_dir);
+        let reports = install_packages_with_mirrors(args.pkg_spec.as_deref(), Some(&plan), &chain, base_dir)
             .map_err(|d| (d, dsl_source.clone()))?;
         for r in reports {
             println!(
-                "✓ Installed [{}] {}@{} ({} files) -> {}",
+                "✓ Installed [{}] {}@{} from `{}` ({} files) -> {}",
                 r.kind,
                 r.name,
                 r.version,
+                r.registry_used,
                 r.files_extracted,
                 r.install_dir.display()
             );
@@ -1078,10 +1124,20 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 }),
                 base_dir,
             );
+            let mut mirror_regs = Vec::new();
+            for m in &args.mirrors {
+                mirror_regs.push(KpmRegistry::parse(Some(m), base_dir));
+            }
+            if let Some(pkg) = &plan.package {
+                for m in &pkg.mirrors {
+                    mirror_regs.push(KpmRegistry::parse(Some(m), base_dir));
+                }
+            }
             let kind_override = args.pkg_kind.as_deref().map(PackageKind::parse);
             let opts = PublishOptions {
                 kind_override,
                 registry: reg,
+                mirrors: mirror_regs,
                 token: args.token.clone(),
                 dry_run: args.dry_run,
             };
@@ -1098,6 +1154,12 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             );
             println!("  • Archive:   {}", rep.archive_path.display());
             println!("  • Registry:  {}", rep.registry_display);
+            for (m_disp, m_res) in &rep.mirror_results {
+                match m_res {
+                    Ok(()) => println!("  • Mirror ✓:  {}", m_disp),
+                    Err(e) => println!("  • Mirror ✗:  {} ({})", m_disp, e),
+                }
+            }
             println!("  • SHA-256:   {}", rep.entry.sha256);
             println!(
                 "  • Proofs:    Formalization Coverage {}% | CAS {}/{}",

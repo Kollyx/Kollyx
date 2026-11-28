@@ -219,6 +219,7 @@ impl Evaluator {
         let mut homepage = None;
         let mut keywords = Vec::new();
         let mut registry = None;
+        let mut mirrors = Vec::new();
         let mut entry = "kollyx.klx".to_string();
 
         for kv in &p.properties {
@@ -232,6 +233,7 @@ impl Evaluator {
                 "home" | "homepage" => homepage = Some(val.as_string()),
                 "keywords" => keywords = val.as_string_vec(),
                 "registry" => registry = Some(val.as_string()),
+                "mirrors" | "mirror" => mirrors = val.as_string_vec(),
                 "entry" | "main" => entry = val.as_string(),
                 unknown => {
                     let allowed = [
@@ -244,6 +246,8 @@ impl Evaluator {
                         "homepage",
                         "keywords",
                         "registry",
+                        "mirrors",
+                        "mirror",
                         "entry",
                     ];
                     let mut diag = Diagnostic::error(
@@ -270,6 +274,7 @@ impl Evaluator {
             homepage,
             keywords,
             registry,
+            mirrors,
             entry,
             span: p.span,
         });
