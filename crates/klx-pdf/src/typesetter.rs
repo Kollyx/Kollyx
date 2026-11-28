@@ -3,7 +3,8 @@ use crate::fonts::{encode_win_ansi, str_width_pt, FontId};
 use crate::macro_expand::{extract_and_expand_macros, read_braced};
 use crate::math::{clean_tex_text, layout_math_formula, MathBox, MathStyle};
 use crate::packages::{preprocess_packages, PackageContext};
-use crate::writer::{PdfCanvas, PdfDocument, PdfLinkTarget};
+use crate::tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas};
+use crate::writer::{PdfCanvas, PdfDocument, PdfLinkTarget, PdfOutlineEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPreset {
@@ -129,6 +130,7 @@ enum DocBlock {
 enum FigureInner {
     Image,
     Tikz(String),
+    TikzCd(String),
     PgfPlots(String),
     Mermaid(String),
 }
@@ -497,12 +499,21 @@ fn parse_document_blocks(
         if rest.starts_with("$$") {
             flush_para(&mut para_buf, &mut blocks);
             if let Some(end_idx) = rest[2..].find("$$") {
-                let formula = rest[2..2 + end_idx].trim().to_string();
-                blocks.push(DocBlock::DisplayMath {
-                    formula,
-                    eq_number: None,
-                    label: None,
-                });
+                let formula = rest[2..2 + end_idx].trim();
+                if let Some(cd_body) = extract_inner_env(formula, "tikzcd") {
+                    blocks.push(DocBlock::Figure {
+                        image_path: None,
+                        caption: None,
+                        label: None,
+                        inner_kind: FigureInner::TikzCd(cd_body.to_string()),
+                    });
+                } else {
+                    blocks.push(DocBlock::DisplayMath {
+                        formula: formula.to_string(),
+                        eq_number: None,
+                        label: None,
+                    });
+                }
                 pos += 2 + end_idx + 2;
                 continue;
             }
@@ -510,12 +521,21 @@ fn parse_document_blocks(
         if rest.starts_with("\\[") {
             flush_para(&mut para_buf, &mut blocks);
             if let Some(end_idx) = rest[2..].find("\\]") {
-                let formula = rest[2..2 + end_idx].trim().to_string();
-                blocks.push(DocBlock::DisplayMath {
-                    formula,
-                    eq_number: None,
-                    label: None,
-                });
+                let formula = rest[2..2 + end_idx].trim();
+                if let Some(cd_body) = extract_inner_env(formula, "tikzcd") {
+                    blocks.push(DocBlock::Figure {
+                        image_path: None,
+                        caption: None,
+                        label: None,
+                        inner_kind: FigureInner::TikzCd(cd_body.to_string()),
+                    });
+                } else {
+                    blocks.push(DocBlock::DisplayMath {
+                        formula: formula.to_string(),
+                        eq_number: None,
+                        label: None,
+                    });
+                }
                 pos += 2 + end_idx + 2;
                 continue;
             }
@@ -746,7 +766,9 @@ fn parse_document_blocks(
                                     },
                                 );
                             }
-                            let (img_path, inner_kind) = if let Some(tikz) = extract_inner_env(env_body, "tikzpicture") {
+                            let (img_path, inner_kind) = if let Some(cd) = extract_inner_env(env_body, "tikzcd") {
+                                (None, FigureInner::TikzCd(cd.to_string()))
+                            } else if let Some(tikz) = extract_inner_env(env_body, "tikzpicture") {
                                 if let Some(axis) = extract_inner_env(tikz, "axis") {
                                     (None, FigureInner::PgfPlots(axis.to_string()))
                                 } else {
@@ -763,6 +785,17 @@ fn parse_document_blocks(
                                 caption: full_cap,
                                 label: lbl,
                                 inner_kind,
+                            });
+                            pos = next_pos;
+                            continue;
+                        }
+                        "tikzcd" => {
+                            flush_para(&mut para_buf, &mut blocks);
+                            blocks.push(DocBlock::Figure {
+                                image_path: None,
+                                caption: None,
+                                label: None,
+                                inner_kind: FigureInner::TikzCd(env_body.to_string()),
                             });
                             pos = next_pos;
                             continue;
@@ -1860,8 +1893,15 @@ impl<'a> PageEngine<'a> {
         caption: Option<&str>,
         inner_kind: &FigureInner,
     ) {
-        let box_w = (self.active_col_width() * 0.82).min(340.0);
-        let box_h = 125.0;
+        let (box_w, box_h, cd_opt) = match inner_kind {
+            FigureInner::TikzCd(code) => {
+                let diag = parse_and_layout_tikzcd(code, self.base_size);
+                let w = diag.total_width.clamp(160.0, self.active_col_width());
+                let h = diag.total_height.clamp(70.0, 260.0);
+                (w, h, Some(diag))
+            }
+            _ => ((self.active_col_width() * 0.82).min(340.0), 125.0, None),
+        };
         self.ensure_space(box_h + 36.0);
 
         let start_x = self.active_col_x() + (self.active_col_width() - box_w) * 0.5;
@@ -1889,6 +1929,12 @@ impl<'a> PageEngine<'a> {
             }
             FigureInner::Tikz(code) => {
                 self.render_tikz_canvas(start_x, bot_y, box_w, box_h, code);
+            }
+            FigureInner::TikzCd(_) => {
+                if let Some(diag) = &cd_opt {
+                    let bs = self.base_size;
+                    render_tikzcd_to_canvas(diag, self.current_canvas(), start_x, bot_y, box_w, box_h, bs);
+                }
             }
             FigureInner::PgfPlots(code) => {
                 self.render_pgfplots_canvas(start_x, bot_y, box_w, box_h, code);
@@ -2851,11 +2897,30 @@ impl<'a> PageEngine<'a> {
     }
 
     fn finish(self) -> Vec<u8> {
+        let outlines: Vec<PdfOutlineEntry> = self
+            .toc
+            .iter()
+            .map(|entry| {
+                let title = if entry.number.is_empty() {
+                    entry.title.clone()
+                } else {
+                    format!("{}  {}", entry.number, entry.title)
+                };
+                PdfOutlineEntry {
+                    title,
+                    level: entry.level,
+                    page_idx: entry.page.saturating_sub(1),
+                    y_pt: entry.y_pt,
+                }
+            })
+            .collect();
+
         let doc = PdfDocument {
             title: self.cfg.title.clone(),
             author: self.cfg.authors.join(", "),
             subject: "Typeset by Kollyx Native LaTeX & 2D Math Engine".to_string(),
             pages: self.pages,
+            outlines,
         };
         doc.to_bytes()
     }

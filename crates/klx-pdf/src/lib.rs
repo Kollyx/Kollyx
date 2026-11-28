@@ -2,6 +2,7 @@ pub mod fonts;
 pub mod macro_expand;
 pub mod math;
 pub mod packages;
+pub mod tikzcd;
 pub mod typesetter;
 pub mod writer;
 
@@ -9,8 +10,9 @@ pub use fonts::{FontId, SymbolClass, SymbolGlyph};
 pub use macro_expand::extract_and_expand_macros;
 pub use math::{layout_math_formula, MathBox, MathNode, MathStyle};
 pub use packages::{preprocess_packages, AcronymDef, PackageContext};
+pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
 pub use typesetter::{render_latex_to_pdf, BibEntrySummary, LabelMetadata, LayoutPreset, TypesetConfig};
-pub use writer::{PdfCanvas, PdfDocument, PdfLinkAnnot, PdfLinkTarget};
+pub use writer::{PdfCanvas, PdfDocument, PdfLinkAnnot, PdfLinkTarget, PdfOutlineEntry};
 
 #[cfg(test)]
 mod tests {
@@ -90,6 +92,11 @@ $H^1$ & $2g$ & $\Z/p\Z$ \\
 \end{axis}
 \end{tikzpicture}
 
+\begin{tikzcd}
+Y \times_X Y \arrow[r, "p_1"] \arrow[d, "p_2"'] \arrow[dr, dashed, "\Delta"] & Y \arrow[d, "f", two heads] \\
+Y \arrow[r, "f"', hook] & X
+\end{tikzcd}
+
 \begin{lstlisting}[language=Lean4]
 theorem etale_descent : IsExact CechComplex := by
   exact adic_flatness
@@ -117,6 +124,8 @@ theorem etale_descent : IsExact CechComplex := by
         let pdf_text = String::from_utf8_lossy(&pdf_bytes);
         assert!(pdf_text.contains("/Subtype /Link"));
         assert!(pdf_text.contains("/Annots"));
+        assert!(pdf_text.contains("/Type /Outlines"));
+        assert!(pdf_text.contains("/PageMode /UseOutlines"));
         assert!(pdf_bytes.len() > 4000);
     }
 }

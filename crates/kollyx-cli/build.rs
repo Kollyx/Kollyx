@@ -57,6 +57,10 @@ fn main() {
 
     match analyze_plan(&plan, &workspace_root) {
         Ok((_, diags)) => {
+            // If the user temporarily deleted/moved manuscript files (`E0400`), skip manuscript-level check in build.rs
+            if diags.iter().any(|d| d.code == "E0400") {
+                return;
+            }
             let mut has_syntax_err = false;
             for d in &diags {
                 if d.severity == Severity::Error {

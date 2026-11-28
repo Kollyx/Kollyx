@@ -20,6 +20,15 @@ pub struct PdfLinkAnnot {
     pub target: PdfLinkTarget,
 }
 
+/// An entry in the native PDF Sidebar Bookmark Tree (`/Type /Outlines`).
+#[derive(Debug, Clone)]
+pub struct PdfOutlineEntry {
+    pub title: String,
+    pub level: u8,       // 0 = Part/Chapter, 1 = Section, 2 = Subsection, 3 = Subsubsection
+    pub page_idx: usize, // 0-based page index
+    pub y_pt: f64,       // Vertical destination coordinate on page
+}
+
 /// A single page canvas storing raw PDF content stream operators and clickable link annotations.
 #[derive(Debug, Clone)]
 pub struct PdfCanvas {
@@ -103,6 +112,16 @@ impl PdfCanvas {
         let _ = writeln!(&mut self.stream, "{:.3} {:.3} {:.3} rg", r, g, b);
     }
 
+    /// Sets the PDF stroke dash pattern (e.g. `&[3.0, 2.0]` for dashed, `&[]` for solid).
+    pub fn set_dash_pattern(&mut self, array: &[f64]) {
+        if array.is_empty() {
+            self.stream.push_str("[] 0 d\n");
+        } else {
+            let parts: Vec<String> = array.iter().map(|v| format!("{:.2}", v)).collect();
+            let _ = writeln!(&mut self.stream, "[{}] 0 d", parts.join(" "));
+        }
+    }
+
     pub fn draw_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, line_width: f64) {
         let _ = writeln!(
             &mut self.stream,
@@ -126,6 +145,17 @@ impl PdfCanvas {
         self.stream.push_str("S\n");
     }
 
+    pub fn fill_polygon(&mut self, points: &[(f64, f64)]) {
+        if points.len() < 3 {
+            return;
+        }
+        let _ = write!(&mut self.stream, "{:.2} {:.2} m ", points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            let _ = write!(&mut self.stream, "{:.2} {:.2} l ", x, y);
+        }
+        self.stream.push_str("h f\n");
+    }
+
     pub fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         let _ = writeln!(&mut self.stream, "{:.2} {:.2} {:.2} {:.2} re f", x, y, w, h);
     }
@@ -139,13 +169,14 @@ impl PdfCanvas {
     }
 }
 
-/// Assembles multiple `PdfCanvas` pages, clickable `/Subtype /Link` annotations, and metadata
-/// into a strict PDF-1.4 binary with exact byte-offset `xref`.
+/// Assembles multiple `PdfCanvas` pages, clickable `/Subtype /Link` annotations,
+/// native `/Outlines` bookmark tree, and metadata into a strict PDF-1.4 binary.
 pub struct PdfDocument {
     pub title: String,
     pub author: String,
     pub subject: String,
     pub pages: Vec<PdfCanvas>,
+    pub outlines: Vec<PdfOutlineEntry>,
 }
 
 impl PdfDocument {
@@ -155,19 +186,21 @@ impl PdfDocument {
             author: author.into(),
             subject: subject.into(),
             pages: Vec::new(),
+            outlines: Vec::new(),
         }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
         // Object layout:
-        // 1: Catalog
+        // 1: Catalog (with `/Outlines <outline_root_id> 0 R /PageMode /UseOutlines` when outlines exist)
         // 2: Pages root
         // 3..=8: Font objects (/F1..=/F6)
         // 9: Document Info dictionary
         // For each page i (0..N_pages):
         //   page_obj_id = 10 + i * 2
         //   content_obj_id = 10 + i * 2 + 1
-        // Followed by indirect `/Type /Annot /Subtype /Link` objects starting at `10 + N_pages * 2`.
+        // Followed by indirect `/Type /Annot /Subtype /Link` objects
+        // Followed by `/Type /Outlines` root and hierarchical bookmark item objects.
 
         let fonts = [
             FontId::Roman,
@@ -181,11 +214,20 @@ impl PdfDocument {
         let num_pages = self.pages.len();
         let first_annot_obj_id = 10 + num_pages * 2;
         let total_annots: usize = self.pages.iter().map(|p| p.links.len()).sum();
-        let total_objects = 9 + num_pages * 2 + total_annots;
-        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(total_objects);
+        let outline_root_obj_id = first_annot_obj_id + total_annots;
+
+        let mut objects: Vec<Vec<u8>> = Vec::new();
 
         // 1: Catalog
-        objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+        let catalog_str = if self.outlines.is_empty() {
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string()
+        } else {
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Outlines {} 0 R /PageMode /UseOutlines >>",
+                outline_root_obj_id
+            )
+        };
+        objects.push(catalog_str.into_bytes());
 
         // 2: Pages root
         let kids: Vec<String> = (0..num_pages)
@@ -228,7 +270,7 @@ impl PdfDocument {
             .into_bytes(),
         );
 
-        // Pre-serialize all annotation objects and record each page's annotation object IDs
+        // Pre-serialize all annotation objects
         let mut next_annot_id = first_annot_obj_id;
         let mut page_annot_ids: Vec<Vec<usize>> = Vec::with_capacity(num_pages);
         let mut annot_objects: Vec<Vec<u8>> = Vec::with_capacity(total_annots);
@@ -295,12 +337,18 @@ impl PdfDocument {
         // Append all indirect link annotation objects
         objects.extend(annot_objects);
 
+        // Build hierarchical `/Type /Outlines` tree if outlines exist
+        if !self.outlines.is_empty() {
+            let outline_objs = build_outline_tree_objects(&self.outlines, outline_root_obj_id, num_pages);
+            objects.extend(outline_objs);
+        }
+
         // Serialize PDF binary with exact byte offsets in `xref`
         let mut out = Vec::with_capacity(32768);
         out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 
         let mut offsets = Vec::with_capacity(objects.len() + 1);
-        offsets.push(0usize); // object 0 (free entry)
+        offsets.push(0usize);
 
         for (idx, obj_body) in objects.iter().enumerate() {
             let obj_id = idx + 1;
@@ -328,6 +376,102 @@ impl PdfDocument {
 
         out
     }
+}
+
+/// Builds the `/Type /Outlines` root dictionary and all child outline item dictionaries,
+/// organizing sections and subsections into a proper parent-child hierarchy (`/Parent`, `/First`, `/Last`, `/Next`, `/Prev`).
+fn build_outline_tree_objects(
+    entries: &[PdfOutlineEntry],
+    root_obj_id: usize,
+    num_pages: usize,
+) -> Vec<Vec<u8>> {
+    let n = entries.len();
+    let item_obj_id = |idx: usize| root_obj_id + 1 + idx;
+
+    // Determine parent index for each entry based on `level`
+    let mut parent_of: Vec<Option<usize>> = vec![None; n];
+    let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut root_children: Vec<usize> = Vec::new();
+
+    for i in 0..n {
+        let lvl = entries[i].level;
+        // Find nearest preceding entry with strictly smaller level
+        let mut found_parent = None;
+        for j in (0..i).rev() {
+            if entries[j].level < lvl {
+                found_parent = Some(j);
+                break;
+            }
+        }
+        parent_of[i] = found_parent;
+        if let Some(p) = found_parent {
+            children_of[p].push(i);
+        } else {
+            root_children.push(i);
+        }
+    }
+
+    let mut out = Vec::with_capacity(n + 1);
+
+    // 0: `/Type /Outlines` root object
+    let first_root = item_obj_id(*root_children.first().unwrap_or(&0));
+    let last_root = item_obj_id(*root_children.last().unwrap_or(&0));
+    out.push(
+        format!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            first_root, last_root, n
+        )
+        .into_bytes(),
+    );
+
+    // 1..=n: Individual bookmark item objects
+    for i in 0..n {
+        let entry = &entries[i];
+        let parent_id = parent_of[i].map(item_obj_id).unwrap_or(root_obj_id);
+        let siblings = match parent_of[i] {
+            Some(p) => &children_of[p],
+            None => &root_children,
+        };
+        let pos_in_siblings = siblings.iter().position(|&x| x == i).unwrap_or(0);
+        let prev_id = if pos_in_siblings > 0 {
+            Some(item_obj_id(siblings[pos_in_siblings - 1]))
+        } else {
+            None
+        };
+        let next_id = siblings.get(pos_in_siblings + 1).map(|&idx| item_obj_id(idx));
+
+        let clamped_page = entry.page_idx.min(num_pages.saturating_sub(1));
+        let target_page_obj_id = 10 + clamped_page * 2;
+
+        let mut dict = format!(
+            "<< /Title ({}) /Parent {} 0 R /Dest [{} 0 R /XYZ null {:.2} null]",
+            escape_pdf_str(&entry.title),
+            parent_id,
+            target_page_obj_id,
+            entry.y_pt
+        );
+        if let Some(pid) = prev_id {
+            let _ = write!(&mut dict, " /Prev {} 0 R", pid);
+        }
+        if let Some(nid) = next_id {
+            let _ = write!(&mut dict, " /Next {} 0 R", nid);
+        }
+        if !children_of[i].is_empty() {
+            let first_c = item_obj_id(*children_of[i].first().unwrap());
+            let last_c = item_obj_id(*children_of[i].last().unwrap());
+            let _ = write!(
+                &mut dict,
+                " /First {} 0 R /Last {} 0 R /Count {}",
+                first_c,
+                last_c,
+                children_of[i].len()
+            );
+        }
+        dict.push_str(" >>");
+        out.push(dict.into_bytes());
+    }
+
+    out
 }
 
 fn escape_pdf_str(s: &str) -> String {
