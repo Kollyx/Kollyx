@@ -1,5 +1,6 @@
 pub mod blake3;
 pub mod cite;
+pub mod formal;
 pub mod net;
 pub mod sha256;
 pub mod slh_dsa;
@@ -8,6 +9,10 @@ pub use blake3::{blake3_bytes, blake3_hex};
 pub use cite::{
     fetch_citation_metadata, insert_source_into_klx, load_cached_cite_blake3,
     parse_cite_identifier, CiteMetadata, CiteScheme,
+};
+pub use formal::{
+    hash_prover_artifacts, load_cached_formal_hashes, verify_formal_provers, FormalProverResult,
+    ProverRunStatus,
 };
 pub use net::{check_urls_online, collect_plan_urls, UrlProbeResult, UrlProbeTarget, UrlRole};
 pub use sha256::{sha256_bytes, sha256_hex};
@@ -180,7 +185,7 @@ pub fn resolve_plan(
 
     let mut formal_sets = Vec::new();
     for (name, fspec) in &plan.formal_sets {
-        formal_sets.push(resolve_formal_set(name, fspec));
+        formal_sets.push(resolve_formal_set(name, fspec, base_dir));
     }
 
     let mut generated_bib_files = BTreeMap::new();
@@ -603,11 +608,15 @@ fn known_arxiv_latest_version(base_id: &str) -> Option<String> {
     }
 }
 
-fn resolve_formal_set(name: &str, fspec: &FormalSpec) -> LockedFormal {
+fn resolve_formal_set(name: &str, fspec: &FormalSpec, base_dir: &Path) -> LockedFormal {
+    let cached = formal::load_cached_formal_hashes(base_dir, name);
     let mut verified_declarations = Vec::new();
     for (label, decl) in &fspec.bindings {
-        let olean_hash = blake3_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
-        verified_declarations.push((label.clone(), decl.clone(), olean_hash[..16].to_string()));
+        let olean_hash = cached.get(label).cloned().unwrap_or_else(|| {
+            let synth = blake3_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
+            synth[..16].to_string()
+        });
+        verified_declarations.push((label.clone(), decl.clone(), olean_hash));
     }
     LockedFormal {
         name: name.to_string(),

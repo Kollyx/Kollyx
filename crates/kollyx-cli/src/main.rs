@@ -20,7 +20,7 @@ use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{
     check_urls_online, collect_plan_urls, fetch_citation_metadata, insert_source_into_klx,
-    resolve_plan, HashAlgorithm,
+    resolve_plan, verify_formal_provers, HashAlgorithm, ProverRunStatus,
 };
 use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 
@@ -1142,8 +1142,56 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             );
         }
         Command::Check | Command::Urls => {
+            if args.command == Command::Check && !plan.formal_sets.is_empty() {
+                let prover_results = verify_formal_provers(&plan, base_dir)
+                    .map_err(|d| (d, dsl_source.clone()))?;
+                let mut any_real_artifacts = false;
+                for pr in &prover_results {
+                    match &pr.status {
+                        ProverRunStatus::Verified {
+                            command,
+                            artifact_count,
+                            combined_blake3,
+                        } => {
+                            any_real_artifacts = true;
+                            println!(
+                                "  • @formal `{}` [{}]: ✓ `{}` verified {} artifact(s) (olean_blake3={})",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                command,
+                                artifact_count,
+                                &combined_blake3[..16]
+                            );
+                        }
+                        ProverRunStatus::ArtifactsCached {
+                            artifact_count,
+                            combined_blake3,
+                        } => {
+                            any_real_artifacts = true;
+                            println!(
+                                "  • @formal `{}` [{}]: ✓ hashed {} pre-built artifact(s) (olean_blake3={})",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                artifact_count,
+                                &combined_blake3[..16]
+                            );
+                        }
+                        ProverRunStatus::Skipped(reason) => {
+                            println!(
+                                "  • @formal `{}` [{}]: skipped ({})",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                reason
+                            );
+                        }
+                    }
+                }
+                if any_real_artifacts && write_lock {
+                    let _ = resolve_plan(&plan, &dsl_source, &file_str, base_dir, true);
+                }
+            }
             println!(
-                "✓ kollyx {} completed: {} theorems/equations indexed, {} citations verified, {} formal Lean 4 bindings linked ({} errors, {} warnings)",
+                "✓ kollyx {} completed: {} theorems/equations indexed, {} citations verified, {} formal bindings linked ({} errors, {} warnings)",
                 if args.command == Command::Urls { "urls" } else { "check" },
                 index.items.len(),
                 index.citations.len(),
