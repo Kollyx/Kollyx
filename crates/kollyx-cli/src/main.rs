@@ -10,8 +10,9 @@ use klx_analyze::{
 };
 use klx_backend::{
     build_registry_chain, build_reproducibility_capsule, bundle_project, compile_all_targets,
-    default_local_registry, default_pqc_key_dir, generate_and_save_pqc_keypair,
-    install_packages_with_mirrors, load_pqc_secret_key, parse_journal_checked,
+    default_local_registry, default_pqc_key_dir, generate_and_save_ml_kem_keypair,
+    generate_and_save_pqc_keypair, install_packages_with_kem, install_packages_with_mirrors,
+    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, parse_journal_checked,
     parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
     scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
     yank_package, BundleOptions, CapsuleOptions, InitOptions, KpmRegistry, PublishOptions,
@@ -81,6 +82,9 @@ struct CliArgs {
     undo: bool,
     token: Option<String>,
     signing_key: Option<PathBuf>,
+    kem_key: Option<PathBuf>,
+    encrypt_for: Vec<PathBuf>,
+    private_pkg: bool,
     hash_alg: HashAlgorithm,
     dry_run: bool,
     solutions: bool,
@@ -126,6 +130,9 @@ impl Default for CliArgs {
             undo: false,
             token: None,
             signing_key: None,
+            kem_key: None,
+            encrypt_for: Vec::new(),
+            private_pkg: false,
             hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
             solutions: false,
@@ -327,6 +334,19 @@ fn apply_flag(
             })?;
             cfg.signing_key = Some(PathBuf::from(val));
         }
+        "--kem-key" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0035", "cli", Span::NONE, "missing ML-KEM secret key path after `--kem-key`")
+            })?;
+            cfg.kem_key = Some(PathBuf::from(val));
+        }
+        "--encrypt-for" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0036", "cli", Span::NONE, "missing ML-KEM public key path after `--encrypt-for`")
+            })?;
+            cfg.encrypt_for.push(PathBuf::from(val));
+        }
+        "--private" => cfg.private_pkg = true,
         "--hash" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0031", "cli", Span::NONE, "missing hash algorithm (`blake3` or `sha256`) after `--hash`")
@@ -911,19 +931,35 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             .unwrap_or_else(|| default_pqc_key_dir(&cwd));
         let (kp, pub_path, sec_path) =
             generate_and_save_pqc_keypair(&key_dir).map_err(|d| (d, String::new()))?;
-        println!("✓ Generated post-quantum SLH-DSA-SHA2-128s (NIST FIPS 205) keypair:");
-        println!("  • Key ID:     {}", kp.key_id());
-        println!("  • Public key: {} (32 bytes)", pub_path.display());
-        println!("  • Secret key: {} (64 bytes)", sec_path.display());
-        println!("  • Note:       `kollyx publish` will automatically sign packages/papers with this key.");
+        let (kem_kp, kem_pub, kem_sec) =
+            generate_and_save_ml_kem_keypair(&key_dir).map_err(|d| (d, String::new()))?;
+        println!("✓ Generated post-quantum keypairs (NIST FIPS 205 SLH-DSA + FIPS 203 ML-KEM-768):");
+        println!("  • SLH-DSA Key ID:     {}", kp.key_id());
+        println!("  • SLH-DSA Public key: {} (32 bytes)", pub_path.display());
+        println!("  • SLH-DSA Secret key: {} (64 bytes)", sec_path.display());
+        println!("  • ML-KEM Key ID:      {}", kem_kp.key_id());
+        println!("  • ML-KEM Public key:  {} (1184 bytes)", kem_pub.display());
+        println!("  • ML-KEM Secret key:  {} (2400 bytes)", kem_sec.display());
+        println!("  • Note:               `kollyx publish` signs with SLH-DSA and `--private`/`--encrypt-for` encrypts with ML-KEM-768.");
         return Ok(false);
     }
 
     if args.command == Command::Install && args.pkg_spec.is_some() {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
-        let reports = install_packages_with_mirrors(args.pkg_spec.as_deref(), None, &chain, &cwd)
-            .map_err(|d| (d, String::new()))?;
+        let kem_dk = if let Some(kp) = &args.kem_key {
+            Some(load_ml_kem_secret_key(kp).map_err(|d| (d, String::new()))?)
+        } else {
+            None
+        };
+        let reports = install_packages_with_kem(
+            args.pkg_spec.as_deref(),
+            None,
+            &chain,
+            &cwd,
+            kem_dk.as_ref(),
+        )
+        .map_err(|d| (d, String::new()))?;
         for r in reports {
             let pqc_badge = if r.pqc_verified {
                 format!(" [PQC SLH-DSA ✓ {}]", r.pqc_key_id.as_deref().unwrap_or(""))
@@ -1501,12 +1537,21 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     None
                 }
             };
+            let mut encrypt_for = Vec::new();
+            for pub_p in &args.encrypt_for {
+                encrypt_for.push(load_ml_kem_public_key(pub_p).map_err(|d| (d, dsl_source.clone()))?);
+            }
+            if args.private_pkg {
+                let own_pub = default_pqc_key_dir(base_dir).join("ml-kem-768.pub");
+                encrypt_for.push(load_ml_kem_public_key(&own_pub).map_err(|d| (d, dsl_source.clone()))?);
+            }
             let opts = PublishOptions {
                 kind_override,
                 registry: reg,
                 mirrors: mirror_regs,
                 token: args.token.clone(),
                 signing_key,
+                encrypt_for,
                 hash_alg: args.hash_alg,
                 dry_run: args.dry_run,
             };
@@ -1535,6 +1580,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             }
             if let Some(alg) = &rep.entry.pqc_alg {
                 println!("  • PQC Sig:   {} (signed)", alg);
+            }
+            if rep.entry.encrypted {
+                println!(
+                    "  • Encrypted: {} ({} recipient(s))",
+                    rep.entry.kem_alg.as_deref().unwrap_or("ML-KEM-768"),
+                    rep.entry.kem_recipients.len()
+                );
             }
             println!(
                 "  • Proofs:    Formalization Coverage {}% | CAS {}/{}",

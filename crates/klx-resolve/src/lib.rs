@@ -1,6 +1,7 @@
 pub mod blake3;
 pub mod cite;
 pub mod formal;
+pub mod ml_kem;
 pub mod net;
 pub mod sha256;
 pub mod slh_dsa;
@@ -13,6 +14,10 @@ pub use cite::{
 pub use formal::{
     hash_prover_artifacts, load_cached_formal_hashes, verify_formal_provers, FormalProverResult,
     ProverRunStatus,
+};
+pub use ml_kem::{
+    ml_kem_decaps, ml_kem_encaps, ml_kem_keygen, ml_kem_keygen_from_seed, open_blake3_aead,
+    seal_blake3_aead, MlKemKeyPair, CT_BYTES, DK_BYTES, EK_BYTES, SS_BYTES,
 };
 pub use net::{check_urls_online, collect_plan_urls, UrlProbeResult, UrlProbeTarget, UrlRole};
 pub use sha256::{sha256_bytes, sha256_hex};

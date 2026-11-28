@@ -19,12 +19,15 @@ pub use init::{
     InitTemplate, ScaffoldedFile,
 };
 pub use pm::{
-    build_registry_chain, default_local_registry, default_pqc_key_dir, default_registry,
-    generate_and_save_pqc_keypair, install_packages, install_packages_with_mirrors,
-    kpm_signing_payload, load_pqc_public_key, load_pqc_secret_key, publish_project,
-    search_registry, search_registry_with_mirrors, serve_kpm_registry, sign_kpm_entry,
-    sync_registry, verify_kpm_entry_pqc, yank_package, InstallReport, KpmEntry, KpmRegistry,
-    PublishOptions, PublishReport, SyncReport, YankOptions, YankReport, DEFAULT_REMOTE_REGISTRY,
+    build_registry_chain, decrypt_package_with_kem_key, default_local_registry,
+    default_pqc_key_dir, default_registry, encrypt_package_for_recipients,
+    generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair, install_packages,
+    install_packages_with_kem, install_packages_with_mirrors, kpm_signing_payload,
+    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_public_key, load_pqc_secret_key,
+    publish_project, search_registry, search_registry_with_mirrors, serve_kpm_registry,
+    sign_kpm_entry, sync_registry, verify_kpm_entry_pqc, yank_package, InstallReport,
+    KemRecipientSlot, KpmEntry, KpmRegistry, PublishOptions, PublishReport, SyncReport,
+    YankOptions, YankReport, DEFAULT_REMOTE_REGISTRY,
 };
 pub use watch::{
     collect_watched_files, compute_affected_targets, execute_incremental_cycle,

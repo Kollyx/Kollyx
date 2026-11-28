@@ -9,9 +9,10 @@ use std::process::{Command, Stdio};
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, PackageKind, TargetIr};
 use klx_resolve::{
-    blake3_bytes, blake3_hex, bytes_to_hex, hex_to_bytes, sha256_bytes, sha256_hex, slh_keygen,
-    slh_sign, slh_verify, HashAlgorithm, ResolutionReport, SlhDsaKeyPair, KOLLYX_PQC_CONTEXT,
-    PK_BYTES, SK_BYTES,
+    blake3_bytes, blake3_hex, bytes_to_hex, hex_to_bytes, ml_kem_decaps, ml_kem_encaps,
+    ml_kem_keygen, open_blake3_aead, seal_blake3_aead, sha256_bytes, sha256_hex, slh_keygen,
+    slh_sign, slh_verify, HashAlgorithm, MlKemKeyPair, ResolutionReport, SlhDsaKeyPair, CT_BYTES,
+    DK_BYTES, EK_BYTES, KOLLYX_PQC_CONTEXT, PK_BYTES, SK_BYTES,
 };
 use klx_syntax::{Diagnostic, Span};
 
@@ -79,6 +80,128 @@ pub fn generate_and_save_pqc_keypair(
     fs::write(&sec_path, format!("{}\n", kp.secret_key_hex()))
         .map_err(|e| Diagnostic::file_error("E0971", &sec_path, &e))?;
     Ok((kp, pub_path, sec_path))
+}
+
+pub fn generate_and_save_ml_kem_keypair(
+    dir: &Path,
+) -> Result<(MlKemKeyPair, PathBuf, PathBuf), Diagnostic> {
+    fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let kp = ml_kem_keygen();
+    let pub_path = dir.join("ml-kem-768.pub");
+    let sec_path = dir.join("ml-kem-768.key");
+    fs::write(&pub_path, format!("{}\n", kp.encapsulation_key_hex()))
+        .map_err(|e| Diagnostic::file_error("E0971", &pub_path, &e))?;
+    fs::write(&sec_path, format!("{}\n", kp.decapsulation_key_hex()))
+        .map_err(|e| Diagnostic::file_error("E0971", &sec_path, &e))?;
+    Ok((kp, pub_path, sec_path))
+}
+
+pub fn load_ml_kem_public_key(path: &Path) -> Result<[u8; EK_BYTES], Diagnostic> {
+    let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0984", path, &e))?;
+    let bytes = hex_to_bytes(&raw).map_err(|e| {
+        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, format!("invalid ML-KEM public key `{}`: {}", path.display(), e))
+    })?;
+    bytes.try_into().map_err(|v: Vec<u8>| {
+        Diagnostic::error(
+            "E0984",
+            "kollyx ml-kem",
+            Span::NONE,
+            format!("invalid ML-KEM-768 public key length in `{}` (expected {} bytes, got {})", path.display(), EK_BYTES, v.len()),
+        )
+    })
+}
+
+pub fn load_ml_kem_secret_key(path: &Path) -> Result<[u8; DK_BYTES], Diagnostic> {
+    let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0984", path, &e))?;
+    let bytes = hex_to_bytes(&raw).map_err(|e| {
+        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, format!("invalid ML-KEM secret key `{}`: {}", path.display(), e))
+    })?;
+    bytes.try_into().map_err(|v: Vec<u8>| {
+        Diagnostic::error(
+            "E0984",
+            "kollyx ml-kem",
+            Span::NONE,
+            format!("invalid ML-KEM-768 secret key length in `{}` (expected {} bytes, got {})", path.display(), DK_BYTES, v.len()),
+        )
+    })
+}
+
+pub fn encrypt_package_for_recipients(
+    pkg_bytes: &[u8],
+    recipients: &[[u8; EK_BYTES]],
+) -> Result<(Vec<u8>, Vec<KemRecipientSlot>), Diagnostic> {
+    if recipients.is_empty() {
+        return Err(Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, "no recipient ML-KEM public keys provided"));
+    }
+    // Derive random 32-byte CEK via ml_kem_encaps on first recipient + hash
+    let (_, seed_ss) = ml_kem_encaps(&recipients[0]).map_err(|e| {
+        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e)
+    })?;
+    let cek = blake3_bytes(&seed_ss);
+    let sealed = seal_blake3_aead(&cek, pkg_bytes);
+
+    let mut out = Vec::with_capacity(8 + sealed.len());
+    out.extend_from_slice(b"KLXENC1\0");
+    out.extend_from_slice(&sealed);
+
+    let mut slots = Vec::with_capacity(recipients.len());
+    for ek in recipients {
+        let (ct, ss) = ml_kem_encaps(ek).map_err(|e| {
+            Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e)
+        })?;
+        let mut wrapped = [0u8; 32];
+        for i in 0..32 {
+            wrapped[i] = cek[i] ^ ss[i];
+        }
+        let key_id = bytes_to_hex(&blake3_bytes(ek)[..8]);
+        slots.push(KemRecipientSlot {
+            key_id,
+            kem_ct_hex: bytes_to_hex(&ct),
+            wrapped_cek_hex: bytes_to_hex(&wrapped),
+        });
+    }
+
+    Ok((out, slots))
+}
+
+pub fn decrypt_package_with_kem_key(
+    encrypted_pkg: &[u8],
+    slots: &[KemRecipientSlot],
+    dk: &[u8; DK_BYTES],
+) -> Result<Vec<u8>, Diagnostic> {
+    let sealed = encrypted_pkg.strip_prefix(b"KLXENC1\0").ok_or_else(|| {
+        Diagnostic::error("E0984", "kollyx install", Span::NONE, "missing `KLXENC1` encrypted package header")
+    })?;
+    let ek_slice = &dk[384 * 3..768 * 3 + 32];
+    let my_key_id = bytes_to_hex(&blake3_bytes(ek_slice)[..8]);
+
+    let slot = slots.iter().find(|s| s.key_id == my_key_id).ok_or_else(|| {
+        Diagnostic::error(
+            "E0984",
+            "kollyx install",
+            Span::NONE,
+            format!("no ML-KEM-768 recipient slot matches local key `{}`", my_key_id),
+        )
+        .with_hint("pass `--kem-key <path/to/ml-kem-768.key>` for an authorized team member")
+    })?;
+
+    let ct_vec = hex_to_bytes(&slot.kem_ct_hex).map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
+    let ct: [u8; CT_BYTES] = ct_vec.try_into().map_err(|_| {
+        Diagnostic::error("E0984", "kollyx install", Span::NONE, "invalid ML-KEM-768 ciphertext length")
+    })?;
+    let wrapped_vec = hex_to_bytes(&slot.wrapped_cek_hex).map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
+    let wrapped: [u8; 32] = wrapped_vec.try_into().map_err(|_| {
+        Diagnostic::error("E0984", "kollyx install", Span::NONE, "invalid wrapped CEK length")
+    })?;
+
+    let ss = ml_kem_decaps(dk, &ct);
+    let mut cek = [0u8; 32];
+    for i in 0..32 {
+        cek[i] = wrapped[i] ^ ss[i];
+    }
+    open_blake3_aead(&cek, sealed).map_err(|e| {
+        Diagnostic::error("E0984", "kollyx install", Span::NONE, format!("ML-KEM decryption failed: {}", e))
+    })
 }
 
 pub fn load_pqc_secret_key(path: &Path) -> Result<[u8; SK_BYTES], Diagnostic> {
@@ -223,6 +346,13 @@ pub fn build_registry_chain(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KemRecipientSlot {
+    pub key_id: String,
+    pub kem_ct_hex: String,
+    pub wrapped_cek_hex: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KpmEntry {
     pub name: String,
     pub version: String,
@@ -243,6 +373,9 @@ pub struct KpmEntry {
     pub yanked: bool,
     pub yank_reason: Option<String>,
     pub yank_pqc_sig: Option<String>,
+    pub encrypted: bool,
+    pub kem_alg: Option<String>,
+    pub kem_recipients: Vec<KemRecipientSlot>,
     pub pqc_alg: Option<String>,
     pub pqc_pubkey: Option<String>,
     pub pqc_sig: Option<String>,
@@ -276,6 +409,7 @@ pub struct PublishOptions {
     pub mirrors: Vec<KpmRegistry>,
     pub token: Option<String>,
     pub signing_key: Option<[u8; SK_BYTES]>,
+    pub encrypt_for: Vec<[u8; EK_BYTES]>,
     pub hash_alg: HashAlgorithm,
     pub dry_run: bool,
 }
@@ -459,6 +593,9 @@ pub fn publish_project(
         yanked: false,
         yank_reason: None,
         yank_pqc_sig: None,
+        encrypted: false,
+        kem_alg: None,
+        kem_recipients: Vec::new(),
         pqc_alg: None,
         pqc_pubkey: None,
         pqc_sig: None,
@@ -473,7 +610,15 @@ pub fn publish_project(
         .map(|(n, b)| (n.as_str(), b.as_slice()))
         .collect();
     let tar_bytes = build_ustar_archive(&tar_refs);
-    let pkg_bytes = compress_gzip(&tar_bytes);
+    let mut pkg_bytes = compress_gzip(&tar_bytes);
+
+    if !opts.encrypt_for.is_empty() {
+        let (enc_bytes, slots) = encrypt_package_for_recipients(&pkg_bytes, &opts.encrypt_for)?;
+        pkg_bytes = enc_bytes;
+        entry.encrypted = true;
+        entry.kem_alg = Some("ML-KEM-768".to_string());
+        entry.kem_recipients = slots;
+    }
 
     entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
     if opts.hash_alg == HashAlgorithm::Sha256 {
@@ -543,8 +688,8 @@ fn store_package_in_local_registry(
     fs::write(&meta_dest, render_kpm_entry_json(entry).as_bytes())
         .map_err(|e| Diagnostic::file_error("E0971", &meta_dest, &e))?;
 
-    // If it's a paper, also publish browsable `paper.html` & `paper.pdf` under `papers/<name>/<version>/`
-    if entry.kind == "paper" {
+    // If it's a public paper, also publish browsable `paper.html` & `paper.pdf` under `papers/<name>/<version>/`
+    if entry.kind == "paper" && !entry.encrypted {
         let paper_dir = reg_dir.join("papers").join(&entry.name).join(&entry.version);
         let _ = fs::create_dir_all(&paper_dir);
         for (fname, bytes) in payload {
@@ -579,12 +724,22 @@ pub fn install_packages(
 }
 
 /// Installs packages using an ordered failover chain of registries/mirrors, resolving SemVer
-/// ranges (`^0.2.0`, `~1.1`, `>=1.0, <2.0`) and transitive dependencies automatically.
+/// ranges (`^0.2.0`, `~1.1`, `>=1.0, <2.0`), transitive dependencies, and ML-KEM-768 decryption.
 pub fn install_packages_with_mirrors(
     spec: Option<&str>,
     plan: Option<&BuildPlan>,
     registries: &[KpmRegistry],
     base_dir: &Path,
+) -> Result<Vec<InstallReport>, Diagnostic> {
+    install_packages_with_kem(spec, plan, registries, base_dir, None)
+}
+
+pub fn install_packages_with_kem(
+    spec: Option<&str>,
+    plan: Option<&BuildPlan>,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    kem_secret_key: Option<&[u8; DK_BYTES]>,
 ) -> Result<Vec<InstallReport>, Diagnostic> {
     let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
     if let Some(s) = spec {
@@ -736,7 +891,35 @@ pub fn install_packages_with_mirrors(
                 }
             };
 
-            let tar_bytes = match decompress_gzip(&pkg_bytes) {
+            let plain_pkg_bytes = if matched.encrypted {
+                let dk_owned;
+                let dk_ref = if let Some(dk) = kem_secret_key {
+                    dk
+                } else {
+                    let default_kem = default_pqc_key_dir(base_dir).join("ml-kem-768.key");
+                    if !default_kem.exists() {
+                        return Err(Diagnostic::error(
+                            "E0984",
+                            "kollyx install",
+                            Span::NONE,
+                            format!(
+                                "package `{}@{}` is encrypted with ML-KEM-768, but no local key was found at `{}`",
+                                matched.name,
+                                matched.version,
+                                default_kem.display()
+                            ),
+                        )
+                        .with_hint("pass `--kem-key <path/to/ml-kem-768.key>`"));
+                    }
+                    dk_owned = load_ml_kem_secret_key(&default_kem)?;
+                    &dk_owned
+                };
+                decrypt_package_with_kem_key(&pkg_bytes, &matched.kem_recipients, dk_ref)?
+            } else {
+                pkg_bytes
+            };
+
+            let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
                 Ok(t) => t,
                 Err(e) => {
                     failover_errors.push(format!("{}: corrupt `.klxpkg` ({})", reg.display(), e));
@@ -1917,8 +2100,21 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .map(|(k, v)| format!("\"{}\": \"{}\"", json_esc(k), json_esc(v)))
         .collect::<Vec<_>>()
         .join(", ");
+    let rec_json = e
+        .kem_recipients
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"key_id\": \"{}\", \"kem_ct\": \"{}\", \"wrapped_cek\": \"{}\"}}",
+                json_esc(&r.key_id),
+                json_esc(&r.kem_ct_hex),
+                json_esc(&r.wrapped_cek_hex)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"encrypted\": {},\n  \"kem_alg\": {},\n  \"kem_recipients\": [{}],\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -1938,6 +2134,9 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         e.yanked,
         opt_json(&e.yank_reason),
         opt_json(&e.yank_pqc_sig),
+        e.encrypted,
+        opt_json(&e.kem_alg),
+        rec_json,
         opt_json(&e.pqc_alg),
         opt_json(&e.pqc_pubkey),
         opt_json(&e.pqc_sig)
@@ -2025,6 +2224,9 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let yanked = obj.contains("\"yanked\": true") || obj.contains("\"yanked\":true");
     let yank_reason = extract_json_str(obj, "yank_reason");
     let yank_pqc_sig = extract_json_str(obj, "yank_pqc_sig");
+    let encrypted = obj.contains("\"encrypted\": true") || obj.contains("\"encrypted\":true");
+    let kem_alg = extract_json_str(obj, "kem_alg");
+    let kem_recipients = extract_kem_recipients(obj);
     let pqc_alg = extract_json_str(obj, "pqc_alg");
     let pqc_pubkey = extract_json_str(obj, "pqc_pubkey");
     let pqc_sig = extract_json_str(obj, "pqc_sig");
@@ -2049,10 +2251,48 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         yanked,
         yank_reason,
         yank_pqc_sig,
+        encrypted,
+        kem_alg,
+        kem_recipients,
         pqc_alg,
         pqc_pubkey,
         pqc_sig,
     })
+}
+
+fn extract_kem_recipients(obj: &str) -> Vec<KemRecipientSlot> {
+    let mut out = Vec::new();
+    let Some(pos) = obj.find("\"kem_recipients\"") else {
+        return out;
+    };
+    let Some(open) = obj[pos..].find('[') else {
+        return out;
+    };
+    let Some(close) = obj[pos + open..].find(']') else {
+        return out;
+    };
+    let arr = &obj[pos + open..pos + open + close + 1];
+    let mut cursor = 0usize;
+    while let Some(o_rel) = arr[cursor..].find('{') {
+        let o_start = cursor + o_rel;
+        let Some(o_end_rel) = arr[o_start..].find('}') else {
+            break;
+        };
+        let slot_obj = &arr[o_start..o_start + o_end_rel + 1];
+        if let (Some(key_id), Some(kem_ct_hex), Some(wrapped_cek_hex)) = (
+            extract_json_str(slot_obj, "key_id"),
+            extract_json_str(slot_obj, "kem_ct"),
+            extract_json_str(slot_obj, "wrapped_cek"),
+        ) {
+            out.push(KemRecipientSlot {
+                key_id,
+                kem_ct_hex,
+                wrapped_cek_hex,
+            });
+        }
+        cursor = o_start + o_end_rel + 1;
+    }
+    out
 }
 
 fn extract_json_str(obj: &str, key: &str) -> Option<String> {
@@ -2617,6 +2857,7 @@ mod tests {
                 mirrors: Vec::new(),
                 token: None,
                 signing_key: Some(pqc_kp.secret_key),
+                encrypt_for: Vec::new(),
                 hash_alg: HashAlgorithm::Blake3,
                 dry_run: false,
             },
@@ -2679,6 +2920,7 @@ mod tests {
                 mirrors: Vec::new(),
                 token: None,
                 signing_key: None,
+                encrypt_for: Vec::new(),
                 hash_alg: HashAlgorithm::Sha256,
                 dry_run: false,
             },
@@ -2728,6 +2970,7 @@ mod tests {
             mirrors: Vec::new(),
             token: None,
             signing_key: None,
+            encrypt_for: Vec::new(),
             hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
         }).unwrap();
@@ -2749,6 +2992,7 @@ mod tests {
             mirrors: Vec::new(),
             token: None,
             signing_key: None,
+            encrypt_for: Vec::new(),
             hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
         }).unwrap();
@@ -2783,6 +3027,71 @@ mod tests {
 
         let yanked_install = install_packages(Some("comm-alg@0.2.0"), None, &registry, &trans_consumer);
         assert!(yanked_install.is_err());
+
+        // 8. Test ML-KEM-768 private encrypted package/paper for team recipients
+        let (alice_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("alice_keys")).unwrap();
+        let (bob_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("bob_keys")).unwrap();
+        let (eve_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("eve_keys")).unwrap();
+
+        let priv_reg_dir = tmp_root.join("priv_reg");
+        let priv_reg = KpmRegistry::LocalDir(priv_reg_dir.clone());
+        let priv_dir = tmp_root.join("priv_pkg");
+        fs::create_dir_all(&priv_dir).unwrap();
+        let priv_klx = r#"
+            package secret-exam { version: "1.0.0"; kind: "paper"; description: "Confidential exam"; }
+        "#;
+        fs::write(priv_dir.join("kollyx.klx"), priv_klx).unwrap();
+        let pp = parse_str(priv_klx, "kollyx.klx").unwrap();
+        let pplan = Evaluator::new(EvalContext::default(), &priv_dir, "kollyx.klx").eval_program(&pp).unwrap();
+        let pres = resolve_plan(&pplan, priv_klx, "kollyx.klx", &priv_dir, false).unwrap();
+        let (pidx, _) = analyze_plan(&pplan, &priv_dir).unwrap();
+        let priv_pub = publish_project(
+            &priv_dir.join("kollyx.klx"),
+            &pplan,
+            &pidx,
+            &pres,
+            &priv_dir,
+            &PublishOptions {
+                kind_override: None,
+                registry: priv_reg.clone(),
+                mirrors: Vec::new(),
+                token: None,
+                signing_key: Some(pqc_kp.secret_key),
+                encrypt_for: vec![alice_kem.encapsulation_key, bob_kem.encapsulation_key],
+                hash_alg: HashAlgorithm::Blake3,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        assert!(priv_pub.entry.encrypted);
+        assert_eq!(priv_pub.entry.kem_alg.as_deref(), Some("ML-KEM-768"));
+        assert_eq!(priv_pub.entry.kem_recipients.len(), 2);
+
+        // Authorized team member (Bob) can install and decrypt
+        let bob_dir = tmp_root.join("bob_consumer");
+        fs::create_dir_all(&bob_dir).unwrap();
+        let bob_inst = install_packages_with_kem(
+            Some("secret-exam@1.0.0"),
+            None,
+            std::slice::from_ref(&priv_reg),
+            &bob_dir,
+            Some(&bob_kem.decapsulation_key),
+        )
+        .unwrap();
+        assert_eq!(bob_inst.len(), 1);
+        assert!(bob_dir.join(".kollyx/packages/secret-exam/1.0.0/kollyx.klx").exists());
+
+        // Unauthorized user (Eve) is rejected
+        let eve_dir = tmp_root.join("eve_consumer");
+        fs::create_dir_all(&eve_dir).unwrap();
+        let eve_inst = install_packages_with_kem(
+            Some("secret-exam@1.0.0"),
+            None,
+            std::slice::from_ref(&priv_reg),
+            &eve_dir,
+            Some(&eve_kem.decapsulation_key),
+        );
+        assert!(eve_inst.is_err());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }
