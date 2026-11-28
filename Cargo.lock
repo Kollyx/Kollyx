@@ -22,6 +22,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "klx-cli"
+version = "0.1.0"
+dependencies = [
+ "klx-analyze",
+ "klx-backend",
+ "klx-eval",
+ "klx-pdf",
+ "klx-resolve",
+ "klx-syntax",
+]
+
+[[package]]
 name = "klx-eval"
 version = "0.1.0"
 dependencies = [
@@ -43,15 +55,3 @@ dependencies = [
 [[package]]
 name = "klx-syntax"
 version = "0.1.0"
-
-[[package]]
-name = "kollyx"
-version = "0.1.0"
-dependencies = [
- "klx-analyze",
- "klx-backend",
- "klx-eval",
- "klx-pdf",
- "klx-resolve",
- "klx-syntax",
-]
