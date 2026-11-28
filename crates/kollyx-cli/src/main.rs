@@ -9,12 +9,12 @@ use klx_analyze::{
     run_linter, run_project_formatter, LINT_RULES,
 };
 use klx_backend::{
-    build_registry_chain, bundle_project, compile_all_targets, default_local_registry,
-    default_pqc_key_dir, generate_and_save_pqc_keypair, install_packages_with_mirrors,
-    load_pqc_secret_key, parse_journal_checked, parse_template_checked, publish_project,
-    render_project_docs_markdown, run_watch_loop, scaffold_project, search_registry_with_mirrors,
-    serve_kpm_registry, sync_registry, BundleOptions, InitOptions, KpmRegistry, PublishOptions,
-    WatchConfig,
+    build_registry_chain, build_reproducibility_capsule, bundle_project, compile_all_targets,
+    default_local_registry, default_pqc_key_dir, generate_and_save_pqc_keypair,
+    install_packages_with_mirrors, load_pqc_secret_key, parse_journal_checked,
+    parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
+    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
+    BundleOptions, CapsuleOptions, InitOptions, KpmRegistry, PublishOptions, WatchConfig,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -30,6 +30,7 @@ enum Command {
     Init,
     Doc,
     Bundle,
+    Capsule,
     Publish,
     Install,
     Search,
@@ -153,6 +154,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "bundle" => {
                 cfg.command = Command::Bundle;
                 cfg.arxiv = true;
+                cfg.online = false;
+            }
+            "capsule" => {
+                cfg.command = Command::Capsule;
                 cfg.online = false;
             }
             "publish" => {
@@ -598,6 +603,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Init => "init",
             Command::Doc => "doc",
             Command::Bundle => "bundle",
+            Command::Capsule => "capsule",
             Command::Publish => "publish",
             Command::Install => "install",
             Command::Search => "search",
@@ -998,7 +1004,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(true);
     }
 
-    if matches!(args.command, Command::Build | Command::Bundle | Command::Check | Command::Publish) {
+    if matches!(
+        args.command,
+        Command::Build | Command::Bundle | Command::Capsule | Command::Check | Command::Publish
+    ) {
         println!(
             "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
             file_str,
@@ -1307,6 +1316,57 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                         branch, f.archive_path, f.size_bytes, f.role
                     );
                 }
+            }
+        }
+        Command::Capsule => {
+            if error_count > 0 {
+                eprintln!(
+                    "✗ Capsule aborted due to {} error(s): all static and symbolic checks must pass first.",
+                    error_count
+                );
+                return Ok(true);
+            }
+            let signing_key = if let Some(key_path) = &args.signing_key {
+                Some(load_pqc_secret_key(key_path).map_err(|d| (d, dsl_source.clone()))?)
+            } else {
+                let default_key = default_pqc_key_dir(base_dir).join("slh-dsa-128s.key");
+                if default_key.exists() {
+                    Some(load_pqc_secret_key(&default_key).map_err(|d| (d, dsl_source.clone()))?)
+                } else {
+                    None
+                }
+            };
+            let cap_opts = CapsuleOptions {
+                target_filter: args.target.clone(),
+                output_path: args.output.clone(),
+                signing_key,
+            };
+            let rep = build_reproducibility_capsule(
+                &args.file,
+                &plan,
+                &index,
+                &resolution,
+                base_dir,
+                &cap_opts,
+            )
+            .map_err(|d| (d, dsl_source.clone()))?;
+            println!(
+                "✓ [3/3] Reproducibility Capsule packaged for {}@{} ({} bytes, {} file(s))",
+                rep.project_name,
+                rep.version,
+                rep.archive_size_bytes,
+                rep.files.len() + 1
+            );
+            println!("  • Archive:   {}", rep.archive_path.display());
+            if let Some(sp) = &rep.signature_path {
+                println!("  • Sidecar:   {}", sp.display());
+            }
+            println!("  • BLAKE3:    {}", rep.blake3);
+            println!("  • SHA-256:   {}", rep.sha256);
+            if let (Some(alg), Some(kid)) = (&rep.pqc_alg, &rep.pqc_key_id) {
+                println!("  • PQC Sig:   {} (key {})", alg, kid);
+            } else {
+                println!("  • PQC Sig:   unsigned (run `kollyx keygen` to sign capsules)");
             }
         }
         Command::Publish => {

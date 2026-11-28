@@ -1,4 +1,5 @@
 pub mod bundle;
+pub mod capsule;
 pub mod docgen;
 pub mod init;
 pub mod pm;
@@ -7,6 +8,10 @@ pub mod watch;
 pub use bundle::{
     audit_arxiv_compliance, build_ustar_archive, bundle_project, compress_gzip,
     strip_private_comments, synthesize_static_bbl, BundleFileEntry, BundleOptions, BundleReport,
+};
+pub use capsule::{
+    build_reproducibility_capsule, verify_capsule_manifest_sig, CapsuleFileEntry, CapsuleOptions,
+    CapsuleReport,
 };
 pub use docgen::render_project_docs_markdown;
 pub use init::{
