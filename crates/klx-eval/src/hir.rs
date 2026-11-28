@@ -53,6 +53,8 @@ pub enum JournalPreset {
     Arxiv,
     Ieee,
     Abnt,
+    Llncs,
+    Institutional,
 }
 
 impl JournalPreset {
@@ -62,6 +64,8 @@ impl JournalPreset {
             "arxiv" => Some(Self::Arxiv),
             "ieee" => Some(Self::Ieee),
             "abnt" => Some(Self::Abnt),
+            "llncs" => Some(Self::Llncs),
+            "institutional" => Some(Self::Institutional),
             _ => None,
         }
     }
@@ -72,6 +76,8 @@ impl JournalPreset {
             Self::Arxiv => "arxiv",
             Self::Ieee => "ieee",
             Self::Abnt => "abnt",
+            Self::Llncs => "llncs",
+            Self::Institutional => "institutional",
         }
     }
 
@@ -81,6 +87,8 @@ impl JournalPreset {
             Self::Arxiv => "\\documentclass[11pt,a4paper]{article}",
             Self::Ieee => "\\documentclass[conference]{IEEEtran}",
             Self::Abnt => "\\documentclass[12pt,a4paper,english,brazil]{abntex2}",
+            Self::Llncs => "\\documentclass[runningheads]{llncs}",
+            Self::Institutional => "\\documentclass[12pt,a4paper]{report}",
         }
     }
 }

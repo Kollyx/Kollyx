@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use crate::fonts::{encode_win_ansi, str_width_pt, FontId};
 use crate::macro_expand::{extract_and_expand_macros, read_braced};
 use crate::math::{clean_tex_text, layout_math_formula, MathBox, MathStyle};
-use crate::packages::{preprocess_packages, PackageContext};
+use crate::packages::{preprocess_packages, PackageContext, TheoremStyleKind};
 use crate::tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas};
 use crate::writer::{PdfCanvas, PdfDocument, PdfLinkTarget, PdfOutlineEntry};
 
@@ -12,6 +12,8 @@ pub enum LayoutPreset {
     Arxiv,
     Ieee,
     Abnt,
+    Llncs,
+    Institutional,
 }
 
 impl LayoutPreset {
@@ -20,6 +22,8 @@ impl LayoutPreset {
             "arxiv" => Self::Arxiv,
             "ieee" => Self::Ieee,
             "abnt" => Self::Abnt,
+            "llncs" => Self::Llncs,
+            "institutional" => Self::Institutional,
             _ => Self::Ams,
         }
     }
@@ -29,15 +33,16 @@ impl LayoutPreset {
             Self::Ams => (68.0, 68.0, 68.0, 64.0),
             Self::Arxiv => (62.0, 62.0, 64.0, 60.0),
             Self::Ieee => (50.0, 50.0, 56.0, 54.0),
-            Self::Abnt => (85.0, 56.0, 85.0, 56.0),
+            Self::Abnt | Self::Institutional => (85.0, 56.0, 85.0, 56.0),
+            Self::Llncs => (74.0, 74.0, 72.0, 68.0),
         }
     }
 
     pub fn base_font_size(self) -> f64 {
         match self {
-            Self::Ieee => 10.0,
+            Self::Ieee | Self::Llncs => 10.0,
             Self::Ams | Self::Arxiv => 10.8,
-            Self::Abnt => 11.2,
+            Self::Abnt | Self::Institutional => 11.2,
         }
     }
 }
@@ -55,6 +60,7 @@ pub struct BibEntrySummary {
 
 #[derive(Debug, Clone)]
 pub struct LabelMetadata {
+    pub kind_word: String,
     pub number: String,
     pub name: String,
     pub page: usize,
@@ -65,6 +71,7 @@ pub struct LabelMetadata {
 enum DocBlock {
     MakeTitle,
     TableOfContents,
+    PrintIndex,
     PageBreak,
     ColumnMode(usize), // 1 or 2..N columns
     VSpace(f64),
@@ -85,6 +92,7 @@ enum DocBlock {
     },
     Theorem {
         kind_label: String,
+        style: TheoremStyleKind,
         title: Option<String>,
         label: Option<String>,
         body: String,
@@ -168,6 +176,7 @@ enum InlineAtom {
         text: Option<String>,
         width: f64,
     },
+    IndexEntry(String),
     Math(MathBox),
 }
 
@@ -216,7 +225,7 @@ pub fn render_latex_to_pdf_with_extra_pages(
         &mut all_bib,
     );
 
-    // 5. Pass 2 (Trial layout to determine exact page numbers & vertical coordinates for \pageref, \ref, \cite, and \tableofcontents)
+    // 5. Pass 2 (Trial layout to determine exact page numbers & vertical coordinates for \pageref, \ref, \cref, \cite, \index, and \tableofcontents)
     let mut trial_engine = PageEngine::new(
         cfg,
         &pkg_ctx,
@@ -225,11 +234,13 @@ pub fn render_latex_to_pdf_with_extra_pages(
         cite_map.clone(),
         all_bib.clone(),
         BTreeMap::new(),
+        BTreeMap::new(),
     );
     trial_engine.typeset_all(&blocks);
     let resolved_labels = trial_engine.labels;
     let resolved_toc = trial_engine.toc;
     let resolved_bib_locs = trial_engine.bib_locations;
+    let resolved_index_entries = trial_engine.index_entries;
 
     // 6. Pass 3 (Final layout with real printed page numbers and clickable PDF link annotations)
     let mut final_engine = PageEngine::new(
@@ -240,6 +251,7 @@ pub fn render_latex_to_pdf_with_extra_pages(
         cite_map,
         all_bib,
         resolved_bib_locs,
+        resolved_index_entries,
     );
     final_engine.typeset_all(&blocks);
     for (outline_title, canvas) in extra_pages {
@@ -325,6 +337,13 @@ fn parse_document_blocks(
             flush_para(&mut para_buf, &mut blocks);
             blocks.push(DocBlock::TableOfContents);
             pos += "\\tableofcontents".len();
+            continue;
+        }
+
+        if rest.starts_with("\\printindex") {
+            flush_para(&mut para_buf, &mut blocks);
+            blocks.push(DocBlock::PrintIndex);
+            pos += "\\printindex".len();
             continue;
         }
 
@@ -484,6 +503,11 @@ fn parse_document_blocks(
                         labels.insert(
                             l_clean.clone(),
                             LabelMetadata {
+                                kind_word: if level == 0 {
+                                    "Chapter".to_string()
+                                } else {
+                                    "Section".to_string()
+                                },
                                 number: number.clone().unwrap_or_else(|| "1".to_string()),
                                 name: clean_t.clone(),
                                 page: 1,
@@ -586,23 +610,24 @@ fn parse_document_blocks(
                     let env_body = body[content_start_offset..content_start_offset + rel_end].trim();
                     let next_pos = content_start_offset + rel_end + end_tag.len();
 
-                    // Check built-in or user-declared \newtheorem environments
-                    let builtin_thm = match env_name.trim_end_matches('*') {
-                        "theorem" => Some("Theorem"),
-                        "lemma" => Some("Lemma"),
-                        "definition" => Some("Definition"),
-                        "corollary" => Some("Corollary"),
-                        "proposition" => Some("Proposition"),
-                        "remark" => Some("Remark"),
-                        "example" => Some("Example"),
-                        "claim" => Some("Claim"),
+                    // Check built-in or user-declared \newtheorem / \declaretheorem environments
+                    let base_env = env_name.trim_end_matches('*');
+                    let builtin_thm: Option<(String, TheoremStyleKind)> = match base_env {
+                        "theorem" => Some(("Theorem".to_string(), TheoremStyleKind::Plain)),
+                        "lemma" => Some(("Lemma".to_string(), TheoremStyleKind::Plain)),
+                        "proposition" => Some(("Proposition".to_string(), TheoremStyleKind::Plain)),
+                        "corollary" => Some(("Corollary".to_string(), TheoremStyleKind::Plain)),
+                        "definition" => Some(("Definition".to_string(), TheoremStyleKind::Definition)),
+                        "example" => Some(("Example".to_string(), TheoremStyleKind::Definition)),
+                        "remark" => Some(("Remark".to_string(), TheoremStyleKind::Remark)),
+                        "claim" => Some(("Claim".to_string(), TheoremStyleKind::Remark)),
                         _ => pkg_ctx
                             .custom_theorems
-                            .get(env_name.trim_end_matches('*'))
-                            .map(String::as_str),
+                            .get(base_env)
+                            .map(|spec| (spec.display_name.clone(), spec.style)),
                     };
 
-                    if let Some(kind_word) = builtin_thm {
+                    if let Some((kind_word, style)) = builtin_thm {
                         flush_para(&mut para_buf, &mut blocks);
                         thm_no += 1;
                         let num_str = format!("{}.{}", sec_no.max(1), thm_no);
@@ -613,6 +638,7 @@ fn parse_document_blocks(
                             labels.insert(
                                 l.clone(),
                                 LabelMetadata {
+                                    kind_word: kind_word.clone(),
                                     number: num_str.clone(),
                                     name: title_clean
                                         .clone()
@@ -624,6 +650,7 @@ fn parse_document_blocks(
                         }
                         blocks.push(DocBlock::Theorem {
                             kind_label: format!("{} {}", kind_word, num_str),
+                            style,
                             title: title_clean,
                             label: lbl,
                             body: clean_body,
@@ -691,6 +718,7 @@ fn parse_document_blocks(
                                     labels.insert(
                                         l.clone(),
                                         LabelMetadata {
+                                            kind_word: "Equation".to_string(),
                                             number: n.clone(),
                                             name: format!("Equation ({})", n),
                                             page: 1,
@@ -749,6 +777,7 @@ fn parse_document_blocks(
                                 labels.insert(
                                     l.clone(),
                                     LabelMetadata {
+                                        kind_word: "Table".to_string(),
                                         number: num_str,
                                         name: full_cap.clone().unwrap_or_else(|| "Table".to_string()),
                                         page: 1,
@@ -779,6 +808,7 @@ fn parse_document_blocks(
                                 labels.insert(
                                     l.clone(),
                                     LabelMetadata {
+                                        kind_word: "Figure".to_string(),
                                         number: num_str,
                                         name: full_cap.clone().unwrap_or_else(|| "Figure".to_string()),
                                         page: 1,
@@ -1154,6 +1184,7 @@ struct PageEngine<'a> {
     cite_map: BTreeMap<String, usize>,
     bib_entries: Vec<BibEntrySummary>,
     pub bib_locations: BTreeMap<String, (usize, f64)>,
+    pub index_entries: BTreeMap<String, Vec<(usize, f64)>>,
     pages: Vec<PdfCanvas>,
     page_w: f64,
     page_h: f64,
@@ -1182,6 +1213,7 @@ impl<'a> PageEngine<'a> {
         cite_map: BTreeMap<String, usize>,
         bib_entries: Vec<BibEntrySummary>,
         bib_locations: BTreeMap<String, (usize, f64)>,
+        index_entries: BTreeMap<String, Vec<(usize, f64)>>,
     ) -> Self {
         let page_w = 595.28;
         let page_h = 841.89;
@@ -1195,6 +1227,7 @@ impl<'a> PageEngine<'a> {
             cite_map,
             bib_entries,
             bib_locations,
+            index_entries,
             pages: Vec::new(),
             page_w,
             page_h,
@@ -1397,11 +1430,16 @@ impl<'a> PageEngine<'a> {
         }
 
         let mut toc_cursor = 0usize;
+        let mut explicit_printindex = false;
 
         for block in blocks {
             match block {
                 DocBlock::MakeTitle => self.render_title_banner(),
                 DocBlock::TableOfContents => self.render_toc(),
+                DocBlock::PrintIndex => {
+                    explicit_printindex = true;
+                    self.render_subject_index();
+                }
                 DocBlock::PageBreak => self.new_page(),
                 DocBlock::ColumnMode(cols) => {
                     self.num_cols = (*cols).max(1);
@@ -1491,12 +1529,13 @@ impl<'a> PageEngine<'a> {
                 }
                 DocBlock::Theorem {
                     kind_label,
+                    style,
                     title,
                     label,
                     body,
                 } => {
                     self.record_label_page(label);
-                    self.render_theorem_box(kind_label, title.as_deref(), body);
+                    self.render_theorem_box(kind_label, *style, title.as_deref(), body);
                 }
                 DocBlock::Proof { body } => {
                     self.render_proof_block(body);
@@ -1553,6 +1592,9 @@ impl<'a> PageEngine<'a> {
 
         if !self.bib_entries.is_empty() {
             self.render_bibliography();
+        }
+        if !explicit_printindex && !self.index_entries.is_empty() {
+            self.render_subject_index();
         }
         self.flush_page_footnotes();
     }
@@ -1678,14 +1720,41 @@ impl<'a> PageEngine<'a> {
         self.cursor_y -= 10.0;
     }
 
-    fn render_theorem_box(&mut self, kind_label: &str, title: Option<&str>, body: &str) {
+    fn render_theorem_box(
+        &mut self,
+        kind_label: &str,
+        style: TheoremStyleKind,
+        title: Option<&str>,
+        body: &str,
+    ) {
         let header_prefix = match title {
             Some(t) => format!("{} ({}). ", kind_label, t),
             None => format!("{}. ", kind_label),
         };
 
-        let mut atoms = self.tokenize_inline_atoms(&header_prefix, FontId::Bold, self.base_size);
-        atoms.extend(self.tokenize_inline_atoms(body, FontId::Italic, self.base_size));
+        let (header_font, body_font, bg_rgb, accent_rgb) = match style {
+            TheoremStyleKind::Plain => (
+                FontId::Bold,
+                FontId::Italic,
+                (0.973, 0.980, 0.988),
+                (0.145, 0.388, 0.922),
+            ),
+            TheoremStyleKind::Definition => (
+                FontId::Bold,
+                FontId::Roman,
+                (0.965, 0.988, 0.978),
+                (0.055, 0.580, 0.450),
+            ),
+            TheoremStyleKind::Remark => (
+                FontId::Italic,
+                FontId::Roman,
+                (0.982, 0.984, 0.988),
+                (0.520, 0.580, 0.680),
+            ),
+        };
+
+        let mut atoms = self.tokenize_inline_atoms(&header_prefix, header_font, self.base_size);
+        atoms.extend(self.tokenize_inline_atoms(body, body_font, self.base_size));
 
         let cw = self.active_col_width();
         let inner_w = cw - 20.0;
@@ -1699,15 +1768,15 @@ impl<'a> PageEngine<'a> {
 
         {
             let canvas = self.current_canvas();
-            canvas.set_fill_rgb(0.973, 0.980, 0.988);
+            canvas.set_fill_rgb(bg_rgb.0, bg_rgb.1, bg_rgb.2);
             canvas.fill_rect(col_x, box_bottom, cw, box_h);
-            canvas.set_fill_rgb(0.145, 0.388, 0.922);
+            canvas.set_fill_rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
             canvas.fill_rect(col_x, box_bottom, 2.6, box_h);
             canvas.set_fill_rgb(0.05, 0.07, 0.12);
         }
 
         let inner_x = col_x + 11.0;
-        self.render_broken_lines(&lines, inner_x);
+        self.render_broken_lines(&lines, inner_x, inner_w);
         self.cursor_y = box_bottom - 10.0;
     }
 
@@ -1743,7 +1812,7 @@ impl<'a> PageEngine<'a> {
         }
 
         self.cursor_y -= title_h;
-        self.render_broken_lines(&lines, col_x + 11.0);
+        self.render_broken_lines(&lines, col_x + 11.0, inner_w);
         self.cursor_y = box_bottom - 10.0;
     }
 
@@ -1754,7 +1823,7 @@ impl<'a> PageEngine<'a> {
         let col_x = self.active_col_x();
         let cw = self.active_col_width();
         let lines = self.break_atoms_into_lines(&atoms, cw);
-        self.render_broken_lines(&lines, col_x);
+        self.render_broken_lines(&lines, col_x, cw);
 
         let qed_size = 5.5;
         let qed_x = self.active_col_x() + self.active_col_width() - qed_size;
@@ -2010,10 +2079,14 @@ impl<'a> PageEngine<'a> {
         canvas.set_fill_rgb(0.99, 0.995, 1.0);
         canvas.fill_rect(x, y, w, h);
 
-        let plot_x = x + 34.0;
-        let plot_y = y + 22.0;
-        let plot_w = w - 48.0;
-        let plot_h = h - 36.0;
+        let plot_x = x + 38.0;
+        let plot_y = y + 24.0;
+        let plot_w = w - 54.0;
+        let plot_h = h - 42.0;
+
+        let opt_str = extract_optional_bracket(axis_code).0.unwrap_or_default();
+        let is_log = opt_str.contains("ymode=log");
+        let is_ybar = axis_code.contains("ybar");
 
         // Draw axes + grid
         canvas.set_stroke_rgb(0.85, 0.88, 0.92);
@@ -2024,28 +2097,118 @@ impl<'a> PageEngine<'a> {
         canvas.set_stroke_rgb(0.20, 0.25, 0.32);
         canvas.stroke_rect(plot_x, plot_y, plot_w, plot_h, 0.8);
 
-        // Plot smooth mathematical curve for \addplot
-        canvas.set_stroke_rgb(0.15, 0.38, 0.88);
-        let mut pts = Vec::with_capacity(32);
-        let is_sin = axis_code.contains("sin");
-        for step in 0..=30 {
-            let t = step as f64 / 30.0;
-            let px = plot_x + t * plot_w;
-            let val = if is_sin {
-                0.5 + 0.42 * (t * std::f64::consts::TAU).sin()
-            } else {
-                t * t * 0.85 + 0.08
-            };
-            let py = plot_y + val.clamp(0.05, 0.95) * plot_h;
-            pts.push((px, py));
-        }
-        canvas.draw_polyline(&pts, 1.35);
+        // Parse explicit `coordinates { (x,y) ... }` if present, else sample mathematical function
+        let explicit_coords = parse_pgfplots_coordinates(axis_code);
 
-        if let Some(opt) = extract_optional_bracket(axis_code).0 {
-            if let Some(title) = extract_kv_option(&opt, "title") {
-                canvas.draw_text(plot_x + 6.0, plot_y + plot_h + 4.0, FontId::Bold, 8.8, &title);
+        if is_ybar && !explicit_coords.is_empty() {
+            // Render histogram bars
+            let n_bars = explicit_coords.len();
+            let bar_step = plot_w / (n_bars as f64);
+            let bar_w = (bar_step * 0.62).min(28.0);
+            let max_y = explicit_coords
+                .iter()
+                .map(|p| p.1)
+                .fold(1.0f64, f64::max)
+                .max(1e-6);
+
+            canvas.set_fill_rgb(0.22, 0.48, 0.92);
+            for (idx, &(_xv, yv)) in explicit_coords.iter().enumerate() {
+                let norm = (yv / max_y).clamp(0.04, 0.96);
+                let bh = norm * plot_h;
+                let bx = plot_x + (idx as f64 + 0.2) * bar_step;
+                canvas.fill_rect(bx, plot_y, bar_w, bh);
             }
+        } else if explicit_coords.len() >= 2 {
+            // Plot explicit coordinate series (supporting logarithmic y-axis `ymode=log`)
+            let min_x = explicit_coords.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            let max_x = explicit_coords.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            let transform_y = |v: f64| if is_log { v.max(1e-6).ln() } else { v };
+            let min_y = explicit_coords
+                .iter()
+                .map(|p| transform_y(p.1))
+                .fold(f64::INFINITY, f64::min);
+            let max_y = explicit_coords
+                .iter()
+                .map(|p| transform_y(p.1))
+                .fold(f64::NEG_INFINITY, f64::max);
+
+            let dx = (max_x - min_x).abs().max(1e-6);
+            let dy = (max_y - min_y).abs().max(1e-6);
+
+            let pts: Vec<(f64, f64)> = explicit_coords
+                .iter()
+                .map(|&(xv, yv)| {
+                    let nx = (xv - min_x) / dx;
+                    let ny = (transform_y(yv) - min_y) / dy;
+                    (
+                        plot_x + nx.clamp(0.03, 0.97) * plot_w,
+                        plot_y + ny.clamp(0.05, 0.95) * plot_h,
+                    )
+                })
+                .collect();
+
+            canvas.set_stroke_rgb(0.15, 0.38, 0.88);
+            canvas.draw_polyline(&pts, 1.35);
+            canvas.set_fill_rgb(0.15, 0.38, 0.88);
+            for &(px, py) in &pts {
+                canvas.fill_rect(px - 1.8, py - 1.8, 3.6, 3.6);
+            }
+        } else {
+            // Smooth analytic function curve (`sin`, `exp`, polynomial)
+            canvas.set_stroke_rgb(0.15, 0.38, 0.88);
+            let mut pts = Vec::with_capacity(32);
+            let is_sin = axis_code.contains("sin");
+            let is_exp = axis_code.contains("exp");
+            for step in 0..=30 {
+                let t = step as f64 / 30.0;
+                let px = plot_x + t * plot_w;
+                let val = if is_sin {
+                    0.5 + 0.42 * (t * std::f64::consts::TAU).sin()
+                } else if is_exp {
+                    0.08 + 0.85 * (-3.0 * t).exp()
+                } else {
+                    t * t * 0.85 + 0.08
+                };
+                let py = plot_y + val.clamp(0.05, 0.95) * plot_h;
+                pts.push((px, py));
+            }
+            canvas.draw_polyline(&pts, 1.35);
         }
+
+        // Title, xlabel, ylabel, and legend box
+        canvas.set_fill_rgb(0.08, 0.12, 0.20);
+        if let Some(title) = extract_kv_option(&opt_str, "title") {
+            canvas.draw_text(plot_x + 6.0, plot_y + plot_h + 5.0, FontId::Bold, 8.8, &title);
+        }
+        if let Some(xlabel) = extract_kv_option(&opt_str, "xlabel") {
+            canvas.draw_text(
+                plot_x + plot_w * 0.42,
+                y + 6.0,
+                FontId::Italic,
+                8.0,
+                &clean_tex_text(&xlabel),
+            );
+        }
+        if let Some(ylabel) = extract_kv_option(&opt_str, "ylabel") {
+            canvas.draw_text(
+                x + 4.0,
+                plot_y + plot_h * 0.5,
+                FontId::Italic,
+                7.8,
+                &clean_tex_text(&ylabel),
+            );
+        }
+        if let Some(legend) = extract_kv_option(&opt_str, "legend entries") {
+            let lx = plot_x + plot_w - 86.0;
+            let ly = plot_y + plot_h - 22.0;
+            canvas.set_fill_rgb(1.0, 1.0, 1.0);
+            canvas.fill_rect(lx, ly, 80.0, 16.0);
+            canvas.set_stroke_rgb(0.70, 0.75, 0.82);
+            canvas.stroke_rect(lx, ly, 80.0, 16.0, 0.5);
+            canvas.set_fill_rgb(0.10, 0.14, 0.22);
+            canvas.draw_text(lx + 6.0, ly + 4.5, FontId::Roman, 7.2, &clean_tex_text(&legend));
+        }
+
         canvas.set_fill_rgb(0.05, 0.07, 0.12);
         canvas.set_stroke_rgb(0.05, 0.07, 0.12);
     }
@@ -2186,6 +2349,105 @@ impl<'a> PageEngine<'a> {
             let bw = self.active_col_width() - 8.0;
             self.typeset_inline_atoms(&atoms, bx, bw, bib_size * 1.35);
             self.cursor_y -= 3.0;
+        }
+    }
+
+    fn render_subject_index(&mut self) {
+        if self.index_entries.is_empty() {
+            return;
+        }
+        self.ensure_space(56.0);
+        self.cursor_y -= 12.0;
+        let pno = self.current_page_no();
+        let target_y = (self.cursor_y + 18.0).min(self.page_h - 36.0);
+        if !self.toc.iter().any(|t| t.title == "Subject Index") {
+            self.toc.push(TocEntry {
+                number: String::new(),
+                title: "Subject Index".to_string(),
+                level: 1,
+                page: pno,
+                y_pt: target_y,
+            });
+        }
+
+        let x = self.active_col_x();
+        let y = self.cursor_y;
+        let h_size = self.base_size + 2.8;
+        let cw = self.active_col_width();
+        {
+            let canvas = self.current_canvas();
+            canvas.draw_text(x, y, FontId::Bold, h_size, "Subject Index");
+            canvas.set_stroke_rgb(0.82, 0.85, 0.90);
+            canvas.draw_line(x, y - 4.5, x + cw, y - 4.5, 0.5);
+            canvas.set_stroke_rgb(0.05, 0.07, 0.12);
+        }
+        self.cursor_y -= h_size * 1.5;
+
+        let idx_size = self.base_size - 0.5;
+        let entries_snapshot = self.index_entries.clone();
+        let mut current_initial: Option<char> = None;
+
+        for (term, locs) in entries_snapshot {
+            let first_ch = term
+                .chars()
+                .next()
+                .unwrap_or('A')
+                .to_ascii_uppercase();
+            if current_initial != Some(first_ch) {
+                current_initial = Some(first_ch);
+                self.ensure_space(idx_size * 2.2);
+                self.cursor_y -= 4.0;
+                let gx = self.active_col_x();
+                let gy = self.cursor_y;
+                self.current_canvas().set_fill_rgb(0.15, 0.38, 0.88);
+                self.current_canvas()
+                    .draw_text(gx, gy, FontId::Bold, idx_size + 1.0, &first_ch.to_string());
+                self.current_canvas().set_fill_rgb(0.05, 0.07, 0.12);
+                self.cursor_y -= idx_size * 1.35;
+            }
+
+            self.ensure_space(idx_size * 1.5);
+            let mut row_atoms = self.tokenize_inline_atoms(
+                &format!("{}  ", term.replace('!', " — ")),
+                FontId::Roman,
+                idx_size,
+            );
+
+            // Deduplicate page numbers while keeping first y_pt
+            let mut seen_pages = Vec::new();
+            for (p, y_coord) in locs {
+                if !seen_pages.iter().any(|&(sp, _)| sp == p) {
+                    seen_pages.push((p, y_coord));
+                }
+            }
+
+            for (i, (p, y_coord)) in seen_pages.iter().enumerate() {
+                let p_txt = if i + 1 < seen_pages.len() {
+                    format!("{}, ", p)
+                } else {
+                    format!("{}", p)
+                };
+                let pw = str_width_pt(&encode_win_ansi(&p_txt), FontId::Bold, idx_size);
+                row_atoms.push(InlineAtom::Word {
+                    text: p_txt,
+                    font: FontId::Bold,
+                    size_scale: idx_size / self.base_size,
+                    color: Some((0.12, 0.34, 0.78)),
+                    underline: false,
+                    strikethrough: false,
+                    raise_pt: 0.0,
+                    width: pw,
+                    link: Some(PdfLinkTarget::InternalPage {
+                        page_idx: p.saturating_sub(1),
+                        y_pt: *y_coord,
+                    }),
+                });
+            }
+
+            let ix = self.active_col_x() + 10.0;
+            let iw = self.active_col_width() - 10.0;
+            self.typeset_inline_atoms(&row_atoms, ix, iw, idx_size * 1.35);
+            self.cursor_y -= 2.0;
         }
     }
 
@@ -2606,6 +2868,165 @@ impl<'a> PageEngine<'a> {
                     abs_pos + consumed,
                 ))
             }
+            "index" => {
+                let (term, after) = read_braced(after_cmd.trim_start())?;
+                let consumed = rest.len() - after.len();
+                Some((
+                    vec![InlineAtom::IndexEntry(clean_tex_text(term.trim()))],
+                    abs_pos + consumed,
+                ))
+            }
+            "cref" | "Cref" => {
+                let (lbl_list, after) = read_braced(after_cmd.trim_start())?;
+                let consumed = rest.len() - after.len();
+                let keys: Vec<&str> = lbl_list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                let mut out_atoms = Vec::new();
+
+                if keys.len() == 1 {
+                    let k = keys[0];
+                    let meta = self.labels.get(k);
+                    let kind_w = meta.map(|m| m.kind_word.as_str()).unwrap_or("Ref.");
+                    let num_s = meta.map(|m| m.number.as_str()).unwrap_or(k);
+                    let formatted = if kind_w == "Equation" {
+                        format!("Equation ({})", num_s)
+                    } else {
+                        format!("{} {}", kind_w, num_s)
+                    };
+                    let link_target = meta.map(|m| PdfLinkTarget::InternalPage {
+                        page_idx: m.page.saturating_sub(1),
+                        y_pt: m.y_pt,
+                    });
+                    let w = str_width_pt(&encode_win_ansi(&formatted), FontId::Bold, size_pt);
+                    out_atoms.push(InlineAtom::Word {
+                        text: formatted,
+                        font: FontId::Bold,
+                        size_scale: active_scale,
+                        color: Some((0.12, 0.34, 0.78)),
+                        underline: false,
+                        strikethrough: false,
+                        raise_pt: 0.0,
+                        width: w,
+                        link: link_target,
+                    });
+                } else if keys.len() > 1 {
+                    let first_kind = self
+                        .labels
+                        .get(keys[0])
+                        .map(|m| m.kind_word.as_str())
+                        .unwrap_or("Theorem");
+                    let plural_prefix = format!("{}s ", first_kind);
+                    let pw = str_width_pt(&encode_win_ansi(&plural_prefix), FontId::Bold, size_pt);
+                    out_atoms.push(InlineAtom::Word {
+                        text: plural_prefix,
+                        font: FontId::Bold,
+                        size_scale: active_scale,
+                        color: Some((0.12, 0.34, 0.78)),
+                        underline: false,
+                        strikethrough: false,
+                        raise_pt: 0.0,
+                        width: pw,
+                        link: None,
+                    });
+
+                    for (idx, k) in keys.iter().enumerate() {
+                        let meta = self.labels.get(*k);
+                        let num_s = meta.map(|m| m.number.as_str()).unwrap_or(*k);
+                        let sep = if idx + 1 == keys.len() {
+                            ""
+                        } else if idx + 2 == keys.len() {
+                            " and "
+                        } else {
+                            ", "
+                        };
+                        let seg = format!("{}{}", num_s, sep);
+                        let sw = str_width_pt(&encode_win_ansi(&seg), FontId::Bold, size_pt);
+                        let link_target = meta.map(|m| PdfLinkTarget::InternalPage {
+                            page_idx: m.page.saturating_sub(1),
+                            y_pt: m.y_pt,
+                        });
+                        out_atoms.push(InlineAtom::Word {
+                            text: seg,
+                            font: FontId::Bold,
+                            size_scale: active_scale,
+                            color: Some((0.12, 0.34, 0.78)),
+                            underline: false,
+                            strikethrough: false,
+                            raise_pt: 0.0,
+                            width: sw,
+                            link: link_target,
+                        });
+                    }
+                }
+                Some((out_atoms, abs_pos + consumed))
+            }
+            "textcite" | "citeauthor" | "citeyear" | "parencite" | "autocite" => {
+                let (keys, after) = read_braced(after_cmd.trim_start())?;
+                let consumed = rest.len() - after.len();
+                let first_key = keys.split(',').next().map(str::trim).unwrap_or("");
+                let bib_opt = self.bib_entries.iter().find(|b| b.key == first_key);
+                let surname = bib_opt
+                    .map(|b| {
+                        b.author
+                            .split_whitespace()
+                            .last()
+                            .unwrap_or(&b.author)
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| first_key.to_string());
+                let year = bib_opt
+                    .map(|b| b.year.clone())
+                    .filter(|y| !y.is_empty())
+                    .unwrap_or_else(|| "2026".to_string());
+                let num = self.cite_map.get(first_key).copied().unwrap_or(1);
+
+                let formatted = match cmd {
+                    "citeauthor" => surname,
+                    "citeyear" => year,
+                    "textcite" => {
+                        if self.pkg_ctx.bib_style == "authoryear" {
+                            format!("{} ({})", surname, year)
+                        } else {
+                            format!("{} [{}]", surname, num)
+                        }
+                    }
+                    _ => {
+                        if self.pkg_ctx.bib_style == "authoryear" {
+                            format!("({}, {})", surname, year)
+                        } else {
+                            format!("[{}]", num)
+                        }
+                    }
+                };
+
+                let link_target = self
+                    .bib_locations
+                    .get(first_key)
+                    .map(|&(pno, y_pt)| PdfLinkTarget::InternalPage {
+                        page_idx: pno.saturating_sub(1),
+                        y_pt,
+                    })
+                    .or_else(|| {
+                        bib_opt
+                            .and_then(|b| b.url.as_ref())
+                            .map(|u| PdfLinkTarget::Uri(u.clone()))
+                    });
+
+                let w = str_width_pt(&encode_win_ansi(&formatted), FontId::Bold, size_pt);
+                Some((
+                    vec![InlineAtom::Word {
+                        text: formatted,
+                        font: FontId::Bold,
+                        size_scale: active_scale,
+                        color: Some((0.12, 0.34, 0.78)),
+                        underline: false,
+                        strikethrough: false,
+                        raise_pt: 0.0,
+                        width: w,
+                        link: link_target,
+                    }],
+                    abs_pos + consumed,
+                ))
+            }
             "ref" | "pageref" | "nameref" => {
                 let (lbl, after) = read_braced(after_cmd.trim_start())?;
                 let consumed = rest.len() - after.len();
@@ -2740,6 +3161,7 @@ impl<'a> PageEngine<'a> {
                         ascent: cur_asc,
                         descent: cur_desc,
                         height: cur_asc + cur_desc + 3.0,
+                        is_last_in_para: true,
                     });
                     cur_w = 0.0;
                     cur_asc = self.base_size * 0.78;
@@ -2758,6 +3180,7 @@ impl<'a> PageEngine<'a> {
                             ascent: cur_asc,
                             descent: cur_desc,
                             height: cur_asc + cur_desc + 3.0,
+                            is_last_in_para: false,
                         });
                         cur_w = 0.0;
                         cur_asc = self.base_size * 0.78;
@@ -2776,6 +3199,9 @@ impl<'a> PageEngine<'a> {
                     cur_w += *width;
                     cur_atoms.push(atom.clone());
                 }
+                InlineAtom::IndexEntry(_) => {
+                    cur_atoms.push(atom.clone());
+                }
                 InlineAtom::Math(mbox) => {
                     if cur_w + mbox.width > max_width && !cur_atoms.is_empty() {
                         lines.push(BrokenLine {
@@ -2783,6 +3209,7 @@ impl<'a> PageEngine<'a> {
                             ascent: cur_asc,
                             descent: cur_desc,
                             height: cur_asc + cur_desc + 3.0,
+                            is_last_in_para: false,
                         });
                         cur_w = 0.0;
                         cur_asc = self.base_size * 0.78;
@@ -2802,6 +3229,7 @@ impl<'a> PageEngine<'a> {
                 ascent: cur_asc,
                 descent: cur_desc,
                 height: cur_asc + cur_desc + 3.0,
+                is_last_in_para: true,
             });
         }
 
@@ -2816,22 +3244,59 @@ impl<'a> PageEngine<'a> {
         _min_leading: f64,
     ) {
         let lines = self.break_atoms_into_lines(atoms, max_width);
-        self.render_broken_lines(&lines, start_x);
+        self.render_broken_lines(&lines, start_x, max_width);
     }
 
-    fn render_broken_lines(&mut self, lines: &[BrokenLine], start_x: f64) {
+    fn render_broken_lines(&mut self, lines: &[BrokenLine], start_x: f64, max_width: f64) {
         for line in lines {
             self.ensure_space(line.height);
             let extra_top = (line.ascent - self.base_size * 0.78).max(0.0);
             self.cursor_y -= extra_top;
             let baseline_y = self.cursor_y;
 
+            // Trim trailing spaces on line before calculating microtype justification slack
+            let mut active_atoms = line.atoms.as_slice();
+            while let Some(InlineAtom::Space(_)) = active_atoms.last() {
+                active_atoms = &active_atoms[..active_atoms.len() - 1];
+            }
+
+            let mut total_line_w = 0.0f64;
+            let mut space_count = 0usize;
+            for a in active_atoms {
+                match a {
+                    InlineAtom::Space(sw) => {
+                        total_line_w += *sw;
+                        space_count += 1;
+                    }
+                    InlineAtom::Word { width, .. }
+                    | InlineAtom::Rule { width, .. }
+                    | InlineAtom::FootnoteMark { width, .. } => {
+                        total_line_w += *width;
+                    }
+                    InlineAtom::Math(m) => {
+                        total_line_w += m.width;
+                    }
+                    _ => {}
+                }
+            }
+
+            // Microtype full justification: distribute horizontal slack across spaces on non-final lines
+            let extra_per_space = if !line.is_last_in_para
+                && space_count > 0
+                && total_line_w >= max_width * 0.65
+                && total_line_w < max_width
+            {
+                ((max_width - total_line_w) / (space_count as f64)).min(self.base_size * 0.45)
+            } else {
+                0.0
+            };
+
             let mut x = start_x;
-            for atom in &line.atoms {
+            for atom in active_atoms {
                 match atom {
                     InlineAtom::LineBreak => {}
                     InlineAtom::Space(sw) => {
-                        x += *sw;
+                        x += *sw + extra_per_space;
                     }
                     InlineAtom::Word {
                         text,
@@ -2905,6 +3370,14 @@ impl<'a> PageEngine<'a> {
                             x += *width;
                         }
                     }
+                    InlineAtom::IndexEntry(term) => {
+                        let pno = self.current_page_no();
+                        let target_y = (baseline_y + 18.0).min(self.page_h - 36.0);
+                        self.index_entries
+                            .entry(term.clone())
+                            .or_default()
+                            .push((pno, target_y));
+                    }
                     InlineAtom::Math(mbox) => {
                         mbox.render_to(self.current_canvas(), x, baseline_y);
                         x += mbox.width;
@@ -2951,6 +3424,33 @@ struct BrokenLine {
     ascent: f64,
     descent: f64,
     height: f64,
+    is_last_in_para: bool,
+}
+
+fn parse_pgfplots_coordinates(axis_code: &str) -> Vec<(f64, f64)> {
+    let mut coords = Vec::new();
+    let Some(pos) = axis_code.find("coordinates") else {
+        return coords;
+    };
+    let after = axis_code[pos + "coordinates".len()..].trim_start();
+    let Some((inner, _)) = read_braced(after) else {
+        return coords;
+    };
+    let mut cur = inner.as_str();
+    while let Some(open) = cur.find('(') {
+        if let Some(close) = cur[open..].find(')') {
+            let pair = &cur[open + 1..open + close];
+            if let Some((xs, ys)) = pair.split_once(',') {
+                if let (Ok(xv), Ok(yv)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>()) {
+                    coords.push((xv, yv));
+                }
+            }
+            cur = &cur[open + close + 1..];
+        } else {
+            break;
+        }
+    }
+    coords
 }
 
 fn match_fontsize_switch(rest: &str) -> Option<(f64, usize)> {

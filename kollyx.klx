@@ -9,6 +9,8 @@ prelude global ```tex
 \newcommand{\Hom}{\operatorname{Hom}} % Homomorphism module
 \newcommand{\Z}{\mathbb{Z}} % Ring of rational integers
 \newcommand{\Q}{\mathbb{Q}} % Field of rational numbers
+\DeclareMathOperator{\Spa}{Spa} % Adic spectrum of a Huber pair
+\DeclarePairedDelimiter{\norm}{\lVert}{\rVert} % Non-Archimedean Banach norm
 ```
 
 @formal lean_proofs {

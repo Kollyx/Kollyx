@@ -286,13 +286,24 @@ pub fn scan_document(
 ) {
     scan_macros(content, file_name, &mut index.symbols);
 
-    for tok in scan_located_args(content, "\\cite{", file_name, true, 0) {
-        index.citations.insert(tok.value.clone());
-        index.citation_occurrences.push(tok);
+    for cmd in [
+        "\\cite{",
+        "\\textcite{",
+        "\\parencite{",
+        "\\autocite{",
+        "\\citeauthor{",
+        "\\citeyear{",
+    ] {
+        for tok in scan_located_args(content, cmd, file_name, true, 0) {
+            index.citations.insert(tok.value.clone());
+            index.citation_occurrences.push(tok);
+        }
     }
-    for tok in scan_located_args(content, "\\ref{", file_name, false, 0) {
-        index.general_refs.insert(tok.value.clone());
-        index.ref_occurrences.push(tok);
+    for cmd in ["\\ref{", "\\cref{", "\\Cref{"] {
+        for tok in scan_located_args(content, cmd, file_name, true, 0) {
+            index.general_refs.insert(tok.value.clone());
+            index.ref_occurrences.push(tok);
+        }
     }
     for tok in scan_located_args(content, "\\eqref{", file_name, false, 0) {
         index.eq_refs.insert(tok.value.clone());
@@ -380,7 +391,10 @@ pub fn scan_document(
                 let p_slice = &content[p_start..p_start + p_rel_end];
                 let p_trim_off = p_slice.len() - p_slice.trim_start().len();
                 let p_body = p_slice.trim().to_string();
-                let p_tokens = scan_located_args(&p_body, "\\ref{", file_name, false, p_start + p_trim_off);
+                let mut p_tokens = Vec::new();
+                for cmd in ["\\ref{", "\\cref{", "\\Cref{"] {
+                    p_tokens.extend(scan_located_args(&p_body, cmd, file_name, true, p_start + p_trim_off));
+                }
                 let mut prefs = Vec::new();
                 for t in &p_tokens {
                     if !prefs.contains(&t.value) {
@@ -681,7 +695,14 @@ pub fn scan_macros(
     for line in content.split_inclusive('\n') {
         let trimmed = line.trim();
         let trim_start_off = line.len() - line.trim_start().len();
-        for cmd in ["\\newcommand{", "\\renewcommand{", "\\DeclareMathOperator{"] {
+        for cmd in [
+            "\\newcommand{",
+            "\\renewcommand{",
+            "\\DeclareMathOperator{",
+            "\\NewDocumentCommand{",
+            "\\RenewDocumentCommand{",
+            "\\DeclarePairedDelimiter{",
+        ] {
             if let Some(pos) = trimmed.find(cmd) {
                 let after = &trimmed[pos + cmd.len()..];
                 if let Some(end_name) = after.find('}') {

@@ -6,14 +6,31 @@ pub struct AcronymDef {
     pub id: String,
     pub short: String,
     pub long: String,
+    pub symbol: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TheoremStyleKind {
+    Plain,      // bold header, italic body, blue accent box
+    Definition, // bold header, upright Roman body, emerald/teal accent box
+    Remark,     // italic header, upright Roman body, subtle gray border
+}
+
+#[derive(Debug, Clone)]
+pub struct CustomTheoremSpec {
+    pub display_name: String,
+    pub style: TheoremStyleKind,
+    pub shared_counter: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PackageContext {
     pub acronyms: BTreeMap<String, AcronymDef>,
     pub used_acronyms: BTreeSet<String>,
-    pub custom_theorems: BTreeMap<String, String>, // env_name -> Display Title
+    pub custom_theorems: BTreeMap<String, CustomTheoremSpec>,
     pub custom_colors: BTreeMap<String, (f64, f64, f64)>,
+    pub index_terms: Vec<(String, usize)>, // (term, page_no) for imakeidx
+    pub bib_style: String,                 // "numeric", "alphabetic", "authoryear"
     pub lhead: Option<String>,
     pub chead: Option<String>,
     pub rhead: Option<String>,
@@ -46,20 +63,90 @@ impl PackageContext {
 /// `\newtheorem`, `\definecolor`, `\colorlet`, `fancyhdr`, and `\( ... \)`) into canonical LaTeX + math primitives.
 pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
     let mut lines_out = Vec::new();
+    let mut active_thm_style = TheoremStyleKind::Plain;
 
     for line in source.lines() {
         let trimmed = line.trim();
 
-        // Check \documentclass[twocolumn,...]
+        // Check \documentclass[twocolumn,...] or biblatex style
         if trimmed.starts_with("\\documentclass") && trimmed.contains("twocolumn") {
             ctx.twocolumn = true;
+        }
+        if trimmed.contains("style=authoryear") || trimmed.contains("authoryear") {
+            ctx.bib_style = "authoryear".to_string();
+        } else if trimmed.contains("style=alphabetic") || trimmed.contains("alphabetic") {
+            ctx.bib_style = "alphabetic".to_string();
         }
         if trimmed == "\\twocolumn" {
             ctx.twocolumn = true;
             continue;
         }
-        if trimmed == "\\onecolumn" {
-            ctx.twocolumn = false;
+        if trimmed == "\\onecolumn" || trimmed == "\\makeindex" {
+            if trimmed == "\\onecolumn" {
+                ctx.twocolumn = false;
+            }
+            continue;
+        }
+
+        // \theoremstyle{plain | definition | remark}
+        if let Some(rest) = trimmed.strip_prefix("\\theoremstyle") {
+            if let Some((st_name, _)) = read_braced(rest.trim_start()) {
+                active_thm_style = match st_name.trim() {
+                    "definition" => TheoremStyleKind::Definition,
+                    "remark" => TheoremStyleKind::Remark,
+                    _ => TheoremStyleKind::Plain,
+                };
+            }
+            continue;
+        }
+
+        // thmtools \declaretheorem[style=..., name=..., sibling=...]{env}
+        if let Some(rest) = trimmed.strip_prefix("\\declaretheorem") {
+            let mut cur = rest.trim_start().trim_start_matches('*').trim_start();
+            let mut style = active_thm_style;
+            let mut disp_name: Option<String> = None;
+            let mut shared = None;
+            if cur.starts_with('[') {
+                if let Some(c) = cur.find(']') {
+                    let opts = &cur[1..c];
+                    for part in opts.split(',') {
+                        if let Some((k, v)) = part.split_once('=') {
+                            let val = v.trim().trim_matches('{').trim_matches('}');
+                            match k.trim() {
+                                "style" => {
+                                    style = match val {
+                                        "definition" => TheoremStyleKind::Definition,
+                                        "remark" => TheoremStyleKind::Remark,
+                                        _ => TheoremStyleKind::Plain,
+                                    };
+                                }
+                                "name" | "title" => disp_name = Some(val.to_string()),
+                                "sibling" | "numberlike" => shared = Some(val.to_string()),
+                                _ => {}
+                            }
+                        }
+                    }
+                    cur = cur[c + 1..].trim_start();
+                }
+            }
+            if let Some((env_name, _)) = read_braced(cur) {
+                let ename = env_name.trim().to_string();
+                let dname = disp_name.unwrap_or_else(|| {
+                    let mut chs = ename.chars();
+                    match chs.next() {
+                        Some(f) => f.to_uppercase().collect::<String>() + chs.as_str(),
+                        None => ename.clone(),
+                    }
+                });
+                ctx.custom_theorems.insert(
+                    ename,
+                    CustomTheoremSpec {
+                        display_name: dname,
+                        style,
+                        shared_counter: shared,
+                    },
+                );
+            }
             continue;
         }
 
@@ -68,14 +155,22 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
             let rest = rest.trim_start().trim_start_matches('*').trim_start();
             if let Some((env_name, after_env)) = read_braced(rest) {
                 let mut after = after_env.trim_start();
+                let mut shared = None;
                 if after.starts_with('[') {
                     if let Some(close) = after.find(']') {
+                        shared = Some(after[1..close].trim().to_string());
                         after = after[close + 1..].trim_start();
                     }
                 }
                 if let Some((display_name, _)) = read_braced(after) {
-                    ctx.custom_theorems
-                        .insert(env_name.trim().to_string(), display_name.trim().to_string());
+                    ctx.custom_theorems.insert(
+                        env_name.trim().to_string(),
+                        CustomTheoremSpec {
+                            display_name: display_name.trim().to_string(),
+                            style: active_thm_style,
+                            shared_counter: shared,
+                        },
+                    );
                 }
             }
             continue;
@@ -124,9 +219,42 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
                                 id: id.trim().to_string(),
                                 short: short.trim().to_string(),
                                 long: long.trim().to_string(),
+                                symbol: None,
                             },
                         );
                     }
+                }
+            }
+            continue;
+        }
+
+        // \newglossaryentry{id}{name={...}, symbol={...}, description={...}}
+        if let Some(rest) = trimmed.strip_prefix("\\newglossaryentry") {
+            if let Some((id, a1)) = read_braced(rest.trim_start()) {
+                if let Some((kv_body, _)) = read_braced(a1.trim_start()) {
+                    let mut short = id.trim().to_string();
+                    let mut long = id.trim().to_string();
+                    let mut sym = None;
+                    for part in kv_body.split(',') {
+                        if let Some((k, v)) = part.split_once('=') {
+                            let val = v.trim().trim_matches('{').trim_matches('}').trim();
+                            match k.trim() {
+                                "name" | "short" => short = val.to_string(),
+                                "description" | "long" => long = val.to_string(),
+                                "symbol" => sym = Some(val.to_string()),
+                                _ => {}
+                            }
+                        }
+                    }
+                    ctx.acronyms.insert(
+                        id.trim().to_string(),
+                        AcronymDef {
+                            id: id.trim().to_string(),
+                            short,
+                            long,
+                            symbol: sym,
+                        },
+                    );
                 }
             }
             continue;
@@ -150,6 +278,7 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
                             id: id.trim().to_string(),
                             short,
                             long: long.trim().to_string(),
+                            symbol: None,
                         },
                     );
                 }
@@ -179,6 +308,7 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
                             id: id.trim().to_string(),
                             short,
                             long,
+                            symbol: None,
                         },
                     );
                 }
@@ -190,7 +320,8 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
     }
 
     let joined = lines_out.join("\n");
-    let normalized_delims = normalize_math_delimiters(&joined);
+    let unicode_normalized = normalize_unicode_math(&joined);
+    let normalized_delims = normalize_math_delimiters(&unicode_normalized);
     let after_acronyms = expand_acronyms_and_bundled_commands(&normalized_delims, ctx);
     expand_physics_siunitx_mhchem(&after_acronyms)
 }
@@ -254,6 +385,83 @@ fn try_parse_fancyhdr(trimmed: &str, ctx: &mut PackageContext) -> bool {
         }
     }
     false
+}
+
+/// Converts direct UTF-8 Unicode mathematical symbols (`unicode-math` / `fontspec`) into
+/// canonical LaTeX math tokens so authors can write `∀ x ∈ ℝ, α + β ≥ 0` directly in UTF-8.
+fn normalize_unicode_math(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            'α' => out.push_str("\\alpha "),
+            'β' => out.push_str("\\beta "),
+            'γ' => out.push_str("\\gamma "),
+            'δ' => out.push_str("\\delta "),
+            'ε' | 'ϵ' => out.push_str("\\epsilon "),
+            'ζ' => out.push_str("\\zeta "),
+            'η' => out.push_str("\\eta "),
+            'θ' => out.push_str("\\theta "),
+            'λ' => out.push_str("\\lambda "),
+            'μ' => out.push_str("\\mu "),
+            'π' => out.push_str("\\pi "),
+            'ρ' => out.push_str("\\rho "),
+            'σ' => out.push_str("\\sigma "),
+            'τ' => out.push_str("\\tau "),
+            'φ' | 'ϕ' => out.push_str("\\phi "),
+            'ψ' => out.push_str("\\psi "),
+            'ω' => out.push_str("\\omega "),
+            'Γ' => out.push_str("\\Gamma "),
+            'Δ' => out.push_str("\\Delta "),
+            'Θ' => out.push_str("\\Theta "),
+            'Λ' => out.push_str("\\Lambda "),
+            'Π' => out.push_str("\\Pi "),
+            'Σ' => out.push_str("\\Sigma "),
+            'Φ' => out.push_str("\\Phi "),
+            'Ψ' => out.push_str("\\Psi "),
+            'Ω' => out.push_str("\\Omega "),
+            'ℤ' => out.push_str("\\mathbb{Z}"),
+            'ℚ' => out.push_str("\\mathbb{Q}"),
+            'ℝ' => out.push_str("\\mathbb{R}"),
+            'ℂ' => out.push_str("\\mathbb{C}"),
+            'ℕ' => out.push_str("\\mathbb{N}"),
+            '𝔽' => out.push_str("\\mathbb{F}"),
+            '∀' => out.push_str("\\forall "),
+            '∃' => out.push_str("\\exists "),
+            '∈' => out.push_str("\\in "),
+            '∉' => out.push_str("\\notin "),
+            '⊂' => out.push_str("\\subset "),
+            '⊆' => out.push_str("\\subseteq "),
+            '∪' => out.push_str("\\cup "),
+            '∩' => out.push_str("\\cap "),
+            '⊕' => out.push_str("\\oplus "),
+            '⊗' => out.push_str("\\otimes "),
+            '≅' => out.push_str("\\cong "),
+            '≈' => out.push_str("\\approx "),
+            '≠' => out.push_str("\\neq "),
+            '≤' => out.push_str("\\le "),
+            '≥' => out.push_str("\\ge "),
+            '±' => out.push_str("\\pm "),
+            '×' => out.push_str("\\times "),
+            '·' => out.push_str("\\cdot "),
+            '∂' => out.push_str("\\partial "),
+            '∇' => out.push_str("\\nabla "),
+            '∞' => out.push_str("\\infty "),
+            '∅' => out.push_str("\\emptyset "),
+            '→' => out.push_str("\\to "),
+            '←' => out.push_str("\\leftarrow "),
+            '↔' => out.push_str("\\leftrightarrow "),
+            '⇒' => out.push_str("\\Rightarrow "),
+            '⇔' => out.push_str("\\Leftrightarrow "),
+            '∑' => out.push_str("\\sum "),
+            '∏' => out.push_str("\\prod "),
+            '∫' => out.push_str("\\int "),
+            '⟨' => out.push_str("\\langle "),
+            '⟩' => out.push_str("\\rangle "),
+            '‖' => out.push_str("\\Vert "),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Converts `\(...\)` to `$...$` so both inline math delimiters work seamlessly everywhere.

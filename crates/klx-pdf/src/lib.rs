@@ -14,7 +14,9 @@ pub use html_math::{render_math_to_html, render_mixed_tex_to_html, render_tikzcd
 pub use macro_expand::extract_and_expand_macros;
 pub use math::{layout_math_formula, MathBox, MathNode, MathStyle};
 pub use omr::build_omr_answer_sheet_page;
-pub use packages::{preprocess_packages, AcronymDef, PackageContext};
+pub use packages::{
+    preprocess_packages, AcronymDef, CustomTheoremSpec, PackageContext, TheoremStyleKind,
+};
 pub use slides::{render_slides_to_pdf, SlideDeckSpec, SlideFrame};
 pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
 pub use typesetter::{
@@ -31,14 +33,23 @@ mod tests {
     fn typesets_all_advanced_latex_features_and_bundled_packages_to_pdf() {
         let tex = r#"
 \documentclass[11pt,twocolumn]{amsart}
+\usepackage[style=authoryear]{biblatex}
 \newcommand{\Spec}{\operatorname{Spec}}
 \newcommand{\Z}{\mathbb{Z}}
 \DeclareMathOperator{\Spa}{Spa}
-\newtheorem{conjecture}{Conjecture}
+\DeclarePairedDelimiter{\norm}{\lVert}{\rVert}
+\NewDocumentCommand{\Coh}{O{i} m}{H^{#1}_{\mathrm{et}}(#2)}
+\theoremstyle{definition}
+\newtheorem{conjecture}{Conjecture}[section]
+\declaretheorem[style=remark,name=Observation,sibling=conjecture]{obs}
 \definecolor{brand}{HTML}{2563EB}
 \colorlet{accent}{brand}
 \newacronym{ag}{AG}{Algebraic Geometry}
 \DeclareAcronym{qft}{short=QFT, long=Quantum Field Theory}
+\newglossaryentry{sheaf}{name={Sheaf}, description={A presheaf satisfying descent on open covers}}
+\makeindex
+\newboolean{showdetails}
+\setboolean{showdetails}{true}
 \lhead{Kollyx Engine}
 \rhead{Page \thepage}
 \cfoot{Page \thepage}
@@ -46,24 +57,33 @@ mod tests {
 \begin{document}
 \maketitle
 \begin{abstract}
-We study \ac{ag} and \ac{qft}. Subsequent use of \ac{ag} and \ac{qft} abbreviates automatically.
+We study \ac{ag}, \ac{qft}, and \gls{sheaf}. Subsequent use of \ac{ag} and \ac{qft} abbreviates automatically.
 \end{abstract}
 \tableofcontents
 
+\begin{comment}
+This entire comment block must be stripped by conditional compilation!
+\end{comment}
+
 \chapter{Foundations}
 \section{Adic Spaces and Physics}\label{sec:adic}
-As shown on page \pageref{sec:adic} (\nameref{sec:adic}), we have inline math \(E = \SI{1.23e-4}{\joule}\) and angle \(\ang{45}\), chemical reactions \(\ce{H2O + CO2 <=> H2CO3}\), and quantum states:
+As shown on page \pageref{sec:adic} (\nameref{sec:adic}), we have inline math \(E = \SI{1.23e-4}{\joule}\) and angle \(\ang{45}\), chemical reactions \(\ce{H2O + CO2 <=> H2CO3}\), Unicode math \(∀ x ∈ ℝ, \norm*{x} ≥ 0\), and quantum states:
 \begin{equation}\label{eq:comp}
-\pdv[2]{\psi}{x} + \dv{f}{t} = \braket{\psi}{\phi} + \mel{n}{\hat{H}}{m} + \comm{A}{B}
+\pdv[2]{\psi}{x} + \dv{f}{t} = \braket{\psi}{\phi} + \mel{n}{\hat{H}}{m} + \comm{A}{B} + \Coh{X} + \Coh[2]{Y}
 \end{equation}
+
+\ifthenelse{\boolean{showdetails}}{Conditional compilation included this detailed paragraph with \index{Huber pair} and \index{Adic space!affinoid}.}{Skipped fallback}
 
 Text formatting includes \textbf{bold}, \textit{italic}, \underline{underline}, \textsc{Small Caps}, \sout{strikethrough}, \textcolor{accent}{colored text}, and a footnote\footnote{Resolved at the bottom of the page.}\hspace{6pt}\rule{12pt}{2pt}.
 
 \begin{conjecture}[Custom Theorem]\label{conj:main}
-Every Huber pair over $\Spec(\Z)$ satisfies \eqref{eq:comp}.
+Every Huber pair over $\Spec(\Z)$ satisfies \eqref{eq:comp} with norm $\norm*{f} \le 1$.
 \end{conjecture}
+\begin{obs}[Structural Remark]\label{obs:sub}
+Contextual references via cleveref resolve \cref{conj:main} and plural \Cref{conj:main,obs:sub}.
+\end{obs}
 \begin{proof}
-By \ref{conj:main} on page \pageref{conj:main} and \cite{scholze12}, flatness holds.
+By \cref{conj:main} on page \pageref{conj:main} and \textcite{scholze12} \parencite{scholze12}, flatness holds.
 \end{proof}
 
 \begin{tcolorbox}[title=Key Summary Box]
@@ -96,8 +116,9 @@ $H^1$ & $2g$ & $\Z/p\Z$ \\
 \end{figure}
 
 \begin{tikzpicture}
-\begin{axis}[title=Spectral Convergence]
+\begin{axis}[title=Spectral Convergence, xlabel=Iteration $k$, ylabel=Residual, legend entries={Analytic,Discrete}]
 \addplot {sin(x)};
+\addplot coordinates { (-4,-0.5) (-2,0.2) (0,0.8) (2,1.1) (4,0.9) };
 \end{axis}
 \end{tikzpicture}
 
@@ -112,6 +133,7 @@ theorem etale_descent : IsExact CechComplex := by
 \end{lstlisting}
 
 \printacronyms
+\printindex
 
 \begin{thebibliography}{9}
 \bibitem{scholze12} Peter Scholze, Perfectoid Spaces, Publ. Math. IHES (2012).

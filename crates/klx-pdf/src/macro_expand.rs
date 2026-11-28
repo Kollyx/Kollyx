@@ -1,25 +1,54 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArgSpec {
+    Mandatory,               // m -> {arg}
+    Optional(Option<String>),// o or O{default} -> [arg]
+    Star,                    // s -> optional *
+}
 
 #[derive(Debug, Clone)]
 pub struct MacroDef {
     pub name: String,
-    pub arity: usize,
+    pub specs: Vec<ArgSpec>,
     pub body: String,
 }
 
-/// Parses `\newcommand`, `\renewcommand`, and `\DeclareMathOperator` definitions
-/// and expands all user macros across the LaTeX document.
+/// Parses and expands:
+/// - `\newcommand`, `\renewcommand`, `\providecommand` (with optional default value `\newcommand{\foo}[2][default]{...}`)
+/// - `xparse` commands: `\NewDocumentCommand`, `\RenewDocumentCommand`, `\ProvideDocumentCommand`, `\DeclareDocumentCommand` (`m`, `o`, `O{def}`, `s`, `\IfBooleanTF`, `\IfValueTF`)
+/// - `mathtools` paired delimiters: `\DeclarePairedDelimiter{\norm}{\lVert}{\rVert}` (including starred auto-scaling `\norm*{x}`)
+/// - `\DeclareMathOperator` and `\DeclareMathOperator*`
+/// - Conditional compilation: `\begin{comment}...\end{comment}`, `\newboolean`, `\setboolean`, `\ifthenelse`, `\iftrue`/`\iffalse`, and `\includeonly`
 pub fn extract_and_expand_macros(source: &str) -> String {
+    let without_comments_env = strip_comment_environments(source);
     let mut macros = BTreeMap::new();
+    let mut booleans: BTreeMap<String, bool> = BTreeMap::new();
+    let mut include_only: Option<BTreeSet<String>> = None;
     let mut cleaned_lines = Vec::new();
 
-    for line in source.lines() {
-        // Strip pure LaTeX comments (unescaped %)
+    for line in without_comments_env.lines() {
         let uncommented = strip_line_comment(line);
         let trimmed = uncommented.trim();
 
+        if let Some(only_set) = try_parse_includeonly(trimmed) {
+            include_only = Some(only_set);
+            continue;
+        }
+        if try_parse_boolean_decl(trimmed, &mut booleans) {
+            continue;
+        }
         if let Some(def) = try_parse_newcommand(trimmed) {
             macros.insert(def.name.clone(), def);
+            continue;
+        }
+        if let Some(def) = try_parse_xparse_command(trimmed) {
+            macros.insert(def.name.clone(), def);
+            continue;
+        }
+        if let Some((base_def, star_def)) = try_parse_paired_delimiter(trimmed) {
+            macros.insert(base_def.name.clone(), base_def);
+            macros.insert(star_def.name.clone(), star_def);
             continue;
         }
         if let Some(def) = try_parse_declare_math_operator(trimmed) {
@@ -30,7 +59,20 @@ pub fn extract_and_expand_macros(source: &str) -> String {
     }
 
     let joined = cleaned_lines.join("\n");
-    expand_macros_in_text(&joined, &macros, 0)
+    let cond_evaluated = evaluate_conditionals_and_includes(&joined, &booleans, include_only.as_ref());
+    expand_macros_in_text(&cond_evaluated, &macros, 0)
+}
+
+fn strip_comment_environments(src: &str) -> String {
+    let mut out = src.to_string();
+    while let Some(start) = out.find("\\begin{comment}") {
+        if let Some(end_rel) = out[start..].find("\\end{comment}") {
+            out.replace_range(start..start + end_rel + "\\end{comment}".len(), "");
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 fn strip_line_comment(line: &str) -> String {
@@ -43,10 +85,135 @@ fn strip_line_comment(line: &str) -> String {
     line.to_string()
 }
 
+fn try_parse_includeonly(line: &str) -> Option<BTreeSet<String>> {
+    let rest = line.strip_prefix("\\includeonly")?.trim_start();
+    let (list_str, _) = read_braced(rest)?;
+    let set = list_str
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    Some(set)
+}
+
+fn try_parse_boolean_decl(line: &str, booleans: &mut BTreeMap<String, bool>) -> bool {
+    if let Some(rest) = line.strip_prefix("\\newboolean") {
+        if let Some((name, _)) = read_braced(rest.trim_start()) {
+            booleans.insert(name.trim().to_string(), false);
+            return true;
+        }
+    }
+    if let Some(rest) = line.strip_prefix("\\setboolean") {
+        if let Some((name, after1)) = read_braced(rest.trim_start()) {
+            if let Some((val, _)) = read_braced(after1.trim_start()) {
+                booleans.insert(name.trim().to_string(), val.trim().eq_ignore_ascii_case("true"));
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn evaluate_conditionals_and_includes(
+    text: &str,
+    booleans: &BTreeMap<String, bool>,
+    include_only: Option<&BTreeSet<String>>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0usize;
+    let bytes = text.as_bytes();
+
+    while pos < bytes.len() {
+        if bytes[pos] == b'\\' {
+            let rest = &text[pos..];
+
+            // \include{chapter_name} filtered by \includeonly
+            if let Some(after_inc) = rest.strip_prefix("\\include") {
+                if !after_inc.starts_with("only") && !after_inc.starts_with("graphics") {
+                    if let Some((target, after)) = read_braced(after_inc.trim_start()) {
+                        let t_name = target.trim();
+                        if let Some(allowed) = include_only {
+                            if !allowed.contains(t_name) {
+                                pos = text.len() - after.len();
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // \ifthenelse{cond}{then}{else}
+            if let Some(after_ite) = rest.strip_prefix("\\ifthenelse") {
+                if let Some((cond_str, a1)) = read_braced(after_ite.trim_start()) {
+                    if let Some((then_branch, a2)) = read_braced(a1.trim_start()) {
+                        if let Some((else_branch, a3)) = read_braced(a2.trim_start()) {
+                            let cond_val = eval_ifthen_condition(cond_str.trim(), booleans);
+                            out.push_str(if cond_val { &then_branch } else { &else_branch });
+                            pos = text.len() - a3.len();
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // \iftrue ... \else ... \fi and \iffalse ... \else ... \fi
+            for (prefix, take_first) in [("\\iftrue", true), ("\\iffalse", false)] {
+                if let Some(after_if) = rest.strip_prefix(prefix) {
+                    if let Some(fi_rel) = after_if.find("\\fi") {
+                        let block = &after_if[..fi_rel];
+                        let chosen = if let Some(else_rel) = block.find("\\else") {
+                            if take_first {
+                                &block[..else_rel]
+                            } else {
+                                &block[else_rel + 5..]
+                            }
+                        } else if take_first {
+                            block
+                        } else {
+                            ""
+                        };
+                        out.push_str(chosen.trim());
+                        pos += prefix.len() + fi_rel + 3;
+                        break;
+                    }
+                }
+            }
+            if pos < bytes.len() && text.len() - pos != rest.len() {
+                continue;
+            }
+        }
+
+        let ch = text[pos..].chars().next().unwrap();
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+
+    out
+}
+
+fn eval_ifthen_condition(cond: &str, booleans: &BTreeMap<String, bool>) -> bool {
+    if let Some(after_b) = cond.strip_prefix("\\boolean") {
+        if let Some((bname, _)) = read_braced(after_b.trim_start()) {
+            return booleans.get(bname.trim()).copied().unwrap_or(false);
+        }
+    }
+    if let Some(after_eq) = cond.strip_prefix("\\equal") {
+        if let Some((lhs, a1)) = read_braced(after_eq.trim_start()) {
+            if let Some((rhs, _)) = read_braced(a1.trim_start()) {
+                return lhs.trim() == rhs.trim();
+            }
+        }
+    }
+    cond.contains("true")
+}
+
 fn try_parse_newcommand(line: &str) -> Option<MacroDef> {
     let rest = line
         .strip_prefix("\\newcommand")
-        .or_else(|| line.strip_prefix("\\renewcommand"))?
+        .or_else(|| line.strip_prefix("\\renewcommand"))
+        .or_else(|| line.strip_prefix("\\providecommand"))?
+        .trim_start()
+        .trim_start_matches('*')
         .trim_start();
 
     let (name_raw, after_name) = read_braced(rest)?;
@@ -61,8 +228,104 @@ fn try_parse_newcommand(line: &str) -> Option<MacroDef> {
         }
     }
 
+    let mut default_first: Option<String> = None;
+    if cursor.starts_with('[') {
+        if let Some(close) = cursor.find(']') {
+            default_first = Some(cursor[1..close].to_string());
+            cursor = cursor[close + 1..].trim_start();
+        }
+    }
+
     let (body, _) = read_braced(cursor)?;
-    Some(MacroDef { name, arity, body })
+    let mut specs = Vec::with_capacity(arity);
+    for i in 0..arity {
+        if i == 0 && default_first.is_some() {
+            specs.push(ArgSpec::Optional(default_first.clone()));
+        } else {
+            specs.push(ArgSpec::Mandatory);
+        }
+    }
+    Some(MacroDef { name, specs, body })
+}
+
+/// Parses `xparse` declarations: `\NewDocumentCommand{\foo}{s O{default} m}{...}`
+fn try_parse_xparse_command(line: &str) -> Option<MacroDef> {
+    let rest = line
+        .strip_prefix("\\NewDocumentCommand")
+        .or_else(|| line.strip_prefix("\\RenewDocumentCommand"))
+        .or_else(|| line.strip_prefix("\\ProvideDocumentCommand"))
+        .or_else(|| line.strip_prefix("\\DeclareDocumentCommand"))?
+        .trim_start();
+
+    let (name_raw, after_name) = read_braced(rest)?;
+    let name = name_raw.trim().trim_start_matches('\\').to_string();
+    let (spec_str, after_spec) = read_braced(after_name.trim_start())?;
+    let (body, _) = read_braced(after_spec.trim_start())?;
+
+    let specs = parse_xparse_arg_specs(&spec_str);
+    Some(MacroDef { name, specs, body })
+}
+
+fn parse_xparse_arg_specs(spec_str: &str) -> Vec<ArgSpec> {
+    let mut specs = Vec::new();
+    let mut pos = 0usize;
+    let bytes = spec_str.as_bytes();
+
+    while pos < bytes.len() {
+        let ch = bytes[pos];
+        match ch {
+            b'm' => {
+                specs.push(ArgSpec::Mandatory);
+                pos += 1;
+            }
+            b'o' => {
+                specs.push(ArgSpec::Optional(None));
+                pos += 1;
+            }
+            b's' => {
+                specs.push(ArgSpec::Star);
+                pos += 1;
+            }
+            b'O' => {
+                pos += 1;
+                let rem = spec_str[pos..].trim_start();
+                if let Some((def_val, after)) = read_braced(rem) {
+                    specs.push(ArgSpec::Optional(Some(def_val)));
+                    pos = spec_str.len() - after.len();
+                } else {
+                    specs.push(ArgSpec::Optional(None));
+                }
+            }
+            _ => {
+                pos += 1;
+            }
+        }
+    }
+    specs
+}
+
+/// Parses `\DeclarePairedDelimiter{\norm}{\lVert}{\rVert}` into both `\norm{x}` and `\norm*{x}`.
+fn try_parse_paired_delimiter(line: &str) -> Option<(MacroDef, MacroDef)> {
+    let rest = line.strip_prefix("\\DeclarePairedDelimiter")?.trim_start();
+    let (name_raw, a1) = read_braced(rest)?;
+    let (left_d, a2) = read_braced(a1.trim_start())?;
+    let (right_d, _) = read_braced(a2.trim_start())?;
+
+    let name = name_raw.trim().trim_start_matches('\\').to_string();
+    let l = left_d.trim();
+    let r = right_d.trim();
+
+    let base_def = MacroDef {
+        name: name.clone(),
+        specs: vec![ArgSpec::Star, ArgSpec::Optional(None), ArgSpec::Mandatory],
+        body: format!("\\left{} #3 \\right{}", l, r),
+    };
+    let star_def = MacroDef {
+        name: format!("{}*", name),
+        specs: vec![ArgSpec::Mandatory],
+        body: format!("\\left{} #1 \\right{}", l, r),
+    };
+    Some((base_def, star_def))
 }
 
 fn try_parse_declare_math_operator(line: &str) -> Option<MacroDef> {
@@ -75,7 +338,7 @@ fn try_parse_declare_math_operator(line: &str) -> Option<MacroDef> {
     let (op_text, _) = read_braced(after_name.trim_start())?;
     Some(MacroDef {
         name,
-        arity: 0,
+        specs: Vec::new(),
         body: format!("\\operatorname{{{}}}", op_text.trim()),
     })
 }
@@ -100,23 +363,50 @@ fn expand_macros_in_text(text: &str, macros: &BTreeMap<String, MacroDef>, depth:
                 let cmd_name = &text[cmd_start..cmd_end];
                 if let Some(def) = macros.get(cmd_name) {
                     let mut rest = &text[cmd_end..];
-                    let mut args = Vec::with_capacity(def.arity);
+                    let mut args: Vec<Option<String>> = Vec::with_capacity(def.specs.len());
                     let mut ok = true;
-                    for _ in 0..def.arity {
+
+                    for spec in &def.specs {
                         let trimmed_rest = rest.trim_start();
-                        if let Some((arg, after)) = read_braced(trimmed_rest) {
-                            args.push(arg);
-                            rest = after;
-                        } else {
-                            ok = false;
-                            break;
+                        match spec {
+                            ArgSpec::Star => {
+                                if let Some(after_star) = trimmed_rest.strip_prefix('*') {
+                                    args.push(Some("*".to_string()));
+                                    rest = after_star;
+                                } else {
+                                    args.push(None);
+                                }
+                            }
+                            ArgSpec::Optional(default_val) => {
+                                if trimmed_rest.starts_with('[') {
+                                    if let Some(close) = trimmed_rest.find(']') {
+                                        args.push(Some(trimmed_rest[1..close].to_string()));
+                                        rest = &trimmed_rest[close + 1..];
+                                    } else {
+                                        args.push(default_val.clone());
+                                    }
+                                } else {
+                                    args.push(default_val.clone());
+                                }
+                            }
+                            ArgSpec::Mandatory => {
+                                if let Some((arg, after)) = read_braced(trimmed_rest) {
+                                    args.push(Some(arg));
+                                    rest = after;
+                                } else {
+                                    ok = false;
+                                    break;
+                                }
+                            }
                         }
                     }
+
                     if ok {
-                        let mut expanded = def.body.clone();
-                        for (idx, arg) in args.iter().enumerate() {
+                        let mut expanded = evaluate_xparse_conditionals(&def.body, &args);
+                        for (idx, arg_opt) in args.iter().enumerate() {
                             let placeholder = format!("#{}", idx + 1);
-                            expanded = expanded.replace(&placeholder, arg);
+                            let val = arg_opt.as_deref().unwrap_or("");
+                            expanded = expanded.replace(&placeholder, val);
                         }
                         let recursive = expand_macros_in_text(&expanded, macros, depth + 1);
                         out.push_str(&recursive);
@@ -131,6 +421,34 @@ fn expand_macros_in_text(text: &str, macros: &BTreeMap<String, MacroDef>, depth:
         i += ch.len_utf8();
     }
 
+    out
+}
+
+fn evaluate_xparse_conditionals(body: &str, args: &[Option<String>]) -> String {
+    let mut out = body.to_string();
+    for cmd in ["\\IfBooleanTF", "\\IfValueTF"] {
+        while let Some(pos) = out.find(cmd) {
+            let after = &out[pos + cmd.len()..];
+            if let Some((arg_ref, a1)) = read_braced(after.trim_start()) {
+                if let Some((t_branch, a2)) = read_braced(a1.trim_start()) {
+                    if let Some((f_branch, a3)) = read_braced(a2.trim_start()) {
+                        let idx = arg_ref
+                            .trim()
+                            .trim_start_matches('#')
+                            .parse::<usize>()
+                            .unwrap_or(1)
+                            .saturating_sub(1);
+                        let is_present = args.get(idx).and_then(|o| o.as_ref()).is_some();
+                        let replacement = if is_present { t_branch } else { f_branch };
+                        let end_pos = out.len() - a3.len();
+                        out.replace_range(pos..end_pos, &replacement);
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+    }
     out
 }
 

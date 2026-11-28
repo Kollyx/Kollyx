@@ -38,11 +38,12 @@ pub enum AccentKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelimKind {
-    Paren,   // ( )
-    Bracket, // [ ]
-    Brace,   // { }
-    Vert,    // | |
-    Angle,   // \langle \rangle
+    Paren,      // ( )
+    Bracket,    // [ ]
+    Brace,      // { }
+    Vert,       // | | (\lvert, \rvert)
+    DoubleVert, // || || (\lVert, \rVert, \|, \Vert)
+    Angle,      // \langle \rangle
     None,
 }
 
@@ -388,11 +389,16 @@ impl<'a> MathParser<'a> {
             return None;
         }
 
-        // Single non-alpha escaped chars: \{, \}, \,, \;, \:, \!, \ 
+        // Single non-alpha escaped chars: \{, \}, \|, \,, \;, \:, \!, \ 
         let first = self.src.as_bytes()[self.pos];
         if !first.is_ascii_alphabetic() {
             self.pos += 1;
             return match first {
+                b'|' => Some(MathNode::TextRun {
+                    text: "||".to_string(),
+                    font: FontId::Roman,
+                    class: SymbolClass::Ord,
+                }),
                 b'{' | b'}' | b'%' | b'$' | b'&' | b'#' | b'_' => Some(MathNode::Glyph {
                     byte: first,
                     font: FontId::Roman,
@@ -567,6 +573,17 @@ impl<'a> MathParser<'a> {
                 font: FontId::Roman,
                 class: SymbolClass::Ord,
             }),
+            "Vert" | "lVert" | "rVert" => Some(MathNode::TextRun {
+                text: "||".to_string(),
+                font: FontId::Roman,
+                class: SymbolClass::Ord,
+            }),
+            "vert" | "lvert" | "rvert" => Some(MathNode::Glyph {
+                byte: b'|',
+                font: FontId::Roman,
+                class: SymbolClass::Ord,
+                width_em: None,
+            }),
             "left" => {
                 let left_delim = self.parse_delim_token();
                 let inner = self.parse_list();
@@ -604,8 +621,16 @@ impl<'a> MathParser<'a> {
                     "bmatrix" => (DelimKind::Bracket, DelimKind::Bracket),
                     "Bmatrix" => (DelimKind::Brace, DelimKind::Brace),
                     "vmatrix" => (DelimKind::Vert, DelimKind::Vert),
-                    "cases" => (DelimKind::Brace, DelimKind::None),
+                    "Vmatrix" => (DelimKind::DoubleVert, DelimKind::DoubleVert),
+                    "cases" | "dcases" | "rcases" => (DelimKind::Brace, DelimKind::None),
+                    "aligned" | "gathered" | "split" => (DelimKind::None, DelimKind::None),
                     _ => (DelimKind::None, DelimKind::None),
+                };
+
+                let cell_style = if env == "dcases" || env == "aligned" {
+                    MathStyle::Display
+                } else {
+                    MathStyle::Inline
                 };
 
                 let mut rows = Vec::new();
@@ -616,7 +641,7 @@ impl<'a> MathParser<'a> {
                     }
                     let cols: Vec<Vec<MathNode>> = t
                         .split('&')
-                        .map(|cell| parse_math_nodes(cell.trim(), MathStyle::Inline))
+                        .map(|cell| parse_math_nodes(cell.trim(), cell_style))
                         .collect();
                     rows.push(cols);
                 }
@@ -649,11 +674,17 @@ impl<'a> MathParser<'a> {
         for (prefix, kind) in [
             ("\\langle", DelimKind::Angle),
             ("\\rangle", DelimKind::Angle),
+            ("\\lVert", DelimKind::DoubleVert),
+            ("\\rVert", DelimKind::DoubleVert),
+            ("\\Vert", DelimKind::DoubleVert),
+            ("\\|", DelimKind::DoubleVert),
+            ("\\lvert", DelimKind::Vert),
+            ("\\rvert", DelimKind::Vert),
+            ("\\vert", DelimKind::Vert),
             ("\\lbrace", DelimKind::Brace),
             ("\\rbrace", DelimKind::Brace),
             ("\\{", DelimKind::Brace),
             ("\\}", DelimKind::Brace),
-            ("\\|", DelimKind::Vert),
         ] {
             if self.src[self.pos..].starts_with(prefix) {
                 self.pos += prefix.len();
@@ -1167,6 +1198,24 @@ fn draw_vector_delim(
                 x1: cx,
                 y1: bot,
                 x2: cx,
+                y2: top,
+                width: stroke,
+            });
+        }
+        DelimKind::DoubleVert => {
+            let c1 = x + w * 0.32;
+            let c2 = x + w * 0.68;
+            ops.push(MathDrawOp::Line {
+                x1: c1,
+                y1: bot,
+                x2: c1,
+                y2: top,
+                width: stroke,
+            });
+            ops.push(MathDrawOp::Line {
+                x1: c2,
+                y1: bot,
+                x2: c2,
                 y2: top,
                 width: stroke,
             });
