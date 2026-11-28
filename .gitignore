@@ -23,13 +23,13 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-*.pdf
+*.md
 *.tex
-*.bib
-*.csv
-*.json
 *.html
 
-src/
+/dist/
+/generated/
+/src/generated/
+!editors/**
 dist/
 bundle/
