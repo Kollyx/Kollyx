@@ -10,8 +10,55 @@ pub struct EvalContext {
     pub offline: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageKind {
+    Package,
+    Paper,
+}
+
+impl PackageKind {
+    pub fn parse(s: &str) -> Self {
+        if s.trim().eq_ignore_ascii_case("paper") {
+            Self::Paper
+        } else {
+            Self::Package
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Package => "package",
+            Self::Paper => "paper",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageMetaIr {
+    pub name: String,
+    pub version: String,
+    pub kind: PackageKind,
+    pub description: String,
+    pub authors: Vec<String>,
+    pub license: String,
+    pub homepage: Option<String>,
+    pub keywords: Vec<String>,
+    pub registry: Option<String>,
+    pub entry: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencySpec {
+    pub name: String,
+    pub version_req: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuildPlan {
+    pub package: Option<PackageMetaIr>,
+    pub dependencies: Vec<DependencySpec>,
     pub preludes: BTreeMap<String, PreludeIr>,
     pub formal_sets: BTreeMap<String, FormalSpec>,
     pub verify_suites: Vec<VerifySuiteIr>,

@@ -88,6 +88,11 @@ impl Parser {
             TokenKind::AtIdent(name) if name == "verify" || name == "check_eq" => {
                 self.parse_verify().map(Stmt::Verify)
             }
+            TokenKind::AtIdent(name) if name == "package" => self.parse_package().map(Stmt::Package),
+            TokenKind::Ident(name) if name == "package" => self.parse_package().map(Stmt::Package),
+            TokenKind::Ident(name) if name == "dependencies" || name == "deps" => {
+                self.parse_dependencies().map(Stmt::Dependencies)
+            }
             TokenKind::Ident(name) if name == "verify" || name == "check_eq" => {
                 self.parse_verify().map(Stmt::Verify)
             }
@@ -194,6 +199,44 @@ impl Parser {
         Ok(FormalDecl {
             name,
             properties,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_package(&mut self) -> Result<PackageDecl, Diagnostic> {
+        let start = self.advance().span;
+        let name = if let TokenKind::Ident(_) = self.current().kind {
+            self.expect_ident("expected package name after `package`")?
+        } else {
+            "default".to_string()
+        };
+        self.expect(&TokenKind::LBrace, "expected `{` to open `package` block")?;
+        let mut properties = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            properties.push(self.parse_kv_pair()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `package` block")?
+            .span;
+        Ok(PackageDecl {
+            name,
+            properties,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_dependencies(&mut self) -> Result<DependenciesBlock, Diagnostic> {
+        let start = self.advance().span;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `dependencies` block")?;
+        let mut entries = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            entries.push(self.parse_kv_pair()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `dependencies` block")?
+            .span;
+        Ok(DependenciesBlock {
+            entries,
             span: start.merge(end),
         })
     }

@@ -1,6 +1,7 @@
 pub mod bundle;
 pub mod docgen;
 pub mod init;
+pub mod pm;
 pub mod watch;
 
 pub use bundle::{
@@ -11,6 +12,10 @@ pub use docgen::render_project_docs_markdown;
 pub use init::{
     parse_journal_checked, parse_template_checked, scaffold_project, InitOptions, InitReport,
     InitTemplate, ScaffoldedFile,
+};
+pub use pm::{
+    default_local_registry, install_packages, publish_project, search_registry, serve_kpm_registry,
+    InstallReport, KpmEntry, KpmRegistry, PublishOptions, PublishReport,
 };
 pub use watch::{
     collect_watched_files, compute_affected_targets, execute_incremental_cycle,

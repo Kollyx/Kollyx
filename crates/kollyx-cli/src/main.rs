@@ -10,9 +10,11 @@ use klx_analyze::{
 };
 use klx_backend::{
     bundle_project, compile_all_targets, parse_journal_checked, parse_template_checked,
-    run_watch_loop, scaffold_project, render_project_docs_markdown, BundleOptions, InitOptions, WatchConfig,
+    publish_project, render_project_docs_markdown, run_watch_loop, scaffold_project,
+    search_registry, serve_kpm_registry, install_packages, BundleOptions, InitOptions,
+    KpmRegistry, PublishOptions, WatchConfig,
 };
-use klx_eval::{EvalContext, Evaluator};
+use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
 use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
@@ -23,6 +25,10 @@ enum Command {
     Init,
     Doc,
     Bundle,
+    Publish,
+    Install,
+    Search,
+    Registry,
     Watch,
     Fmt,
     Check,
@@ -53,6 +59,11 @@ struct CliArgs {
     once: bool,
     check_fmt: bool,
     anonymize: bool,
+    registry: Option<String>,
+    pkg_spec: Option<String>,
+    pkg_kind: Option<String>,
+    token: Option<String>,
+    dry_run: bool,
     solutions: bool,
     locked: bool,
     online: bool,
@@ -84,6 +95,11 @@ impl Default for CliArgs {
             once: false,
             check_fmt: false,
             anonymize: false,
+            registry: None,
+            pkg_spec: None,
+            pkg_kind: None,
+            token: None,
+            dry_run: false,
             solutions: false,
             locked: false,
             online: true,
@@ -116,6 +132,23 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "bundle" => {
                 cfg.command = Command::Bundle;
                 cfg.arxiv = true;
+                cfg.online = false;
+            }
+            "publish" => {
+                cfg.command = Command::Publish;
+                cfg.online = false;
+            }
+            "install" | "add" => {
+                cfg.command = Command::Install;
+                cfg.online = false;
+            }
+            "search" => {
+                cfg.command = Command::Search;
+                cfg.online = false;
+            }
+            "registry" => {
+                cfg.command = Command::Registry;
+                cfg.port = 4100;
                 cfg.online = false;
             }
             "watch" | "serve" => {
@@ -162,7 +195,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "doc", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "init", "doc", "bundle", "publish", "install", "search", "registry", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -172,7 +205,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `publish`, `install`, `search`, `registry`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -193,6 +226,25 @@ fn apply_flag(
 ) -> Result<(), Diagnostic> {
     match flag {
         "--arxiv" => cfg.arxiv = true,
+        "--dry-run" => cfg.dry_run = true,
+        "--registry" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0025", "cli", Span::NONE, "missing path or URL after `--registry`")
+            })?;
+            cfg.registry = Some(val);
+        }
+        "--kind" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0026", "cli", Span::NONE, "missing `package` or `paper` after `--kind`")
+            })?;
+            cfg.pkg_kind = Some(val);
+        }
+        "--token" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0027", "cli", Span::NONE, "missing token string after `--token`")
+            })?;
+            cfg.token = Some(val);
+        }
         "--force" => cfg.force = true,
         "-j" | "--journal" => {
             let val = args.next().ok_or_else(|| {
@@ -305,6 +357,12 @@ fn apply_flag(
                 } else if cfg.init_dir.is_none() {
                     cfg.init_dir = Some(PathBuf::from(other));
                 }
+            } else if matches!(cfg.command, Command::Install | Command::Search | Command::Registry) {
+                if cfg.pkg_spec.is_none() && other != "serve" {
+                    cfg.pkg_spec = Some(other.to_string());
+                } else if other == "serve" {
+                    cfg.serve = true;
+                }
             } else {
                 cfg.file = PathBuf::from(other);
                 cfg.explicit_file = true;
@@ -318,6 +376,10 @@ fn apply_flag(
                 "--author",
                 "--force",
                 "--arxiv",
+                "--registry",
+                "--kind",
+                "--token",
+                "--dry-run",
                 "--serve",
                 "--port",
                 "--once",
@@ -367,6 +429,10 @@ COMMANDS:\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
   doc      Generate Markdown API docs from /// and /** */ docstrings in .klx (-o FILE)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
+  publish  Publish a `.klx` package or compiled paper (PDF/HTML/.klxpkg) to the KPM registry\n  \
+  install  Install a KPM package (`kollyx install <pkg>[@ver]`) or all `dependencies` into `.kollyx/packages/`\n  \
+  search   Search published packages and papers in the KPM registry\n  \
+  registry Start the self-hosted KPM HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
   syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
@@ -456,6 +522,10 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Init => "init",
             Command::Doc => "doc",
             Command::Bundle => "bundle",
+            Command::Publish => "publish",
+            Command::Install => "install",
+            Command::Search => "search",
+            Command::Registry => "registry",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
             Command::Check => "check",
@@ -534,6 +604,59 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return run_init_command(args);
     }
 
+    if args.command == Command::Search {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
+        let matches = search_registry(args.pkg_spec.as_deref(), &reg).map_err(|d| (d, String::new()))?;
+        println!(
+            "Kollyx Package & Paper Registry (`{}`) — {} result(s):\n",
+            reg.display(),
+            matches.len()
+        );
+        for e in &matches {
+            println!(
+                "  • [{:<7}] {:<20} v{:<8} (Formal: {}% | CAS: {}/{}) — {}",
+                e.kind.to_uppercase(),
+                e.name,
+                e.version,
+                e.formal_coverage_pct,
+                e.cas_passed,
+                e.cas_total,
+                e.title
+            );
+        }
+        return Ok(false);
+    }
+
+    if args.command == Command::Registry {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
+        let reg_dir = match reg {
+            KpmRegistry::LocalDir(d) => d,
+            KpmRegistry::RemoteHttp(_) => cwd.join(".kollyx").join("registry"),
+        };
+        serve_kpm_registry(&reg_dir, args.port, args.once).map_err(|d| (d, String::new()))?;
+        return Ok(false);
+    }
+
+    if args.command == Command::Install && args.pkg_spec.is_some() {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
+        let reports = install_packages(args.pkg_spec.as_deref(), None, &reg, &cwd)
+            .map_err(|d| (d, String::new()))?;
+        for r in reports {
+            println!(
+                "✓ Installed [{}] {}@{} ({} files) -> {}",
+                r.kind,
+                r.name,
+                r.version,
+                r.files_extracted,
+                r.install_dir.display()
+            );
+        }
+        return Ok(false);
+    }
+
     if args.command == Command::Pdf {
         return run_standalone_pdf(args);
     }
@@ -605,6 +728,23 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return run_doc_command(args, &plan, &file_str);
     }
 
+    if args.command == Command::Install {
+        let reg = KpmRegistry::parse(args.registry.as_deref(), base_dir);
+        let reports = install_packages(args.pkg_spec.as_deref(), Some(&plan), &reg, base_dir)
+            .map_err(|d| (d, dsl_source.clone()))?;
+        for r in reports {
+            println!(
+                "✓ Installed [{}] {}@{} ({} files) -> {}",
+                r.kind,
+                r.name,
+                r.version,
+                r.files_extracted,
+                r.install_dir.display()
+            );
+        }
+        return Ok(false);
+    }
+
     let write_lock = matches!(args.command, Command::Build | Command::Lock) && !args.locked;
     let resolution = resolve_plan(&plan, &dsl_source, &file_str, base_dir, false)
         .map_err(|d| (d, dsl_source.clone()))?;
@@ -659,7 +799,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(true);
     }
 
-    if matches!(args.command, Command::Build | Command::Bundle | Command::Check) {
+    if matches!(args.command, Command::Build | Command::Bundle | Command::Check | Command::Publish) {
         println!(
             "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
             file_str,
@@ -922,6 +1062,46 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 }
             }
         }
+        Command::Publish => {
+            if error_count > 0 {
+                eprintln!(
+                    "✗ Publish aborted due to {} error(s): all static and symbolic checks must pass first.",
+                    error_count
+                );
+                return Ok(true);
+            }
+            let reg = KpmRegistry::parse(
+                args.registry.as_deref().or_else(|| {
+                    plan.package.as_ref().and_then(|p| p.registry.as_deref())
+                }),
+                base_dir,
+            );
+            let kind_override = args.pkg_kind.as_deref().map(PackageKind::parse);
+            let opts = PublishOptions {
+                kind_override,
+                registry: reg,
+                token: args.token.clone(),
+                dry_run: args.dry_run,
+            };
+            let rep = publish_project(&args.file, &plan, &index, &resolution, base_dir, &opts)
+                .map_err(|d| (d, dsl_source.clone()))?;
+            println!(
+                "✓ [3/3] {} [{}] {}@{} ({} bytes, {} file(s))",
+                if rep.dry_run { "Packaged (dry-run)" } else { "Published" },
+                rep.entry.kind,
+                rep.entry.name,
+                rep.entry.version,
+                rep.entry.size_bytes,
+                rep.files_included.len()
+            );
+            println!("  • Archive:   {}", rep.archive_path.display());
+            println!("  • Registry:  {}", rep.registry_display);
+            println!("  • SHA-256:   {}", rep.entry.sha256);
+            println!(
+                "  • Proofs:    Formalization Coverage {}% | CAS {}/{}",
+                rep.entry.formal_coverage_pct, rep.entry.cas_passed, rep.entry.cas_total
+            );
+        }
         Command::Build => {
             if error_count > 0 {
                 eprintln!(
@@ -952,7 +1132,16 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
             }
         }
-        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch | Command::Init | Command::Doc => unreachable!(),
+        Command::Help
+        | Command::Pdf
+        | Command::Lint
+        | Command::Fmt
+        | Command::Watch
+        | Command::Init
+        | Command::Doc
+        | Command::Install
+        | Command::Search
+        | Command::Registry => unreachable!(),
     }
 
     Ok(error_count > 0)

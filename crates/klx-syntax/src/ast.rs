@@ -18,6 +18,8 @@ pub enum Stmt {
     VarDecl(VarDecl),
     Formal(FormalDecl),
     Verify(VerifyDecl),
+    Package(PackageDecl),
+    Dependencies(DependenciesBlock),
     Sources(SourceBlock),
     Target(TargetBlock),
     For(ForStmt),
@@ -57,6 +59,19 @@ pub struct VerifyDecl {
     pub kind_keyword: String,
     pub name: String,
     pub body: Vec<BodyItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageDecl {
+    pub name: String,
+    pub properties: Vec<KvPair>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependenciesBlock {
+    pub entries: Vec<KvPair>,
     pub span: Span,
 }
 

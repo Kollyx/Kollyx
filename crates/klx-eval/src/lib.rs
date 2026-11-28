@@ -7,8 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use klx_syntax::{
     parse_str, suggest_closest, BinaryOp, BodyItem, Diagnostic, Expr, ForStmt, FormalDecl, IfStmt,
-    KvPair, Modifier, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt, TargetBlock,
-    TargetKind, VerifyDecl,
+    KvPair, Modifier, PackageDecl, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt,
+    TargetBlock, TargetKind, VerifyDecl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,13 +94,26 @@ impl Evaluator {
         self.record_doc_for_stmt(stmt, ns);
         match stmt {
             Stmt::Import(imp) => {
-                let mut resolved_path = self.base_dir.join(&imp.path);
-                if !resolved_path.exists() {
-                    let cwd_candidate = Path::new(".").join(&imp.path);
-                    if cwd_candidate.exists() {
-                        resolved_path = cwd_candidate;
+                let resolved_path = if let Some(pkg_spec) = imp.path.strip_prefix("pkg:").or_else(|| imp.path.strip_prefix("kpm:")) {
+                    resolve_installed_pkg_entry(&self.base_dir, pkg_spec).ok_or_else(|| {
+                        Diagnostic::error(
+                            "E0201",
+                            &self.file,
+                            imp.span,
+                            format!("installed KPM package `{}` not found in `.kollyx/packages/`", pkg_spec),
+                        )
+                        .with_hint(format!("run `kollyx install {}` first", pkg_spec))
+                    })?
+                } else {
+                    let mut p = self.base_dir.join(&imp.path);
+                    if !p.exists() {
+                        let cwd_candidate = Path::new(".").join(&imp.path);
+                        if cwd_candidate.exists() {
+                            p = cwd_candidate;
+                        }
                     }
-                }
+                    p
+                };
                 let src = fs::read_to_string(&resolved_path).map_err(|e| {
                     Diagnostic::error(
                         "E0201",
@@ -136,6 +149,8 @@ impl Evaluator {
             }
             Stmt::Formal(f) => self.eval_formal(f)?,
             Stmt::Verify(v) => self.eval_verify(v)?,
+            Stmt::Package(p) => self.eval_package(p)?,
+            Stmt::Dependencies(d) => self.eval_dependencies(d)?,
             Stmt::Sources(s) => self.eval_sources(s),
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
@@ -165,6 +180,7 @@ impl Evaluator {
             Stmt::VarDecl(v) => ("var", format!("@{}", v.name), v.span.start),
             Stmt::Formal(f) => ("formal", f.name.clone(), f.span.start),
             Stmt::Verify(v) => ("verify", v.name.clone(), v.span.start),
+            Stmt::Package(p) => ("package", p.name.clone(), p.span.start),
             Stmt::Sources(s) => ("sources", s.name.clone(), s.span.start),
             Stmt::Target(t) => (t.kind.as_str(), t.name.clone(), t.span.start),
             _ => return,
@@ -192,6 +208,84 @@ impl Evaluator {
             doc,
             file: self.cur_file.clone(),
         });
+    }
+
+    fn eval_package(&mut self, p: &PackageDecl) -> Result<(), Diagnostic> {
+        let mut version = "0.1.0".to_string();
+        let mut kind = PackageKind::Package;
+        let mut description = String::new();
+        let mut authors = Vec::new();
+        let mut license = "MIT".to_string();
+        let mut homepage = None;
+        let mut keywords = Vec::new();
+        let mut registry = None;
+        let mut entry = "kollyx.klx".to_string();
+
+        for kv in &p.properties {
+            let val = self.eval_expr(&kv.value)?;
+            match kv.key.as_str() {
+                "version" => version = val.as_string(),
+                "kind" => kind = PackageKind::parse(&val.as_string()),
+                "description" => description = val.as_string(),
+                "authors" | "author" => authors = val.as_string_vec(),
+                "license" => license = val.as_string(),
+                "home" | "homepage" => homepage = Some(val.as_string()),
+                "keywords" => keywords = val.as_string_vec(),
+                "registry" => registry = Some(val.as_string()),
+                "entry" | "main" => entry = val.as_string(),
+                unknown => {
+                    let allowed = [
+                        "version",
+                        "kind",
+                        "description",
+                        "authors",
+                        "license",
+                        "home",
+                        "homepage",
+                        "keywords",
+                        "registry",
+                        "entry",
+                    ];
+                    let mut diag = Diagnostic::error(
+                        "E0210",
+                        &self.file,
+                        kv.span,
+                        format!("unknown property `{}` in `package` block", unknown),
+                    );
+                    if let Some(c) = suggest_closest(unknown, allowed) {
+                        diag = diag.with_hint(format!("did you mean `{}`?", c));
+                    }
+                    return Err(diag);
+                }
+            }
+        }
+
+        self.plan.package = Some(PackageMetaIr {
+            name: p.name.clone(),
+            version,
+            kind,
+            description,
+            authors,
+            license,
+            homepage,
+            keywords,
+            registry,
+            entry,
+            span: p.span,
+        });
+        Ok(())
+    }
+
+    fn eval_dependencies(&mut self, d: &klx_syntax::DependenciesBlock) -> Result<(), Diagnostic> {
+        for kv in &d.entries {
+            let val = self.eval_expr(&kv.value)?;
+            self.plan.dependencies.push(DependencySpec {
+                name: kv.key.clone(),
+                version_req: val.as_string(),
+                span: kv.span,
+            });
+        }
+        Ok(())
     }
 
     fn eval_formal(&mut self, f: &FormalDecl) -> Result<(), Diagnostic> {
@@ -1226,6 +1320,32 @@ pub fn evaluate_file(path: &Path, ctx: EvalContext) -> Result<BuildPlan, Diagnos
     let program = parse_str(&src, &file_str)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     Evaluator::new(ctx, base_dir, file_str).eval_program(&program)
+}
+
+fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
+    let (pkg_name, req_ver) = match spec.split_once('@') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (spec.trim(), None),
+    };
+    let pkg_root = base_dir.join(".kollyx").join("packages").join(pkg_name);
+    if !pkg_root.exists() {
+        return None;
+    }
+    if let Some(ver) = req_ver {
+        let cand = pkg_root.join(ver).join("kollyx.klx");
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    // Otherwise pick the highest installed version directory
+    let mut versions: Vec<PathBuf> = fs::read_dir(&pkg_root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p.join("kollyx.klx").exists())
+        .collect();
+    versions.sort();
+    versions.pop().map(|v| v.join("kollyx.klx"))
 }
 
 fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String, FormalStatus, ProverKind) {

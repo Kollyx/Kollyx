@@ -1,0 +1,1502 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+
+use klx_analyze::DocumentIndex;
+use klx_eval::{BuildPlan, PackageKind, TargetIr};
+use klx_resolve::{sha256_bytes, sha256_hex, ResolutionReport};
+use klx_syntax::{Diagnostic, Span};
+
+use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
+use crate::compile_all_targets;
+
+#[derive(Debug, Clone)]
+pub enum KpmRegistry {
+    LocalDir(PathBuf),
+    RemoteHttp(String),
+}
+
+impl KpmRegistry {
+    pub fn parse(raw: Option<&str>, base_dir: &Path) -> Self {
+        match raw {
+            Some(s) if s.starts_with("http://") || s.starts_with("https://") => {
+                Self::RemoteHttp(s.trim_end_matches('/').to_string())
+            }
+            Some(s) => Self::LocalDir(PathBuf::from(s)),
+            None => default_local_registry(base_dir),
+        }
+    }
+
+    pub fn display(&self) -> String {
+        match self {
+            Self::LocalDir(p) => p.display().to_string(),
+            Self::RemoteHttp(u) => u.clone(),
+        }
+    }
+}
+
+pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
+    if let Ok(custom) = env::var("KOLLYX_REGISTRY") {
+        if custom.starts_with("http://") || custom.starts_with("https://") {
+            return KpmRegistry::RemoteHttp(custom.trim_end_matches('/').to_string());
+        }
+        return KpmRegistry::LocalDir(PathBuf::from(custom));
+    }
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base_dir.to_path_buf());
+    KpmRegistry::LocalDir(home.join(".kollyx").join("registry"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KpmEntry {
+    pub name: String,
+    pub version: String,
+    pub kind: String, // "package" | "paper"
+    pub title: String,
+    pub description: String,
+    pub authors: Vec<String>,
+    pub license: String,
+    pub homepage: Option<String>,
+    pub keywords: Vec<String>,
+    pub sha256: String,
+    pub size_bytes: usize,
+    pub formal_coverage_pct: usize,
+    pub cas_passed: usize,
+    pub cas_total: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct PublishOptions {
+    pub kind_override: Option<PackageKind>,
+    pub registry: KpmRegistry,
+    pub token: Option<String>,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PublishReport {
+    pub entry: KpmEntry,
+    pub archive_path: PathBuf,
+    pub registry_display: String,
+    pub files_included: Vec<String>,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallReport {
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    pub sha256: String,
+    pub install_dir: PathBuf,
+    pub files_extracted: usize,
+}
+
+/// Builds a `.klxpkg` archive (USTAR + GZIP) from the project and publishes it to a local or HTTP KPM registry.
+pub fn publish_project(
+    klx_file: &Path,
+    plan: &BuildPlan,
+    index: &DocumentIndex,
+    resolution: &ResolutionReport,
+    base_dir: &Path,
+    opts: &PublishOptions,
+) -> Result<PublishReport, Diagnostic> {
+    let first_paper = plan.targets.iter().find_map(|t| match t {
+        TargetIr::Paper(p) => Some(p),
+        _ => None,
+    });
+
+    let (name, version, default_kind, description, mut authors, license, homepage, keywords) =
+        if let Some(pkg) = &plan.package {
+            (
+                pkg.name.clone(),
+                pkg.version.clone(),
+                pkg.kind,
+                pkg.description.clone(),
+                pkg.authors.clone(),
+                pkg.license.clone(),
+                pkg.homepage.clone(),
+                pkg.keywords.clone(),
+            )
+        } else if let Some(paper) = first_paper {
+            (
+                sanitize_pkg_name(&paper.name),
+                "0.1.0".to_string(),
+                PackageKind::Paper,
+                paper.title.clone(),
+                paper.authors.clone(),
+                "MIT".to_string(),
+                None,
+                vec!["paper".to_string()],
+            )
+        } else {
+            let fallback_name = klx_file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("kollyx-pkg")
+                .to_string();
+            (
+                sanitize_pkg_name(&fallback_name),
+                "0.1.0".to_string(),
+                PackageKind::Package,
+                "Kollyx reusable package".to_string(),
+                vec!["Kollyx Author".to_string()],
+                "MIT".to_string(),
+                None,
+                Vec::new(),
+            )
+        };
+
+    if authors.is_empty() {
+        if let Some(paper) = first_paper {
+            authors = paper.authors.clone();
+        }
+    }
+
+    let kind = opts.kind_override.unwrap_or(default_kind);
+    let title = first_paper
+        .map(|p| p.title.clone())
+        .unwrap_or_else(|| name.clone());
+
+    // Collect payload files for `.klxpkg`
+    let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
+
+    if let Ok(klx_bytes) = fs::read(klx_file) {
+        payload.push(("kollyx.klx".to_string(), klx_bytes));
+    }
+    for extra in ["README.md", "LICENSE"] {
+        let p = base_dir.join(extra);
+        if let Ok(b) = fs::read(&p) {
+            payload.push((extra.to_string(), b));
+        }
+    }
+
+    // Include `shared/*.klx`
+    let shared_dir = base_dir.join("shared");
+    if let Ok(entries) = fs::read_dir(&shared_dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|ext| ext == "klx") {
+                if let (Some(fname), Ok(bytes)) = (p.file_name().and_then(|n| n.to_str()), fs::read(&p)) {
+                    payload.push((format!("shared/{}", fname), bytes));
+                }
+            }
+        }
+    }
+
+    // Include paper inputs and compiled artifacts if publishing a `paper` (or if paper targets exist)
+    if let Some(paper) = first_paper {
+        for inp in &paper.inputs {
+            let p = base_dir.join(inp);
+            if let Ok(bytes) = fs::read(&p) {
+                payload.push((inp.replace('\\', "/"), bytes));
+            }
+        }
+        if kind == PackageKind::Paper {
+            let artifacts = compile_all_targets(plan, index, resolution, base_dir, Some(&paper.name))?;
+            let mut added_pdf = false;
+            let mut added_html = false;
+            for art in artifacts {
+                if art.kind == "pdf" && !added_pdf {
+                    if let Ok(bytes) = fs::read(&art.path) {
+                        payload.push(("paper.pdf".to_string(), bytes));
+                        added_pdf = true;
+                    }
+                }
+                if art.kind == "web-paper" && !added_html {
+                    if let Ok(bytes) = fs::read(&art.path) {
+                        payload.push(("paper.html".to_string(), bytes));
+                        added_html = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut entry = KpmEntry {
+        name: name.clone(),
+        version: version.clone(),
+        kind: kind.as_str().to_string(),
+        title,
+        description,
+        authors,
+        license,
+        homepage,
+        keywords,
+        sha256: String::new(),
+        size_bytes: 0,
+        formal_coverage_pct: index.formal_coverage.coverage_pct,
+        cas_passed: index.cas_report.passed_checks(),
+        cas_total: index.cas_report.total_checks(),
+    };
+
+    // Add `kpm.json` manifest as the first entry
+    let manifest_json = render_kpm_entry_json(&entry);
+    payload.insert(0, ("kpm.json".to_string(), manifest_json.into_bytes()));
+
+    let tar_refs: Vec<(&str, &[u8])> = payload
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let tar_bytes = build_ustar_archive(&tar_refs);
+    let pkg_bytes = compress_gzip(&tar_bytes);
+
+    entry.sha256 = sha256_hex(&sha256_bytes(&pkg_bytes));
+    entry.size_bytes = pkg_bytes.len();
+
+    let dist_pkg_dir = base_dir.join("dist").join("kpm");
+    let _ = fs::create_dir_all(&dist_pkg_dir);
+    let local_pkg_path = dist_pkg_dir.join(format!("{}-{}.klxpkg", entry.name, entry.version));
+    fs::write(&local_pkg_path, &pkg_bytes)
+        .map_err(|e| Diagnostic::file_error("E0970", &local_pkg_path, &e))?;
+
+    if !opts.dry_run {
+        match &opts.registry {
+            KpmRegistry::LocalDir(reg_dir) => {
+                store_package_in_local_registry(reg_dir, &entry, &pkg_bytes, &payload)?;
+            }
+            KpmRegistry::RemoteHttp(base_url) => {
+                publish_over_http(base_url, &entry, &pkg_bytes, opts.token.as_deref())?;
+            }
+        }
+    }
+
+    let files_included = payload.into_iter().map(|(n, _)| n).collect();
+    Ok(PublishReport {
+        entry,
+        archive_path: local_pkg_path,
+        registry_display: opts.registry.display(),
+        files_included,
+        dry_run: opts.dry_run,
+    })
+}
+
+fn store_package_in_local_registry(
+    reg_dir: &Path,
+    entry: &KpmEntry,
+    pkg_bytes: &[u8],
+    payload: &[(String, Vec<u8>)],
+) -> Result<(), Diagnostic> {
+    let ver_dir = reg_dir.join("packages").join(&entry.name).join(&entry.version);
+    fs::create_dir_all(&ver_dir).map_err(|e| Diagnostic::file_error("E0971", &ver_dir, &e))?;
+
+    let archive_dest = ver_dir.join(format!("{}-{}.klxpkg", entry.name, entry.version));
+    fs::write(&archive_dest, pkg_bytes)
+        .map_err(|e| Diagnostic::file_error("E0971", &archive_dest, &e))?;
+
+    let meta_dest = ver_dir.join("kpm.json");
+    fs::write(&meta_dest, render_kpm_entry_json(entry).as_bytes())
+        .map_err(|e| Diagnostic::file_error("E0971", &meta_dest, &e))?;
+
+    // If it's a paper, also publish browsable `paper.html` & `paper.pdf` under `papers/<name>/<version>/`
+    if entry.kind == "paper" {
+        let paper_dir = reg_dir.join("papers").join(&entry.name).join(&entry.version);
+        let _ = fs::create_dir_all(&paper_dir);
+        for (fname, bytes) in payload {
+            if fname == "paper.pdf" || fname == "paper.html" {
+                let _ = fs::write(paper_dir.join(fname), bytes);
+            }
+        }
+    }
+
+    // Update `<reg_dir>/index.json`
+    let index_path = reg_dir.join("index.json");
+    let mut entries = load_local_registry_index(&index_path);
+    entries.retain(|e| !(e.name == entry.name && e.version == entry.version));
+    entries.push(entry.clone());
+    entries.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
+
+    let index_json = render_registry_index_json(&entries);
+    fs::write(&index_path, index_json.as_bytes())
+        .map_err(|e| Diagnostic::file_error("E0971", &index_path, &e))?;
+
+    Ok(())
+}
+
+/// Installs a KPM package (or all `dependencies` in `kollyx.klx`) into `.kollyx/packages/<name>/<version>/`.
+pub fn install_packages(
+    spec: Option<&str>,
+    plan: Option<&BuildPlan>,
+    registry: &KpmRegistry,
+    base_dir: &Path,
+) -> Result<Vec<InstallReport>, Diagnostic> {
+    let mut targets: Vec<(String, Option<String>)> = Vec::new();
+    if let Some(s) = spec {
+        let (n, v) = match s.split_once('@') {
+            Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
+            None => (s.trim().to_string(), None),
+        };
+        targets.push((n, v));
+    } else if let Some(pl) = plan {
+        for dep in &pl.dependencies {
+            let v = dep.version_req.trim().trim_start_matches('^').trim_start_matches('=');
+            let opt_v = if v == "*" || v.is_empty() {
+                None
+            } else {
+                Some(v.to_string())
+            };
+            targets.push((dep.name.clone(), opt_v));
+        }
+    }
+
+    if targets.is_empty() {
+        return Err(Diagnostic::error(
+            "E0972",
+            "kollyx install",
+            Span::NONE,
+            "no package specified and no `dependencies { ... }` block found in `kollyx.klx`",
+        )
+        .with_hint("run `kollyx install <name>` or add a `dependencies { pkg: \"0.1.0\"; }` block"));
+    }
+
+    let entries = fetch_registry_index(registry)?;
+    let mut reports = Vec::new();
+
+    for (name, req_ver) in targets {
+        let matched = entries
+            .iter()
+            .filter(|e| e.name == name)
+            .filter(|e| req_ver.as_ref().is_none_or(|v| &e.version == v))
+            .max_by(|a, b| a.version.cmp(&b.version))
+            .cloned()
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    "E0973",
+                    "kollyx install",
+                    Span::NONE,
+                    format!(
+                        "package `{}`{} not found in KPM registry `{}`",
+                        name,
+                        req_ver.as_ref().map(|v| format!("@{}", v)).unwrap_or_default(),
+                        registry.display()
+                    ),
+                )
+                .with_hint("run `kollyx search` to list available packages and papers")
+            })?;
+
+        let pkg_bytes = fetch_package_bytes(registry, &matched.name, &matched.version)?;
+        let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
+        if !matched.sha256.is_empty() && actual_sha != matched.sha256 {
+            return Err(Diagnostic::error(
+                "E0974",
+                "kollyx install",
+                Span::NONE,
+                format!(
+                    "SHA-256 checksum mismatch for `{}@{}` (expected {}, got {})",
+                    matched.name, matched.version, matched.sha256, actual_sha
+                ),
+            ));
+        }
+
+        let tar_bytes = decompress_gzip(&pkg_bytes).map_err(|e| {
+            Diagnostic::error("E0975", "kollyx install", Span::NONE, format!("corrupt `.klxpkg` archive: {}", e))
+        })?;
+        let extracted = extract_ustar_archive(&tar_bytes);
+
+        let install_dir = base_dir
+            .join(".kollyx")
+            .join("packages")
+            .join(&matched.name)
+            .join(&matched.version);
+        fs::create_dir_all(&install_dir)
+            .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
+
+        let mut files_extracted = 0usize;
+        for (rel_path, content) in extracted {
+            if rel_path.contains("..") || rel_path.starts_with('/') {
+                continue;
+            }
+            let out_p = install_dir.join(&rel_path);
+            if let Some(parent) = out_p.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::write(&out_p, &content).is_ok() {
+                files_extracted += 1;
+            }
+        }
+
+        reports.push(InstallReport {
+            name: matched.name,
+            version: matched.version,
+            kind: matched.kind,
+            sha256: actual_sha,
+            install_dir,
+            files_extracted,
+        });
+    }
+
+    update_kpm_lockfile(base_dir, &reports, &registry.display());
+    Ok(reports)
+}
+
+pub fn search_registry(query: Option<&str>, registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
+    let entries = fetch_registry_index(registry)?;
+    let q = query.unwrap_or("").trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Ok(entries);
+    }
+    Ok(entries
+        .into_iter()
+        .filter(|e| {
+            e.name.to_ascii_lowercase().contains(&q)
+                || e.title.to_ascii_lowercase().contains(&q)
+                || e.description.to_ascii_lowercase().contains(&q)
+                || e.kind.to_ascii_lowercase().contains(&q)
+                || e.authors.iter().any(|a| a.to_ascii_lowercase().contains(&q))
+                || e.keywords.iter().any(|k| k.to_ascii_lowercase().contains(&q))
+        })
+        .collect())
+}
+
+fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport], registry: &str) {
+    let lock_path = base_dir.join("kpm.lock");
+    let mut existing: BTreeMap<String, (String, String, String)> = BTreeMap::new();
+    if let Ok(raw) = fs::read_to_string(&lock_path) {
+        let mut cur_name = String::new();
+        let mut cur_ver = String::new();
+        let mut cur_kind = String::new();
+        let mut cur_sha = String::new();
+        for line in raw.lines() {
+            let t = line.trim();
+            if t == "[[package]]" {
+                if !cur_name.is_empty() {
+                    existing.insert(cur_name.clone(), (cur_ver.clone(), cur_kind.clone(), cur_sha.clone()));
+                }
+                cur_name.clear();
+                cur_ver.clear();
+                cur_kind.clear();
+                cur_sha.clear();
+            } else if let Some(v) = extract_toml_str(t, "name") {
+                cur_name = v;
+            } else if let Some(v) = extract_toml_str(t, "version") {
+                cur_ver = v;
+            } else if let Some(v) = extract_toml_str(t, "kind") {
+                cur_kind = v;
+            } else if let Some(v) = extract_toml_str(t, "sha256") {
+                cur_sha = v;
+            }
+        }
+        if !cur_name.is_empty() {
+            existing.insert(cur_name, (cur_ver, cur_kind, cur_sha));
+        }
+    }
+
+    for rep in installed {
+        existing.insert(
+            rep.name.clone(),
+            (rep.version.clone(), rep.kind.clone(), rep.sha256.clone()),
+        );
+    }
+
+    let mut out = String::from("# Kollyx Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
+    for (name, (ver, kind, sha)) in existing {
+        out.push_str("[[package]]\n");
+        out.push_str(&format!("name = \"{}\"\n", name));
+        out.push_str(&format!("version = \"{}\"\n", ver));
+        out.push_str(&format!("kind = \"{}\"\n", kind));
+        out.push_str(&format!("registry = \"{}\"\n", registry.replace('\\', "/")));
+        out.push_str(&format!("sha256 = \"{}\"\n\n", sha));
+    }
+    let _ = fs::write(lock_path, out.as_bytes());
+}
+
+fn extract_toml_str(line: &str, key: &str) -> Option<String> {
+    let rest = line.strip_prefix(key)?.trim_start();
+    let rest = rest.strip_prefix('=')?.trim();
+    if rest.starts_with('"') && rest.ends_with('"') && rest.len() >= 2 {
+        Some(rest[1..rest.len() - 1].to_string())
+    } else {
+        None
+    }
+}
+
+// ============================================================================
+// Built-in KPM HTTP Registry Server (`kollyx registry serve`)
+// ============================================================================
+
+pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), Diagnostic> {
+    fs::create_dir_all(reg_dir).map_err(|e| Diagnostic::file_error("E0971", reg_dir, &e))?;
+    let addr = format!("127.0.0.1:{}", port);
+    let listener = TcpListener::bind(&addr).map_err(|e| {
+        Diagnostic::error(
+            "E0976",
+            "kollyx registry serve",
+            Span::NONE,
+            format!("failed to bind KPM registry server on `http://{}`: {}", addr, e),
+        )
+    })?;
+
+    println!(
+        "📦 Kollyx Package & Paper Registry (KPM) listening on http://{}\n   \
+         ├─ Web Portal:   http://{}/\n   \
+         ├─ Index API:    http://{}/api/index.json\n   \
+         ├─ Publish API:  POST http://{}/api/publish\n   \
+         └─ Storage Dir:  {}\n",
+        addr,
+        addr,
+        addr,
+        addr,
+        reg_dir.display()
+    );
+
+    if once {
+        return Ok(());
+    }
+
+    for stream in listener.incoming().flatten() {
+        let dir = reg_dir.to_path_buf();
+        std::thread::spawn(move || {
+            handle_registry_request(stream, &dir);
+        });
+    }
+    Ok(())
+}
+
+fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
+    let mut raw = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end;
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => return,
+            Ok(n) => {
+                raw.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = find_bytes(&raw, b"\r\n\r\n") {
+                    header_end = pos + 4;
+                    break;
+                }
+                if raw.len() > 65536 {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+
+    let header_str = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let first_line = header_str.lines().next().unwrap_or("GET / HTTP/1.1");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let path = parts.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+
+    let content_len = header_str
+        .lines()
+        .find_map(|l| {
+            let lower = l.to_ascii_lowercase();
+            lower
+                .strip_prefix("content-length:")
+                .and_then(|v| v.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+
+    while raw.len() < header_end + content_len {
+        match stream.read(&mut tmp) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => raw.extend_from_slice(&tmp[..n]),
+        }
+    }
+
+    if method == "POST" && path == "/api/publish" {
+        let body = &raw[header_end..(header_end + content_len).min(raw.len())];
+        match ingest_published_archive(reg_dir, body) {
+            Ok(entry) => {
+                let json = render_kpm_entry_json(&entry);
+                write_http_response(&mut stream, "200 OK", "application/json", json.as_bytes());
+            }
+            Err(err) => {
+                let msg = format!("{{\"error\": \"{}\"}}", err.replace('"', "\\\""));
+                write_http_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes());
+            }
+        }
+        return;
+    }
+
+    if path == "/api/index.json" {
+        let entries = load_local_registry_index(&reg_dir.join("index.json"));
+        let json = render_registry_index_json(&entries);
+        write_http_response(&mut stream, "200 OK", "application/json", json.as_bytes());
+        return;
+    }
+
+    if let Some(rest) = path.as_str().strip_prefix("/api/packages/") {
+        if let Some((name, file)) = rest.split_once('/') {
+            if let Some(ver_file) = file.strip_suffix(".klxpkg") {
+                let ver = ver_file
+                    .strip_prefix(&format!("{}-", name))
+                    .unwrap_or(ver_file);
+                let pkg_path = reg_dir
+                    .join("packages")
+                    .join(name)
+                    .join(ver)
+                    .join(format!("{}-{}.klxpkg", name, ver));
+                if let Ok(bytes) = fs::read(&pkg_path) {
+                    write_http_response(&mut stream, "200 OK", "application/gzip", &bytes);
+                    return;
+                }
+            }
+        }
+        write_http_response(&mut stream, "404 Not Found", "text/plain", b"Package Not Found");
+        return;
+    }
+
+    if let Some(rest) = path.as_str().strip_prefix("/papers/") {
+        let segs: Vec<&str> = rest.trim_matches('/').split('/').collect();
+        if segs.len() >= 2 {
+            let name = segs[0];
+            let ver = segs[1];
+            let file_name = segs.get(2).copied().unwrap_or("paper.html");
+            let file_path = reg_dir.join("papers").join(name).join(ver).join(file_name);
+            if let Ok(bytes) = fs::read(&file_path) {
+                let ctype = if file_name.ends_with(".pdf") {
+                    "application/pdf"
+                } else {
+                    "text/html; charset=utf-8"
+                };
+                write_http_response(&mut stream, "200 OK", ctype, &bytes);
+                return;
+            }
+        }
+        write_http_response(&mut stream, "404 Not Found", "text/plain", b"Paper Not Found");
+        return;
+    }
+
+    if path == "/" {
+        let entries = load_local_registry_index(&reg_dir.join("index.json"));
+        let html = render_registry_portal_html(&entries);
+        write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+        return;
+    }
+
+    write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
+}
+
+fn ingest_published_archive(reg_dir: &Path, pkg_bytes: &[u8]) -> Result<KpmEntry, String> {
+    let tar_bytes = decompress_gzip(pkg_bytes)?;
+    let files = extract_ustar_archive(&tar_bytes);
+    let manifest_bytes = files
+        .iter()
+        .find(|(n, _)| n == "kpm.json")
+        .map(|(_, b)| b.as_slice())
+        .ok_or_else(|| "missing `kpm.json` inside `.klxpkg`".to_string())?;
+    let manifest_str = String::from_utf8_lossy(manifest_bytes);
+    let mut entry = parse_single_entry_json(&manifest_str)
+        .ok_or_else(|| "invalid `kpm.json` manifest".to_string())?;
+    entry.sha256 = sha256_hex(&sha256_bytes(pkg_bytes));
+    entry.size_bytes = pkg_bytes.len();
+    store_package_in_local_registry(reg_dir, &entry, pkg_bytes, &files)
+        .map_err(|d| d.message)?;
+    Ok(entry)
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status,
+        content_type,
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body);
+}
+
+fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
+    let mut cards = String::new();
+    for e in entries {
+        let badge_cls = if e.kind == "paper" { "badge-paper" } else { "badge-pkg" };
+        let paper_actions = if e.kind == "paper" {
+            format!(
+                "<a class=\"btn\" href=\"/papers/{n}/{v}/paper.html\" target=\"_blank\">🌐 Read Web-Paper</a>\
+                 <a class=\"btn\" href=\"/papers/{n}/{v}/paper.pdf\" target=\"_blank\">📄 Open PDF</a>",
+                n = e.name,
+                v = e.version
+            )
+        } else {
+            String::new()
+        };
+        let formal_pill = if e.formal_coverage_pct > 0 {
+            format!("<span class=\"pill ok\">✓ Formalized {}%</span>", e.formal_coverage_pct)
+        } else {
+            String::new()
+        };
+        let cas_pill = if e.cas_total > 0 {
+            format!("<span class=\"pill cas\">CAS {}/{}</span>", e.cas_passed, e.cas_total)
+        } else {
+            String::new()
+        };
+        let home_action = e
+            .homepage
+            .as_ref()
+            .map(|h| {
+                format!(
+                    "<a class=\"btn\" href=\"{}\" target=\"_blank\" rel=\"noopener\">🔗 Home</a>",
+                    html_esc(h)
+                )
+            })
+            .unwrap_or_default();
+        cards.push_str(&format!(
+            r#"<article class="card">
+  <div class="card-top">
+    <div><span class="badge {badge_cls}">{kind}</span> <strong>{name}</strong> <code>v{ver}</code></div>
+    <div class="pills">{formal_pill}{cas_pill}</div>
+  </div>
+  <h3>{title}</h3>
+  <p>{desc}</p>
+  <div class="meta">Authors: {authors} &bull; License: {lic} &bull; SHA-256: <code>{sha}…</code></div>
+  <div class="actions">
+    <code>kollyx install {name}@{ver}</code>
+    <a class="btn" href="/api/packages/{name}/{name}-{ver}.klxpkg">⬇ .klxpkg</a>
+    {home_action}
+    {paper_actions}
+  </div>
+</article>"#,
+            badge_cls = badge_cls,
+            kind = e.kind.to_uppercase(),
+            name = html_esc(&e.name),
+            ver = html_esc(&e.version),
+            formal_pill = formal_pill,
+            cas_pill = cas_pill,
+            title = html_esc(&e.title),
+            desc = html_esc(&e.description),
+            authors = html_esc(&e.authors.join(", ")),
+            lic = html_esc(&e.license),
+            sha = &e.sha256[..e.sha256.len().min(12)],
+            home_action = home_action,
+            paper_actions = paper_actions
+        ));
+    }
+    if cards.is_empty() {
+        cards = "<p class=\"empty\">No packages or papers published yet. Run <code>kollyx publish</code> to publish!</p>".to_string();
+    }
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Kollyx Package &amp; Paper Registry (KPM)</title>
+  <style>
+    body {{ font-family: "Inter", system-ui, sans-serif; background: #0f172a; color: #f1f5f9; max-width: 960px; margin: 2.5rem auto; padding: 0 1.25rem; }}
+    header {{ border-bottom: 1px solid #334155; padding-bottom: 1rem; margin-bottom: 2rem; }}
+    h1 {{ margin: 0 0 0.3rem; font-size: 1.85rem; }}
+    .sub {{ color: #94a3b8; font-size: 0.95rem; }}
+    .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem 1.4rem; margin-bottom: 1rem; }}
+    .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }}
+    .badge {{ font-size: 0.72rem; font-weight: 700; padding: 0.16rem 0.5rem; border-radius: 5px; margin-right: 0.4rem; }}
+    .badge-paper {{ background: #2563eb; color: #fff; }}
+    .badge-pkg {{ background: #0d9488; color: #fff; }}
+    .pills {{ display: flex; gap: 0.4rem; }}
+    .pill {{ font-size: 0.75rem; font-weight: 600; padding: 0.14rem 0.5rem; border-radius: 99px; }}
+    .pill.ok {{ background: rgba(22, 163, 74, 0.22); color: #86efac; }}
+    .pill.cas {{ background: rgba(59, 130, 246, 0.22); color: #93c5fd; }}
+    h3 {{ margin: 0.6rem 0 0.35rem; font-size: 1.15rem; }}
+    p {{ margin: 0 0 0.65rem; color: #cbd5e1; font-size: 0.92rem; }}
+    .meta {{ font-size: 0.8rem; color: #94a3b8; margin-bottom: 0.85rem; }}
+    .actions {{ display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }}
+    .actions code {{ background: #0f172a; padding: 0.32rem 0.65rem; border-radius: 6px; font-size: 0.82rem; color: #38bdf8; }}
+    .btn {{ background: #334155; color: #f8fafc; text-decoration: none; padding: 0.32rem 0.7rem; border-radius: 6px; font-size: 0.82rem; font-weight: 500; }}
+    .btn:hover {{ background: #475569; }}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📦 Kollyx Package &amp; Paper Registry</h1>
+    <div class="sub">Self-hosted KPM registry for reusable <code>.klx</code> packages, preprints, PDFs, and verified proofs</div>
+  </header>
+  <main>{cards}</main>
+</body>
+</html>"#
+    )
+}
+
+// ============================================================================
+// HTTP Client Helpers (Pure Rust std::net::TcpStream)
+// ============================================================================
+
+fn fetch_registry_index(registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
+    match registry {
+        KpmRegistry::LocalDir(dir) => Ok(load_local_registry_index(&dir.join("index.json"))),
+        KpmRegistry::RemoteHttp(base_url) => {
+            let body = http_get_bytes(&format!("{}/api/index.json", base_url))?;
+            Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
+        }
+    }
+}
+
+fn fetch_package_bytes(registry: &KpmRegistry, name: &str, version: &str) -> Result<Vec<u8>, Diagnostic> {
+    match registry {
+        KpmRegistry::LocalDir(dir) => {
+            let p = dir
+                .join("packages")
+                .join(name)
+                .join(version)
+                .join(format!("{}-{}.klxpkg", name, version));
+            fs::read(&p).map_err(|e| Diagnostic::file_error("E0973", &p, &e))
+        }
+        KpmRegistry::RemoteHttp(base_url) => http_get_bytes(&format!(
+            "{}/api/packages/{}/{}-{}.klxpkg",
+            base_url, name, name, version
+        )),
+    }
+}
+
+fn publish_over_http(
+    base_url: &str,
+    entry: &KpmEntry,
+    pkg_bytes: &[u8],
+    token: Option<&str>,
+) -> Result<(), Diagnostic> {
+    let (host_port, base_path) = parse_http_host_and_path(&format!("{}/api/publish", base_url))?;
+    let mut stream = TcpStream::connect(&host_port).map_err(|e| {
+        Diagnostic::error(
+            "E0977",
+            "kollyx publish",
+            Span::NONE,
+            format!("failed to connect to KPM registry `{}`: {}", base_url, e),
+        )
+    })?;
+    let auth_hdr = token
+        .map(|t| format!("Authorization: Bearer {}\r\n", t))
+        .unwrap_or_default();
+    let req_hdr = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/gzip\r\nContent-Length: {}\r\nX-Kpm-Name: {}\r\nX-Kpm-Version: {}\r\n{}Connection: close\r\n\r\n",
+        base_path,
+        host_port,
+        pkg_bytes.len(),
+        entry.name,
+        entry.version,
+        auth_hdr
+    );
+    stream
+        .write_all(req_hdr.as_bytes())
+        .and_then(|_| stream.write_all(pkg_bytes))
+        .map_err(|e| Diagnostic::error("E0977", "kollyx publish", Span::NONE, e.to_string()))?;
+
+    let mut resp = Vec::new();
+    let _ = stream.read_to_end(&mut resp);
+    let resp_str = String::from_utf8_lossy(&resp);
+    if !resp_str.starts_with("HTTP/1.1 200") && !resp_str.starts_with("HTTP/1.0 200") {
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx publish",
+            Span::NONE,
+            format!("remote registry rejected publish: {}", resp_str.lines().next().unwrap_or("error")),
+        ));
+    }
+    Ok(())
+}
+
+fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+    let (host_port, path) = parse_http_host_and_path(url)?;
+    let mut stream = TcpStream::connect(&host_port).map_err(|e| {
+        Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!("failed to connect to `{}`: {}", url, e),
+        )
+    })?;
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        path, host_port
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| Diagnostic::error("E0977", "kollyx kpm", Span::NONE, e.to_string()))?;
+    let mut resp = Vec::new();
+    stream
+        .read_to_end(&mut resp)
+        .map_err(|e| Diagnostic::error("E0977", "kollyx kpm", Span::NONE, e.to_string()))?;
+    let pos = find_bytes(&resp, b"\r\n\r\n").ok_or_else(|| {
+        Diagnostic::error("E0977", "kollyx kpm", Span::NONE, "malformed HTTP response from registry")
+    })?;
+    let hdr = String::from_utf8_lossy(&resp[..pos]);
+    if !hdr.starts_with("HTTP/1.1 200") && !hdr.starts_with("HTTP/1.0 200") {
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!("registry returned `{}` for `{}`", hdr.lines().next().unwrap_or("error"), url),
+        ));
+    }
+    Ok(resp[pos + 4..].to_vec())
+}
+
+fn parse_http_host_and_path(url: &str) -> Result<(String, String), Diagnostic> {
+    let without_scheme = url
+        .strip_prefix("http://")
+        .ok_or_else(|| {
+            Diagnostic::error(
+                "E0977",
+                "kollyx kpm",
+                Span::NONE,
+                format!("remote KPM client supports `http://` registries (got `{}`)", url),
+            )
+        })?;
+    let (host, path) = match without_scheme.find('/') {
+        Some(idx) => (&without_scheme[..idx], &without_scheme[idx..]),
+        None => (without_scheme, "/"),
+    };
+    let host_port = if host.contains(':') {
+        host.to_string()
+    } else {
+        format!("{}:80", host)
+    };
+    Ok((host_port, path.to_string()))
+}
+
+// ============================================================================
+// Minimal JSON Serialization & Parsing for `kpm.json` and `index.json`
+// ============================================================================
+
+pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
+    let authors_arr = e
+        .authors
+        .iter()
+        .map(|a| format!("\"{}\"", json_esc(a)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let kw_arr = e
+        .keywords
+        .iter()
+        .map(|k| format!("\"{}\"", json_esc(k)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let home_json = e
+        .homepage
+        .as_deref()
+        .map(|h| format!("\"{}\"", json_esc(h)))
+        .unwrap_or_else(|| "null".to_string());
+    format!(
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"sha256\": \"{}\",\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {}\n}}",
+        json_esc(&e.name),
+        json_esc(&e.version),
+        json_esc(&e.kind),
+        json_esc(&e.title),
+        json_esc(&e.description),
+        authors_arr,
+        json_esc(&e.license),
+        home_json,
+        kw_arr,
+        json_esc(&e.sha256),
+        e.size_bytes,
+        e.formal_coverage_pct,
+        e.cas_passed,
+        e.cas_total
+    )
+}
+
+pub fn render_registry_index_json(entries: &[KpmEntry]) -> String {
+    let items: Vec<String> = entries.iter().map(render_kpm_entry_json).collect();
+    format!("{{\n  \"registry_version\": 1,\n  \"packages\": [\n{}\n  ]\n}}\n", items.join(",\n"))
+}
+
+fn load_local_registry_index(path: &Path) -> Vec<KpmEntry> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    parse_registry_index_json(&raw)
+}
+
+fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
+    let mut out = Vec::new();
+    let Some(arr_pos) = raw.find("\"packages\"") else {
+        return out;
+    };
+    let Some(open_b) = raw[arr_pos..].find('[') else {
+        return out;
+    };
+    let mut cursor = arr_pos + open_b + 1;
+    while let Some(obj_rel) = raw[cursor..].find('{') {
+        let obj_start = cursor + obj_rel;
+        let mut depth = 0usize;
+        let mut obj_end = None;
+        let mut in_str = false;
+        let mut esc = false;
+        for (idx, ch) in raw[obj_start..].char_indices() {
+            if esc {
+                esc = false;
+                continue;
+            }
+            if ch == '\\' && in_str {
+                esc = true;
+                continue;
+            }
+            if ch == '"' {
+                in_str = !in_str;
+            } else if !in_str {
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        obj_end = Some(obj_start + idx + 1);
+                        break;
+                    }
+                }
+            }
+        }
+        let Some(end) = obj_end else {
+            break;
+        };
+        if let Some(entry) = parse_single_entry_json(&raw[obj_start..end]) {
+            out.push(entry);
+        }
+        cursor = end;
+    }
+    out
+}
+
+fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
+    let name = extract_json_str(obj, "name")?;
+    let version = extract_json_str(obj, "version").unwrap_or_else(|| "0.1.0".to_string());
+    let kind = extract_json_str(obj, "kind").unwrap_or_else(|| "package".to_string());
+    let title = extract_json_str(obj, "title").unwrap_or_else(|| name.clone());
+    let description = extract_json_str(obj, "description").unwrap_or_default();
+    let authors = extract_json_str_array(obj, "authors");
+    let license = extract_json_str(obj, "license").unwrap_or_else(|| "MIT".to_string());
+    let homepage = extract_json_str(obj, "homepage");
+    let keywords = extract_json_str_array(obj, "keywords");
+    let sha256 = extract_json_str(obj, "sha256").unwrap_or_default();
+    let size_bytes = extract_json_usize(obj, "size_bytes").unwrap_or(0);
+    let formal_coverage_pct = extract_json_usize(obj, "formal_coverage_pct").unwrap_or(0);
+    let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
+    let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
+
+    Some(KpmEntry {
+        name,
+        version,
+        kind,
+        title,
+        description,
+        authors,
+        license,
+        homepage,
+        keywords,
+        sha256,
+        size_bytes,
+        formal_coverage_pct,
+        cas_passed,
+        cas_total,
+    })
+}
+
+fn extract_json_str(obj: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\"", key);
+    let pos = obj.find(&pat)? + pat.len();
+    let colon = obj[pos..].find(':')? + pos + 1;
+    let q1 = obj[colon..].find('"')? + colon + 1;
+    let mut out = String::new();
+    let mut esc = false;
+    for ch in obj[q1..].chars() {
+        if esc {
+            out.push(ch);
+            esc = false;
+        } else if ch == '\\' {
+            esc = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn extract_json_usize(obj: &str, key: &str) -> Option<usize> {
+    let pat = format!("\"{}\"", key);
+    let pos = obj.find(&pat)? + pat.len();
+    let colon = obj[pos..].find(':')? + pos + 1;
+    let digits: String = obj[colon..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
+    let pat = format!("\"{}\"", key);
+    let Some(pos) = obj.find(&pat) else {
+        return Vec::new();
+    };
+    let Some(open) = obj[pos..].find('[') else {
+        return Vec::new();
+    };
+    let Some(close) = obj[pos + open..].find(']') else {
+        return Vec::new();
+    };
+    let inner = &obj[pos + open + 1..pos + open + close];
+    inner
+        .split(',')
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+// ============================================================================
+// Pure-Rust RFC 1952 GZIP Decompressor + POSIX USTAR Extractor
+// ============================================================================
+
+pub fn decompress_gzip(gz: &[u8]) -> Result<Vec<u8>, String> {
+    if gz.len() < 18 || gz[0] != 0x1f || gz[1] != 0x8b || gz[2] != 0x08 {
+        return Err("invalid GZIP header".to_string());
+    }
+    let flg = gz[3];
+    let mut pos = 10usize;
+    if (flg & 0x04) != 0 && pos + 2 <= gz.len() {
+        let xlen = u16::from_le_bytes([gz[pos], gz[pos + 1]]) as usize;
+        pos += 2 + xlen;
+    }
+    for flag_bit in [0x08u8, 0x10u8] {
+        if (flg & flag_bit) != 0 {
+            while pos < gz.len() && gz[pos] != 0 {
+                pos += 1;
+            }
+            pos += 1;
+        }
+    }
+    if (flg & 0x02) != 0 {
+        pos += 2;
+    }
+    if pos >= gz.len() - 8 {
+        return Err("truncated GZIP stream".to_string());
+    }
+
+    let deflate_slice = &gz[pos..gz.len() - 8];
+    let out = inflate_deflate(deflate_slice)?;
+
+    let expected_crc = u32::from_le_bytes([
+        gz[gz.len() - 8],
+        gz[gz.len() - 7],
+        gz[gz.len() - 6],
+        gz[gz.len() - 5],
+    ]);
+    if crc32_ieee(&out) != expected_crc {
+        return Err("GZIP CRC-32 checksum mismatch".to_string());
+    }
+    Ok(out)
+}
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    byte_pos: usize,
+    bit_pos: u8,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            byte_pos: 0,
+            bit_pos: 0,
+        }
+    }
+
+    fn read_bit(&mut self) -> Result<u16, String> {
+        if self.byte_pos >= self.data.len() {
+            return Err("unexpected EOF in DEFLATE stream".to_string());
+        }
+        let bit = ((self.data[self.byte_pos] >> self.bit_pos) & 1) as u16;
+        self.bit_pos += 1;
+        if self.bit_pos == 8 {
+            self.bit_pos = 0;
+            self.byte_pos += 1;
+        }
+        Ok(bit)
+    }
+
+    fn read_bits_lsb(&mut self, n: u8) -> Result<u16, String> {
+        let mut v = 0u16;
+        for i in 0..n {
+            v |= self.read_bit()? << i;
+        }
+        Ok(v)
+    }
+
+    fn align_to_byte(&mut self) {
+        if self.bit_pos > 0 {
+            self.bit_pos = 0;
+            self.byte_pos += 1;
+        }
+    }
+}
+
+fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut br = BitReader::new(data);
+    let mut out = Vec::new();
+
+    loop {
+        let bfinal = br.read_bit()?;
+        let btype = br.read_bits_lsb(2)?;
+
+        match btype {
+            0 => {
+                br.align_to_byte();
+                if br.byte_pos + 4 > br.data.len() {
+                    return Err("truncated stored DEFLATE block".to_string());
+                }
+                let len = u16::from_le_bytes([br.data[br.byte_pos], br.data[br.byte_pos + 1]]) as usize;
+                br.byte_pos += 4;
+                if br.byte_pos + len > br.data.len() {
+                    return Err("truncated stored DEFLATE payload".to_string());
+                }
+                out.extend_from_slice(&br.data[br.byte_pos..br.byte_pos + len]);
+                br.byte_pos += len;
+            }
+            1 => {
+                loop {
+                    let sym = read_fixed_lit_len(&mut br)?;
+                    if sym < 256 {
+                        out.push(sym as u8);
+                    } else if sym == 256 {
+                        break;
+                    } else {
+                        let length = decode_length_sym(&mut br, sym)?;
+                        let dist_code = read_fixed_dist(&mut br)?;
+                        let dist = decode_dist_sym(&mut br, dist_code)?;
+                        if dist == 0 || dist > out.len() {
+                            return Err("invalid LZ77 back-reference distance".to_string());
+                        }
+                        for _ in 0..length {
+                            let b = out[out.len() - dist];
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+            _ => return Err(format!("unsupported DEFLATE block type {}", btype)),
+        }
+
+        if bfinal == 1 {
+            break;
+        }
+    }
+
+    Ok(out)
+}
+
+fn read_fixed_lit_len(br: &mut BitReader) -> Result<u16, String> {
+    // Read 7 bits MSB-first (RFC 1951 Section 3.2.6)
+    let mut code = 0u16;
+    for _ in 0..7 {
+        code = (code << 1) | br.read_bit()?;
+    }
+    if code <= 0b001_0111 {
+        return Ok(256 + code);
+    }
+    code = (code << 1) | br.read_bit()?;
+    if code <= 0b1011_1111 {
+        return Ok(code - 0x30);
+    }
+    if code <= 0b1100_0111 {
+        return Ok(280 + (code - 0xC0));
+    }
+    code = (code << 1) | br.read_bit()?;
+    Ok(144 + (code - 0x190))
+}
+
+fn read_fixed_dist(br: &mut BitReader) -> Result<u16, String> {
+    let mut code = 0u16;
+    for _ in 0..5 {
+        code = (code << 1) | br.read_bit()?;
+    }
+    Ok(code)
+}
+
+fn decode_length_sym(br: &mut BitReader, sym: u16) -> Result<usize, String> {
+    const BASE: &[(usize, u8)] = &[
+        (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0),
+        (11, 1), (13, 1), (15, 1), (17, 1), (19, 2), (23, 2), (27, 2), (31, 2),
+        (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4),
+        (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
+    ];
+    let idx = (sym as usize).saturating_sub(257);
+    let &(base, extra) = BASE.get(idx).ok_or_else(|| "invalid length symbol".to_string())?;
+    let add = if extra > 0 { br.read_bits_lsb(extra)? as usize } else { 0 };
+    Ok(base + add)
+}
+
+fn decode_dist_sym(br: &mut BitReader, code: u16) -> Result<usize, String> {
+    const DIST: &[(usize, u8)] = &[
+        (1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), (9, 2), (13, 2),
+        (17, 3), (25, 3), (33, 4), (49, 4), (65, 5), (97, 5), (129, 6), (193, 6),
+        (257, 7), (385, 7), (513, 8), (769, 8), (1025, 9), (1537, 9), (2049, 10),
+        (3073, 10), (4097, 11), (6145, 11), (8193, 12), (12289, 12), (16385, 13), (24577, 13),
+    ];
+    let &(base, extra) = DIST
+        .get(code as usize)
+        .ok_or_else(|| "invalid distance symbol".to_string())?;
+    let add = if extra > 0 { br.read_bits_lsb(extra)? as usize } else { 0 };
+    Ok(base + add)
+}
+
+pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 512 <= tar.len() {
+        let hdr = &tar[pos..pos + 512];
+        if hdr.iter().all(|&b| b == 0) {
+            break;
+        }
+        let name_end = hdr[..100].iter().position(|&b| b == 0).unwrap_or(100);
+        let name = String::from_utf8_lossy(&hdr[..name_end]).to_string();
+        let size_str = String::from_utf8_lossy(&hdr[124..136])
+            .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace())
+            .to_string();
+        let size = usize::from_str_radix(&size_str, 8).unwrap_or(0);
+        pos += 512;
+        if pos + size > tar.len() {
+            break;
+        }
+        out.push((name, tar[pos..pos + size].to_vec()));
+        let rem = size % 512;
+        pos += size + if rem == 0 { 0 } else { 512 - rem };
+    }
+    out
+}
+
+fn sanitize_pkg_name(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .collect()
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn json_esc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use klx_analyze::analyze_plan;
+    use klx_eval::{EvalContext, Evaluator};
+    use klx_resolve::resolve_plan;
+    use klx_syntax::parse_str;
+
+    #[test]
+    fn publishes_and_installs_kollyx_packages_and_papers_via_local_kpm_registry() {
+        let tmp_root = env::temp_dir().join("klx_kpm_e2e_test");
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("registry");
+        let pkg_dir = tmp_root.join("comm_alg_pkg");
+        let consumer_dir = tmp_root.join("consumer_paper");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        fs::create_dir_all(&consumer_dir).unwrap();
+
+        // 1. Create and publish a reusable `.klx` package
+        let pkg_klx = r#"
+            package comm-alg {
+                version: "0.2.0";
+                kind: "package";
+                description: "Commutative algebra macros";
+                authors: ["E. Noether"];
+                license: "MIT";
+                home: "https://kollyx.org/packages/comm-alg";
+            }
+            prelude exported ```tex
+            \newcommand{\Spec}{\operatorname{Spec}}
+            ```
+        "#;
+        let pkg_klx_path = pkg_dir.join("kollyx.klx");
+        fs::write(&pkg_klx_path, pkg_klx).unwrap();
+        let prog = parse_str(pkg_klx, "kollyx.klx").unwrap();
+        let plan = Evaluator::new(EvalContext::default(), &pkg_dir, "kollyx.klx")
+            .eval_program(&prog)
+            .unwrap();
+        let res = resolve_plan(&plan, pkg_klx, "kollyx.klx", &pkg_dir, false).unwrap();
+        let (index, _) = analyze_plan(&plan, &pkg_dir).unwrap();
+
+        let registry = KpmRegistry::LocalDir(reg_dir.clone());
+        let pub_rep = publish_project(
+            &pkg_klx_path,
+            &plan,
+            &index,
+            &res,
+            &pkg_dir,
+            &PublishOptions {
+                kind_override: None,
+                registry: registry.clone(),
+                token: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(pub_rep.entry.name, "comm-alg");
+        assert_eq!(pub_rep.entry.version, "0.2.0");
+        assert_eq!(
+            pub_rep.entry.homepage.as_deref(),
+            Some("https://kollyx.org/packages/comm-alg")
+        );
+
+        // 2. Search and install `comm-alg` into consumer project
+        let found = search_registry(Some("comm-alg"), &registry).unwrap();
+        assert_eq!(found.len(), 1);
+
+        let installed = install_packages(Some("comm-alg@0.2.0"), None, &registry, &consumer_dir).unwrap();
+        assert_eq!(installed.len(), 1);
+        assert!(consumer_dir
+            .join(".kollyx/packages/comm-alg/0.2.0/kollyx.klx")
+            .exists());
+        assert!(consumer_dir.join("kpm.lock").exists());
+
+        // 3. Consumer imports `pkg:comm-alg@0.2.0` and builds!
+        let consumer_klx = r#"
+            import "pkg:comm-alg@0.2.0" as ca;
+            package my-paper {
+                version: "1.0.0";
+                kind: "paper";
+                description: "Adic paper";
+            }
+            paper main {
+                title: "Adic Paper";
+                prelude: [ca.exported];
+                outputs: [pdf, web-paper];
+            }
+        "#;
+        let c_klx_path = consumer_dir.join("kollyx.klx");
+        fs::write(&c_klx_path, consumer_klx).unwrap();
+        let c_prog = parse_str(consumer_klx, "kollyx.klx").unwrap();
+        let c_plan = Evaluator::new(EvalContext::default(), &consumer_dir, "kollyx.klx")
+            .eval_program(&c_prog)
+            .unwrap();
+        let c_res = resolve_plan(&c_plan, consumer_klx, "kollyx.klx", &consumer_dir, false).unwrap();
+        let (c_idx, _) = analyze_plan(&c_plan, &consumer_dir).unwrap();
+
+        let paper_pub = publish_project(
+            &c_klx_path,
+            &c_plan,
+            &c_idx,
+            &c_res,
+            &consumer_dir,
+            &PublishOptions {
+                kind_override: Some(PackageKind::Paper),
+                registry: registry.clone(),
+                token: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(paper_pub.entry.kind, "paper");
+        assert!(paper_pub.files_included.contains(&"paper.pdf".to_string()));
+        assert!(paper_pub.files_included.contains(&"paper.html".to_string()));
+        assert!(reg_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+}
