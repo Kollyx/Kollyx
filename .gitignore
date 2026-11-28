@@ -31,3 +31,5 @@ rustc-ice-*.txt
 *.html
 
 src/
+dist/
+bundle/

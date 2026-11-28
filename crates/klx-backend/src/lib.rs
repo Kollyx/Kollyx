@@ -1,3 +1,10 @@
+pub mod bundle;
+
+pub use bundle::{
+    audit_arxiv_compliance, build_ustar_archive, bundle_project, compress_gzip,
+    strip_private_comments, synthesize_static_bbl, BundleFileEntry, BundleOptions, BundleReport,
+};
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1023,7 +1030,7 @@ impl SplitMix64 {
     }
 }
 
-fn collect_preludes(names: &[String], plan: &BuildPlan) -> String {
+pub(crate) fn collect_preludes(names: &[String], plan: &BuildPlan) -> String {
     let mut out = String::new();
     for name in names {
         if let Some(p) = plan.preludes.get(name) {
@@ -1253,7 +1260,7 @@ fn synthesize_pdf_binary(
     render_latex_to_pdf(tex_source, &cfg)
 }
 
-fn extract_bib_fields(bibtex: &str, fallback_id: &str) -> (String, String, String) {
+pub(crate) fn extract_bib_fields(bibtex: &str, fallback_id: &str) -> (String, String, String) {
     let mut author = "Author".to_string();
     let mut title = fallback_id.to_string();
     let mut year = "2026".to_string();

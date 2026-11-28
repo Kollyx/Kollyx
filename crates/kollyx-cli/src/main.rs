@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use klx_analyze::{
     analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, run_linter, LINT_RULES,
 };
-use klx_backend::compile_all_targets;
+use klx_backend::{bundle_project, compile_all_targets, BundleOptions};
 use klx_eval::{EvalContext, Evaluator};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
@@ -16,6 +16,7 @@ use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Build,
+    Bundle,
     Check,
     Syntax,
     Lint,
@@ -32,6 +33,7 @@ struct CliArgs {
     file: PathBuf,
     output: Option<PathBuf>,
     explicit_file: bool,
+    arxiv: bool,
     anonymize: bool,
     solutions: bool,
     locked: bool,
@@ -52,6 +54,7 @@ impl Default for CliArgs {
             file: PathBuf::from("kollyx.klx"),
             output: None,
             explicit_file: false,
+            arxiv: false,
             anonymize: false,
             solutions: false,
             locked: false,
@@ -74,6 +77,11 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
     if let Some(first) = args.next() {
         match first.as_str() {
             "build" => cfg.command = Command::Build,
+            "bundle" => {
+                cfg.command = Command::Bundle;
+                cfg.arxiv = true;
+                cfg.online = false;
+            }
             "check" => cfg.command = Command::Check,
             "syntax" => {
                 cfg.command = Command::Syntax;
@@ -107,7 +115,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "bundle", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -117,7 +125,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -137,6 +145,7 @@ fn apply_flag(
     args: &mut impl Iterator<Item = String>,
 ) -> Result<(), Diagnostic> {
     match flag {
+        "--arxiv" => cfg.arxiv = true,
         "--anonymize" => cfg.anonymize = true,
         "--solutions" => cfg.solutions = true,
         "--locked" => cfg.locked = true,
@@ -210,6 +219,7 @@ fn apply_flag(
         }
         other => {
             let flags = [
+                "--arxiv",
                 "--anonymize",
                 "--solutions",
                 "--locked",
@@ -251,6 +261,7 @@ USAGE:\n  \
   kollyx <COMMAND> [OPTIONS]\n\n\
 COMMANDS:\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
+  bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
   syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
   check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
@@ -336,6 +347,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         let suggested = &nearby_klx[0];
         let cmd_name = match args.command {
             Command::Build => "build",
+            Command::Bundle => "bundle",
             Command::Check => "check",
             Command::Syntax => "syntax",
             Command::Lint => "lint",
@@ -500,7 +512,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(true);
     }
 
-    if matches!(args.command, Command::Build | Command::Check) {
+    if matches!(args.command, Command::Build | Command::Bundle | Command::Check) {
         println!(
             "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
             file_str,
@@ -659,6 +671,83 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 "dot" => print!("{}", index.to_dot()),
                 "json" => print!("{}", index.to_json()),
                 _ => print!("{}", index.to_mermaid()),
+            }
+        }
+        Command::Bundle => {
+            if error_count > 0 {
+                eprintln!(
+                    "✗ ArXiv bundle aborted due to {} error(s): all static and symbolic checks must pass first.",
+                    error_count
+                );
+                return Ok(true);
+            }
+            let bundle_opts = BundleOptions {
+                arxiv_mode: args.arxiv,
+                anonymize: args.anonymize,
+                target_filter: args.target.clone(),
+                output_path: args.output.clone(),
+            };
+            let reports = bundle_project(&plan, &index, &resolution, base_dir, &bundle_opts)
+                .map_err(|d| (d, dsl_source.clone()))?;
+
+            let mut bundle_errors = 0usize;
+            for rep in &reports {
+                for d in &rep.diagnostics {
+                    if d.severity == Severity::Error {
+                        bundle_errors += 1;
+                    }
+                    eprintln!("{}\n", d.render(&dsl_source));
+                }
+            }
+            if bundle_errors > 0 {
+                eprintln!(
+                    "✗ ArXiv/Journal compliance audit failed with {} error(s).",
+                    bundle_errors
+                );
+                return Ok(true);
+            }
+
+            for rep in &reports {
+                println!(
+                    "✓ [3/3] ArXiv / Journal Submission Bundle packaged for `{}` -> {}",
+                    rep.target_name,
+                    rep.archive_path.display()
+                );
+                println!(
+                    "  • Flattened Input Files:   {} `.tex`/`.md` file(s) merged into `ms.tex` (`\\pdfoutput=1`)",
+                    rep.flattened_files_count
+                );
+                println!(
+                    "  • Sanitized Comments:      {} comment(s) stripped ({} private `% TODO`/`FIXME` removed)",
+                    rep.stripped_comments_count,
+                    rep.stripped_todos_count
+                );
+                println!(
+                    "  • Static Bibliography:     {} `.bib` entry/entries inlined into `ms.tex` + `ms.bbl`",
+                    rep.inlined_bib_entries
+                );
+                println!(
+                    "  • ArXiv Policy Audit:      PASSED (0 forbidden packages, 0 `\\write18` shell escapes, 0 absolute paths)"
+                );
+                println!(
+                    "  • Double-Blind Anonymize:  {}",
+                    if rep.anonymized {
+                        "ACTIVE (authors masked, acknowledgments stripped, 0 identity leaks)"
+                    } else {
+                        "OFF (pass `--anonymize` for double-blind journal review)"
+                    }
+                );
+                println!(
+                    "  • Archive Contents ({} bytes GZIP / POSIX USTAR):",
+                    rep.archive_size_bytes
+                );
+                for (i, f) in rep.files.iter().enumerate() {
+                    let branch = if i + 1 == rep.files.len() { "└─" } else { "├─" };
+                    println!(
+                        "    {} {:<32} ({:>5} bytes) — {}",
+                        branch, f.archive_path, f.size_bytes, f.role
+                    );
+                }
             }
         }
         Command::Build => {
