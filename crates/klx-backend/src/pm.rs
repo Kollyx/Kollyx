@@ -204,6 +204,195 @@ pub fn decrypt_package_with_kem_key(
     })
 }
 
+pub fn default_trust_store_path(base_dir: &Path) -> PathBuf {
+    if let Ok(custom) = env::var("KOLLYX_TRUST_STORE") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    let home = env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base_dir.to_path_buf());
+    home.join(".kollyx").join("trusted_keys.toml")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedKeyEntry {
+    pub subject: String,
+    pub key_id: String,
+    pub pubkey_hex: String,
+    pub mode: String, // "pinned" | "tofu"
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TrustStore {
+    pub entries: BTreeMap<String, TrustedKeyEntry>,
+}
+
+pub fn load_trust_store(path: &Path) -> TrustStore {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return TrustStore::default();
+    };
+    let mut store = TrustStore::default();
+    let mut cur_subject = String::new();
+    let mut cur_key_id = String::new();
+    let mut cur_pk = String::new();
+    let mut cur_mode = String::from("pinned");
+
+    for line in raw.lines() {
+        let t = line.trim();
+        if t == "[[trusted]]" {
+            if !cur_subject.is_empty() && !cur_pk.is_empty() {
+                store.entries.insert(
+                    cur_subject.clone(),
+                    TrustedKeyEntry {
+                        subject: cur_subject.clone(),
+                        key_id: cur_key_id.clone(),
+                        pubkey_hex: cur_pk.clone(),
+                        mode: cur_mode.clone(),
+                    },
+                );
+            }
+            cur_subject.clear();
+            cur_key_id.clear();
+            cur_pk.clear();
+            cur_mode = "pinned".to_string();
+        } else if let Some(v) = extract_toml_str(t, "subject") {
+            cur_subject = v;
+        } else if let Some(v) = extract_toml_str(t, "key_id") {
+            cur_key_id = v;
+        } else if let Some(v) = extract_toml_str(t, "pubkey") {
+            cur_pk = v;
+        } else if let Some(v) = extract_toml_str(t, "mode") {
+            cur_mode = v;
+        }
+    }
+    if !cur_subject.is_empty() && !cur_pk.is_empty() {
+        store.entries.insert(
+            cur_subject.clone(),
+            TrustedKeyEntry {
+                subject: cur_subject,
+                key_id: cur_key_id,
+                pubkey_hex: cur_pk,
+                mode: cur_mode,
+            },
+        );
+    }
+    store
+}
+
+pub fn save_trust_store(path: &Path, store: &TrustStore) -> Result<(), Diagnostic> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0971", parent, &e))?;
+    }
+    let mut out = String::from("# Kollyx PQC Trust Store (SLH-DSA public keys)\nversion = 1\n\n");
+    for e in store.entries.values() {
+        out.push_str("[[trusted]]\n");
+        out.push_str(&format!("subject = \"{}\"\n", e.subject));
+        out.push_str(&format!("key_id = \"{}\"\n", e.key_id));
+        out.push_str(&format!("pubkey = \"{}\"\n", e.pubkey_hex));
+        out.push_str(&format!("mode = \"{}\"\n\n", e.mode));
+    }
+    fs::write(path, out.as_bytes()).map_err(|e| Diagnostic::file_error("E0971", path, &e))
+}
+
+pub fn pin_trusted_key(
+    path: &Path,
+    subject: &str,
+    pubkey_hex_or_file: &str,
+    mode: &str,
+) -> Result<TrustedKeyEntry, Diagnostic> {
+    let raw_hex = if Path::new(pubkey_hex_or_file).exists() {
+        fs::read_to_string(pubkey_hex_or_file)
+            .map_err(|e| Diagnostic::file_error("E0985", Path::new(pubkey_hex_or_file), &e))?
+    } else {
+        pubkey_hex_or_file.to_string()
+    };
+    let pk_bytes = hex_to_bytes(&raw_hex).map_err(|e| {
+        Diagnostic::error("E0985", "kollyx trust", Span::NONE, format!("invalid SLH-DSA public key: {}", e))
+    })?;
+    let pk_arr: [u8; PK_BYTES] = pk_bytes.try_into().map_err(|v: Vec<u8>| {
+        Diagnostic::error(
+            "E0985",
+            "kollyx trust",
+            Span::NONE,
+            format!("invalid SLH-DSA public key length (expected {} bytes, got {})", PK_BYTES, v.len()),
+        )
+    })?;
+    let clean_hex = bytes_to_hex(&pk_arr);
+    let key_id = bytes_to_hex(&blake3_bytes(&pk_arr)[..8]);
+    let entry = TrustedKeyEntry {
+        subject: subject.trim().to_string(),
+        key_id,
+        pubkey_hex: clean_hex,
+        mode: mode.to_string(),
+    };
+    let mut store = load_trust_store(path);
+    store.entries.insert(entry.subject.clone(), entry.clone());
+    save_trust_store(path, &store)?;
+    Ok(entry)
+}
+
+pub fn remove_trusted_key(path: &Path, subject: &str) -> Result<bool, Diagnostic> {
+    let mut store = load_trust_store(path);
+    let removed = store.entries.remove(subject).is_some();
+    if removed {
+        save_trust_store(path, &store)?;
+    }
+    Ok(removed)
+}
+
+/// Enforces `TrustStore` pinning + TOFU (Trust On First Use) + `--require-pqc` policy.
+pub fn enforce_trust_store(
+    store: &mut TrustStore,
+    store_path: &Path,
+    entry: &KpmEntry,
+    require_pqc: bool,
+    tofu: bool,
+) -> Result<(bool, Option<String>), String> {
+    let verified_key_id = verify_kpm_entry_pqc(entry)?;
+    match (verified_key_id, entry.pqc_pubkey.as_deref()) {
+        (Some(kid), Some(pk_hex)) => {
+            if let Some(pinned) = store.entries.get(&entry.name) {
+                if pinned.pubkey_hex != pk_hex {
+                    return Err(format!(
+                        "TRUST STORE MISMATCH for `{}`: mirror served SLH-DSA key `{}` ({}), but `{}` is pinned to `{}`",
+                        entry.name, kid, pk_hex, pinned.mode, pinned.key_id
+                    ));
+                }
+            } else if tofu {
+                store.entries.insert(
+                    entry.name.clone(),
+                    TrustedKeyEntry {
+                        subject: entry.name.clone(),
+                        key_id: kid.clone(),
+                        pubkey_hex: pk_hex.to_string(),
+                        mode: "tofu".to_string(),
+                    },
+                );
+                let _ = save_trust_store(store_path, store);
+            }
+            Ok((true, Some(kid)))
+        }
+        _ => {
+            if require_pqc {
+                return Err(format!(
+                    "`{}@{}` is unsigned (rejected under `--require-pqc`)",
+                    entry.name, entry.version
+                ));
+            }
+            if let Some(pinned) = store.entries.get(&entry.name) {
+                return Err(format!(
+                    "TRUST STORE DOWNGRADE REJECTED for `{}`: expected SLH-DSA signature from pinned key `{}`, got unsigned package",
+                    entry.name, pinned.key_id
+                ));
+            }
+            Ok((false, None))
+        }
+    }
+}
+
 pub fn load_pqc_secret_key(path: &Path) -> Result<[u8; SK_BYTES], Diagnostic> {
     let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0978", path, &e))?;
     let bytes = hex_to_bytes(&raw).map_err(|e| {
@@ -734,6 +923,25 @@ pub fn install_packages_with_mirrors(
     install_packages_with_kem(spec, plan, registries, base_dir, None)
 }
 
+#[derive(Debug, Clone)]
+pub struct InstallOptions {
+    pub kem_secret_key: Option<[u8; DK_BYTES]>,
+    pub require_pqc: bool,
+    pub tofu: bool,
+    pub trust_store_path: Option<PathBuf>,
+}
+
+impl Default for InstallOptions {
+    fn default() -> Self {
+        Self {
+            kem_secret_key: None,
+            require_pqc: false,
+            tofu: true,
+            trust_store_path: None,
+        }
+    }
+}
+
 pub fn install_packages_with_kem(
     spec: Option<&str>,
     plan: Option<&BuildPlan>,
@@ -741,6 +949,31 @@ pub fn install_packages_with_kem(
     base_dir: &Path,
     kem_secret_key: Option<&[u8; DK_BYTES]>,
 ) -> Result<Vec<InstallReport>, Diagnostic> {
+    install_packages_with_options(
+        spec,
+        plan,
+        registries,
+        base_dir,
+        &InstallOptions {
+            kem_secret_key: kem_secret_key.copied(),
+            ..InstallOptions::default()
+        },
+    )
+}
+
+pub fn install_packages_with_options(
+    spec: Option<&str>,
+    plan: Option<&BuildPlan>,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    opts: &InstallOptions,
+) -> Result<Vec<InstallReport>, Diagnostic> {
+    let kem_secret_key = opts.kem_secret_key.as_ref();
+    let store_path = opts
+        .trust_store_path
+        .clone()
+        .unwrap_or_else(|| default_trust_store_path(base_dir));
+    let mut trust_store = load_trust_store(&store_path);
     let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
     if let Some(s) = spec {
         let (n, v) = match s.split_once('@') {
@@ -882,9 +1115,14 @@ pub fn install_packages_with_kem(
                 }
             }
 
-            let (pqc_verified, pqc_key_id) = match verify_kpm_entry_pqc(&matched) {
-                Ok(Some(kid)) => (true, Some(kid)),
-                Ok(None) => (false, None),
+            let (pqc_verified, pqc_key_id) = match enforce_trust_store(
+                &mut trust_store,
+                &store_path,
+                &matched,
+                opts.require_pqc,
+                opts.tofu,
+            ) {
+                Ok(pair) => pair,
                 Err(reason) => {
                     failover_errors.push(format!("{}: {}", reg.display(), reason));
                     continue;
@@ -3092,6 +3330,80 @@ mod tests {
             Some(&eve_kem.decapsulation_key),
         );
         assert!(eve_inst.is_err());
+
+        // 9. Test Trust Store pinning, TOFU, and `--require-pqc`
+        let trust_path = tmp_root.join("trusted_keys.toml");
+        let (rogue_kp, _, _) = generate_and_save_pqc_keypair(&tmp_root.join("rogue_keys")).unwrap();
+
+        // 9a. Unsigned package rejected when `require_pqc = true`
+        let unsigned_err = install_packages_with_options(
+            Some("leaf-math@0.2.4"),
+            None,
+            std::slice::from_ref(&semver_reg),
+            &bob_dir,
+            &InstallOptions {
+                require_pqc: true,
+                tofu: true,
+                trust_store_path: Some(trust_path.clone()),
+                kem_secret_key: None,
+            },
+        );
+        assert!(unsigned_err.is_err());
+
+        // 9b. TOFU pins `secret-exam`'s publisher SLH-DSA key on first install
+        let tofu_ok = install_packages_with_options(
+            Some("secret-exam@1.0.0"),
+            None,
+            std::slice::from_ref(&priv_reg),
+            &bob_dir,
+            &InstallOptions {
+                require_pqc: true,
+                tofu: true,
+                trust_store_path: Some(trust_path.clone()),
+                kem_secret_key: Some(bob_kem.decapsulation_key),
+            },
+        );
+        assert!(tofu_ok.is_ok());
+        let loaded_store = load_trust_store(&trust_path);
+        assert_eq!(
+            loaded_store.entries.get("secret-exam").map(|e| e.key_id.as_str()),
+            Some(pqc_kp.key_id().as_str())
+        );
+
+        // 9c. Rogue mirror re-signs `secret-exam` with a different SLH-DSA key -> Trust Store blocks it!
+        let rogue_reg_dir = tmp_root.join("rogue_reg");
+        let rogue_reg = KpmRegistry::LocalDir(rogue_reg_dir.clone());
+        publish_project(
+            &priv_dir.join("kollyx.klx"),
+            &pplan,
+            &pidx,
+            &pres,
+            &priv_dir,
+            &PublishOptions {
+                kind_override: None,
+                registry: rogue_reg.clone(),
+                mirrors: Vec::new(),
+                token: None,
+                signing_key: Some(rogue_kp.secret_key),
+                encrypt_for: vec![bob_kem.encapsulation_key],
+                hash_alg: HashAlgorithm::Blake3,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        let rogue_err = install_packages_with_options(
+            Some("secret-exam@1.0.0"),
+            None,
+            std::slice::from_ref(&rogue_reg),
+            &bob_dir,
+            &InstallOptions {
+                require_pqc: true,
+                tofu: true,
+                trust_store_path: Some(trust_path),
+                kem_secret_key: Some(bob_kem.decapsulation_key),
+            },
+        );
+        assert!(rogue_err.is_err());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

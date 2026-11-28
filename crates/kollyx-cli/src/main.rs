@@ -10,13 +10,14 @@ use klx_analyze::{
 };
 use klx_backend::{
     build_registry_chain, build_reproducibility_capsule, bundle_project, compile_all_targets,
-    default_local_registry, default_pqc_key_dir, generate_and_save_ml_kem_keypair,
-    generate_and_save_pqc_keypair, install_packages_with_kem, install_packages_with_mirrors,
-    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, parse_journal_checked,
-    parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
-    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
-    yank_package, BundleOptions, CapsuleOptions, InitOptions, KpmRegistry, PublishOptions,
-    WatchConfig, YankOptions,
+    default_local_registry, default_pqc_key_dir, default_trust_store_path,
+    generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair,
+    install_packages_with_options, load_ml_kem_public_key, load_ml_kem_secret_key,
+    load_pqc_secret_key, load_trust_store, parse_journal_checked, parse_template_checked,
+    pin_trusted_key, publish_project, remove_trusted_key, render_project_docs_markdown,
+    run_watch_loop, scaffold_project, search_registry_with_mirrors, serve_kpm_registry,
+    sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
+    KpmRegistry, PublishOptions, WatchConfig, YankOptions,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -39,6 +40,7 @@ enum Command {
     Yank,
     Registry,
     Keygen,
+    Trust,
     Cite,
     Watch,
     Fmt,
@@ -85,6 +87,11 @@ struct CliArgs {
     kem_key: Option<PathBuf>,
     encrypt_for: Vec<PathBuf>,
     private_pkg: bool,
+    require_pqc: bool,
+    trust_store: Option<PathBuf>,
+    trust_pubkey: Option<String>,
+    trust_list: bool,
+    trust_remove: bool,
     hash_alg: HashAlgorithm,
     dry_run: bool,
     solutions: bool,
@@ -133,6 +140,11 @@ impl Default for CliArgs {
             kem_key: None,
             encrypt_for: Vec::new(),
             private_pkg: false,
+            require_pqc: false,
+            trust_store: None,
+            trust_pubkey: None,
+            trust_list: false,
+            trust_remove: false,
             hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
             solutions: false,
@@ -235,6 +247,19 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "keygen" => {
                 cfg.command = Command::Keygen;
                 cfg.online = false;
+            }
+            "trust" => {
+                cfg.command = Command::Trust;
+                cfg.online = false;
+                while let Some(arg) = args.next() {
+                    if arg.starts_with('-') {
+                        apply_flag(&mut cfg, &arg, &mut args)?;
+                    } else if cfg.pkg_spec.is_none() {
+                        cfg.pkg_spec = Some(arg);
+                    } else if cfg.trust_pubkey.is_none() {
+                        cfg.trust_pubkey = Some(arg);
+                    }
+                }
             }
             "cite" => {
                 cfg.command = Command::Cite;
@@ -347,6 +372,15 @@ fn apply_flag(
             cfg.encrypt_for.push(PathBuf::from(val));
         }
         "--private" => cfg.private_pkg = true,
+        "--require-pqc" => cfg.require_pqc = true,
+        "--trust-store" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0037", "cli", Span::NONE, "missing path after `--trust-store`")
+            })?;
+            cfg.trust_store = Some(PathBuf::from(val));
+        }
+        "--list" => cfg.trust_list = true,
+        "--remove" => cfg.trust_remove = true,
         "--hash" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0031", "cli", Span::NONE, "missing hash algorithm (`blake3` or `sha256`) after `--hash`")
@@ -661,6 +695,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Yank => "yank",
             Command::Registry => "registry",
             Command::Keygen => "keygen",
+            Command::Trust => "trust",
             Command::Cite => "cite",
             Command::Watch => "watch",
             Command::Fmt => "fmt",
@@ -944,6 +979,63 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(false);
     }
 
+    if args.command == Command::Trust {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let store_path = args
+            .trust_store
+            .clone()
+            .unwrap_or_else(|| default_trust_store_path(&cwd));
+        if args.trust_list || (args.pkg_spec.is_none() && !args.trust_remove) {
+            let store = load_trust_store(&store_path);
+            println!(
+                "Kollyx PQC Trust Store ({} — {} pinned/TOFU key(s)):",
+                store_path.display(),
+                store.entries.len()
+            );
+            for e in store.entries.values() {
+                println!(
+                    "  • {:<22} key={} [{}] ({}...)",
+                    e.subject,
+                    e.key_id,
+                    e.mode,
+                    &e.pubkey_hex[..e.pubkey_hex.len().min(16)]
+                );
+            }
+            return Ok(false);
+        }
+        let subject = args.pkg_spec.as_deref().unwrap();
+        if args.trust_remove {
+            let removed = remove_trusted_key(&store_path, subject).map_err(|d| (d, String::new()))?;
+            if removed {
+                println!("✓ Removed `{}` from `{}`", subject, store_path.display());
+            } else {
+                println!("• `{}` was not in `{}`", subject, store_path.display());
+            }
+            return Ok(false);
+        }
+        let Some(pk_arg) = args.trust_pubkey.as_deref() else {
+            return Err((
+                Diagnostic::error(
+                    "E0985",
+                    "kollyx trust",
+                    Span::NONE,
+                    "missing SLH-DSA public key hex or `.pub` path",
+                )
+                .with_hint("usage: `kollyx trust <package> <pubkey.pub|hex>` or `kollyx trust --list`"),
+                String::new(),
+            ));
+        };
+        let entry = pin_trusted_key(&store_path, subject, pk_arg, "pinned")
+            .map_err(|d| (d, String::new()))?;
+        println!(
+            "✓ Pinned SLH-DSA key `{}` for `{}` in `{}`",
+            entry.key_id,
+            entry.subject,
+            store_path.display()
+        );
+        return Ok(false);
+    }
+
     if args.command == Command::Install && args.pkg_spec.is_some() {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
@@ -952,12 +1044,17 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         } else {
             None
         };
-        let reports = install_packages_with_kem(
+        let reports = install_packages_with_options(
             args.pkg_spec.as_deref(),
             None,
             &chain,
             &cwd,
-            kem_dk.as_ref(),
+            &InstallOptions {
+                kem_secret_key: kem_dk,
+                require_pqc: args.require_pqc,
+                tofu: true,
+                trust_store_path: args.trust_store.clone(),
+            },
         )
         .map_err(|d| (d, String::new()))?;
         for r in reports {
@@ -1068,8 +1165,24 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             .as_deref()
             .or_else(|| plan.package.as_ref().and_then(|p| p.registry.as_deref()));
         let chain = build_registry_chain(primary, &all_mirrors, base_dir);
-        let reports = install_packages_with_mirrors(args.pkg_spec.as_deref(), Some(&plan), &chain, base_dir)
-            .map_err(|d| (d, dsl_source.clone()))?;
+        let kem_dk = if let Some(kp) = &args.kem_key {
+            Some(load_ml_kem_secret_key(kp).map_err(|d| (d, dsl_source.clone()))?)
+        } else {
+            None
+        };
+        let reports = install_packages_with_options(
+            args.pkg_spec.as_deref(),
+            Some(&plan),
+            &chain,
+            base_dir,
+            &InstallOptions {
+                kem_secret_key: kem_dk,
+                require_pqc: args.require_pqc,
+                tofu: true,
+                trust_store_path: args.trust_store.clone(),
+            },
+        )
+        .map_err(|d| (d, dsl_source.clone()))?;
         for r in reports {
             println!(
                 "✓ Installed [{}] {}@{} from `{}` ({} files) -> {}",
@@ -1635,6 +1748,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Yank
         | Command::Registry
         | Command::Keygen
+        | Command::Trust
         | Command::Cite => unreachable!(),
     }
 
