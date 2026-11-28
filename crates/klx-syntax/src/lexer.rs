@@ -239,28 +239,53 @@ impl<'a> Lexer<'a> {
             let b = self.bytes[self.pos];
             if b.is_ascii_whitespace() {
                 self.pos += 1;
-            } else if b == b'/' && self.peek_at(1) == Some(b'/') {
-                self.pos += 2;
+            } else if (b == b'/' && self.peek_at(1) == Some(b'/')) || b == b'#' || b == b'%' {
+                // Single-line comment: `// ...`, `# ...`, or `% ...`
+                self.pos += if b == b'/' { 2 } else { 1 };
                 while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
                     self.pos += 1;
                 }
             } else if b == b'/' && self.peek_at(1) == Some(b'*') {
+                // Nested block comment: `/* ... /* nested */ ... */`
                 let start = self.pos;
                 self.pos += 2;
-                while self.pos + 1 < self.bytes.len()
-                    && !(self.bytes[self.pos] == b'*' && self.bytes[self.pos + 1] == b'/')
-                {
-                    self.pos += 1;
+                let mut depth = 1usize;
+                while self.pos + 1 < self.bytes.len() && depth > 0 {
+                    if self.bytes[self.pos] == b'/' && self.bytes[self.pos + 1] == b'*' {
+                        depth += 1;
+                        self.pos += 2;
+                    } else if self.bytes[self.pos] == b'*' && self.bytes[self.pos + 1] == b'/' {
+                        depth -= 1;
+                        self.pos += 2;
+                    } else {
+                        self.pos += 1;
+                    }
                 }
-                if self.pos + 1 >= self.bytes.len() {
+                if depth > 0 {
                     return Err(Diagnostic::error(
                         "E0003",
                         &self.file,
-                        Span::new(start, self.pos),
-                        "unterminated block comment",
-                    ));
+                        Span::new(start, self.bytes.len()),
+                        "unterminated block comment `/* ... */`",
+                    )
+                    .with_label("block comment opened here is never closed")
+                    .with_hint("add a matching closing `*/`"));
                 }
-                self.pos += 2;
+            } else if self.src[self.pos..].starts_with("<!--") {
+                // HTML/Markdown style block comment `<!-- ... -->`
+                let start = self.pos;
+                self.pos += 4;
+                if let Some(rel_end) = self.src[self.pos..].find("-->") {
+                    self.pos += rel_end + 3;
+                } else {
+                    return Err(Diagnostic::error(
+                        "E0003",
+                        &self.file,
+                        Span::new(start, self.bytes.len()),
+                        "unterminated block comment `<!-- ... -->`",
+                    )
+                    .with_hint("close the block comment with `-->`"));
+                }
             } else {
                 break;
             }

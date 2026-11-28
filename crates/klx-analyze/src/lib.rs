@@ -13,7 +13,7 @@ pub use fmt::{
 pub use linter::{
     apply_lint_fixes, explain_lint_rule, run_linter, LintReport, LintRuleInfo, TextFix, LINT_RULES,
 };
-pub use tex_syntax::check_latex_syntax;
+pub use tex_syntax::{blank_out_comments_preserving_spans, check_latex_syntax};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -402,12 +402,14 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
 }
 
 pub fn scan_document(
-    content: &str,
+    raw_content: &str,
     file_name: &str,
     formal_bindings: &BTreeMap<String, String>,
     index: &mut DocumentIndex,
 ) {
-    scan_macros(content, file_name, &mut index.symbols);
+    scan_macros(raw_content, file_name, &mut index.symbols);
+    let stripped = blank_out_comments_preserving_spans(raw_content);
+    let content = stripped.as_str();
 
     for cmd in [
         "\\cite{",

@@ -41,4 +41,25 @@ mod tests {
         let program = parse_str(src, "test.klx").expect("should parse valid .klx");
         assert_eq!(program.statements.len(), 6);
     }
+
+    #[test]
+    fn supports_line_comments_and_nested_block_comments() {
+        let src = r#"
+            // C-style line comment
+            # Hash-style line comment
+            % LaTeX-style line comment
+            /* Outer block comment
+               /* Nested inner block comment with invalid tokens: @@@ $$$ {{{ */
+               Still inside outer block comment
+            */
+            <!-- HTML/Markdown block comment -->
+            @year = 2026; // inline comment
+        "#;
+        let program = parse_str(src, "comments.klx").expect("should parse all comment styles");
+        assert_eq!(program.statements.len(), 1);
+
+        let unclosed = "/* outer /* inner */ still open";
+        let err = parse_str(unclosed, "unclosed.klx").unwrap_err();
+        assert_eq!(err.code, "E0003");
+    }
 }

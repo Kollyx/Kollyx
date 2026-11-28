@@ -65,24 +65,94 @@ pub fn extract_and_expand_macros(source: &str) -> String {
 
 fn strip_comment_environments(src: &str) -> String {
     let mut out = src.to_string();
+
+    // 1. Strip LaTeX `\begin{comment} ... \end{comment}`
     while let Some(start) = out.find("\\begin{comment}") {
         if let Some(end_rel) = out[start..].find("\\end{comment}") {
             out.replace_range(start..start + end_rel + "\\end{comment}".len(), "");
         } else {
+            out.truncate(start);
             break;
         }
     }
+
+    // 2. Strip HTML/Markdown `<!-- ... -->` block comments
+    while let Some(start) = out.find("<!--") {
+        if let Some(end_rel) = out[start + 4..].find("-->") {
+            out.replace_range(start..start + 4 + end_rel + 3, "");
+        } else {
+            out.truncate(start);
+            break;
+        }
+    }
+
+    // 3. Strip nested C/Rust-style `/* ... /* nested */ ... */` block comments
+    strip_nested_c_block_comments(&out)
+}
+
+fn strip_nested_c_block_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+
+    while i < len {
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if depth > 0 {
+            if i + 1 < len && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                depth -= 1;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
     out
 }
 
 fn strip_line_comment(line: &str) -> String {
+    let trimmed = line.trim_start();
+    // Preserve internal Kollyx formal coverage/badge directives for `packages::preprocess_packages`
+    if trimmed.starts_with("% \\klxformal") {
+        return line.to_string();
+    }
+
     let bytes = line.as_bytes();
     for i in 0..bytes.len() {
-        if bytes[i] == b'%' && (i == 0 || bytes[i - 1] != b'\\') {
+        // LaTeX `%` line comment (ignoring escaped `\%`)
+        if bytes[i] == b'%' && !is_escaped_byte(bytes, i) {
+            return line[..i].to_string();
+        }
+        // C/Rust `//` line comment (ignoring URL schemes `https://` and LaTeX `\\`)
+        if i + 1 < bytes.len()
+            && bytes[i] == b'/'
+            && bytes[i + 1] == b'/'
+            && (i == 0 || (bytes[i - 1] != b':' && bytes[i - 1] != b'\\'))
+        {
             return line[..i].to_string();
         }
     }
     line.to_string()
+}
+
+fn is_escaped_byte(bytes: &[u8], idx: usize) -> bool {
+    let mut bs = 0usize;
+    let mut j = idx;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        bs += 1;
+        j -= 1;
+    }
+    bs % 2 == 1
 }
 
 fn try_parse_includeonly(line: &str) -> Option<BTreeSet<String>> {

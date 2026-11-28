@@ -8,9 +8,10 @@ use klx_syntax::{Diagnostic, Span};
 /// - `E0412`: Unclosed math delimiters (`$`, `$$`, `\(`, `\[`)
 /// - `E0413`: Unmatched `\left` / `\right` scalable delimiters
 /// - `E0414`: Malformed LaTeX macro arity (e.g. `\frac`, `\binom`, `\newcommand`, `\DeclareMathOperator`, `\textcolor`)
+/// - `E0415`: Unterminated block comment (`/* ... */`, `<!-- ... -->`, `\begin{comment}...\end{comment}`)
 pub fn check_latex_syntax(content: &str, file_name: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let stripped = blank_out_comments_and_verbatim(content);
+    let stripped = blank_out_comments_and_verbatim(content, file_name, &mut diagnostics);
 
     check_balanced_braces(&stripped, content, file_name, &mut diagnostics);
     check_environments(&stripped, content, file_name, &mut diagnostics);
@@ -21,38 +22,174 @@ pub fn check_latex_syntax(content: &str, file_name: &str) -> Vec<Diagnostic> {
     diagnostics
 }
 
-/// Replaces comments (`% ... \n`) and `\begin{verbatim}...\end{verbatim}` bodies with spaces
+/// Blanks out all line comments (`% ...`, `// ...` outside URLs) and block comments
+/// (`/* ... */` nested, `<!-- ... -->`, `\begin{comment}...\end{comment}`, `\iffalse...\fi`)
+/// with spaces of the exact same byte length so all `Span` offsets remain 100% preserved.
+pub fn blank_out_comments_preserving_spans(content: &str) -> String {
+    let mut dummy = Vec::new();
+    blank_out_comments_and_verbatim(content, "", &mut dummy)
+}
+
+fn blank_range_preserving_newlines(bytes: &mut [u8], start: usize, end: usize) {
+    for b in &mut bytes[start..end] {
+        if *b != b'\n' && *b != b'\r' {
+            *b = b' ';
+        }
+    }
+}
+
+/// Replaces line/block comments and `\begin{verbatim}...\end{verbatim}` bodies with spaces
 /// of the exact same byte length so all byte offsets (`Span`) remain 100% identical to `content`.
-fn blank_out_comments_and_verbatim(content: &str) -> String {
+fn blank_out_comments_and_verbatim(
+    content: &str,
+    file_name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> String {
     let mut bytes = content.as_bytes().to_vec();
     let len = bytes.len();
     let mut i = 0;
 
     while i < len {
-        // Blank out comments starting with unescaped %
-        if bytes[i] == b'%' && (i == 0 || bytes[i - 1] != b'\\') {
+        // 1. Line comments starting with unescaped `%`
+        if bytes[i] == b'%' && !is_escaped(&bytes, i) {
+            let start = i;
             while i < len && bytes[i] != b'\n' {
-                if bytes[i] != b'\r' {
-                    bytes[i] = b' ';
-                }
                 i += 1;
             }
+            blank_range_preserving_newlines(&mut bytes, start, i);
             continue;
         }
 
-        // Blank out verbatim / lstlisting contents so arbitrary characters inside code blocks aren't flagged as TeX syntax errors
+        // 2. Line comments starting with `//` (excluding URL schemes like `https://` or LaTeX `\\`)
+        if i + 1 < len
+            && bytes[i] == b'/'
+            && bytes[i + 1] == b'/'
+            && (i == 0 || (bytes[i - 1] != b':' && bytes[i - 1] != b'\\'))
+        {
+            let start = i;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            blank_range_preserving_newlines(&mut bytes, start, i);
+            continue;
+        }
+
+        // 3. Nested C/Rust-style block comments `/* ... /* nested */ ... */`
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < len && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if depth > 0 {
+                if !file_name.is_empty() {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E0415",
+                            file_name,
+                            Span::new(start, start + 2),
+                            "unclosed block comment `/* ... */`",
+                        )
+                        .with_label("block comment opened here is never closed")
+                        .with_hint("close the block comment with `*/`")
+                        .with_source(content.to_string()),
+                    );
+                }
+                blank_range_preserving_newlines(&mut bytes, start, len);
+                break;
+            }
+            blank_range_preserving_newlines(&mut bytes, start, i);
+            continue;
+        }
+
+        // 4. HTML/Markdown block comments `<!-- ... -->`
+        if i + 3 < len && &bytes[i..i + 4] == b"<!--" {
+            let start = i;
+            i += 4;
+            if let Some(rel_end) = content[i..].find("-->") {
+                i += rel_end + 3;
+                blank_range_preserving_newlines(&mut bytes, start, i);
+                continue;
+            } else {
+                if !file_name.is_empty() {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E0415",
+                            file_name,
+                            Span::new(start, start + 4),
+                            "unclosed block comment `<!-- ... -->`",
+                        )
+                        .with_label("HTML/Markdown block comment opened here is never closed")
+                        .with_hint("close the block comment with `-->`")
+                        .with_source(content.to_string()),
+                    );
+                }
+                blank_range_preserving_newlines(&mut bytes, start, len);
+                break;
+            }
+        }
+
+        // 5. LaTeX `\begin{comment} ... \end{comment}` and `\iffalse ... \fi` block comments, plus verbatim blocks
         if bytes[i] == b'\\' {
+            if content[i..].starts_with("\\begin{comment}") {
+                let start = i;
+                let body_start = i + "\\begin{comment}".len();
+                if let Some(rel_end) = content[body_start..].find("\\end{comment}") {
+                    let end = body_start + rel_end + "\\end{comment}".len();
+                    blank_range_preserving_newlines(&mut bytes, start, end);
+                    i = end;
+                    continue;
+                } else {
+                    if !file_name.is_empty() {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E0415",
+                                file_name,
+                                Span::new(start, body_start),
+                                "unclosed `\\begin{comment}` block comment (missing `\\end{comment}`)",
+                            )
+                            .with_label("comment environment opened here is never closed")
+                            .with_hint("add `\\end{comment}` to close the block comment")
+                            .with_source(content.to_string()),
+                        );
+                    }
+                    blank_range_preserving_newlines(&mut bytes, start, len);
+                    break;
+                }
+            }
+
+            if content[i..].starts_with("\\iffalse")
+                && !content[i + "\\iffalse".len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+            {
+                let start = i;
+                let body_start = i + "\\iffalse".len();
+                if let Some(rel_end) = content[body_start..].find("\\fi") {
+                    let end = body_start + rel_end + "\\fi".len();
+                    blank_range_preserving_newlines(&mut bytes, start, end);
+                    i = end;
+                    continue;
+                }
+            }
+
             for env in ["verbatim", "lstlisting", "minted"] {
                 let b_tag = format!("\\begin{{{}}}", env);
                 let e_tag = format!("\\end{{{}}}", env);
                 if content[i..].starts_with(&b_tag) {
                     let body_start = i + b_tag.len();
                     if let Some(rel_end) = content[body_start..].find(&e_tag) {
-                        for j in body_start..(body_start + rel_end) {
-                            if bytes[j] != b'\n' && bytes[j] != b'\r' {
-                                bytes[j] = b' ';
-                            }
-                        }
+                        blank_range_preserving_newlines(&mut bytes, body_start, body_start + rel_end);
                         i = body_start + rel_end + e_tag.len();
                         break;
                     }
@@ -64,6 +201,16 @@ fn blank_out_comments_and_verbatim(content: &str) -> String {
     }
 
     String::from_utf8(bytes).unwrap_or_else(|_| content.to_string())
+}
+
+fn is_escaped(bytes: &[u8], idx: usize) -> bool {
+    let mut bs = 0usize;
+    let mut j = idx;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        bs += 1;
+        j -= 1;
+    }
+    bs % 2 == 1
 }
 
 fn check_balanced_braces(
@@ -533,5 +680,32 @@ We have $\left( \frac{1} + x $ and \end{lemma}
         assert!(codes.contains(&"E0411")); // mismatched \begin{theorem} vs \end{lemma}
         assert!(codes.contains(&"E0413")); // \left( without \right
         assert!(codes.contains(&"E0414")); // \frac{1} missing second braced argument
+    }
+
+    #[test]
+    fn ignores_syntax_inside_line_and_block_comments_and_detects_unclosed_blocks() {
+        let commented_tex = r#"
+% Standard LaTeX line comment with unbalanced { and $
+// C-style line comment with unbalanced { and \begin{theorem}
+We visit \url{https://github.com/leanprover-community/mathlib4}.
+/* Outer block comment
+   \begin{theorem} unclosed $ \frac{1} {
+   /* Nested block comment $$$ {{{ */
+*/
+<!-- Markdown block comment with broken \frac{1} and $ -->
+\begin{comment}
+  Draft block with unclosed { and $\left(
+\end{comment}
+\iffalse
+  Disabled TeX block with unclosed { and $
+\fi
+"#;
+        let diags = check_latex_syntax(commented_tex, "clean_comments.tex");
+        assert!(diags.is_empty(), "expected 0 errors, got: {:?}", diags);
+
+        let unclosed_block = "Valid text /* unclosed block comment";
+        let err_diags = check_latex_syntax(unclosed_block, "unclosed.tex");
+        assert_eq!(err_diags.len(), 1);
+        assert_eq!(err_diags[0].code, "E0415");
     }
 }
