@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use klx_syntax::{
-    parse_str, suggest_closest, BinaryOp, BodyItem, Diagnostic, Expr, ForStmt, FormalDecl, IfStmt,
-    KvPair, Modifier, PackageDecl, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt,
-    TargetBlock, TargetKind, VerifyDecl,
+    parse_str, suggest_closest, BinaryOp, BodyItem, CallStmt, Diagnostic, Expr, FnDecl, ForStmt,
+    FormalDecl, IfStmt, KvPair, MacroDecl, Modifier, PackageDecl, PreludeBlock, Program,
+    ScopedItem, SourceBlock, Span, Stmt, TargetBlock, TargetKind, VerifyDecl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +62,9 @@ pub struct Evaluator {
     pub base_dir: PathBuf,
     pub file: String,
     pub vars: BTreeMap<String, Value>,
+    pub fns: BTreeMap<String, FnDecl>,
+    pub macros: BTreeMap<String, MacroDecl>,
+    pub call_depth: usize,
     pub plan: BuildPlan,
     pub docs: BTreeMap<usize, String>,
     pub cur_file: String,
@@ -74,6 +77,9 @@ impl Evaluator {
             base_dir: base_dir.into(),
             file: file.into(),
             vars: BTreeMap::new(),
+            fns: BTreeMap::new(),
+            macros: BTreeMap::new(),
+            call_depth: 0,
             plan: BuildPlan::default(),
             docs: BTreeMap::new(),
             cur_file: String::new(),
@@ -155,6 +161,31 @@ impl Evaluator {
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
             Stmt::If(i) => self.eval_top_if(i, ns)?,
+            Stmt::FnDef(f) => {
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, f.name),
+                    None => f.name.clone(),
+                };
+                self.fns.insert(key, f.clone());
+            }
+            Stmt::MacroDef(m) => {
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, m.name),
+                    None => m.name.clone(),
+                };
+                self.macros.insert(key, m.clone());
+            }
+            Stmt::Call(c) => {
+                self.eval_call_stmt(c, ns)?;
+            }
+            Stmt::Return(_, span) => {
+                return Err(Diagnostic::error(
+                    "E0210",
+                    &self.file,
+                    *span,
+                    "`return` is only valid inside a `fn` body",
+                ));
+            }
         }
         Ok(())
     }
@@ -666,7 +697,202 @@ impl Evaluator {
         Ok(())
     }
 
+    fn eval_call_stmt(&mut self, c: &CallStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        let key = c.name.join(".");
+        if let Some(m) = self.macros.get(&key).cloned() {
+            return self.eval_macro_call(&m, &c.args, c.span, ns);
+        }
+        if self.fns.contains_key(&key) {
+            let _ = self.eval_fn_call(&key, &c.args, c.span)?;
+            return Ok(());
+        }
+        Err(Diagnostic::error(
+            "E0211",
+            &self.file,
+            c.span,
+            format!("undefined macro or function `{}`", key),
+        ))
+    }
+
+    fn eval_macro_call(
+        &mut self,
+        m: &MacroDecl,
+        args: &[Expr],
+        span: Span,
+        ns: Option<&str>,
+    ) -> Result<(), Diagnostic> {
+        if self.call_depth >= 64 {
+            return Err(Diagnostic::error(
+                "E0212",
+                &self.file,
+                span,
+                format!("maximum macro/fn recursion depth exceeded in `{}`", m.name),
+            ));
+        }
+        if args.len() != m.params.len() {
+            return Err(Diagnostic::error(
+                "E0213",
+                &self.file,
+                span,
+                format!(
+                    "macro `{}` expects {} argument(s), got {}",
+                    m.name,
+                    m.params.len(),
+                    args.len()
+                ),
+            ));
+        }
+        let mut evaled_args = Vec::with_capacity(args.len());
+        for a in args {
+            evaled_args.push(self.eval_expr(a)?);
+        }
+        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(m.params.len());
+        for (param, val) in m.params.iter().zip(evaled_args) {
+            saved.push((param.clone(), self.vars.insert(param.clone(), val)));
+        }
+        self.call_depth += 1;
+        let mut res = Ok(());
+        for scoped in &m.body {
+            res = match scoped {
+                ScopedItem::Stmt(st) => self.eval_stmt(st, ns),
+                ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns),
+                ScopedItem::Body(BodyItem::If(inner_i)) => self.eval_top_if(inner_i, ns),
+                ScopedItem::Body(_) => Ok(()),
+            };
+            if res.is_err() {
+                break;
+            }
+        }
+        self.call_depth -= 1;
+        for (param, old) in saved {
+            if let Some(v) = old {
+                self.vars.insert(param, v);
+            } else {
+                self.vars.remove(&param);
+            }
+        }
+        res
+    }
+
+    fn eval_fn_call(
+        &mut self,
+        key: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if self.call_depth >= 64 {
+            return Err(Diagnostic::error(
+                "E0212",
+                &self.file,
+                span,
+                format!("maximum fn recursion depth exceeded in `{}`", key),
+            ));
+        }
+        let f = self.fns.get(key).cloned().ok_or_else(|| {
+            Diagnostic::error(
+                "E0211",
+                &self.file,
+                span,
+                format!("undefined function `{}`", key),
+            )
+        })?;
+        if args.len() != f.params.len() {
+            return Err(Diagnostic::error(
+                "E0213",
+                &self.file,
+                span,
+                format!(
+                    "function `{}` expects {} argument(s), got {}",
+                    f.name,
+                    f.params.len(),
+                    args.len()
+                ),
+            ));
+        }
+        let mut evaled_args = Vec::with_capacity(args.len());
+        for a in args {
+            evaled_args.push(self.eval_expr(a)?);
+        }
+        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(f.params.len());
+        for (param, val) in f.params.iter().zip(evaled_args) {
+            saved.push((param.clone(), self.vars.insert(param.clone(), val)));
+        }
+        self.call_depth += 1;
+        let ret = self.eval_fn_body(&f.body);
+        self.call_depth -= 1;
+        for (param, old) in saved {
+            if let Some(v) = old {
+                self.vars.insert(param, v);
+            } else {
+                self.vars.remove(&param);
+            }
+        }
+        match ret? {
+            Some(v) => Ok(v),
+            None => Ok(Value::String(String::new())),
+        }
+    }
+
+    fn eval_fn_body(&mut self, items: &[ScopedItem]) -> Result<Option<Value>, Diagnostic> {
+        for scoped in items {
+            match scoped {
+                ScopedItem::Stmt(Stmt::Return(expr_opt, _)) => {
+                    let v = match expr_opt {
+                        Some(e) => self.eval_expr(e)?,
+                        None => Value::Bool(true),
+                    };
+                    return Ok(Some(v));
+                }
+                ScopedItem::Stmt(Stmt::If(i)) => {
+                    let cond = self.eval_expr(&i.condition)?.as_bool();
+                    let branch = if cond { &i.then_branch } else { &i.else_branch };
+                    if let Some(ret) = self.eval_fn_body(branch)? {
+                        return Ok(Some(ret));
+                    }
+                }
+                ScopedItem::Stmt(Stmt::For(f)) => {
+                    let items_list = self.eval_iterable(&f.iterable)?;
+                    let prev = self.vars.get(&f.var).cloned();
+                    for item in items_list {
+                        self.vars.insert(f.var.clone(), item);
+                        if let Some(ret) = self.eval_fn_body(&f.body)? {
+                            if let Some(old) = prev {
+                                self.vars.insert(f.var.clone(), old);
+                            } else {
+                                self.vars.remove(&f.var);
+                            }
+                            return Ok(Some(ret));
+                        }
+                    }
+                    if let Some(old) = prev {
+                        self.vars.insert(f.var.clone(), old);
+                    } else {
+                        self.vars.remove(&f.var);
+                    }
+                }
+                ScopedItem::Stmt(st) => self.eval_stmt(st, None)?,
+                ScopedItem::Body(BodyItem::If(i)) => {
+                    let cond = self.eval_expr(&i.condition)?.as_bool();
+                    let branch = if cond { &i.then_branch } else { &i.else_branch };
+                    if let Some(ret) = self.eval_fn_body(branch)? {
+                        return Ok(Some(ret));
+                    }
+                }
+                ScopedItem::Body(_) => {}
+            }
+        }
+        Ok(None)
+    }
+
     fn eval_target(&mut self, t: &TargetBlock) -> Result<(), Diagnostic> {
+        let resolved_name = match self.vars.get(&t.name) {
+            Some(Value::String(s)) if !s.trim().is_empty() => s.clone(),
+            _ => t.name.clone(),
+        };
+        let mut t_owned = t.clone();
+        t_owned.name = resolved_name;
+        let t = &t_owned;
+
         let mut props = BTreeMap::new();
         let mut prop_spans = BTreeMap::new();
         let mut blocks = Vec::new();
@@ -1252,6 +1478,10 @@ impl Evaluator {
                     Ok(Value::String(joined))
                 }
             }
+            Expr::Call { name, args, span } => {
+                let key = name.join(".");
+                self.eval_fn_call(&key, args, *span)
+            }
             Expr::List(items, _) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
@@ -1441,6 +1671,39 @@ mod tests {
             assert_eq!(p.variants[1].out_dir, "dist/arxiv");
         } else {
             panic!("expected Paper target");
+        }
+    }
+
+    #[test]
+    fn evaluates_dsl_functions_and_macros() {
+        let src = r#"
+            fn make_title(topic, part) {
+                return topic + " — Part " + part;
+            }
+
+            macro make_paper(target_name, part_num, topic) {
+                paper target_name {
+                    title: make_title(topic, part_num);
+                    journal: "ams";
+                }
+            }
+
+            make_paper("paper_a", 1, "Commutative Algebra");
+            make_paper("paper_b", 2, "Adic Geometry");
+        "#;
+        let prog = parse_str(src, "fn_macro_test.klx").unwrap();
+        let plan = Evaluator::new(EvalContext::default(), ".", "fn_macro_test.klx")
+            .eval_program(&prog)
+            .unwrap();
+        assert_eq!(plan.targets.len(), 2);
+        match (&plan.targets[0], &plan.targets[1]) {
+            (TargetIr::Paper(a), TargetIr::Paper(b)) => {
+                assert_eq!(a.name, "paper_a");
+                assert_eq!(a.title, "Commutative Algebra — Part 1");
+                assert_eq!(b.name, "paper_b");
+                assert_eq!(b.title, "Adic Geometry — Part 2");
+            }
+            _ => panic!("expected two Paper targets"),
         }
     }
 }

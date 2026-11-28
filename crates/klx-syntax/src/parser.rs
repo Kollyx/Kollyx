@@ -96,6 +96,12 @@ impl Parser {
             TokenKind::Ident(name) if name == "verify" || name == "check_eq" => {
                 self.parse_verify().map(Stmt::Verify)
             }
+            TokenKind::Ident(name) if name == "fn" => self.parse_fn_decl().map(Stmt::FnDef),
+            TokenKind::Ident(name) if name == "macro" => self.parse_macro_decl().map(Stmt::MacroDef),
+            TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
+            TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
+                self.parse_call_stmt().map(Stmt::Call)
+            }
             TokenKind::AtIdent(_) => self.parse_var_decl().map(Stmt::VarDecl),
             TokenKind::Sources => self.parse_sources().map(Stmt::Sources),
             TokenKind::Paper
@@ -563,6 +569,12 @@ impl Parser {
             | TokenKind::Slides => self.parse_stmt().map(ScopedItem::Stmt),
             TokenKind::For => self.parse_for().map(|f| ScopedItem::Body(BodyItem::For(f))),
             TokenKind::If => self.parse_if().map(|i| ScopedItem::Body(BodyItem::If(i))),
+            TokenKind::Ident(name) if matches!(name.as_str(), "fn" | "macro" | "return") => {
+                self.parse_stmt().map(ScopedItem::Stmt)
+            }
+            TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
+                self.parse_stmt().map(ScopedItem::Stmt)
+            }
             _ => self.parse_body_item().map(ScopedItem::Body),
         }
     }
@@ -722,7 +734,21 @@ impl Parser {
                     end = self.previous().span;
                     parts.push(seg);
                 }
-                if parts.len() == 1 {
+                if self.eat(&TokenKind::LParen) {
+                    let mut args = Vec::new();
+                    while !self.check(&TokenKind::RParen) && !self.at_eof() {
+                        args.push(self.parse_expr()?);
+                        if !self.eat(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    let rparen = self.expect(&TokenKind::RParen, "expected `)` after call arguments")?.span;
+                    Ok(Expr::Call {
+                        name: parts,
+                        args,
+                        span: tok.span.merge(rparen),
+                    })
+                } else if parts.len() == 1 {
                     Ok(Expr::Ident(parts.remove(0), tok.span))
                 } else {
                     Ok(Expr::MemberAccess(parts, tok.span.merge(end)))
@@ -828,6 +854,103 @@ impl Parser {
 
     fn error_here(&self, msg: impl Into<String>) -> Diagnostic {
         Diagnostic::error("E0100", &self.file, self.current().span, msg)
+    }
+
+    fn is_call_stmt_ahead(&self) -> bool {
+        let mut idx = self.pos;
+        if !matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::Ident(_))) {
+            return false;
+        }
+        idx += 1;
+        while matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::Dot))
+            && matches!(self.tokens.get(idx + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+        {
+            idx += 2;
+        }
+        matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::LParen))
+    }
+
+    fn parse_param_list(&mut self) -> Result<Vec<String>, Diagnostic> {
+        self.expect(&TokenKind::LParen, "expected `(` before parameter list")?;
+        let mut params = Vec::new();
+        while !self.check(&TokenKind::RParen) && !self.at_eof() {
+            params.push(self.expect_ident("expected parameter name")?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen, "expected `)` after parameter list")?;
+        Ok(params)
+    }
+
+    fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
+        let start = self.advance().span;
+        let name = self.expect_ident("expected function name after `fn`")?;
+        let params = self.parse_param_list()?;
+        self.expect(&TokenKind::LBrace, "expected `{` to start `fn` body")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_scoped_item()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `fn` body")?.span;
+        Ok(FnDecl {
+            name,
+            params,
+            body,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_macro_decl(&mut self) -> Result<MacroDecl, Diagnostic> {
+        let start = self.advance().span;
+        let name = self.expect_ident("expected macro name after `macro`")?;
+        let params = self.parse_param_list()?;
+        self.expect(&TokenKind::LBrace, "expected `{` to start `macro` body")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_scoped_item()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `macro` body")?.span;
+        Ok(MacroDecl {
+            name,
+            params,
+            body,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_return_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        let start = self.advance().span;
+        let val = if self.check(&TokenKind::Semi) {
+            None
+        } else {
+            Some(self.parse_expr()?)
+        };
+        let end = self.expect(&TokenKind::Semi, "expected `;` after `return`")?.span;
+        Ok(Stmt::Return(val, start.merge(end)))
+    }
+
+    fn parse_call_stmt(&mut self) -> Result<CallStmt, Diagnostic> {
+        let start = self.current().span;
+        let mut name = vec![self.expect_ident("expected function or macro name")?];
+        while self.eat(&TokenKind::Dot) {
+            name.push(self.expect_ident("expected member name after `.`")?);
+        }
+        self.expect(&TokenKind::LParen, "expected `(` in call")?;
+        let mut args = Vec::new();
+        while !self.check(&TokenKind::RParen) && !self.at_eof() {
+            args.push(self.parse_expr()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen, "expected `)` after arguments")?;
+        let end = self.expect(&TokenKind::Semi, "expected `;` after call statement")?.span;
+        Ok(CallStmt {
+            name,
+            args,
+            span: start.merge(end),
+        })
     }
 }
 

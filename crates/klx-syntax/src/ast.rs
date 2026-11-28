@@ -24,6 +24,33 @@ pub enum Stmt {
     Target(TargetBlock),
     For(ForStmt),
     If(IfStmt),
+    FnDef(FnDecl),
+    MacroDef(MacroDecl),
+    Call(CallStmt),
+    Return(Option<Expr>, Span),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnDecl {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroDecl {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallStmt {
+    pub name: Vec<String>,
+    pub args: Vec<Expr>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +240,11 @@ pub enum Expr {
     VarRef(Vec<String>, Span),
     CliFlag(String, Span),
     MemberAccess(Vec<String>, Span),
+    Call {
+        name: Vec<String>,
+        args: Vec<Expr>,
+        span: Span,
+    },
     List(Vec<Expr>, Span),
     Map(Vec<KvPair>, Span),
     Range {
@@ -241,7 +273,7 @@ impl Expr {
             | Self::MemberAccess(_, s)
             | Self::List(_, s)
             | Self::Map(_, s) => *s,
-            Self::Range { span, .. } | Self::Binary { span, .. } => *span,
+            Self::Call { span, .. } | Self::Range { span, .. } | Self::Binary { span, .. } => *span,
         }
     }
 }

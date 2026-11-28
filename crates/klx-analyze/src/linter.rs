@@ -537,6 +537,11 @@ fn collect_vars_in_expr(expr: &Expr, referenced: &mut BTreeSet<String>) {
             collect_vars_in_expr(start, referenced);
             collect_vars_in_expr(end, referenced);
         }
+        Expr::Call { args, .. } => {
+            for a in args {
+                collect_vars_in_expr(a, referenced);
+            }
+        }
         Expr::Binary { lhs, rhs, .. } => {
             collect_vars_in_expr(lhs, referenced);
             collect_vars_in_expr(rhs, referenced);
