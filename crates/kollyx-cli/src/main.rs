@@ -14,7 +14,8 @@ use klx_backend::{
     install_packages_with_mirrors, load_pqc_secret_key, parse_journal_checked,
     parse_template_checked, publish_project, render_project_docs_markdown, run_watch_loop,
     scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
-    BundleOptions, CapsuleOptions, InitOptions, KpmRegistry, PublishOptions, WatchConfig,
+    yank_package, BundleOptions, CapsuleOptions, InitOptions, KpmRegistry, PublishOptions,
+    WatchConfig, YankOptions,
 };
 use klx_eval::{EvalContext, Evaluator, PackageKind};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
@@ -34,6 +35,7 @@ enum Command {
     Publish,
     Install,
     Search,
+    Yank,
     Registry,
     Keygen,
     Cite,
@@ -75,6 +77,8 @@ struct CliArgs {
     pkg_kind: Option<String>,
     cite_as: Option<String>,
     cite_bib: Option<String>,
+    yank_reason: Option<String>,
+    undo: bool,
     token: Option<String>,
     signing_key: Option<PathBuf>,
     hash_alg: HashAlgorithm,
@@ -118,6 +122,8 @@ impl Default for CliArgs {
             pkg_kind: None,
             cite_as: None,
             cite_bib: None,
+            yank_reason: None,
+            undo: false,
             token: None,
             signing_key: None,
             hash_alg: HashAlgorithm::Blake3,
@@ -171,6 +177,24 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "search" => {
                 cfg.command = Command::Search;
                 cfg.online = false;
+                if let Some(q) = args.next() {
+                    if q.starts_with('-') {
+                        apply_flag(&mut cfg, &q, &mut args)?;
+                    } else {
+                        cfg.pkg_spec = Some(q);
+                    }
+                }
+            }
+            "yank" => {
+                cfg.command = Command::Yank;
+                cfg.online = false;
+                if let Some(spec) = args.next() {
+                    if spec.starts_with('-') {
+                        apply_flag(&mut cfg, &spec, &mut args)?;
+                    } else {
+                        cfg.pkg_spec = Some(spec);
+                    }
+                }
             }
             "registry" => {
                 cfg.command = Command::Registry;
@@ -323,6 +347,13 @@ fn apply_flag(
             })?;
             cfg.cite_bib = Some(val);
         }
+        "--reason" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0034", "cli", Span::NONE, "missing reason string after `--reason`")
+            })?;
+            cfg.yank_reason = Some(val);
+        }
+        "--undo" => cfg.undo = true,
         "--force" => cfg.force = true,
         "-j" | "--journal" => {
             let val = args.next().ok_or_else(|| {
@@ -607,6 +638,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Publish => "publish",
             Command::Install => "install",
             Command::Search => "search",
+            Command::Yank => "yank",
             Command::Registry => "registry",
             Command::Keygen => "keygen",
             Command::Cite => "cite",
@@ -700,16 +732,82 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             matches.len()
         );
         for e in &matches {
+            let yank_tag = if e.yanked {
+                format!(" [YANKED: {}]", e.yank_reason.as_deref().unwrap_or("retracted"))
+            } else {
+                String::new()
+            };
             println!(
-                "  • [{:<7}] {:<20} v{:<8} (Formal: {}% | CAS: {}/{}) — {}",
+                "  • [{:<7}] {:<20} v{:<8} (Formal: {}% | CAS: {}/{}){} — {}",
                 e.kind.to_uppercase(),
                 e.name,
                 e.version,
                 e.formal_coverage_pct,
                 e.cas_passed,
                 e.cas_total,
+                yank_tag,
                 e.title
             );
+        }
+        return Ok(false);
+    }
+
+    if args.command == Command::Yank {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let Some(spec) = args.pkg_spec.as_deref() else {
+            return Err((
+                Diagnostic::error(
+                    "E0982",
+                    "kollyx yank",
+                    Span::NONE,
+                    "missing `<name>@<version>` after `kollyx yank`",
+                )
+                .with_hint("example: `kollyx yank comm-alg@0.2.0 --reason \"Superseded by 0.3.0\"`"),
+                String::new(),
+            ));
+        };
+        let reg = KpmRegistry::parse(args.registry.as_deref(), &cwd);
+        let mirror_regs: Vec<KpmRegistry> = args
+            .mirrors
+            .iter()
+            .map(|m| KpmRegistry::parse(Some(m), &cwd))
+            .collect();
+        let signing_key = if let Some(key_path) = &args.signing_key {
+            Some(load_pqc_secret_key(key_path).map_err(|d| (d, String::new()))?)
+        } else {
+            let default_key = default_pqc_key_dir(&cwd).join("slh-dsa-128s.key");
+            if default_key.exists() {
+                Some(load_pqc_secret_key(&default_key).map_err(|d| (d, String::new()))?)
+            } else {
+                None
+            }
+        };
+        let rep = yank_package(
+            spec,
+            &cwd,
+            &YankOptions {
+                registry: reg,
+                mirrors: mirror_regs,
+                reason: args
+                    .yank_reason
+                    .clone()
+                    .unwrap_or_else(|| "Retracted by publisher".to_string()),
+                signing_key,
+                token: args.token.clone(),
+                undo: args.undo,
+            },
+        )
+        .map_err(|d| (d, String::new()))?;
+        println!(
+            "✓ {} {}@{} in `{}`{}",
+            if rep.yanked { "Yanked" } else { "Restored" },
+            rep.name,
+            rep.version,
+            rep.registry_display,
+            if rep.pqc_signed { " [PQC SLH-DSA signed]" } else { "" }
+        );
+        if rep.yanked {
+            println!("  • Reason: {}", rep.reason);
         }
         return Ok(false);
     }
@@ -1482,6 +1580,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Doc
         | Command::Install
         | Command::Search
+        | Command::Yank
         | Command::Registry
         | Command::Keygen
         | Command::Cite => unreachable!(),

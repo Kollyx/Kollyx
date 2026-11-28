@@ -240,9 +240,33 @@ pub struct KpmEntry {
     pub cas_passed: usize,
     pub cas_total: usize,
     pub dependencies: BTreeMap<String, String>,
+    pub yanked: bool,
+    pub yank_reason: Option<String>,
+    pub yank_pqc_sig: Option<String>,
     pub pqc_alg: Option<String>,
     pub pqc_pubkey: Option<String>,
     pub pqc_sig: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct YankOptions {
+    pub registry: KpmRegistry,
+    pub mirrors: Vec<KpmRegistry>,
+    pub reason: String,
+    pub signing_key: Option<[u8; SK_BYTES]>,
+    pub token: Option<String>,
+    pub undo: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct YankReport {
+    pub name: String,
+    pub version: String,
+    pub yanked: bool,
+    pub reason: String,
+    pub pqc_signed: bool,
+    pub registry_display: String,
+    pub mirror_results: Vec<(String, Result<(), String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -432,6 +456,9 @@ pub fn publish_project(
             .iter()
             .map(|d| (d.name.clone(), d.version_req.clone()))
             .collect(),
+        yanked: false,
+        yank_reason: None,
+        yank_pqc_sig: None,
         pqc_alg: None,
         pqc_pubkey: None,
         pqc_sig: None,
@@ -639,13 +666,33 @@ pub fn install_packages_with_mirrors(
         let mut failover_errors = Vec::new();
 
         for (reg, entries) in &available_indices {
-            let Some(matched) = entries
+            let candidates: Vec<KpmEntry> = entries
                 .iter()
                 .filter(|e| e.name == name)
                 .filter(|e| req_ver.as_deref().is_none_or(|req| semver_matches(&e.version, req)))
+                .cloned()
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            let Some(matched) = candidates
+                .iter()
+                .filter(|e| !e.yanked)
                 .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
                 .cloned()
             else {
+                let yanked_reasons: Vec<String> = candidates
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{}@{} (yanked: {})",
+                            e.name,
+                            e.version,
+                            e.yank_reason.as_deref().unwrap_or("no reason provided")
+                        )
+                    })
+                    .collect();
+                failover_errors.push(format!("{}: {}", reg.display(), yanked_reasons.join(", ")));
                 continue;
             };
 
@@ -821,6 +868,248 @@ pub fn search_registry_with_mirrors(
     Err(last_err.unwrap_or_else(|| {
         Diagnostic::error("E0977", "kollyx search", Span::NONE, "no KPM registries available")
     }))
+}
+
+/// Retracts (`yanked = true`) or restores (`undo = true`) a published version in a KPM registry,
+/// optionally signing the retraction notice with the publisher's `SLH-DSA` key.
+pub fn yank_package(
+    spec: &str,
+    _base_dir: &Path,
+    opts: &YankOptions,
+) -> Result<YankReport, Diagnostic> {
+    let Some((raw_name, raw_ver)) = spec.split_once('@') else {
+        return Err(Diagnostic::error(
+            "E0982",
+            "kollyx yank",
+            Span::NONE,
+            format!("`kollyx yank` requires an explicit version: `<name>@<version>` (got `{}`)", spec),
+        ));
+    };
+    let name = raw_name.trim().to_string();
+    let version = raw_ver.trim().to_string();
+    if name.is_empty() || version.is_empty() {
+        return Err(Diagnostic::error(
+            "E0982",
+            "kollyx yank",
+            Span::NONE,
+            "invalid `<name>@<version>` specification for `kollyx yank`",
+        ));
+    }
+
+    let (pqc_pubkey_hex, yank_sig_hex) = if let Some(sk) = &opts.signing_key {
+        let msg = format!(
+            "kollyx-yank-v1|{}|{}|{}|{}",
+            name, version, !opts.undo, opts.reason
+        );
+        let sig = slh_sign(msg.as_bytes(), KOLLYX_PQC_CONTEXT, sk).map_err(|e| {
+            Diagnostic::error("E0982", "kollyx yank", Span::NONE, format!("SLH-DSA sign failed: {}", e))
+        })?;
+        let pk: [u8; PK_BYTES] = sk[32..64].try_into().unwrap();
+        (Some(bytes_to_hex(&pk)), Some(bytes_to_hex(&sig)))
+    } else {
+        (None, None)
+    };
+
+    let apply_to_reg = |reg: &KpmRegistry| -> Result<(), Diagnostic> {
+        match reg {
+            KpmRegistry::LocalDir(reg_dir) => apply_yank_local(
+                reg_dir,
+                &name,
+                &version,
+                !opts.undo,
+                &opts.reason,
+                pqc_pubkey_hex.as_deref(),
+                yank_sig_hex.as_deref(),
+            ),
+            KpmRegistry::RemoteHttp(base_url) => yank_over_http(
+                base_url,
+                &name,
+                &version,
+                !opts.undo,
+                &opts.reason,
+                pqc_pubkey_hex.as_deref(),
+                yank_sig_hex.as_deref(),
+                opts.token.as_deref(),
+            ),
+        }
+    };
+
+    apply_to_reg(&opts.registry)?;
+    let mut mirror_results = Vec::new();
+    for m in &opts.mirrors {
+        let r = apply_to_reg(m).map_err(|d| d.message);
+        mirror_results.push((m.display(), r));
+    }
+
+    Ok(YankReport {
+        name,
+        version,
+        yanked: !opts.undo,
+        reason: opts.reason.clone(),
+        pqc_signed: yank_sig_hex.is_some(),
+        registry_display: opts.registry.display(),
+        mirror_results,
+    })
+}
+
+fn apply_yank_local(
+    reg_dir: &Path,
+    name: &str,
+    version: &str,
+    yanked: bool,
+    reason: &str,
+    pqc_pubkey: Option<&str>,
+    yank_sig: Option<&str>,
+) -> Result<(), Diagnostic> {
+    let index_path = reg_dir.join("index.json");
+    let mut entries = load_local_registry_index(&index_path);
+    let Some(entry) = entries
+        .iter_mut()
+        .find(|e| e.name == name && e.version == version)
+    else {
+        return Err(Diagnostic::error(
+            "E0982",
+            "kollyx yank",
+            Span::NONE,
+            format!("package `{}@{}` not found in registry `{}`", name, version, reg_dir.display()),
+        ));
+    };
+
+    // If package was published with a PQC public key, verify yank signature matches the publisher key
+    if let (Some(orig_pk), Some(signer_pk), Some(sig_hex)) =
+        (entry.pqc_pubkey.as_deref(), pqc_pubkey, yank_sig)
+    {
+        if orig_pk != signer_pk {
+            return Err(Diagnostic::error(
+                "E0983",
+                "kollyx yank",
+                Span::NONE,
+                format!("PQC key mismatch: `{}@{}` was published by a different SLH-DSA key", name, version),
+            ));
+        }
+        let pk_vec = hex_to_bytes(signer_pk).map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
+        let pk: [u8; PK_BYTES] = pk_vec.try_into().map_err(|_| Diagnostic::error("E0983", "kollyx yank", Span::NONE, "invalid pubkey len"))?;
+        let sig = hex_to_bytes(sig_hex).map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
+        let msg = format!("kollyx-yank-v1|{}|{}|{}|{}", name, version, yanked, reason);
+        if !slh_verify(msg.as_bytes(), KOLLYX_PQC_CONTEXT, &sig, &pk) {
+            return Err(Diagnostic::error(
+                "E0983",
+                "kollyx yank",
+                Span::NONE,
+                "invalid SLH-DSA yank signature",
+            ));
+        }
+    }
+
+    entry.yanked = yanked;
+    entry.yank_reason = if yanked { Some(reason.to_string()) } else { None };
+    entry.yank_pqc_sig = if yanked { yank_sig.map(str::to_string) } else { None };
+    let updated_entry = entry.clone();
+
+    let meta_dest = reg_dir
+        .join("packages")
+        .join(name)
+        .join(version)
+        .join("kpm.json");
+    if meta_dest.parent().is_some_and(|p| p.exists()) {
+        let _ = fs::write(&meta_dest, render_kpm_entry_json(&updated_entry).as_bytes());
+    }
+
+    let index_json = render_registry_index_json(&entries);
+    fs::write(&index_path, index_json.as_bytes())
+        .map_err(|e| Diagnostic::file_error("E0971", &index_path, &e))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn yank_over_http(
+    base_url: &str,
+    name: &str,
+    version: &str,
+    yanked: bool,
+    reason: &str,
+    pqc_pubkey: Option<&str>,
+    yank_sig: Option<&str>,
+    token: Option<&str>,
+) -> Result<(), Diagnostic> {
+    let url = format!("{}/api/yank", base_url);
+    let body = format!(
+        "{{\"name\":\"{}\",\"version\":\"{}\",\"yanked\":{},\"reason\":\"{}\",\"pqc_pubkey\":{},\"yank_pqc_sig\":{}}}",
+        json_esc(name),
+        json_esc(version),
+        yanked,
+        json_esc(reason),
+        pqc_pubkey.map(|s| format!("\"{}\"", json_esc(s))).unwrap_or_else(|| "null".to_string()),
+        yank_sig.map(|s| format!("\"{}\"", json_esc(s))).unwrap_or_else(|| "null".to_string()),
+    );
+
+    if url.starts_with("https://") {
+        let mut cmd = Command::new("curl");
+        cmd.arg("-sS")
+            .arg("-f")
+            .arg("-X")
+            .arg("POST")
+            .arg("-H")
+            .arg("Content-Type: application/json")
+            .arg("--data-binary")
+            .arg("@-");
+        if let Some(t) = token {
+            cmd.arg("-H").arg(format!("Authorization: Bearer {}", t));
+        }
+        let mut child = cmd
+            .arg(&url)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(body.as_bytes());
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
+        if !out.status.success() {
+            return Err(Diagnostic::error(
+                "E0977",
+                "kollyx yank",
+                Span::NONE,
+                format!("remote yank failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+            ));
+        }
+        return Ok(());
+    }
+
+    let (host_port, base_path) = parse_http_host_and_path(&url)?;
+    let mut stream = TcpStream::connect(&host_port).map_err(|e| {
+        Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string())
+    })?;
+    let auth_hdr = token
+        .map(|t| format!("Authorization: Bearer {}\r\n", t))
+        .unwrap_or_default();
+    let req = format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}",
+        base_path,
+        host_port,
+        body.len(),
+        auth_hdr,
+        body
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
+    let mut resp = Vec::new();
+    let _ = stream.read_to_end(&mut resp);
+    let resp_str = String::from_utf8_lossy(&resp);
+    if !resp_str.starts_with("HTTP/1.1 200") && !resp_str.starts_with("HTTP/1.0 200") {
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx yank",
+            Span::NONE,
+            format!("remote registry rejected yank: {}", resp_str.lines().next().unwrap_or("error")),
+        ));
+    }
+    Ok(())
 }
 
 /// Synchronizes all packages and papers from an upstream KPM registry into a local mirror directory.
@@ -1104,6 +1393,35 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
             }
             Err(err) => {
                 let msg = format!("{{\"error\": \"{}\"}}", err.replace('"', "\\\""));
+                write_http_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes());
+            }
+        }
+        return;
+    }
+
+    if method == "POST" && path == "/api/yank" {
+        let body = &raw[header_end..(header_end + content_len).min(raw.len())];
+        let body_str = String::from_utf8_lossy(body);
+        let name = extract_json_str(&body_str, "name").unwrap_or_default();
+        let version = extract_json_str(&body_str, "version").unwrap_or_default();
+        let reason = extract_json_str(&body_str, "reason").unwrap_or_default();
+        let yanked = !body_str.contains("\"yanked\":false");
+        let pk = extract_json_str(&body_str, "pqc_pubkey");
+        let sig = extract_json_str(&body_str, "yank_pqc_sig");
+        match apply_yank_local(
+            reg_dir,
+            &name,
+            &version,
+            yanked,
+            &reason,
+            pk.as_deref(),
+            sig.as_deref(),
+        ) {
+            Ok(()) => {
+                write_http_response(&mut stream, "200 OK", "application/json", b"{\"ok\":true}");
+            }
+            Err(d) => {
+                let msg = format!("{{\"error\": \"{}\"}}", json_esc(&d.message));
                 write_http_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes());
             }
         }
@@ -1600,7 +1918,7 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -1617,6 +1935,9 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         e.cas_passed,
         e.cas_total,
         deps_json,
+        e.yanked,
+        opt_json(&e.yank_reason),
+        opt_json(&e.yank_pqc_sig),
         opt_json(&e.pqc_alg),
         opt_json(&e.pqc_pubkey),
         opt_json(&e.pqc_sig)
@@ -1701,6 +2022,9 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
     let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
     let dependencies = extract_json_str_map(obj, "dependencies");
+    let yanked = obj.contains("\"yanked\": true") || obj.contains("\"yanked\":true");
+    let yank_reason = extract_json_str(obj, "yank_reason");
+    let yank_pqc_sig = extract_json_str(obj, "yank_pqc_sig");
     let pqc_alg = extract_json_str(obj, "pqc_alg");
     let pqc_pubkey = extract_json_str(obj, "pqc_pubkey");
     let pqc_sig = extract_json_str(obj, "pqc_sig");
@@ -1722,6 +2046,9 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         cas_passed,
         cas_total,
         dependencies,
+        yanked,
+        yank_reason,
+        yank_pqc_sig,
         pqc_alg,
         pqc_pubkey,
         pqc_sig,
@@ -2436,6 +2763,26 @@ mod tests {
         assert_eq!(trans_rep[1].version, "0.2.4");
         let lock_txt = fs::read_to_string(trans_consumer.join("kpm.lock")).unwrap();
         assert!(lock_txt.contains("leaf-math@^0.2.0"));
+
+        // 7. Test signed `yank_package` + install rejection
+        let yank_rep = yank_package(
+            "comm-alg@0.2.0",
+            &tmp_root,
+            &YankOptions {
+                registry: registry.clone(),
+                mirrors: Vec::new(),
+                reason: "Superseded by 0.3.0 due to lemma typo".to_string(),
+                signing_key: Some(pqc_kp.secret_key),
+                token: None,
+                undo: false,
+            },
+        )
+        .unwrap();
+        assert!(yank_rep.yanked);
+        assert!(yank_rep.pqc_signed);
+
+        let yanked_install = install_packages(Some("comm-alg@0.2.0"), None, &registry, &trans_consumer);
+        assert!(yanked_install.is_err());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }
