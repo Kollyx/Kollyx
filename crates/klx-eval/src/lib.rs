@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use klx_syntax::{
     parse_str, suggest_closest, BinaryOp, BodyItem, Diagnostic, Expr, ForStmt, FormalDecl, IfStmt,
     KvPair, Modifier, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt, TargetBlock,
-    TargetKind,
+    TargetKind, VerifyDecl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +120,7 @@ impl Evaluator {
                 self.vars.insert(key, val);
             }
             Stmt::Formal(f) => self.eval_formal(f)?,
+            Stmt::Verify(v) => self.eval_verify(v)?,
             Stmt::Sources(s) => self.eval_sources(s),
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
@@ -145,14 +146,16 @@ impl Evaluator {
 
     fn eval_formal(&mut self, f: &FormalDecl) -> Result<(), Diagnostic> {
         let mut toolchain = "leanprover/lean4:stable".to_string();
+        let mut explicit_prover: Option<ProverKind> = None;
         let mut repo = String::new();
         let mut repo_span = f.span;
         let mut rev = "HEAD".to_string();
-        let mut bindings = BTreeMap::new();
+        let mut raw_bindings = BTreeMap::new();
 
         for kv in &f.properties {
             let val = self.eval_expr(&kv.value)?;
             match kv.key.as_str() {
+                "prover" => explicit_prover = Some(ProverKind::parse(&val.as_string())),
                 "toolchain" => toolchain = val.as_string(),
                 "repo" => {
                     repo = val.as_string();
@@ -161,20 +164,18 @@ impl Evaluator {
                 "rev" => rev = val.as_string(),
                 "bindings" => {
                     if let Value::Map(m) = val {
-                        for (k, v) in m {
-                            bindings.insert(k, v.as_string());
-                        }
+                        raw_bindings = m;
                     } else {
                         return Err(Diagnostic::error(
                             "E0213",
                             &self.file,
                             kv.value.span(),
-                            "type mismatch for `bindings` in `@formal`: expected map `{ \"label\": \"LeanDecl\"; }`",
+                            "type mismatch for `bindings` in `@formal`: expected map `{ \"label\": \"Decl\"; }`",
                         ));
                     }
                 }
                 unknown => {
-                    let allowed = ["toolchain", "repo", "rev", "bindings"];
+                    let allowed = ["prover", "toolchain", "repo", "rev", "bindings"];
                     let mut diag = Diagnostic::error(
                         "E0210",
                         &self.file,
@@ -191,19 +192,259 @@ impl Evaluator {
             }
         }
 
+        let default_prover = explicit_prover.unwrap_or_else(|| ProverKind::parse(&toolchain));
+        let mut bindings = BTreeMap::new();
+        let mut rich_bindings = BTreeMap::new();
+
+        for (label, val) in raw_bindings {
+            match val {
+                Value::Map(m) => {
+                    let decl = m
+                        .get("decl")
+                        .or_else(|| m.get("theorem"))
+                        .or_else(|| m.get("name"))
+                        .map(Value::as_string)
+                        .unwrap_or_else(|| label.clone());
+                    let prover = m
+                        .get("prover")
+                        .map(|v| ProverKind::parse(&v.as_string()))
+                        .unwrap_or(default_prover);
+                    let mut status = m
+                        .get("status")
+                        .map(|v| FormalStatus::parse(&v.as_string()))
+                        .unwrap_or(FormalStatus::Verified);
+                    let axioms = m
+                        .get("axioms")
+                        .map(Value::as_string_vec)
+                        .unwrap_or_default();
+                    if !axioms.is_empty() && status == FormalStatus::Verified {
+                        status = FormalStatus::AxiomDependent;
+                    }
+                    let source_file = m.get("file").or_else(|| m.get("source")).map(Value::as_string);
+                    if let Some(sf) = &source_file {
+                        if let Some(extracted_status) = self.inspect_proof_file_status(sf, &decl) {
+                            status = extracted_status;
+                        }
+                    }
+                    bindings.insert(label.clone(), decl.clone());
+                    rich_bindings.insert(
+                        label.clone(),
+                        FormalBinding {
+                            label,
+                            decl,
+                            prover,
+                            status,
+                            axioms,
+                            source_file,
+                        },
+                    );
+                }
+                other => {
+                    let raw_str = other.as_string();
+                    let (decl, status, prover_override) = parse_inline_formal_binding(&raw_str, default_prover);
+                    bindings.insert(label.clone(), decl.clone());
+                    rich_bindings.insert(
+                        label.clone(),
+                        FormalBinding {
+                            label,
+                            decl,
+                            prover: prover_override,
+                            status,
+                            axioms: Vec::new(),
+                            source_file: None,
+                        },
+                    );
+                }
+            }
+        }
+
         self.plan.formal_sets.insert(
             f.name.clone(),
             FormalSpec {
                 name: f.name.clone(),
+                prover: default_prover,
                 toolchain,
                 repo,
                 repo_span,
                 rev,
                 bindings,
+                rich_bindings,
                 span: f.span,
             },
         );
         Ok(())
+    }
+
+    fn inspect_proof_file_status(&self, rel_path: &str, _decl: &str) -> Option<FormalStatus> {
+        let full = self.base_dir.join(rel_path);
+        let content = fs::read_to_string(full).ok()?;
+        if content.contains("sorry") || content.contains("Admitted") || content.contains("oops") {
+            Some(FormalStatus::Incomplete)
+        } else if content.contains("axiom ") || content.contains("Axiom ") || content.contains("Classical.choice") {
+            Some(FormalStatus::AxiomDependent)
+        } else {
+            Some(FormalStatus::Verified)
+        }
+    }
+
+    fn eval_verify(&mut self, v: &VerifyDecl) -> Result<(), Diagnostic> {
+        let mut top_props = BTreeMap::new();
+        let mut top_spans = BTreeMap::new();
+        let mut blocks = Vec::new();
+        self.collect_body_items(&v.body, &mut top_props, &mut top_spans, &mut blocks)?;
+
+        let mut checks = Vec::new();
+
+        // 1. If top-level properties specify a direct check (e.g. `@check_eq foo { lhs: "..."; rhs: "..."; }`)
+        if !top_props.is_empty() {
+            if let Some(chk) = self.build_verify_check(&v.kind_keyword, &v.name, &top_props, v.span)? {
+                checks.push(chk);
+            }
+        }
+
+        // 2. Process nested verification blocks (`identity ...`, `series ...`, `matrix ...`, `units ...`, `check_eq ...`)
+        for (b_kind, b_label, b_props, b_span) in blocks {
+            let chk_name = b_label.unwrap_or_else(|| format!("{}_{}", v.name, checks.len() + 1));
+            if let Some(chk) = self.build_verify_check(&b_kind, &chk_name, &b_props, b_span)? {
+                checks.push(chk);
+            }
+        }
+
+        self.plan.verify_suites.push(VerifySuiteIr {
+            name: v.name.clone(),
+            checks,
+            span: v.span,
+        });
+        Ok(())
+    }
+
+    fn build_verify_check(
+        &self,
+        kind_hint: &str,
+        name: &str,
+        props: &BTreeMap<String, Value>,
+        span: Span,
+    ) -> Result<Option<VerifyCheckIr>, Diagnostic> {
+        // Determine check kind from block keyword or properties
+        if kind_hint == "series" || props.contains_key("oeis") || props.contains_key("formula") {
+            let formula = props
+                .get("formula")
+                .or_else(|| props.get("lhs"))
+                .or_else(|| props.get("expr"))
+                .map(Value::as_string)
+                .unwrap_or_default();
+            let var = props
+                .get("var")
+                .map(Value::as_string)
+                .unwrap_or_else(|| "n".to_string());
+            let oeis = props.get("oeis").map(Value::as_string);
+            let expected = match props.get("expected").or_else(|| props.get("sequence")) {
+                Some(Value::List(items)) => items.iter().filter_map(Value::as_int).collect(),
+                _ => Vec::new(),
+            };
+            let terms = props.get("terms").and_then(Value::as_int).unwrap_or(8).max(1) as usize;
+            let offset = props.get("offset").and_then(Value::as_int).unwrap_or(0);
+            return Ok(Some(VerifyCheckIr {
+                name: name.to_string(),
+                kind: VerifyCheckKind::Series {
+                    formula,
+                    var,
+                    oeis,
+                    expected,
+                    terms,
+                    offset,
+                },
+                span,
+            }));
+        }
+
+        if kind_hint == "matrix" || props.contains_key("dims") {
+            let expr = props
+                .get("expr")
+                .or_else(|| props.get("lhs"))
+                .map(Value::as_string)
+                .unwrap_or_default();
+            let mut dims = BTreeMap::new();
+            if let Some(Value::Map(m)) = props.get("dims") {
+                for (mat_name, d_val) in m {
+                    if let Value::List(pair) = d_val {
+                        if pair.len() == 2 {
+                            if let (Some(r), Some(c)) = (pair[0].as_int(), pair[1].as_int()) {
+                                dims.insert(mat_name.clone(), (r.max(1) as usize, c.max(1) as usize));
+                            }
+                        }
+                    }
+                }
+            }
+            let expect = match props.get("expect").or_else(|| props.get("rhs")) {
+                Some(Value::List(pair)) if pair.len() == 2 => {
+                    if let (Some(r), Some(c)) = (pair[0].as_int(), pair[1].as_int()) {
+                        Some((r.max(1) as usize, c.max(1) as usize))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            return Ok(Some(VerifyCheckIr {
+                name: name.to_string(),
+                kind: VerifyCheckKind::Matrix { expr, dims, expect },
+                span,
+            }));
+        }
+
+        if kind_hint == "units" || kind_hint == "siunitx" || props.contains_key("units") {
+            let lhs = props
+                .get("lhs")
+                .or_else(|| props.get("from"))
+                .map(Value::as_string)
+                .unwrap_or_default();
+            let rhs = props
+                .get("rhs")
+                .or_else(|| props.get("to"))
+                .or_else(|| props.get("expect"))
+                .map(Value::as_string)
+                .unwrap_or_default();
+            return Ok(Some(VerifyCheckIr {
+                name: name.to_string(),
+                kind: VerifyCheckKind::Units { lhs, rhs },
+                span,
+            }));
+        }
+
+        if props.contains_key("lhs") && props.contains_key("rhs") {
+            let lhs = props.get("lhs").map(Value::as_string).unwrap_or_default();
+            let rhs = props.get("rhs").map(Value::as_string).unwrap_or_default();
+            let vars = props
+                .get("vars")
+                .or_else(|| props.get("var"))
+                .map(Value::as_string_vec)
+                .unwrap_or_default();
+            let (domain_min, domain_max) = match props.get("domain") {
+                Some(Value::List(items)) if !items.is_empty() => {
+                    let first = items.first().and_then(Value::as_int).unwrap_or(0);
+                    let last = items.last().and_then(Value::as_int).unwrap_or(10);
+                    (first, last)
+                }
+                _ => (
+                    props.get("min").and_then(Value::as_int).unwrap_or(1),
+                    props.get("max").and_then(Value::as_int).unwrap_or(8),
+                ),
+            };
+            return Ok(Some(VerifyCheckIr {
+                name: name.to_string(),
+                kind: VerifyCheckKind::Identity {
+                    lhs,
+                    rhs,
+                    vars,
+                    domain_min,
+                    domain_max,
+                },
+                span,
+            }));
+        }
+
+        Ok(None)
     }
 
     fn eval_sources(&mut self, s: &SourceBlock) {
@@ -934,6 +1175,39 @@ pub fn evaluate_file(path: &Path, ctx: EvalContext) -> Result<BuildPlan, Diagnos
     let program = parse_str(&src, &file_str)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     Evaluator::new(ctx, base_dir, file_str).eval_program(&program)
+}
+
+fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String, FormalStatus, ProverKind) {
+    let mut s = raw.trim().to_string();
+    let mut prover = default_prover;
+    let mut status = FormalStatus::Verified;
+
+    // Optional prover prefix e.g. "coq:AdicFlatness.stalk_flat" or "isabelle:Adic_Vanishing.thm"
+    for (prefix, pkind) in [
+        ("lean4:", ProverKind::Lean4),
+        ("lean:", ProverKind::Lean4),
+        ("coq:", ProverKind::CoqRocq),
+        ("rocq:", ProverKind::CoqRocq),
+        ("isabelle:", ProverKind::IsabelleHol),
+        ("hol:", ProverKind::IsabelleHol),
+    ] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            prover = pkind;
+            s = rest.trim().to_string();
+            break;
+        }
+    }
+
+    // Optional trailing status tag e.g. "Decl [sorry]" / "Decl [Admitted]" / "Decl [axiom]"
+    if let Some(open_b) = s.rfind('[') {
+        if s.ends_with(']') && open_b > 0 {
+            let tag = &s[open_b + 1..s.len() - 1];
+            status = FormalStatus::parse(tag);
+            s = s[..open_b].trim().to_string();
+        }
+    }
+
+    (s, status, prover)
 }
 
 #[cfg(test)]

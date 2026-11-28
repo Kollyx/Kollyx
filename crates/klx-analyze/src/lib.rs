@@ -1,6 +1,10 @@
+pub mod cas;
 pub mod linter;
 pub mod tex_syntax;
 
+pub use cas::{
+    lookup_oeis_sequence, run_symbolic_verifications, CasCheckSummary, CasVerificationReport,
+};
 pub use linter::{
     apply_lint_fixes, explain_lint_rule, run_linter, LintReport, LintRuleInfo, TextFix, LINT_RULES,
 };
@@ -9,7 +13,7 @@ pub use tex_syntax::check_latex_syntax;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use klx_eval::{BuildPlan, TargetIr};
+use klx_eval::{BuildPlan, FormalBinding, FormalStatus, ProverKind, TargetIr};
 use klx_syntax::{suggest_closest, Diagnostic, Span};
 
 pub type ItemId = usize;
@@ -69,7 +73,39 @@ pub struct MathItem {
     pub proof_refs: Vec<String>,
     pub proof_ref_tokens: Vec<LocatedToken>,
     pub formal_decl: Option<String>,
+    pub formal_binding: Option<FormalBinding>,
     pub file: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FormalCoverageReport {
+    pub total_deductive_items: usize,
+    pub formalized_items: usize,
+    pub verified_count: usize,
+    pub incomplete_count: usize,
+    pub axiom_dependent_count: usize,
+    pub coverage_pct: usize,
+    pub provers_used: Vec<String>,
+    pub bindings_list: Vec<FormalBinding>,
+}
+
+impl FormalCoverageReport {
+    pub fn ascii_bar(&self, width: usize) -> String {
+        let filled = ((self.coverage_pct * width) + 50) / 100;
+        let filled = filled.min(width);
+        let empty = width.saturating_sub(filled);
+        format!("[{}{}] {}%", "█".repeat(filled), "░".repeat(empty), self.coverage_pct)
+    }
+
+    pub fn summary_line(&self) -> String {
+        format!(
+            "Formalization Coverage: {} ({} verified, {} axiom-dependent, {} contains sorry/Admitted)",
+            self.ascii_bar(20),
+            self.verified_count,
+            self.axiom_dependent_count,
+            self.incomplete_count
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +131,8 @@ pub struct DocumentIndex {
     pub urls: Vec<LocatedToken>,
     pub symbols: BTreeMap<String, Vec<SymbolEntry>>,
     pub file_sources: BTreeMap<String, String>,
+    pub cas_report: CasVerificationReport,
+    pub formal_coverage: FormalCoverageReport,
 }
 
 impl DocumentIndex {
@@ -105,7 +143,10 @@ impl DocumentIndex {
                 continue;
             }
             let lbl = item.label.as_deref().unwrap_or("unlabeled");
-            let formal_badge = if item.formal_decl.is_some() { " [Lean 4 ✓]" } else { "" };
+            let formal_badge = match &item.formal_binding {
+                Some(fb) => format!(" [{} {} {}]", fb.prover.display_name(), fb.status.badge_icon(), fb.status.as_str()),
+                None => String::new(),
+            };
             let title_part = item.title.as_ref().map(|t| format!(" ({})", t)).unwrap_or_default();
             out.push_str(&format!(
                 "  n{} [label=\"{}: {}{}{}\"];\n",
@@ -130,7 +171,10 @@ impl DocumentIndex {
                 continue;
             }
             let lbl = item.label.as_deref().unwrap_or("unlabeled");
-            let badge = if item.formal_decl.is_some() { " ✓Lean4" } else { "" };
+            let badge = match &item.formal_binding {
+                Some(fb) => format!(" {}{}", fb.status.badge_icon(), fb.prover.display_name()),
+                None => String::new(),
+            };
             out.push_str(&format!(
                 "  n{}[\"{}: {}{}\"]\n",
                 item.id,
@@ -185,11 +229,15 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
         scan_macros(&prelude.raw_tex, &origin, &mut index.symbols);
     }
 
-    // Collect formal bindings across the plan
+    // Collect formal bindings across all multi-prover @formal blocks in the plan
     let mut formal_bindings = BTreeMap::new();
+    let mut rich_formal_bindings = BTreeMap::new();
     for fspec in plan.formal_sets.values() {
         for (k, v) in &fspec.bindings {
             formal_bindings.insert(k.clone(), v.clone());
+        }
+        for (k, fb) in &fspec.rich_bindings {
+            rich_formal_bindings.insert(k.clone(), fb.clone());
         }
     }
 
@@ -272,7 +320,77 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
         }
     }
 
-    // 4. Run `kollyx check` validations
+    // 4. Populate rich multi-prover formal bindings & compute Formalization Coverage report
+    let mut total_deductive = 0usize;
+    let mut formalized_count = 0usize;
+    let mut verified_count = 0usize;
+    let mut incomplete_count = 0usize;
+    let mut axiom_dep_count = 0usize;
+    let mut weighted_points = 0usize;
+    let mut provers_set = BTreeSet::new();
+    let mut bindings_list = Vec::new();
+
+    for item in &mut index.items {
+        if item.kind != MathKind::Equation {
+            total_deductive += 1;
+            if let Some(lbl) = &item.label {
+                let fb_opt = rich_formal_bindings.get(lbl).cloned().or_else(|| {
+                    formal_bindings.get(lbl).map(|decl| FormalBinding {
+                        label: lbl.clone(),
+                        decl: decl.clone(),
+                        prover: ProverKind::Lean4,
+                        status: FormalStatus::Verified,
+                        axioms: Vec::new(),
+                        source_file: None,
+                    })
+                });
+                if let Some(fb) = fb_opt {
+                    formalized_count += 1;
+                    provers_set.insert(fb.prover.display_name().to_string());
+                    match fb.status {
+                        FormalStatus::Verified => {
+                            verified_count += 1;
+                            weighted_points += 100;
+                        }
+                        FormalStatus::AxiomDependent => {
+                            axiom_dep_count += 1;
+                            weighted_points += 70;
+                        }
+                        FormalStatus::Incomplete => {
+                            incomplete_count += 1;
+                            weighted_points += 40;
+                        }
+                    }
+                    bindings_list.push(fb.clone());
+                    item.formal_binding = Some(fb);
+                }
+            }
+        }
+    }
+
+    let coverage_pct = if total_deductive == 0 {
+        if !rich_formal_bindings.is_empty() { 100 } else { 0 }
+    } else {
+        (weighted_points + (total_deductive / 2)) / total_deductive
+    };
+
+    index.formal_coverage = FormalCoverageReport {
+        total_deductive_items: total_deductive,
+        formalized_items: formalized_count,
+        verified_count,
+        incomplete_count,
+        axiom_dependent_count: axiom_dep_count,
+        coverage_pct: coverage_pct.min(100),
+        provers_used: provers_set.into_iter().collect(),
+        bindings_list,
+    };
+
+    // 5. Run compile-time symbolic CAS verifications (@verify / @check_eq)
+    let cas_report = run_symbolic_verifications(plan, "kollyx.klx");
+    diagnostics.extend(cas_report.diagnostics.clone());
+    index.cas_report = cas_report;
+
+    // 6. Run `kollyx check` validations
     run_static_checks(plan, &index, &formal_bindings, &mut diagnostics);
 
     Ok((index, diagnostics))
@@ -416,6 +534,14 @@ pub fn scan_document(
 
         let id = index.items.len();
         let formal_decl = label.as_ref().and_then(|l| formal_bindings.get(l).cloned());
+        let formal_binding = formal_decl.as_ref().map(|d| FormalBinding {
+            label: label.clone().unwrap_or_default(),
+            decl: d.clone(),
+            prover: ProverKind::Lean4,
+            status: FormalStatus::Verified,
+            axioms: Vec::new(),
+            source_file: None,
+        });
         if let Some(lbl) = &label {
             index.label_to_id.insert(lbl.clone(), id);
         }
@@ -432,6 +558,7 @@ pub fn scan_document(
             proof_refs,
             proof_ref_tokens,
             formal_decl,
+            formal_binding,
             file: file_name.to_string(),
         });
 

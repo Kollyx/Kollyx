@@ -2,7 +2,7 @@
 # It is not intended for manual editing.
 version = 1
 compiler = "0.1.0"
-dsl_sha256 = "6aa364f5b2247a829394344f1ac0448f41a67fa1bfa9a5a970788a49c416de32"
+dsl_sha256 = "086b94d334d69389c8c054229185a39fccdbf1228cb20f049f0f45a26207a2da"
 
 [[source]]
 id = "scholze12"
@@ -47,7 +47,9 @@ toolchain = "leanprover/lean4:v4.14.0"
 repo = "https://github.com/leanprover-community/mathlib4"
 rev = "a94f3c2d81e0b4410f928371c2b91e882a104f11"
 verified_declarations = [
-  { label = "lem:adic-flatness", decl = "AdicCohomology.Flatness.adic_stalk_flat", olean_sha256 = "dd25d34646baa4fd" },
+  { label = "cor:vanishing", decl = "Adic_Vanishing.proetale_cohomology_vanishing", olean_sha256 = "8273b196a85f6f87" },
+  { label = "def:huber-pair", decl = "HuberRing.AffinoidPair", olean_sha256 = "492a82e4815ed282" },
+  { label = "lem:adic-flatness", decl = "AdicFlatness.adic_stalk_flat", olean_sha256 = "a232c1068ea7d408" },
   { label = "thm:etale-descent", decl = "AdicCohomology.Etale.Descent.etale_descent_iso", olean_sha256 = "a77a7590bca6a558" },
 ]
 

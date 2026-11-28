@@ -14,6 +14,7 @@ pub struct EvalContext {
 pub struct BuildPlan {
     pub preludes: BTreeMap<String, PreludeIr>,
     pub formal_sets: BTreeMap<String, FormalSpec>,
+    pub verify_suites: Vec<VerifySuiteIr>,
     pub source_blocks: BTreeMap<String, Vec<SourceSpec>>,
     pub targets: Vec<TargetIr>,
 }
@@ -25,14 +26,145 @@ pub struct PreludeIr {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProverKind {
+    Lean4,
+    CoqRocq,
+    IsabelleHol,
+}
+
+impl ProverKind {
+    pub fn parse(s: &str) -> Self {
+        let lower = s.trim().to_ascii_lowercase();
+        if lower.contains("coq") || lower.contains("rocq") {
+            Self::CoqRocq
+        } else if lower.contains("isabelle") || lower.contains("hol") {
+            Self::IsabelleHol
+        } else {
+            Self::Lean4
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Lean4 => "Lean 4",
+            Self::CoqRocq => "Coq/Rocq",
+            Self::IsabelleHol => "Isabelle/HOL",
+        }
+    }
+
+    pub fn short_id(self) -> &'static str {
+        match self {
+            Self::Lean4 => "lean4",
+            Self::CoqRocq => "coq",
+            Self::IsabelleHol => "isabelle",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormalStatus {
+    Verified,
+    Incomplete,     // contains sorry / Admitted / oops
+    AxiomDependent, // relies on custom axioms
+}
+
+impl FormalStatus {
+    pub fn parse(s: &str) -> Self {
+        let lower = s.trim().to_ascii_lowercase();
+        if lower.contains("sorry")
+            || lower.contains("admitted")
+            || lower.contains("oops")
+            || lower.contains("incomplete")
+            || lower.contains("unproven")
+        {
+            Self::Incomplete
+        } else if lower.contains("axiom") || lower.contains("classical") {
+            Self::AxiomDependent
+        } else {
+            Self::Verified
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Incomplete => "contains sorry/Admitted",
+            Self::AxiomDependent => "axiom-dependent",
+        }
+    }
+
+    pub fn badge_icon(self) -> &'static str {
+        match self {
+            Self::Verified => "✓",
+            Self::Incomplete => "⚠",
+            Self::AxiomDependent => "◈",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormalBinding {
+    pub label: String,
+    pub decl: String,
+    pub prover: ProverKind,
+    pub status: FormalStatus,
+    pub axioms: Vec<String>,
+    pub source_file: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormalSpec {
     pub name: String,
+    pub prover: ProverKind,
     pub toolchain: String,
     pub repo: String,
     pub repo_span: Span,
     pub rev: String,
     pub bindings: BTreeMap<String, String>,
+    pub rich_bindings: BTreeMap<String, FormalBinding>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifySuiteIr {
+    pub name: String,
+    pub checks: Vec<VerifyCheckIr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyCheckKind {
+    Identity {
+        lhs: String,
+        rhs: String,
+        vars: Vec<String>,
+        domain_min: i64,
+        domain_max: i64,
+    },
+    Series {
+        formula: String,
+        var: String,
+        oeis: Option<String>,
+        expected: Vec<i64>,
+        terms: usize,
+        offset: i64,
+    },
+    Matrix {
+        expr: String,
+        dims: BTreeMap<String, (usize, usize)>,
+        expect: Option<(usize, usize)>,
+    },
+    Units {
+        lhs: String,
+        rhs: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyCheckIr {
+    pub name: String,
+    pub kind: VerifyCheckKind,
     pub span: Span,
 }
 

@@ -14,13 +14,66 @@ prelude global ```tex
 ```
 
 @formal lean_proofs {
+    prover: "lean4";
     toolchain: "leanprover/lean4:v4.14.0";
     repo: "https://github.com/leanprover-community/mathlib4";
     rev: "a94f3c2d81e0b4410f928371c2b91e882a104f11";
     bindings: {
-        "thm:etale-descent": "AdicCohomology.Etale.Descent.etale_descent_iso";
-        "lem:adic-flatness": "AdicCohomology.Flatness.adic_stalk_flat";
+        "def:huber-pair": {
+            decl: "HuberRing.AffinoidPair";
+            prover: "lean4";
+            status: "verified";
+        };
+        "thm:etale-descent": {
+            decl: "AdicCohomology.Etale.Descent.etale_descent_iso";
+            prover: "lean4";
+            status: "verified";
+        };
+        "lem:adic-flatness": {
+            decl: "AdicFlatness.adic_stalk_flat";
+            prover: "coq";
+            status: "verified";
+        };
+        "cor:vanishing": {
+            decl: "Adic_Vanishing.proetale_cohomology_vanishing";
+            prover: "isabelle";
+            status: "contains sorry/Admitted";
+        };
     };
+}
+
+@verify symbolic_checks {
+    identity catalan_recurrence {
+        lhs: "(n + 2) * C(n + 1)";
+        rhs: "(4 * n + 2) * C(n)";
+        vars: ["n"];
+        domain: 0..=8;
+    }
+    identity product_formula {
+        lhs: "prod((n + k) / k, k, 2, n)";
+        rhs: "binomial(2 * n, n) / (n + 1)";
+        vars: ["n"];
+        domain: 2..=8;
+    }
+    series catalan_oeis {
+        formula: "\\frac{1}{n + 1} \\binom{2 * n}{n}";
+        var: "n";
+        oeis: oeis:A000108;
+        terms: 10;
+    }
+    matrix transition_matrix {
+        expr: "Phi_A * Phi_B + Omega^T";
+        dims: {
+            "Phi_A": [2, 2];
+            "Phi_B": [2, 2];
+            "Omega": [2, 2];
+        };
+        expect: [2, 2];
+    }
+    units adic_action_energy {
+        lhs: "\\si{\\kilogram\\meter\\squared\\per\\second\\squared}";
+        rhs: "\\si{\\joule}";
+    }
 }
 
 sources refs {

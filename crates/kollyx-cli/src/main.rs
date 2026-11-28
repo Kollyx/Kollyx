@@ -507,6 +507,39 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             plan.preludes.len(),
             index.file_sources.keys().filter(|k| !k.starts_with("prelude:")).count()
         );
+        if index.cas_report.total_checks() > 0 || index.formal_coverage.formalized_items > 0 {
+            println!("✓ [2/3] Symbolic CAS (@verify) & Multi-Prover Formalization (@formal):");
+            if index.cas_report.total_checks() > 0 {
+                println!(
+                    "  • Symbolic CAS: {}/{} compile-time verification(s) passed",
+                    index.cas_report.passed_checks(),
+                    index.cas_report.total_checks()
+                );
+                for r in &index.cas_report.results {
+                    let icon = if r.passed { "✓" } else { "✗" };
+                    println!(
+                        "    ├─ [{} {:<8}] {}.{} -> {}",
+                        icon, r.category, r.suite_name, r.check_name, r.detail
+                    );
+                }
+            }
+            if index.formal_coverage.formalized_items > 0 {
+                let cov = &index.formal_coverage;
+                println!("  • {}", cov.summary_line());
+                for (i, fb) in cov.bindings_list.iter().enumerate() {
+                    let branch = if i + 1 == cov.bindings_list.len() { "└─" } else { "├─" };
+                    println!(
+                        "    {} [{:<12}] {:<18} -> {:<48} ({} {})",
+                        branch,
+                        fb.prover.display_name(),
+                        fb.label,
+                        fb.decl,
+                        fb.status.badge_icon(),
+                        fb.status.as_str()
+                    );
+                }
+            }
+        }
     }
 
     if args.command == Command::Lint {

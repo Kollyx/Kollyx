@@ -438,6 +438,11 @@ fn collect_vars_in_stmt(
                 collect_vars_in_expr(&kv.value, referenced);
             }
         }
+        Stmt::Verify(v) => {
+            for item in &v.body {
+                collect_vars_in_body_item(item, declared, referenced);
+            }
+        }
         Stmt::Target(t) => {
             for item in &t.body {
                 collect_vars_in_body_item(item, declared, referenced);

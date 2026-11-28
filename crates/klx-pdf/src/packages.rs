@@ -23,6 +23,20 @@ pub struct CustomTheoremSpec {
     pub shared_counter: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct FormalBadgeSpec {
+    pub prover: String,
+    pub status: String,
+    pub decl: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FormalCoverageSpec {
+    pub pct: usize,
+    pub summary: String,
+    pub provers: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PackageContext {
     pub acronyms: BTreeMap<String, AcronymDef>,
@@ -31,6 +45,8 @@ pub struct PackageContext {
     pub custom_colors: BTreeMap<String, (f64, f64, f64)>,
     pub index_terms: Vec<(String, usize)>, // (term, page_no) for imakeidx
     pub bib_style: String,                 // "numeric", "alphabetic", "authoryear"
+    pub formal_badges: BTreeMap<String, FormalBadgeSpec>,
+    pub formal_coverage: Option<FormalCoverageSpec>,
     pub lhead: Option<String>,
     pub chead: Option<String>,
     pub rhead: Option<String>,
@@ -67,6 +83,42 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
 
     for line in source.lines() {
         let trimmed = line.trim();
+        let uncommented = trimmed.trim_start_matches('%').trim();
+
+        if let Some(rest) = uncommented.strip_prefix("\\klxformalcoverage") {
+            if let Some((pct_s, r1)) = read_braced(rest.trim_start()) {
+                if let Some((summary, r2)) = read_braced(r1.trim_start()) {
+                    let provers = read_braced(r2.trim_start()).map(|(p, _)| p).unwrap_or_default();
+                    let pct = pct_s.trim().parse::<usize>().unwrap_or(100);
+                    ctx.formal_coverage = Some(FormalCoverageSpec {
+                        pct,
+                        summary,
+                        provers,
+                    });
+                }
+            }
+            continue;
+        }
+
+        if let Some(rest) = uncommented.strip_prefix("\\klxformalbadge") {
+            if let Some((lbl, r1)) = read_braced(rest.trim_start()) {
+                if let Some((prover, r2)) = read_braced(r1.trim_start()) {
+                    if let Some((status, r3)) = read_braced(r2.trim_start()) {
+                        if let Some((decl, _)) = read_braced(r3.trim_start()) {
+                            ctx.formal_badges.insert(
+                                lbl.trim().to_string(),
+                                FormalBadgeSpec {
+                                    prover: prover.trim().to_string(),
+                                    status: status.trim().to_string(),
+                                    decl: decl.trim().to_string(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            continue;
+        }
 
         // Check \documentclass[twocolumn,...] or biblatex style
         if trimmed.starts_with("\\documentclass") && trimmed.contains("twocolumn") {

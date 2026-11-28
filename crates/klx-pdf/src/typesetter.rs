@@ -1535,7 +1535,7 @@ impl<'a> PageEngine<'a> {
                     body,
                 } => {
                     self.record_label_page(label);
-                    self.render_theorem_box(kind_label, *style, title.as_deref(), body);
+                    self.render_theorem_box(kind_label, *style, title.as_deref(), label.as_deref(), body);
                 }
                 DocBlock::Proof { body } => {
                     self.render_proof_block(body);
@@ -1622,7 +1622,57 @@ impl<'a> PageEngine<'a> {
         canvas.draw_line(margin_l + 40.0, rule_y, rule_x2 - 40.0, rule_y, 0.8);
         canvas.set_fill_rgb(0.05, 0.07, 0.12);
         canvas.set_stroke_rgb(0.05, 0.07, 0.12);
-        self.cursor_y -= 18.0;
+        self.cursor_y -= 14.0;
+
+        // Render Multi-Prover Formalization Coverage Progress Bar if present
+        if !self.cfg.anonymize {
+            if let Some(cov) = &self.pkg_ctx.formal_coverage {
+                let bar_box_w = self.full_content_width() - 32.0;
+                let bar_box_x = self.margin_l + 16.0;
+                let bar_box_h = 22.0;
+                let bar_box_y = self.cursor_y - bar_box_h + 6.0;
+
+                let canvas = self.current_canvas();
+                canvas.set_fill_rgb(0.955, 0.972, 0.992);
+                canvas.fill_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h);
+                canvas.set_stroke_rgb(0.75, 0.82, 0.92);
+                canvas.stroke_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h, 0.5);
+
+                // Progress bar track
+                let track_x = bar_box_x + 8.0;
+                let track_y = bar_box_y + 7.0;
+                let track_w = 88.0;
+                let track_h = 8.0;
+                canvas.set_fill_rgb(0.84, 0.88, 0.94);
+                canvas.fill_rect(track_x, track_y, track_w, track_h);
+
+                // Progress fill
+                let fill_w = track_w * ((cov.pct.min(100) as f64) / 100.0);
+                if cov.pct >= 80 {
+                    canvas.set_fill_rgb(0.08, 0.58, 0.32);
+                } else {
+                    canvas.set_fill_rgb(0.18, 0.44, 0.88);
+                }
+                canvas.fill_rect(track_x, track_y, fill_w, track_h);
+
+                let label_txt = if cov.provers.is_empty() {
+                    format!("Formalization Coverage: {}% ({})", cov.pct, cov.summary)
+                } else {
+                    format!(
+                        "Formalization Coverage: {}% ({})  |  Provers: {}",
+                        cov.pct, cov.summary, cov.provers
+                    )
+                };
+                canvas.set_fill_rgb(0.10, 0.18, 0.34);
+                canvas.draw_text(track_x + track_w + 10.0, bar_box_y + 7.5, FontId::Bold, 7.8, &label_txt);
+                canvas.set_fill_rgb(0.05, 0.07, 0.12);
+                canvas.set_stroke_rgb(0.05, 0.07, 0.12);
+
+                self.cursor_y -= bar_box_h + 8.0;
+            }
+        }
+
+        self.cursor_y -= 4.0;
         self.col_top_y = self.cursor_y;
     }
 
@@ -1725,6 +1775,7 @@ impl<'a> PageEngine<'a> {
         kind_label: &str,
         style: TheoremStyleKind,
         title: Option<&str>,
+        label: Option<&str>,
         body: &str,
     ) {
         let header_prefix = match title {
@@ -1753,13 +1804,16 @@ impl<'a> PageEngine<'a> {
             ),
         };
 
+        let formal_badge = label.and_then(|l| self.pkg_ctx.formal_badges.get(l)).cloned();
+        let badge_extra_h = if formal_badge.is_some() { 16.0 } else { 0.0 };
+
         let mut atoms = self.tokenize_inline_atoms(&header_prefix, header_font, self.base_size);
         atoms.extend(self.tokenize_inline_atoms(body, body_font, self.base_size));
 
         let cw = self.active_col_width();
         let inner_w = cw - 20.0;
         let lines = self.break_atoms_into_lines(&atoms, inner_w);
-        let box_h: f64 = lines.iter().map(|l| l.height).sum::<f64>() + 14.0;
+        let box_h: f64 = lines.iter().map(|l| l.height).sum::<f64>() + 14.0 + badge_extra_h;
 
         self.ensure_space(box_h + 10.0);
         let box_top = self.cursor_y + self.base_size * 0.85;
@@ -1772,6 +1826,25 @@ impl<'a> PageEngine<'a> {
             canvas.fill_rect(col_x, box_bottom, cw, box_h);
             canvas.set_fill_rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
             canvas.fill_rect(col_x, box_bottom, 2.6, box_h);
+
+            if let Some(fb) = &formal_badge {
+                let (pill_bg, pill_fg) = if fb.status.contains("sorry") || fb.status.contains("Admitted") {
+                    ((0.99, 0.93, 0.82), (0.62, 0.30, 0.04))
+                } else if fb.status.contains("axiom") {
+                    ((0.91, 0.92, 0.99), (0.24, 0.22, 0.68))
+                } else {
+                    ((0.86, 0.96, 0.90), (0.06, 0.42, 0.20))
+                };
+                let pill_text = format!("[{} | {}] {}", fb.prover, fb.status, fb.decl);
+                let pw = (str_width_pt(&encode_win_ansi(&pill_text), FontId::Mono, 7.2) + 12.0).min(cw - 16.0);
+                let px = col_x + cw - pw - 6.0;
+                let py = box_bottom + 4.0;
+                canvas.set_fill_rgb(pill_bg.0, pill_bg.1, pill_bg.2);
+                canvas.fill_rect(px, py, pw, 12.5);
+                canvas.set_fill_rgb(pill_fg.0, pill_fg.1, pill_fg.2);
+                canvas.draw_text(px + 5.0, py + 3.5, FontId::Mono, 7.2, &pill_text);
+            }
+
             canvas.set_fill_rgb(0.05, 0.07, 0.12);
         }
 

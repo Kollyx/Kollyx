@@ -125,7 +125,8 @@ fn compile_paper(
     }
 
     // 2. Collect combined preludes and inputs
-    let combined_prelude = collect_preludes(&paper.preludes, plan);
+    let mut combined_prelude = collect_preludes(&paper.preludes, plan);
+    combined_prelude.push_str(&render_formal_directives_tex(index));
     let combined_body = load_and_normalize_inputs(&paper.inputs, paper.anonymize, base_dir)?;
 
     let variants = if paper.variants.is_empty() {
@@ -218,9 +219,10 @@ fn compile_extract(
     let authors = source_paper
         .map(|p| p.authors.clone())
         .unwrap_or_else(|| vec!["Kollyx Extract".to_string()]);
-    let preludes = source_paper
+    let mut preludes = source_paper
         .map(|p| collect_preludes(&p.preludes, plan))
         .unwrap_or_default();
+    preludes.push_str(&render_formal_directives_tex(index));
 
     let mut extracted_tex = String::new();
     for item in &index.items {
@@ -346,7 +348,8 @@ fn compile_anthology(
         merged_body.push_str(&render_glossary_tex(index));
     }
 
-    let combined_prelude = collect_preludes(&all_preludes, plan);
+    let mut combined_prelude = collect_preludes(&all_preludes, plan);
+    combined_prelude.push_str(&render_formal_directives_tex(index));
     let bib_ref = if anthology.merge_bibliography {
         Some("generated/refs")
     } else {
@@ -699,6 +702,8 @@ fn compile_slides(
                 is_equation: item.kind == klx_analyze::MathKind::Equation,
                 is_tikzcd: false,
                 formal_decl: item.formal_decl.clone(),
+                formal_prover: item.formal_binding.as_ref().map(|fb| fb.prover.display_name().to_string()),
+                formal_status: item.formal_binding.as_ref().map(|fb| fb.status.as_str().to_string()),
             });
         }
     }
@@ -717,10 +722,28 @@ fn compile_slides(
                     is_equation: false,
                     is_tikzcd: true,
                     formal_decl: None,
+                    formal_prover: None,
+                    formal_status: None,
                 });
             }
         }
     }
+
+    let (formal_coverage_pct, formal_summary) = if index.formal_coverage.formalized_items > 0 {
+        let cov = &index.formal_coverage;
+        (
+            Some(cov.coverage_pct),
+            Some(format!(
+                "{} verified, {} axiom-dependent, {} sorry/Admitted • {}",
+                cov.verified_count,
+                cov.axiom_dependent_count,
+                cov.incomplete_count,
+                cov.provers_used.join(" / ")
+            )),
+        )
+    } else {
+        (None, None)
+    };
 
     let deck_spec = SlideDeckSpec {
         title: title.clone(),
@@ -728,6 +751,8 @@ fn compile_slides(
         theme: slides.theme.clone(),
         aspect_ratio: slides.aspect_ratio.clone(),
         preludes_tex: preludes_tex.clone(),
+        formal_coverage_pct,
+        formal_summary,
         frames,
     };
 
@@ -805,18 +830,36 @@ fn render_slides_html(spec: &SlideDeckSpec) -> String {
     let mut slides_html = String::new();
 
     // Slide 1: Title Slide
+    let cov_slide_html = if let Some(pct) = spec.formal_coverage_pct {
+        let sum = spec.formal_summary.as_deref().unwrap_or("Multi-Prover Verified");
+        format!(
+            r#"<div style="margin-top: 1.8rem; max-width: 540px;">
+      <div style="font-size: 0.85rem; color: #93c5fd; margin-bottom: 0.35rem; font-weight: 600;">Formalization Coverage: {pct}% ({sum})</div>
+      <div style="background: rgba(255,255,255,0.16); height: 9px; border-radius: 99px; overflow: hidden;">
+        <div style="background: #22c55e; width: {pct}%; height: 100%;"></div>
+      </div>
+    </div>"#,
+            pct = pct,
+            sum = html_escape(sum)
+        )
+    } else {
+        String::new()
+    };
+
     slides_html.push_str(&format!(
         r#"<section class="slide active" data-index="0">
   <div class="title-banner">
     <div class="deck-badge">Kollyx 16:9 Presentation &bull; {theme}</div>
     <h1>{title}</h1>
     <p class="authors">{authors}</p>
+    {cov_slide_html}
     <p class="hint">Use <code>&larr;</code> <code>&rarr;</code> or <code>Space</code> to navigate &bull; <code>F</code> for Fullscreen</p>
   </div>
 </section>"#,
         theme = html_escape(&spec.theme),
         title = html_escape(&spec.title),
-        authors = html_escape(&spec.authors.join(" • "))
+        authors = html_escape(&spec.authors.join(" • ")),
+        cov_slide_html = cov_slide_html
     ));
 
     for (idx, f) in spec.frames.iter().enumerate() {
@@ -824,7 +867,24 @@ fn render_slides_html(spec: &SlideDeckSpec) -> String {
         let lean_html = f
             .formal_decl
             .as_ref()
-            .map(|d| format!("<span class=\"lean-pill\">✓ Lean 4: <code>{}</code></span>", html_escape(d)))
+            .map(|d| {
+                let prov = f.formal_prover.as_deref().unwrap_or("Lean 4");
+                let stat = f.formal_status.as_deref().unwrap_or("verified");
+                let icon = if stat.contains("sorry") || stat.contains("Admitted") {
+                    "⚠"
+                } else if stat.contains("axiom") {
+                    "◈"
+                } else {
+                    "✓"
+                };
+                format!(
+                    "<span class=\"lean-pill\">{icon} {prov} ({stat}): <code>{decl}</code></span>",
+                    icon = icon,
+                    prov = html_escape(prov),
+                    stat = html_escape(stat),
+                    decl = html_escape(d)
+                )
+            })
             .unwrap_or_default();
         let lbl_html = f
             .label
@@ -1066,6 +1126,59 @@ fn render_glossary_tex(index: &DocumentIndex) -> String {
     out
 }
 
+fn render_formal_directives_tex(index: &DocumentIndex) -> String {
+    let cov = &index.formal_coverage;
+    if cov.formalized_items == 0 {
+        return String::new();
+    }
+    let mut out = String::from("% --- Multi-Prover Formalization Metadata (Kollyx) ---\n");
+    let summary = format!(
+        "{} verified, {} axiom-dependent, {} sorry/Admitted",
+        cov.verified_count, cov.axiom_dependent_count, cov.incomplete_count
+    );
+    let provers = cov.provers_used.join(" / ");
+    out.push_str(&format!(
+        "% \\klxformalcoverage{{{}}}{{{}}}{{{}}}\n",
+        cov.coverage_pct, summary, provers
+    ));
+    for fb in &cov.bindings_list {
+        out.push_str(&format!(
+            "% \\klxformalbadge{{{}}}{{{}}}{{{}}}{{{}}}\n",
+            fb.label,
+            fb.prover.display_name(),
+            fb.status.as_str(),
+            fb.decl
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+fn render_formal_badge_html(item: &klx_analyze::MathItem) -> String {
+    if let Some(fb) = &item.formal_binding {
+        let (cls, icon) = match fb.status {
+            klx_eval::FormalStatus::Verified => ("klx-lean-badge", "✓"),
+            klx_eval::FormalStatus::AxiomDependent => ("klx-axiom-badge", "◈"),
+            klx_eval::FormalStatus::Incomplete => ("klx-sorry-badge", "⚠"),
+        };
+        format!(
+            "<div class=\"{cls}\">{icon} {prover} ({status}): <code>{decl}</code></div>",
+            cls = cls,
+            icon = icon,
+            prover = html_escape(fb.prover.display_name()),
+            status = html_escape(fb.status.as_str()),
+            decl = html_escape(&fb.decl)
+        )
+    } else if let Some(decl) = &item.formal_decl {
+        format!(
+            "<div class=\"klx-lean-badge\">✓ Lean 4 Verified: <code>{}</code></div>",
+            html_escape(decl)
+        )
+    } else {
+        String::new()
+    }
+}
+
 fn render_latex_document(
     journal: JournalPreset,
     title: &str,
@@ -1183,16 +1296,7 @@ fn render_web_paper_html(
     // Also upgrade `web-paper` popovers & theorem cards to render 2D HTML math instead of raw TeX!
     for item in &index.items {
         if let Some(lbl) = &item.label {
-            let formal_badge = item
-                .formal_decl
-                .as_ref()
-                .map(|decl| {
-                    format!(
-                        "<div class=\"klx-lean-badge\">✓ Lean 4 Verified: <code>{}</code></div>",
-                        html_escape(decl)
-                    )
-                })
-                .unwrap_or_default();
+            let formal_badge = render_formal_badge_html(item);
             let title_str = item
                 .title
                 .as_ref()
@@ -1226,6 +1330,27 @@ fn render_web_paper_html(
     // 2. Transform \ref{L}, \eqref{L}, and \cite{K} in the manuscript body into interactive popover links
     let interactive_body = transform_tex_to_interactive_html(body_tex, index);
 
+    let cov = &index.formal_coverage;
+    let coverage_banner_html = if cov.formalized_items > 0 {
+        let provers_str = cov.provers_used.join(" &bull; ");
+        format!(
+            r#"<div class="klx-cov-banner">
+      <div class="klx-cov-top">
+        <strong>Formalization Coverage: {pct}%</strong>
+        <span>{v} verified &bull; {ax} axiom-dependent &bull; {inc} contains sorry/Admitted ({provers})</span>
+      </div>
+      <div class="klx-cov-track"><div class="klx-cov-fill" style="width: {pct}%;"></div></div>
+    </div>"#,
+            pct = cov.coverage_pct,
+            v = cov.verified_count,
+            ax = cov.axiom_dependent_count,
+            inc = cov.incomplete_count,
+            provers = provers_str
+        )
+    } else {
+        String::new()
+    };
+
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -1238,9 +1363,15 @@ fn render_web_paper_html(
     body {{ font-family: "Charter", "Georgia", serif; max-width: 820px; margin: 2.5rem auto; padding: 0 1.25rem; color: var(--fg); line-height: 1.65; }}
     header {{ border-bottom: 2px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }}
     .klx-meta {{ color: #475569; font-size: 0.95rem; }}
+    .klx-cov-banner {{ margin-top: 0.9rem; padding: 0.75rem 1rem; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 0.5rem; font-family: system-ui, sans-serif; font-size: 0.85rem; }}
+    .klx-cov-top {{ display: flex; justify-content: space-between; margin-bottom: 0.4rem; color: #1e293b; }}
+    .klx-cov-track {{ height: 8px; background: #cbd5e1; border-radius: 99px; overflow: hidden; }}
+    .klx-cov-fill {{ height: 100%; background: linear-gradient(90deg, #16a34a, #2563eb); }}
     .klx-thm {{ background: var(--card); border-left: 4px solid var(--accent); padding: 1rem 1.25rem; margin: 1.25rem 0; border-radius: 0.375rem; }}
     .klx-proof {{ margin: 0.75rem 0 1.5rem 1rem; padding-left: 1rem; border-left: 2px dashed var(--border); color: #334155; }}
     .klx-lean-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #dcfce7; color: #166534; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
+    .klx-axiom-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #e0e7ff; color: #3730a3; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
+    .klx-sorry-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #fef3c7; color: #92400e; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
     a[data-klx-popover] {{ color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); font-weight: 500; cursor: pointer; }}
     #klx-hover-card {{ position: fixed; display: none; z-index: 1000; max-width: 440px; background: #fff; border: 1px solid var(--border); box-shadow: 0 10px 25px rgba(15,23,42,0.14); padding: 0.9rem 1rem; border-radius: 0.5rem; font-size: 0.92rem; }}
     {math_css}
@@ -1250,6 +1381,7 @@ fn render_web_paper_html(
   <header>
     <h1>{title}</h1>
     <div class="klx-meta">Authors: {authors} &bull; Preset: <code>{preset}</code></div>
+    {coverage_banner_html}
   </header>
   <main>
 {interactive_body}
@@ -1277,6 +1409,7 @@ fn render_web_paper_html(
         title = html_escape(title),
         authors = html_escape(&authors.join(", ")),
         preset = journal.as_str(),
+        coverage_banner_html = coverage_banner_html,
         interactive_body = interactive_body,
         templates = templates,
         math_css = KLX_MATH_CSS
@@ -1324,16 +1457,7 @@ fn transform_tex_to_interactive_html(body_tex: &str, index: &DocumentIndex) -> S
             .as_ref()
             .map(|t| format!(" ({})", html_escape(t)))
             .unwrap_or_default();
-        let formal_html = item
-            .formal_decl
-            .as_ref()
-            .map(|d| {
-                format!(
-                    "<div class=\"klx-lean-badge\">✓ Lean 4: <code>{}</code></div>",
-                    html_escape(d)
-                )
-            })
-            .unwrap_or_default();
+        let formal_html = render_formal_badge_html(item);
         let rendered_stmt = if item.kind == klx_analyze::MathKind::Equation {
             render_math_to_html(&item.statement_tex, "", true)
         } else {

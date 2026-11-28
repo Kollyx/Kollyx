@@ -30,6 +30,12 @@ impl Parser {
             TokenKind::Import => self.parse_import().map(Stmt::Import),
             TokenKind::Prelude => self.parse_prelude().map(Stmt::Prelude),
             TokenKind::AtIdent(name) if name == "formal" => self.parse_formal().map(Stmt::Formal),
+            TokenKind::AtIdent(name) if name == "verify" || name == "check_eq" => {
+                self.parse_verify().map(Stmt::Verify)
+            }
+            TokenKind::Ident(name) if name == "verify" || name == "check_eq" => {
+                self.parse_verify().map(Stmt::Verify)
+            }
             TokenKind::AtIdent(_) => self.parse_var_decl().map(Stmt::VarDecl),
             TokenKind::Sources => self.parse_sources().map(Stmt::Sources),
             TokenKind::Paper
@@ -133,6 +139,34 @@ impl Parser {
         Ok(FormalDecl {
             name,
             properties,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_verify(&mut self) -> Result<VerifyDecl, Diagnostic> {
+        let tok = self.advance();
+        let start = tok.span;
+        let kind_keyword = match tok.kind {
+            TokenKind::AtIdent(s) | TokenKind::Ident(s) => s,
+            _ => "verify".to_string(),
+        };
+        let name = if let TokenKind::Ident(_) = self.current().kind {
+            self.expect_ident("expected verification block identifier")?
+        } else {
+            "default".to_string()
+        };
+        self.expect(&TokenKind::LBrace, "expected `{` to open `@verify` / `@check_eq` block")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_body_item()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `@verify` / `@check_eq` block")?
+            .span;
+        Ok(VerifyDecl {
+            kind_keyword,
+            name,
+            body,
             span: start.merge(end),
         })
     }
@@ -537,7 +571,24 @@ impl Parser {
         let tok = self.advance();
         match tok.kind {
             TokenKind::StringLit(s) => Ok(Expr::String(s, tok.span)),
+            TokenKind::ProviderUri { scheme, reference } => {
+                Ok(Expr::String(format!("{}:{}", scheme, reference), tok.span))
+            }
             TokenKind::IntLit(i) => Ok(Expr::Int(i, tok.span)),
+            TokenKind::Minus => {
+                let inner = self.parse_primary()?;
+                let sp = tok.span.merge(inner.span());
+                if let Expr::Int(v, _) = inner {
+                    Ok(Expr::Int(-v, sp))
+                } else {
+                    Ok(Expr::Binary {
+                        op: BinaryOp::Sub,
+                        lhs: Box::new(Expr::Int(0, tok.span)),
+                        rhs: Box::new(inner),
+                        span: sp,
+                    })
+                }
+            }
             TokenKind::True => Ok(Expr::Bool(true, tok.span)),
             TokenKind::False => Ok(Expr::Bool(false, tok.span)),
             TokenKind::AtIdent(first) => {
