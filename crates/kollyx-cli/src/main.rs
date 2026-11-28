@@ -8,7 +8,7 @@ use klx_analyze::{
     analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, format_standalone_file,
     run_linter, run_project_formatter, LINT_RULES,
 };
-use klx_backend::{bundle_project, compile_all_targets, BundleOptions};
+use klx_backend::{bundle_project, compile_all_targets, run_watch_loop, BundleOptions, WatchConfig};
 use klx_eval::{EvalContext, Evaluator};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
@@ -18,6 +18,7 @@ use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 enum Command {
     Build,
     Bundle,
+    Watch,
     Fmt,
     Check,
     Syntax,
@@ -36,6 +37,9 @@ struct CliArgs {
     output: Option<PathBuf>,
     explicit_file: bool,
     arxiv: bool,
+    serve: bool,
+    port: u16,
+    once: bool,
     check_fmt: bool,
     anonymize: bool,
     solutions: bool,
@@ -58,6 +62,9 @@ impl Default for CliArgs {
             output: None,
             explicit_file: false,
             arxiv: false,
+            serve: false,
+            port: 4000,
+            once: false,
             check_fmt: false,
             anonymize: false,
             solutions: false,
@@ -84,6 +91,13 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "bundle" => {
                 cfg.command = Command::Bundle;
                 cfg.arxiv = true;
+                cfg.online = false;
+            }
+            "watch" | "serve" => {
+                cfg.command = Command::Watch;
+                if first == "serve" {
+                    cfg.serve = true;
+                }
                 cfg.online = false;
             }
             "fmt" | "format" => {
@@ -123,7 +137,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "bundle", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "bundle", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -133,7 +147,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -154,6 +168,17 @@ fn apply_flag(
 ) -> Result<(), Diagnostic> {
     match flag {
         "--arxiv" => cfg.arxiv = true,
+        "--serve" => cfg.serve = true,
+        "--once" => cfg.once = true,
+        "-p" | "--port" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0020", "cli", Span::NONE, "missing port number after `--port`")
+                    .with_hint("example: `kollyx watch --serve --port 4000`")
+            })?;
+            cfg.port = val.parse::<u16>().map_err(|_| {
+                Diagnostic::error("E0020", "cli", Span::NONE, format!("invalid port number `{}`", val))
+            })?;
+        }
         "--check" => cfg.check_fmt = true,
         "--anonymize" => cfg.anonymize = true,
         "--solutions" => cfg.solutions = true,
@@ -229,6 +254,9 @@ fn apply_flag(
         other => {
             let flags = [
                 "--arxiv",
+                "--serve",
+                "--port",
+                "--once",
                 "--check",
                 "--anonymize",
                 "--solutions",
@@ -271,6 +299,7 @@ USAGE:\n  \
   kollyx <COMMAND> [OPTIONS]\n\n\
 COMMANDS:\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
+  watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
@@ -359,6 +388,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         let cmd_name = match args.command {
             Command::Build => "build",
             Command::Bundle => "bundle",
+            Command::Watch => "watch",
             Command::Fmt => "fmt",
             Command::Check => "check",
             Command::Syntax => "syntax",
@@ -456,6 +486,26 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     let resolved_file = locate_klx_file(args)?;
     args.file = resolved_file;
+    let base_dir = args
+        .file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    if args.command == Command::Watch {
+        let watch_cfg = WatchConfig {
+            klx_file: args.file.clone(),
+            serve: args.serve,
+            port: args.port,
+            poll_interval_ms: 100,
+            anonymize: args.anonymize,
+            solutions: args.solutions,
+            target_filter: args.target.clone(),
+            max_cycles: if args.once { Some(0) } else { None },
+        };
+        run_watch_loop(&watch_cfg, base_dir).map_err(|d| (d, String::new()))?;
+        return Ok(false);
+    }
 
     let file_str = args.file.to_string_lossy().to_string();
     let dsl_source = fs::read_to_string(&args.file).map_err(|e| {
@@ -466,11 +516,6 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     })?;
 
     let program = parse_str(&dsl_source, &file_str).map_err(|d| (d, dsl_source.clone()))?;
-    let base_dir = args
-        .file
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
 
     let eval_ctx = EvalContext {
         anonymize: args.anonymize,
@@ -831,7 +876,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
             }
         }
-        Command::Help | Command::Pdf | Command::Lint | Command::Fmt => unreachable!(),
+        Command::Help | Command::Pdf | Command::Lint | Command::Fmt | Command::Watch => unreachable!(),
     }
 
     Ok(error_count > 0)

@@ -91,6 +91,7 @@ impl Lockfile {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct ResolutionReport {
     pub lockfile: Lockfile,
     pub diagnostics: Vec<Diagnostic>,

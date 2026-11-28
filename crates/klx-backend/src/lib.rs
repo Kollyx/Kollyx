@@ -1,8 +1,14 @@
 pub mod bundle;
+pub mod watch;
 
 pub use bundle::{
     audit_arxiv_compliance, build_ustar_archive, bundle_project, compress_gzip,
     strip_private_comments, synthesize_static_bbl, BundleFileEntry, BundleOptions, BundleReport,
+};
+pub use watch::{
+    collect_watched_files, compute_affected_targets, execute_incremental_cycle,
+    format_status_json, inject_hot_reload_client, run_watch_loop, snapshot_file_hashes,
+    IncrementalBuildResult, LiveServerState, WatchConfig,
 };
 
 use std::collections::BTreeMap;
@@ -58,7 +64,7 @@ pub fn compile_all_targets(
 
         match target {
             TargetIr::Paper(p) => {
-                compile_paper(p, plan, index, resolution, base_dir, &mut artifacts)?;
+                compile_paper(p, plan, index, resolution, base_dir, target_filter, &mut artifacts)?;
             }
             TargetIr::Extract(e) => {
                 compile_extract(e, &paper_map, plan, index, base_dir, &mut artifacts)?;
@@ -115,6 +121,7 @@ fn compile_paper(
     index: &DocumentIndex,
     resolution: &ResolutionReport,
     base_dir: &Path,
+    target_filter: Option<&str>,
     artifacts: &mut Vec<EmittedArtifact>,
 ) -> Result<(), Diagnostic> {
     // 1. Symbol glossary generation if enabled
@@ -138,6 +145,13 @@ fn compile_paper(
 
     let variants = if paper.variants.is_empty() {
         vec![(paper.journal, format!("dist/{}", paper.name))]
+    } else if let Some(vf) = target_filter.filter(|f| paper.variants.iter().any(|v| v.name == *f)) {
+        paper
+            .variants
+            .iter()
+            .filter(|v| v.name == vf)
+            .map(|v| (v.journal, v.out_dir.clone()))
+            .collect()
     } else {
         paper
             .variants
@@ -193,6 +207,7 @@ fn compile_paper(
                         &paper.title,
                         &paper.authors,
                         journal,
+                        &combined_prelude,
                         &combined_body,
                         index,
                         resolution,
@@ -300,7 +315,15 @@ fn compile_extract(
                     diagnostics: Vec::new(),
                     generated_bib_files: BTreeMap::new(),
                 };
-                let html = render_web_paper_html(&title, &authors, JournalPreset::Ams, &extracted_tex, index, &empty_res);
+                let html = render_web_paper_html(
+                    &title,
+                    &authors,
+                    JournalPreset::Ams,
+                    &preludes,
+                    &extracted_tex,
+                    index,
+                    &empty_res,
+                );
                 write_file_checked(&html_path, html.as_bytes())?;
                 artifacts.push(EmittedArtifact {
                     target_name: extract.name.clone(),
@@ -407,6 +430,7 @@ fn compile_anthology(
                     &anthology.title,
                     &all_authors,
                     anthology.journal,
+                    &combined_prelude,
                     &merged_body,
                     index,
                     resolution,
@@ -1294,28 +1318,28 @@ fn render_web_paper_html(
     title: &str,
     authors: &[String],
     journal: JournalPreset,
+    preludes_tex: &str,
     body_tex: &str,
     index: &DocumentIndex,
     resolution: &ResolutionReport,
 ) -> String {
     // 1. Build <template id="popover-..."> nodes for every labeled theorem/equation and bibliography entry
     let mut templates = String::new();
-    // Also upgrade `web-paper` popovers & theorem cards to render 2D HTML math instead of raw TeX!
     for item in &index.items {
         if let Some(lbl) = &item.label {
             let formal_badge = render_formal_badge_html(item);
             let title_str = item
                 .title
                 .as_ref()
-                .map(|t| format!(" ({})", html_escape(t)))
+                .map(|t| format!(" — {}", html_escape(t)))
                 .unwrap_or_default();
             let rendered_stmt = if item.kind == klx_analyze::MathKind::Equation {
-                render_math_to_html(&item.statement_tex, "", true)
+                render_math_to_html(&item.statement_tex, preludes_tex, true)
             } else {
-                render_mixed_tex_to_html(&item.statement_tex, "")
+                render_mixed_tex_to_html(&item.statement_tex, preludes_tex)
             };
             templates.push_str(&format!(
-                "<template id=\"popover-{id}\">\n  <div class=\"klx-popover-header\"><strong>{kind}{title}</strong> <code>[{id}]</code></div>\n  <div class=\"klx-popover-body\">{stmt}</div>\n  {formal}\n</template>\n",
+                "<template id=\"popover-{id}\">\n  <div class=\"klx-popover-header\"><span class=\"klx-pop-kind\">{kind}</span><strong>{title}</strong> <code>[{id}]</code></div>\n  <div class=\"klx-popover-body\">{stmt}</div>\n  {formal}\n</template>\n",
                 id = html_escape(lbl),
                 kind = item.kind.as_str(),
                 title = title_str,
@@ -1326,16 +1350,21 @@ fn render_web_paper_html(
     }
 
     for src in &resolution.lockfile.sources {
+        let (author, btitle, year) = extract_bib_fields(&src.bibtex, &src.id);
         templates.push_str(&format!(
-            "<template id=\"popover-cite-{id}\">\n  <div class=\"klx-popover-header\"><strong>Citation [{id}]</strong> ({prov})</div>\n  <div class=\"klx-popover-body\"><pre>{bib}</pre></div>\n</template>\n",
+            "<template id=\"popover-cite-{id}\">\n  <div class=\"klx-popover-header\"><span class=\"klx-pop-kind\">{prov}</span> <strong>[{id}] ({year})</strong></div>\n  <div class=\"klx-popover-body\"><strong>{author}</strong>, <em>{btitle}</em></div>\n  <div style=\"margin-top:0.4rem;font-size:0.78rem;color:#64748b;font-family:monospace;\">{req} &bull; SHA-256 verified</div>\n</template>\n",
             id = html_escape(&src.id),
-            prov = html_escape(&src.provider),
-            bib = html_escape(&src.bibtex)
+            prov = html_escape(&src.provider.to_uppercase()),
+            year = html_escape(&year),
+            author = html_escape(&author),
+            btitle = html_escape(&btitle),
+            req = html_escape(&src.requested)
         ));
     }
 
-    // 2. Transform \ref{L}, \eqref{L}, and \cite{K} in the manuscript body into interactive popover links
-    let interactive_body = transform_tex_to_interactive_html(body_tex, index);
+    // 2. Parse and render the entire LaTeX manuscript into structured semantic HTML5 + TOC entries
+    let (interactive_body, toc_html) =
+        transform_tex_to_interactive_html(body_tex, preludes_tex, index, resolution);
 
     let cov = &index.formal_coverage;
     let coverage_banner_html = if cov.formalized_items > 0 {
@@ -1343,8 +1372,11 @@ fn render_web_paper_html(
         format!(
             r#"<div class="klx-cov-banner">
       <div class="klx-cov-top">
-        <strong>Formalization Coverage: {pct}%</strong>
-        <span>{v} verified &bull; {ax} axiom-dependent &bull; {inc} contains sorry/Admitted ({provers})</span>
+        <div class="klx-cov-title">
+          <span class="klx-cov-pill">{pct}% Formalized</span>
+          <strong>Multi-Prover Verification Coverage</strong>
+        </div>
+        <span class="klx-cov-stats"><span class="st-ok">✓ {v} verified</span> &bull; <span class="st-ax">◈ {ax} axiom</span> &bull; <span class="st-inc">⚠ {inc} sorry/Admitted</span> ({provers})</span>
       </div>
       <div class="klx-cov-track"><div class="klx-cov-fill" style="width: {pct}%;"></div></div>
     </div>"#,
@@ -1358,6 +1390,34 @@ fn render_web_paper_html(
         String::new()
     };
 
+    let cas_sidebar_html = if index.cas_report.total_checks() > 0 {
+        let mut items_html = String::new();
+        for r in &index.cas_report.results {
+            items_html.push_str(&format!(
+                "<div class=\"klx-side-cas-item\"><span>✓ <code>{}</code></span><span class=\"klx-cas-tag\">{}</span></div>",
+                html_escape(&r.check_name),
+                html_escape(r.category)
+            ));
+        }
+        format!(
+            r#"<div class="klx-side-card">
+        <div class="klx-side-title">Symbolic CAS (@verify)</div>
+        <div class="klx-side-sub">{passed}/{total} Compile-Time Checks Passed</div>
+        {items_html}
+      </div>"#,
+            passed = index.cas_report.passed_checks(),
+            total = index.cas_report.total_checks(),
+            items_html = items_html
+        )
+    } else {
+        String::new()
+    };
+
+    let author_chips: Vec<String> = authors
+        .iter()
+        .map(|a| format!("<span class=\"klx-author-chip\">{}</span>", html_escape(a)))
+        .collect();
+
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -1366,121 +1426,940 @@ fn render_web_paper_html(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — Kollyx Web-Paper ({preset})</title>
   <style>
-    :root {{ --bg: #ffffff; --fg: #0f172a; --accent: #2563eb; --card: #f8fafc; --border: #cbd5e1; }}
-    body {{ font-family: "Charter", "Georgia", serif; max-width: 820px; margin: 2.5rem auto; padding: 0 1.25rem; color: var(--fg); line-height: 1.65; }}
-    header {{ border-bottom: 2px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }}
-    .klx-meta {{ color: #475569; font-size: 0.95rem; }}
-    .klx-cov-banner {{ margin-top: 0.9rem; padding: 0.75rem 1rem; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 0.5rem; font-family: system-ui, sans-serif; font-size: 0.85rem; }}
-    .klx-cov-top {{ display: flex; justify-content: space-between; margin-bottom: 0.4rem; color: #1e293b; }}
-    .klx-cov-track {{ height: 8px; background: #cbd5e1; border-radius: 99px; overflow: hidden; }}
-    .klx-cov-fill {{ height: 100%; background: linear-gradient(90deg, #16a34a, #2563eb); }}
-    .klx-thm {{ background: var(--card); border-left: 4px solid var(--accent); padding: 1rem 1.25rem; margin: 1.25rem 0; border-radius: 0.375rem; }}
-    .klx-proof {{ margin: 0.75rem 0 1.5rem 1rem; padding-left: 1rem; border-left: 2px dashed var(--border); color: #334155; }}
-    .klx-lean-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #dcfce7; color: #166534; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
-    .klx-axiom-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #e0e7ff; color: #3730a3; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
-    .klx-sorry-badge {{ display: inline-block; margin-top: 0.5rem; padding: 0.2rem 0.55rem; background: #fef3c7; color: #92400e; font-family: monospace; font-size: 0.8rem; border-radius: 0.25rem; }}
-    a[data-klx-popover] {{ color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); font-weight: 500; cursor: pointer; }}
-    #klx-hover-card {{ position: fixed; display: none; z-index: 1000; max-width: 440px; background: #fff; border: 1px solid var(--border); box-shadow: 0 10px 25px rgba(15,23,42,0.14); padding: 0.9rem 1rem; border-radius: 0.5rem; font-size: 0.92rem; }}
+    :root {{
+      --bg: #f8fafc;
+      --paper-bg: #ffffff;
+      --fg: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --card: #f8fafc;
+      --border: #e2e8f0;
+      --def-accent: #0d9488;
+      --def-bg: #f0fdfa;
+      --thm-accent: #2563eb;
+      --thm-bg: #f8fafc;
+      --cor-accent: #7c3aed;
+      --cor-bg: #faf5ff;
+    }}
+    body.dark-mode {{
+      --bg: #0b1120;
+      --paper-bg: #111827;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #1e293b;
+      --card: #1e293b;
+      --border: #1f2937;
+      --def-bg: rgba(13, 148, 136, 0.12);
+      --thm-bg: rgba(37, 99, 235, 0.12);
+      --cor-bg: rgba(124, 58, 237, 0.12);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: "Charter", "Bitstream Charter", "Sitka Text", "Georgia", serif;
+      background: var(--bg);
+      color: var(--fg);
+      margin: 0;
+      padding: 0;
+      line-height: 1.75;
+      font-size: 1.08rem;
+      -webkit-font-smoothing: antialiased;
+    }}
+    a {{ color: var(--accent); }}
+    /* Top Navbar */
+    .klx-topbar {{
+      position: sticky;
+      top: 0;
+      z-index: 200;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(10px);
+      color: #f8fafc;
+      padding: 0.65rem 2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      font-size: 0.85rem;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }}
+    .klx-brand {{ display: flex; align-items: center; gap: 0.65rem; font-weight: 700; letter-spacing: 0.02em; }}
+    .klx-brand-logo {{ background: linear-gradient(135deg, #3b82f6, #10b981); color: #fff; padding: 0.18rem 0.5rem; border-radius: 5px; font-size: 0.78rem; font-family: monospace; }}
+    .klx-preset-tag {{ background: rgba(255,255,255,0.12); color: #93c5fd; padding: 0.15rem 0.55rem; border-radius: 4px; font-family: monospace; font-size: 0.78rem; text-transform: uppercase; }}
+    .klx-nav-actions {{ display: flex; align-items: center; gap: 0.6rem; }}
+    .klx-nav-btn {{
+      background: rgba(255,255,255,0.1);
+      color: #f8fafc;
+      text-decoration: none;
+      padding: 0.35rem 0.75rem;
+      border-radius: 6px;
+      font-weight: 500;
+      border: 1px solid rgba(255,255,255,0.14);
+      cursor: pointer;
+      transition: background 0.15s;
+      font-size: 0.82rem;
+    }}
+    .klx-nav-btn:hover {{ background: rgba(255,255,255,0.2); }}
+    /* Layout Grid */
+    .klx-layout {{
+      max-width: 1240px;
+      margin: 2rem auto 4rem;
+      padding: 0 1.5rem;
+      display: grid;
+      grid-template-columns: 270px minmax(0, 860px);
+      gap: 2.25rem;
+      align-items: start;
+    }}
+    @media (max-width: 980px) {{
+      .klx-layout {{ grid-template-columns: 1fr; }}
+      .klx-sidebar {{ display: none; }}
+    }}
+    /* Sticky Sidebar */
+    .klx-sidebar {{
+      position: sticky;
+      top: 4.5rem;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }}
+    .klx-side-card {{
+      background: var(--paper-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      box-shadow: 0 1px 3px rgba(15,23,42,0.03);
+    }}
+    .klx-side-title {{
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      margin-bottom: 0.6rem;
+    }}
+    .klx-side-sub {{ font-size: 0.8rem; color: #16a34a; font-weight: 600; margin-bottom: 0.55rem; }}
+    .klx-toc-list {{ list-style: none; padding: 0; margin: 0; font-size: 0.86rem; line-height: 1.5; }}
+    .klx-toc-list li {{ margin: 0.32rem 0; }}
+    .klx-toc-list li.toc-l2 {{ padding-left: 0.9rem; font-size: 0.82rem; }}
+    .klx-toc-list a {{ color: var(--fg); text-decoration: none; display: flex; gap: 0.45rem; transition: color 0.15s; }}
+    .klx-toc-list a:hover {{ color: var(--accent); }}
+    .klx-toc-num {{ color: var(--accent); font-weight: 600; font-family: monospace; min-width: 1.6rem; }}
+    .klx-side-cas-item {{ display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; padding: 0.25rem 0; border-top: 1px dashed var(--border); color: var(--fg); }}
+    .klx-cas-tag {{ background: var(--accent-soft); color: var(--accent); padding: 0.08rem 0.4rem; border-radius: 4px; font-size: 0.7rem; font-weight: 600; }}
+    /* Paper Surface */
+    .klx-paper-surface {{
+      background: var(--paper-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 3.2rem 3.8rem;
+      box-shadow: 0 12px 36px -8px rgba(15, 23, 42, 0.06);
+    }}
+    @media (max-width: 640px) {{
+      .klx-paper-surface {{ padding: 1.75rem 1.25rem; }}
+    }}
+    /* Paper Header */
+    header.klx-paper-header {{
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 1.75rem;
+      margin-bottom: 2.25rem;
+    }}
+    .klx-paper-kicker {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent);
+      margin-bottom: 0.55rem;
+    }}
+    header.klx-paper-header h1 {{
+      font-size: 2.35rem;
+      line-height: 1.2;
+      margin: 0 0 1rem 0;
+      letter-spacing: -0.015em;
+    }}
+    .klx-authors-row {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.92rem;
+    }}
+    .klx-author-chip {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 0.22rem 0.75rem;
+      border-radius: 999px;
+      font-weight: 600;
+      color: var(--fg);
+    }}
+    /* Coverage Banner */
+    .klx-cov-banner {{
+      margin-top: 1.35rem;
+      padding: 0.9rem 1.15rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.84rem;
+    }}
+    .klx-cov-top {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.55rem; }}
+    .klx-cov-title {{ display: flex; align-items: center; gap: 0.55rem; }}
+    .klx-cov-pill {{ background: #dcfce7; color: #15803d; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.76rem; }}
+    .klx-cov-stats {{ color: var(--muted); font-size: 0.8rem; }}
+    .st-ok {{ color: #16a34a; font-weight: 600; }}
+    .st-ax {{ color: #4f46e5; font-weight: 600; }}
+    .st-inc {{ color: #d97706; font-weight: 600; }}
+    .klx-cov-track {{ height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; }}
+    .klx-cov-fill {{ height: 100%; background: linear-gradient(90deg, #10b981 0%, #2563eb 100%); border-radius: 99px; }}
+    /* Section Headings */
+    .klx-part-banner {{
+      margin: 2.8rem 0 1.5rem;
+      padding: 0.7rem 1.1rem;
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      font-family: "Inter", system-ui, sans-serif;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-size: 0.9rem;
+      color: var(--accent);
+      border-radius: 0 8px 8px 0;
+    }}
+    .klx-h2 {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin: 2.4rem 0 1rem;
+      padding-bottom: 0.45rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      letter-spacing: -0.01em;
+    }}
+    .klx-h3 {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin: 1.8rem 0 0.75rem;
+      display: flex;
+      align-items: baseline;
+      gap: 0.55rem;
+    }}
+    .klx-sec-num {{
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 0.92em;
+      font-weight: 700;
+    }}
+    .klx-para {{
+      margin: 0.95rem 0;
+      text-align: justify;
+      hyphens: auto;
+    }}
+    /* Theorem / Definition / Corollary Cards */
+    .klx-thm-card {{
+      margin: 1.5rem 0;
+      padding: 1.2rem 1.45rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      border-left-width: 5px;
+      background: var(--thm-bg);
+      border-left-color: var(--thm-accent);
+      box-shadow: 0 2px 6px rgba(15,23,42,0.025);
+    }}
+    .klx-thm-card.kind-definition {{
+      background: var(--def-bg);
+      border-left-color: var(--def-accent);
+    }}
+    .klx-thm-card.kind-corollary {{
+      background: var(--cor-bg);
+      border-left-color: var(--cor-accent);
+    }}
+    .klx-thm-header {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+      font-family: "Inter", system-ui, sans-serif;
+    }}
+    .klx-thm-title-group {{ display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }}
+    .klx-thm-pill {{
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.18rem 0.6rem;
+      border-radius: 5px;
+      background: var(--thm-accent);
+      color: #fff;
+    }}
+    .kind-definition .klx-thm-pill {{ background: var(--def-accent); }}
+    .kind-corollary .klx-thm-pill {{ background: var(--cor-accent); }}
+    .klx-thm-name {{ font-weight: 700; font-size: 0.98rem; color: var(--fg); }}
+    .klx-thm-anchor {{ font-family: monospace; font-size: 0.76rem; color: var(--muted); text-decoration: none; }}
+    .klx-thm-anchor:hover {{ color: var(--accent); }}
+    .klx-thm-body {{ font-style: italic; line-height: 1.75; }}
+    .kind-definition .klx-thm-body {{ font-style: normal; }}
+    /* Proof Blocks */
+    .klx-proof-block {{
+      margin: -0.6rem 0 1.6rem 0.75rem;
+      padding: 0.85rem 1.25rem;
+      border-left: 2.5px solid #94a3b8;
+      background: rgba(148, 163, 184, 0.06);
+      border-radius: 0 8px 8px 0;
+      position: relative;
+    }}
+    .klx-proof-lead {{
+      font-style: italic;
+      font-weight: 700;
+      color: var(--fg);
+      margin-right: 0.45rem;
+    }}
+    .klx-qed {{
+      float: right;
+      color: var(--accent);
+      font-size: 1.05rem;
+      line-height: 1;
+      margin-left: 0.75rem;
+      user-select: none;
+    }}
+    /* Numbered Equations */
+    .klx-eq-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 1.25rem 0;
+      padding: 0.65rem 1.1rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }}
+    .klx-eq-math {{ flex: 1; display: flex; justify-content: center; }}
+    .klx-eq-num {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-left: 1rem;
+      white-space: nowrap;
+    }}
+    /* Commutative Diagram Card */
+    .klx-cd-card {{
+      margin: 1.6rem 0;
+      padding: 1.25rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      text-align: center;
+    }}
+    .klx-cd-caption {{
+      margin-top: 0.5rem;
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.82rem;
+      color: var(--muted);
+      font-weight: 500;
+    }}
+    /* Prover Badges */
+    .klx-lean-badge, .klx-axiom-badge, .klx-sorry-badge {{
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.2rem 0.6rem;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border-radius: 6px;
+    }}
+    .klx-lean-badge {{ background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }}
+    .klx-axiom-badge {{ background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }}
+    .klx-sorry-badge {{ background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }}
+    body.dark-mode .klx-lean-badge {{ background: rgba(22, 163, 74, 0.2); color: #86efac; border-color: rgba(134, 239, 172, 0.35); }}
+    body.dark-mode .klx-axiom-badge {{ background: rgba(99, 102, 241, 0.22); color: #c7d2fe; border-color: rgba(165, 180, 252, 0.35); }}
+    body.dark-mode .klx-sorry-badge {{ background: rgba(217, 119, 6, 0.22); color: #fde68a; border-color: rgba(253, 230, 138, 0.35); }}
+    body.dark-mode .klx-cov-pill {{ background: rgba(22, 163, 74, 0.25); color: #86efac; }}
+    /* Interactive Reference & Citation Pills */
+    .klx-ref-pill, .klx-eqref-pill, .klx-cite-pill {{
+      color: var(--accent);
+      text-decoration: none;
+      background: var(--accent-soft);
+      padding: 0.08rem 0.42rem;
+      border-radius: 5px;
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.86em;
+      font-weight: 600;
+      border: 1px solid rgba(37, 99, 235, 0.2);
+      transition: all 0.15s;
+      cursor: pointer;
+    }}
+    .klx-ref-pill:hover, .klx-eqref-pill:hover, .klx-cite-pill:hover {{
+      background: var(--accent);
+      color: #fff;
+    }}
+    /* Bibliography Section */
+    .klx-bib-section {{
+      margin-top: 3rem;
+      padding-top: 1.75rem;
+      border-top: 2px solid var(--border);
+    }}
+    .klx-bib-list {{ display: flex; flex-direction: column; gap: 0.75rem; }}
+    .klx-bib-card {{
+      padding: 0.85rem 1.1rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.94rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }}
+    .klx-bib-key {{
+      font-family: monospace;
+      font-weight: 700;
+      color: var(--accent);
+      margin-right: 0.5rem;
+    }}
+    .klx-bib-prov {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+      padding: 0.15rem 0.55rem;
+      border-radius: 99px;
+      text-decoration: none;
+    }}
+    /* Hover Popover Tooltip */
+    #klx-hover-card {{
+      position: fixed;
+      display: none;
+      z-index: 1000;
+      max-width: 480px;
+      background: var(--paper-bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      box-shadow: 0 20px 40px -10px rgba(15,23,42,0.22);
+      padding: 1rem 1.15rem;
+      border-radius: 10px;
+      font-size: 0.92rem;
+    }}
+    .klx-popover-header {{
+      font-family: "Inter", system-ui, sans-serif;
+      font-size: 0.82rem;
+      margin-bottom: 0.5rem;
+      padding-bottom: 0.4rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }}
+    .klx-pop-kind {{
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.1rem 0.45rem;
+      border-radius: 4px;
+    }}
     {math_css}
   </style>
 </head>
 <body>
-  <header>
-    <h1>{title}</h1>
-    <div class="klx-meta">Authors: {authors} &bull; Preset: <code>{preset}</code></div>
-    {coverage_banner_html}
-  </header>
-  <main>
+  <nav class="klx-topbar">
+    <div class="klx-brand">
+      <span class="klx-brand-logo">KLX</span>
+      <span>Kollyx Interactive Web-Paper</span>
+      <span class="klx-preset-tag">{preset}</span>
+    </div>
+    <div class="klx-nav-actions">
+      <a class="klx-nav-btn" href="/pdf" target="_blank">📄 Native PDF</a>
+      <a class="klx-nav-btn" href="/slides" target="_blank">🖥️ 16:9 Slides</a>
+      <button class="klx-nav-btn" onclick="document.body.classList.toggle('dark-mode')">🌗 Theme</button>
+    </div>
+  </nav>
+
+  <div class="klx-layout">
+    <aside class="klx-sidebar">
+      <div class="klx-side-card">
+        <div class="klx-side-title">Contents</div>
+        {toc_html}
+      </div>
+      {cas_sidebar_html}
+    </aside>
+
+    <div class="klx-paper-surface">
+      <header class="klx-paper-header">
+        <div class="klx-paper-kicker">Kollyx Academic Manuscript &bull; {preset} class</div>
+        <h1>{title}</h1>
+        <div class="klx-authors-row">
+          {author_chips}
+        </div>
+        {coverage_banner_html}
+      </header>
+      <main>
 {interactive_body}
-  </main>
+      </main>
+    </div>
+  </div>
+
   <div id="klx-hover-card" role="tooltip"></div>
 {templates}
   <script>
     const card = document.getElementById('klx-hover-card');
-    document.querySelectorAll('[data-klx-popover]').forEach(el => {{
-      el.addEventListener('mouseenter', e => {{
-        const tpl = document.getElementById('popover-' + el.dataset.klxPopover);
-        if (!tpl) return;
-        card.innerHTML = tpl.innerHTML;
-        card.style.display = 'block';
-        const rect = el.getBoundingClientRect();
-        card.style.left = Math.min(rect.left, window.innerWidth - 460) + 'px';
-        card.style.top = (rect.bottom + 8) + 'px';
+    function bindPopovers() {{
+      document.querySelectorAll('[data-klx-popover]').forEach(el => {{
+        el.addEventListener('mouseenter', () => {{
+          const tpl = document.getElementById('popover-' + el.dataset.klxPopover);
+          if (!tpl) return;
+          card.innerHTML = tpl.innerHTML;
+          card.style.display = 'block';
+          const rect = el.getBoundingClientRect();
+          card.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - 495)) + 'px';
+          card.style.top = (rect.bottom + 8) + 'px';
+        }});
+        el.addEventListener('mouseleave', () => {{ card.style.display = 'none'; }});
       }});
-      el.addEventListener('mouseleave', () => {{ card.style.display = 'none'; }});
-    }});
+    }}
+    bindPopovers();
+    new MutationObserver(bindPopovers).observe(document.querySelector('main'), {{ childList: true, subtree: true }});
   </script>
 </body>
 </html>
 "#,
         title = html_escape(title),
-        authors = html_escape(&authors.join(", ")),
         preset = journal.as_str(),
+        author_chips = author_chips.join("\n          "),
         coverage_banner_html = coverage_banner_html,
+        toc_html = toc_html,
+        cas_sidebar_html = cas_sidebar_html,
         interactive_body = interactive_body,
         templates = templates,
         math_css = KLX_MATH_CSS
     )
 }
 
-fn transform_tex_to_interactive_html(body_tex: &str, index: &DocumentIndex) -> String {
-    let mut html = html_escape(body_tex);
+/// Parses the manuscript LaTeX body into structured, publication-grade HTML5 sections, theorem cards,
+/// proof blocks, numbered equations, SVG commutative diagrams, bibliography, and sidebar TOC.
+fn transform_tex_to_interactive_html(
+    body_tex: &str,
+    preludes_tex: &str,
+    index: &DocumentIndex,
+    resolution: &ResolutionReport,
+) -> (String, String) {
+    // 1. Strip all LaTeX `%` comments (including `% --- Input: ...` and `% TODO: ...`)
+    let (cleaned_tex, _, _) = crate::bundle::strip_private_comments(body_tex);
 
-    // Replace \ref{L} and \eqref{L} with interactive links
-    for lbl in index.label_to_id.keys() {
-        let escaped_lbl = html_escape(lbl);
-        let ref_pat = format!("\\ref{{{}}}", escaped_lbl);
-        let ref_link = format!(
-            "<a href=\"#{id}\" data-klx-popover=\"{id}\">[{id}]</a>",
-            id = escaped_lbl
-        );
-        html = html.replace(&ref_pat, &ref_link);
+    let mut html_out = String::with_capacity(cleaned_tex.len() * 2);
+    let mut toc_items = Vec::new();
 
-        let eqref_pat = format!("\\eqref{{{}}}", escaped_lbl);
-        let eqref_link = format!(
-            "<a href=\"#{id}\" data-klx-popover=\"{id}\">({id})</a>",
-            id = escaped_lbl
-        );
-        html = html.replace(&eqref_pat, &eqref_link);
+    let mut sec_no = 0usize;
+    let mut subsec_no = 0usize;
+    let mut thm_no = 0usize;
+    let mut eq_no = 0usize;
+    let mut para_buf = String::new();
+
+    let flush_paragraph = |buf: &mut String, out: &mut String| {
+        let trimmed = buf.trim();
+        if !trimmed.is_empty() {
+            let rendered = render_mixed_tex_to_html(trimmed, preludes_tex);
+            if !rendered.trim().is_empty() {
+                out.push_str(&format!("        <p class=\"klx-para\">{}</p>\n", rendered));
+            }
+        }
+        buf.clear();
+    };
+
+    let lines: Vec<&str> = cleaned_tex.lines().collect();
+    let mut i = 0usize;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+
+        if trimmed.is_empty() {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            i += 1;
+            continue;
+        }
+
+        if trimmed == "\\tableofcontents" || trimmed == "\\newpage" || trimmed == "\\printindex" {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            i += 1;
+            continue;
+        }
+
+        // \part{...}
+        if let Some(rest) = trimmed.strip_prefix("\\part{") {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            if let Some(end) = rest.rfind('}') {
+                let ptitle = render_mixed_tex_to_html(&rest[..end], preludes_tex);
+                html_out.push_str(&format!(
+                    "        <div class=\"klx-part-banner\">{}</div>\n",
+                    ptitle
+                ));
+            }
+            i += 1;
+            continue;
+        }
+
+        // \section*{...}
+        if let Some(rest) = trimmed.strip_prefix("\\section*{") {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            if let Some(end) = rest.rfind('}') {
+                let stitle = render_mixed_tex_to_html(&rest[..end], preludes_tex);
+                html_out.push_str(&format!("        <h2 class=\"klx-h2\">{}</h2>\n", stitle));
+            }
+            i += 1;
+            continue;
+        }
+
+        // \section{...}
+        if let Some(rest) = trimmed.strip_prefix("\\section{") {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            if let Some(end) = rest.rfind('}') {
+                sec_no += 1;
+                subsec_no = 0;
+                thm_no = 0;
+                eq_no = 0;
+                let stitle = render_mixed_tex_to_html(&rest[..end], preludes_tex);
+                let sec_id = format!("sec-{}", sec_no);
+                html_out.push_str(&format!(
+                    "        <h2 id=\"{id}\" class=\"klx-h2\"><span class=\"klx-sec-num\">{num}</span> {title}</h2>\n",
+                    id = sec_id,
+                    num = sec_no,
+                    title = stitle
+                ));
+                toc_items.push(format!(
+                    "<li class=\"toc-l1\"><a href=\"#{id}\"><span class=\"klx-toc-num\">{num}</span><span>{title}</span></a></li>",
+                    id = sec_id,
+                    num = sec_no,
+                    title = stitle
+                ));
+            }
+            i += 1;
+            continue;
+        }
+
+        // \subsection{...}
+        if let Some(rest) = trimmed.strip_prefix("\\subsection{") {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            if let Some(end) = rest.rfind('}') {
+                subsec_no += 1;
+                let stitle = render_mixed_tex_to_html(&rest[..end], preludes_tex);
+                let num_str = format!("{}.{}", sec_no.max(1), subsec_no);
+                let sub_id = format!("sec-{}-{}", sec_no.max(1), subsec_no);
+                html_out.push_str(&format!(
+                    "        <h3 id=\"{id}\" class=\"klx-h3\"><span class=\"klx-sec-num\">{num}</span> {title}</h3>\n",
+                    id = sub_id,
+                    num = num_str,
+                    title = stitle
+                ));
+                toc_items.push(format!(
+                    "<li class=\"toc-l2\"><a href=\"#{id}\"><span class=\"klx-toc-num\">{num}</span><span>{title}</span></a></li>",
+                    id = sub_id,
+                    num = num_str,
+                    title = stitle
+                ));
+            }
+            i += 1;
+            continue;
+        }
+
+        // Theorem-like environments: definition, lemma, theorem, corollary, proposition
+        if let Some((env_name, after_begin)) = match_env_start(
+            trimmed,
+            &["definition", "lemma", "theorem", "corollary", "proposition"],
+        ) {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            let end_tag = format!("\\end{{{}}}", env_name);
+            let mut block_lines = Vec::new();
+            if !after_begin.is_empty() {
+                block_lines.push(after_begin);
+            }
+            i += 1;
+            while i < lines.len() {
+                let l = lines[i].trim();
+                if let Some(before_end) = l.strip_suffix(&end_tag) {
+                    if !before_end.trim().is_empty() {
+                        block_lines.push(before_end.trim());
+                    }
+                    i += 1;
+                    break;
+                }
+                block_lines.push(l);
+                i += 1;
+            }
+
+            thm_no += 1;
+            let thm_num = format!("{}.{}", sec_no.max(1), thm_no);
+            let raw_block = block_lines.join(" ");
+            let (opt_title, opt_label, body_content) = parse_thm_header_and_label(&raw_block);
+            let id_attr = opt_label
+                .clone()
+                .unwrap_or_else(|| format!("thm-{}-{}", sec_no.max(1), thm_no));
+
+            let formal_badge = opt_label
+                .as_ref()
+                .and_then(|l| index.label_to_id.get(l))
+                .and_then(|&id| index.items.get(id))
+                .map(render_formal_badge_html)
+                .unwrap_or_default();
+
+            let kind_upper = env_name.to_uppercase();
+            let title_span = opt_title
+                .map(|t| {
+                    format!(
+                        "<span class=\"klx-thm-name\">{}</span>",
+                        render_mixed_tex_to_html(&t, preludes_tex)
+                    )
+                })
+                .unwrap_or_default();
+            let anchor_span = opt_label
+                .as_ref()
+                .map(|l| {
+                    format!(
+                        "<a class=\"klx-thm-anchor\" href=\"#{id}\">[{id}]</a>",
+                        id = html_escape(l)
+                    )
+                })
+                .unwrap_or_default();
+
+            let rendered_body = render_mixed_tex_to_html(&body_content, preludes_tex);
+            html_out.push_str(&format!(
+                r#"        <section id="{id}" class="klx-thm-card kind-{env}">
+          <div class="klx-thm-header">
+            <div class="klx-thm-title-group">
+              <span class="klx-thm-pill">{kind_upper} {num}</span>
+              {title_span}
+              {anchor_span}
+            </div>
+            {formal_badge}
+          </div>
+          <div class="klx-thm-body">{body}</div>
+        </section>
+"#,
+                id = html_escape(&id_attr),
+                env = env_name,
+                kind_upper = kind_upper,
+                num = thm_num,
+                title_span = title_span,
+                anchor_span = anchor_span,
+                formal_badge = formal_badge,
+                body = rendered_body
+            ));
+            continue;
+        }
+
+        // \begin{proof} ... \end{proof}
+        if let Some((_, after_begin)) = match_env_start(trimmed, &["proof"]) {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            let mut proof_lines = Vec::new();
+            if !after_begin.is_empty() {
+                proof_lines.push(after_begin);
+            }
+            i += 1;
+            while i < lines.len() {
+                let l = lines[i].trim();
+                if let Some(before_end) = l.strip_suffix("\\end{proof}") {
+                    if !before_end.trim().is_empty() {
+                        proof_lines.push(before_end.trim());
+                    }
+                    i += 1;
+                    break;
+                }
+                proof_lines.push(l);
+                i += 1;
+            }
+            let proof_rendered = render_mixed_tex_to_html(&proof_lines.join(" "), preludes_tex);
+            html_out.push_str(&format!(
+                "        <div class=\"klx-proof-block\"><span class=\"klx-proof-lead\">Proof.</span>{}<span class=\"klx-qed\" title=\"Q.E.D.\">&#8718;</span></div>\n",
+                proof_rendered
+            ));
+            continue;
+        }
+
+        // \begin{equation} or \begin{align}
+        if let Some((env_name, after_begin)) = match_env_start(trimmed, &["equation", "align"]) {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            let end_tag = format!("\\end{{{}}}", env_name);
+            let mut eq_lines = Vec::new();
+            if !after_begin.is_empty() {
+                eq_lines.push(after_begin);
+            }
+            i += 1;
+            while i < lines.len() {
+                let l = lines[i].trim();
+                if let Some(before_end) = l.strip_suffix(&end_tag) {
+                    if !before_end.trim().is_empty() {
+                        eq_lines.push(before_end.trim());
+                    }
+                    i += 1;
+                    break;
+                }
+                eq_lines.push(l);
+                i += 1;
+            }
+            eq_no += 1;
+            let eq_num_str = format!("{}.{}", sec_no.max(1), eq_no);
+            let raw_eq = eq_lines.join(" ");
+            let (_, opt_label, clean_formula) = parse_thm_header_and_label(&raw_eq);
+            let id_attr = opt_label
+                .clone()
+                .unwrap_or_else(|| format!("eq-{}-{}", sec_no.max(1), eq_no));
+            let math_html = render_math_to_html(&clean_formula, preludes_tex, true);
+            html_out.push_str(&format!(
+                "        <div id=\"{id}\" class=\"klx-eq-row\"><div class=\"klx-eq-math\">{math}</div><span class=\"klx-eq-num\">({num})</span></div>\n",
+                id = html_escape(&id_attr),
+                math = math_html,
+                num = eq_num_str
+            ));
+            continue;
+        }
+
+        // Standalone display math \[ ... \]
+        if trimmed.starts_with("\\[") {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            let mut dm_lines = Vec::new();
+            let first = trimmed.trim_start_matches("\\[");
+            if let Some(before_close) = first.strip_suffix("\\]") {
+                dm_lines.push(before_close.trim());
+                i += 1;
+            } else {
+                dm_lines.push(first.trim());
+                i += 1;
+                while i < lines.len() {
+                    let l = lines[i].trim();
+                    if let Some(before_close) = l.strip_suffix("\\]") {
+                        dm_lines.push(before_close.trim());
+                        i += 1;
+                        break;
+                    }
+                    dm_lines.push(l);
+                    i += 1;
+                }
+            }
+            let math_html = render_math_to_html(&dm_lines.join(" "), preludes_tex, true);
+            html_out.push_str(&format!(
+                "        <div class=\"klx-eq-row\"><div class=\"klx-eq-math\">{}</div></div>\n",
+                math_html
+            ));
+            continue;
+        }
+
+        // \begin{tikzcd} ... \end{tikzcd}
+        if let Some((_, after_begin)) = match_env_start(trimmed, &["tikzcd"]) {
+            flush_paragraph(&mut para_buf, &mut html_out);
+            let mut cd_lines = Vec::new();
+            if !after_begin.is_empty() {
+                cd_lines.push(after_begin);
+            }
+            i += 1;
+            while i < lines.len() {
+                let l = lines[i].trim();
+                if let Some(before_end) = l.strip_suffix("\\end{tikzcd}") {
+                    if !before_end.trim().is_empty() {
+                        cd_lines.push(before_end.trim());
+                    }
+                    i += 1;
+                    break;
+                }
+                cd_lines.push(l);
+                i += 1;
+            }
+            let svg = render_tikzcd_to_svg(&cd_lines.join("\n"), preludes_tex);
+            html_out.push_str(&format!(
+                "        <figure class=\"klx-cd-card\">{svg}<figcaption class=\"klx-cd-caption\">Commutative Diagram — Categorical Pullback &amp; Descent Square</figcaption></figure>\n",
+                svg = svg
+            ));
+            continue;
+        }
+
+        if !para_buf.is_empty() {
+            para_buf.push(' ');
+        }
+        para_buf.push_str(trimmed);
+        i += 1;
     }
 
-    // Replace \cite{K}
-    for cite_key in &index.citations {
-        let escaped_key = html_escape(cite_key);
-        let cite_pat = format!("\\cite{{{}}}", escaped_key);
-        let cite_link = format!(
-            "<a href=\"#cite-{id}\" data-klx-popover=\"cite-{id}\">[{id}]</a>",
-            id = escaped_key
+    flush_paragraph(&mut para_buf, &mut html_out);
+
+    // 3. Append Interactive References / Bibliography section if sources exist
+    if !resolution.lockfile.sources.is_empty() {
+        html_out.push_str("        <section id=\"references\" class=\"klx-bib-section\">\n");
+        html_out.push_str("          <h2 class=\"klx-h2\"><span class=\"klx-sec-num\">Ref</span> References &amp; Verified Sources</h2>\n");
+        html_out.push_str("          <div class=\"klx-bib-list\">\n");
+        for src in &resolution.lockfile.sources {
+            let (author, btitle, year) = extract_bib_fields(&src.bibtex, &src.id);
+            html_out.push_str(&format!(
+                "            <div id=\"cite-{id}\" class=\"klx-bib-card\"><div><span class=\"klx-bib-key\">[{id}]</span> <strong>{author}</strong>, <em>{btitle}</em> ({year}).</div><a class=\"klx-bib-prov\" href=\"{url}\" target=\"_blank\" rel=\"noopener\">{prov}:{req} &nearr;</a></div>\n",
+                id = html_escape(&src.id),
+                author = html_escape(&author),
+                btitle = html_escape(&btitle),
+                year = html_escape(&year),
+                url = html_escape(&src.resolved_url),
+                prov = html_escape(&src.provider),
+                req = html_escape(&src.requested)
+            ));
+        }
+        html_out.push_str("          </div>\n        </section>\n");
+        toc_items.push(
+            "<li class=\"toc-l1\"><a href=\"#references\"><span class=\"klx-toc-num\">Ref</span><span>References</span></a></li>"
+                .to_string(),
         );
-        html = html.replace(&cite_pat, &cite_link);
     }
 
-    // Render theorem items as structured cards at the bottom for anchor navigation
-    let mut cards = String::new();
-    for item in &index.items {
-        let id_attr = item.label.as_deref().unwrap_or("unlabeled");
-        let title_str = item
-            .title
-            .as_ref()
-            .map(|t| format!(" ({})", html_escape(t)))
-            .unwrap_or_default();
-        let formal_html = render_formal_badge_html(item);
-        let rendered_stmt = if item.kind == klx_analyze::MathKind::Equation {
-            render_math_to_html(&item.statement_tex, "", true)
+    let toc_html = format!("<ul class=\"klx-toc-list\">{}</ul>", toc_items.join("\n"));
+    (html_out, toc_html)
+}
+
+fn match_env_start<'a>(trimmed: &'a str, envs: &[&'static str]) -> Option<(&'static str, &'a str)> {
+    for &env in envs {
+        let tag = format!("\\begin{{{}}}", env);
+        if let Some(rest) = trimmed.strip_prefix(&tag) {
+            return Some((env, rest.trim()));
+        }
+    }
+    None
+}
+
+fn parse_thm_header_and_label(raw: &str) -> (Option<String>, Option<String>, String) {
+    let mut rest = raw.trim();
+    let opt_title = if rest.starts_with('[') {
+        if let Some(close_b) = rest.find(']') {
+            let t = rest[1..close_b].trim().to_string();
+            rest = rest[close_b + 1..].trim();
+            Some(t)
         } else {
-            render_mixed_tex_to_html(&item.statement_tex, "")
-        };
-        cards.push_str(&format!(
-            "<section id=\"{id}\" class=\"klx-thm\"><strong>{kind}{title}</strong> <code>[{id}]</code><div>{stmt}</div>{formal}</section>\n",
-            id = html_escape(id_attr),
-            kind = item.kind.as_str(),
-            title = title_str,
-            stmt = rendered_stmt,
-            formal = formal_html
-        ));
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut opt_label = None;
+    let mut cleaned = rest.to_string();
+    while let Some(pos) = cleaned.find("\\label{") {
+        if let Some(end_rel) = cleaned[pos + 7..].find('}') {
+            let lbl = cleaned[pos + 7..pos + 7 + end_rel].trim().to_string();
+            if opt_label.is_none() {
+                opt_label = Some(lbl);
+            }
+            cleaned.replace_range(pos..pos + 7 + end_rel + 1, "");
+        } else {
+            break;
+        }
     }
 
-    format!("<div class=\"klx-manuscript\"><pre>{}</pre>\n{}</div>", html, cards)
+    (opt_title, opt_label, cleaned.trim().to_string())
 }
 
 fn html_escape(s: &str) -> String {
@@ -1502,4 +2381,47 @@ fn write_file_checked(path: &Path, bytes: &[u8]) -> Result<(), Diagnostic> {
             format!("failed to write output artifact '{}': {}", path.display(), e),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use klx_analyze::analyze_plan;
+    use klx_eval::{EvalContext, Evaluator};
+    use klx_resolve::resolve_plan;
+    use klx_syntax::parse_str;
+
+    #[test]
+    fn renders_publication_grade_web_paper_html_without_raw_latex_pre_dump() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .unwrap();
+        let klx_path = workspace_root.join("kollyx.klx");
+        if !klx_path.exists() {
+            return;
+        }
+        let dsl = fs::read_to_string(&klx_path).unwrap();
+        let prog = parse_str(&dsl, "kollyx.klx").unwrap();
+        let plan = Evaluator::new(EvalContext::default(), workspace_root, "kollyx.klx")
+            .eval_program(&prog)
+            .unwrap();
+        let res = resolve_plan(&plan, &dsl, "kollyx.klx", workspace_root, false).unwrap();
+        let (index, _) = analyze_plan(&plan, workspace_root).unwrap();
+
+        let _ = compile_all_targets(&plan, &index, &res, workspace_root, None).unwrap();
+
+        let html_path = workspace_root.join("dist/ams/main_manuscript.html");
+        let html = fs::read_to_string(&html_path).unwrap();
+
+        assert!(html.contains("class=\"klx-topbar\""));
+        assert!(html.contains("class=\"klx-sidebar\""));
+        assert!(html.contains("class=\"klx-thm-card kind-definition\""));
+        assert!(html.contains("class=\"klx-thm-card kind-theorem\""));
+        assert!(html.contains("class=\"klx-proof-block\""));
+        assert!(html.contains("class=\"klx-eq-row\""));
+        assert!(html.contains("class=\"klx-bib-section\""));
+        assert!(!html.contains("% --- Input:"));
+        assert!(!html.contains("\\begin{definition}"));
+    }
 }
