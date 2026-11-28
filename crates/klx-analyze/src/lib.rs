@@ -1,9 +1,14 @@
 pub mod cas;
+pub mod fmt;
 pub mod linter;
 pub mod tex_syntax;
 
 pub use cas::{
     lookup_oeis_sequence, run_symbolic_verifications, CasCheckSummary, CasVerificationReport,
+};
+pub use fmt::{
+    format_bib_source, format_klx_source, format_standalone_file, format_tex_source,
+    run_project_formatter, FormatFileResult, FormatProjectReport,
 };
 pub use linter::{
     apply_lint_fixes, explain_lint_rule, run_linter, LintReport, LintRuleInfo, TextFix, LINT_RULES,

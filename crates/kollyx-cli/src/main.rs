@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use klx_analyze::{
-    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, run_linter, LINT_RULES,
+    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, format_standalone_file,
+    run_linter, run_project_formatter, LINT_RULES,
 };
 use klx_backend::{bundle_project, compile_all_targets, BundleOptions};
 use klx_eval::{EvalContext, Evaluator};
@@ -17,6 +18,7 @@ use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 enum Command {
     Build,
     Bundle,
+    Fmt,
     Check,
     Syntax,
     Lint,
@@ -34,6 +36,7 @@ struct CliArgs {
     output: Option<PathBuf>,
     explicit_file: bool,
     arxiv: bool,
+    check_fmt: bool,
     anonymize: bool,
     solutions: bool,
     locked: bool,
@@ -55,6 +58,7 @@ impl Default for CliArgs {
             output: None,
             explicit_file: false,
             arxiv: false,
+            check_fmt: false,
             anonymize: false,
             solutions: false,
             locked: false,
@@ -80,6 +84,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "bundle" => {
                 cfg.command = Command::Bundle;
                 cfg.arxiv = true;
+                cfg.online = false;
+            }
+            "fmt" | "format" => {
+                cfg.command = Command::Fmt;
                 cfg.online = false;
             }
             "check" => cfg.command = Command::Check,
@@ -115,7 +123,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "bundle", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "bundle", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -125,7 +133,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
                 }
                 return Err(diag);
             }
@@ -146,6 +154,7 @@ fn apply_flag(
 ) -> Result<(), Diagnostic> {
     match flag {
         "--arxiv" => cfg.arxiv = true,
+        "--check" => cfg.check_fmt = true,
         "--anonymize" => cfg.anonymize = true,
         "--solutions" => cfg.solutions = true,
         "--locked" => cfg.locked = true,
@@ -220,6 +229,7 @@ fn apply_flag(
         other => {
             let flags = [
                 "--arxiv",
+                "--check",
                 "--anonymize",
                 "--solutions",
                 "--locked",
@@ -262,6 +272,7 @@ USAGE:\n  \
 COMMANDS:\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
+  fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
   syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
   check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
@@ -348,6 +359,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         let cmd_name = match args.command {
             Command::Build => "build",
             Command::Bundle => "bundle",
+            Command::Fmt => "fmt",
             Command::Check => "check",
             Command::Syntax => "syntax",
             Command::Lint => "lint",
@@ -422,6 +434,20 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Pdf {
         return run_standalone_pdf(args);
+    }
+
+    if args.command == Command::Fmt && args.explicit_file && args.file.extension().is_some_and(|e| e == "tex" || e == "bib") {
+        let res = format_standalone_file(&args.file, args.check_fmt).map_err(|d| (d, String::new()))?;
+        let status = if res.changed {
+            if args.check_fmt { "would reformat" } else { "formatted" }
+        } else {
+            "unchanged"
+        };
+        println!(
+            "✓ kollyx fmt: [{}] {} ({} lines, {})",
+            res.kind, res.display_path, res.formatted_lines, status
+        );
+        return Ok(args.check_fmt && res.changed);
     }
 
     if args.command == Command::Syntax && args.explicit_file && args.file.extension().is_some_and(|e| e == "tex" || e == "md") {
@@ -552,6 +578,31 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 }
             }
         }
+    }
+
+    if args.command == Command::Fmt {
+        let report = run_project_formatter(&args.file, &program, &plan, base_dir, args.check_fmt)
+            .map_err(|d| (d, dsl_source.clone()))?;
+        let changed = report.changed_count();
+        println!(
+            "✓ kollyx fmt {} ({} file(s) scanned, {} {}):",
+            if args.check_fmt { "(--check)" } else { "completed" },
+            report.files.len(),
+            changed,
+            if args.check_fmt { "need formatting" } else { "reformatted" }
+        );
+        for f in &report.files {
+            let badge = if f.changed {
+                if args.check_fmt { "✗ WOULD FORMAT" } else { "✓ FORMATTED   " }
+            } else {
+                "• UNCHANGED   "
+            };
+            println!(
+                "  {} [{:<3}] {:<36} ({} lines)",
+                badge, f.kind, f.display_path, f.formatted_lines
+            );
+        }
+        return Ok(args.check_fmt && changed > 0);
     }
 
     if args.command == Command::Lint {
@@ -780,7 +831,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
             }
         }
-        Command::Help | Command::Pdf | Command::Lint => unreachable!(),
+        Command::Help | Command::Pdf | Command::Lint | Command::Fmt => unreachable!(),
     }
 
     Ok(error_count > 0)
