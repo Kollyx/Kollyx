@@ -1,0 +1,6 @@
+[package]
+name = "klx-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust LaTeX and 2D mathematical formula typesetting engine to PDF-1.4"

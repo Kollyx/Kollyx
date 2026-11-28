@@ -1,0 +1,924 @@
+pub mod hir;
+
+pub use hir::*;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use klx_syntax::{
+    parse_str, suggest_closest, BinaryOp, BodyItem, Diagnostic, Expr, ForStmt, FormalDecl, IfStmt,
+    KvPair, Modifier, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt, TargetBlock,
+    TargetKind,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    String(String),
+    Int(i64),
+    Bool(bool),
+    List(Vec<Value>),
+    Map(BTreeMap<String, Value>),
+}
+
+impl Value {
+    pub fn as_string(&self) -> String {
+        match self {
+            Self::String(s) => s.clone(),
+            Self::Int(i) => i.to_string(),
+            Self::Bool(b) => b.to_string(),
+            Self::List(items) => items.iter().map(Self::as_string).collect::<Vec<_>>().join(", "),
+            Self::Map(_) => "<map>".to_string(),
+        }
+    }
+
+    pub fn as_bool(&self) -> bool {
+        match self {
+            Self::Bool(b) => *b,
+            Self::Int(i) => *i != 0,
+            Self::String(s) => !s.is_empty(),
+            Self::List(l) => !l.is_empty(),
+            Self::Map(m) => !m.is_empty(),
+        }
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(i) => Some(*i),
+            Self::String(s) => s.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_string_vec(&self) -> Vec<String> {
+        match self {
+            Self::List(items) => items.iter().map(Self::as_string).collect(),
+            other => vec![other.as_string()],
+        }
+    }
+}
+
+pub struct Evaluator {
+    pub ctx: EvalContext,
+    pub base_dir: PathBuf,
+    pub file: String,
+    pub vars: BTreeMap<String, Value>,
+    pub plan: BuildPlan,
+}
+
+impl Evaluator {
+    pub fn new(ctx: EvalContext, base_dir: impl Into<PathBuf>, file: impl Into<String>) -> Self {
+        Self {
+            ctx,
+            base_dir: base_dir.into(),
+            file: file.into(),
+            vars: BTreeMap::new(),
+            plan: BuildPlan::default(),
+        }
+    }
+
+    pub fn eval_program(mut self, program: &Program) -> Result<BuildPlan, Diagnostic> {
+        for stmt in &program.statements {
+            self.eval_stmt(stmt, None)?;
+        }
+        Ok(self.plan)
+    }
+
+    fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        match stmt {
+            Stmt::Import(imp) => {
+                let mut resolved_path = self.base_dir.join(&imp.path);
+                if !resolved_path.exists() {
+                    let cwd_candidate = Path::new(".").join(&imp.path);
+                    if cwd_candidate.exists() {
+                        resolved_path = cwd_candidate;
+                    }
+                }
+                let src = fs::read_to_string(&resolved_path).map_err(|e| {
+                    Diagnostic::error(
+                        "E0201",
+                        &self.file,
+                        imp.span,
+                        format!("failed to import `{}`: {}", imp.path, e),
+                    )
+                    .with_label("imported module could not be loaded")
+                    .with_note(format!("resolved path: `{}`", resolved_path.display()))
+                    .with_hint("check the relative path in `import \"...\"`")
+                })?;
+                let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
+                let alias = imp.alias.as_deref();
+                for sub_stmt in &imported_prog.statements {
+                    self.eval_stmt(sub_stmt, alias)?;
+                }
+            }
+            Stmt::Prelude(p) => self.eval_prelude(p, ns),
+            Stmt::VarDecl(v) => {
+                let val = self.eval_expr(&v.value)?;
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, v.name),
+                    None => v.name.clone(),
+                };
+                self.vars.insert(key, val);
+            }
+            Stmt::Formal(f) => self.eval_formal(f)?,
+            Stmt::Sources(s) => self.eval_sources(s),
+            Stmt::Target(t) => self.eval_target(t)?,
+            Stmt::For(f) => self.eval_top_for(f, ns)?,
+            Stmt::If(i) => self.eval_top_if(i, ns)?,
+        }
+        Ok(())
+    }
+
+    fn eval_prelude(&mut self, p: &PreludeBlock, ns: Option<&str>) {
+        let name = match ns {
+            Some(prefix) => format!("{}.{}", prefix, p.name),
+            None => p.name.clone(),
+        };
+        self.plan.preludes.insert(
+            name.clone(),
+            PreludeIr {
+                name,
+                raw_tex: p.raw_tex.clone(),
+                span: p.span,
+            },
+        );
+    }
+
+    fn eval_formal(&mut self, f: &FormalDecl) -> Result<(), Diagnostic> {
+        let mut toolchain = "leanprover/lean4:stable".to_string();
+        let mut repo = String::new();
+        let mut repo_span = f.span;
+        let mut rev = "HEAD".to_string();
+        let mut bindings = BTreeMap::new();
+
+        for kv in &f.properties {
+            let val = self.eval_expr(&kv.value)?;
+            match kv.key.as_str() {
+                "toolchain" => toolchain = val.as_string(),
+                "repo" => {
+                    repo = val.as_string();
+                    repo_span = kv.value.span();
+                }
+                "rev" => rev = val.as_string(),
+                "bindings" => {
+                    if let Value::Map(m) = val {
+                        for (k, v) in m {
+                            bindings.insert(k, v.as_string());
+                        }
+                    } else {
+                        return Err(Diagnostic::error(
+                            "E0213",
+                            &self.file,
+                            kv.value.span(),
+                            "type mismatch for `bindings` in `@formal`: expected map `{ \"label\": \"LeanDecl\"; }`",
+                        ));
+                    }
+                }
+                unknown => {
+                    let allowed = ["toolchain", "repo", "rev", "bindings"];
+                    let mut diag = Diagnostic::error(
+                        "E0210",
+                        &self.file,
+                        kv.span,
+                        format!("unknown property `{}` in `@formal` block", unknown),
+                    );
+                    if let Some(c) = suggest_closest(unknown, allowed) {
+                        diag = diag.with_hint(format!("did you mean `{}`?", c));
+                    } else {
+                        diag = diag.with_hint(format!("allowed properties: {}", allowed.join(", ")));
+                    }
+                    return Err(diag);
+                }
+            }
+        }
+
+        self.plan.formal_sets.insert(
+            f.name.clone(),
+            FormalSpec {
+                name: f.name.clone(),
+                toolchain,
+                repo,
+                repo_span,
+                rev,
+                bindings,
+                span: f.span,
+            },
+        );
+        Ok(())
+    }
+
+    fn eval_sources(&mut self, s: &SourceBlock) {
+        let mut specs = Vec::new();
+        for entry in &s.entries {
+            let mut retries = 1;
+            let mut expected_sha256 = None;
+            let mut emit_bib = None;
+            let mut pinned = false;
+
+            for m in &entry.modifiers {
+                match m {
+                    Modifier::Retry(n) => retries = *n,
+                    Modifier::Sha256(h) => expected_sha256 = Some(h.clone()),
+                    Modifier::Bib(path) => emit_bib = Some(path.clone()),
+                    Modifier::Pin => pinned = true,
+                }
+            }
+
+            specs.push(SourceSpec {
+                id: entry.id.clone(),
+                chain: entry.chain.clone(),
+                retries,
+                expected_sha256,
+                emit_bib,
+                pinned,
+                span: entry.span,
+            });
+        }
+        self.plan.source_blocks.insert(s.name.clone(), specs);
+    }
+
+    fn eval_top_for(&mut self, f: &ForStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        let items = self.eval_iterable(&f.iterable)?;
+        let prev = self.vars.get(&f.var).cloned();
+        for item in items {
+            self.vars.insert(f.var.clone(), item);
+            for scoped in &f.body {
+                match scoped {
+                    ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
+                    ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
+                    ScopedItem::Body(BodyItem::If(inner_i)) => self.eval_top_if(inner_i, ns)?,
+                    ScopedItem::Body(_) => {}
+                }
+            }
+        }
+        if let Some(old) = prev {
+            self.vars.insert(f.var.clone(), old);
+        } else {
+            self.vars.remove(&f.var);
+        }
+        Ok(())
+    }
+
+    fn eval_top_if(&mut self, i: &IfStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        let cond = self.eval_expr(&i.condition)?.as_bool();
+        let branch = if cond { &i.then_branch } else { &i.else_branch };
+        for scoped in branch {
+            match scoped {
+                ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
+                ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
+                ScopedItem::Body(BodyItem::If(inner_i)) => self.eval_top_if(inner_i, ns)?,
+                ScopedItem::Body(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_target(&mut self, t: &TargetBlock) -> Result<(), Diagnostic> {
+        let mut props = BTreeMap::new();
+        let mut prop_spans = BTreeMap::new();
+        let mut blocks = Vec::new();
+        self.collect_body_items(&t.body, &mut props, &mut prop_spans, &mut blocks)?;
+        self.validate_target_schema(t.kind, &t.name, &props, &prop_spans, &blocks)?;
+
+        match t.kind {
+            TargetKind::Paper => {
+                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let authors = props
+                    .get("authors")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["Anonymous".to_string()]);
+                let acknowledgments = props.get("acknowledgments").map(Value::as_bool).unwrap_or(!self.ctx.anonymize);
+                let strip_git_metadata = props.get("strip_git_metadata").map(Value::as_bool).unwrap_or(self.ctx.anonymize);
+                let inputs = props.get("inputs").map(Value::as_string_vec).unwrap_or_default();
+                let preludes = props.get("prelude").map(Value::as_string_vec).unwrap_or_default();
+                let bibliography = props.get("bibliography").map(Value::as_string);
+                let formal = props.get("formal").map(Value::as_string);
+                let journal = props
+                    .get("journal")
+                    .and_then(|v| JournalPreset::parse(&v.as_string()))
+                    .unwrap_or(JournalPreset::Ams);
+                let outputs = props
+                    .get("outputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["pdf".to_string()])
+                    .into_iter()
+                    .filter_map(|s| OutputFormat::parse(&s))
+                    .collect::<Vec<_>>();
+
+                let mut variants = Vec::new();
+                let mut glossary = None;
+                let mut web = WebConfig::default();
+
+                for (kind, label, bprops, _) in blocks {
+                    match kind.as_str() {
+                        "variant" => {
+                            let j = bprops
+                                .get("journal")
+                                .and_then(|v| JournalPreset::parse(&v.as_string()))
+                                .or_else(|| label.as_deref().and_then(JournalPreset::parse))
+                                .unwrap_or(journal);
+                            let vname = label.unwrap_or_else(|| j.as_str().to_string());
+                            let out_dir = bprops
+                                .get("out_dir")
+                                .map(Value::as_string)
+                                .unwrap_or_else(|| format!("dist/{}", vname));
+                            variants.push(PaperVariant {
+                                name: vname,
+                                journal: j,
+                                out_dir,
+                            });
+                        }
+                        "glossary" => {
+                            glossary = Some(GlossaryConfig {
+                                extract_symbols: bprops.get("extract_symbols").map(Value::as_bool).unwrap_or(true),
+                                detect_conflicts: bprops.get("detect_conflicts").map(Value::as_bool).unwrap_or(true),
+                                output: bprops
+                                    .get("output")
+                                    .map(Value::as_string)
+                                    .unwrap_or_else(|| "dist/glossary.tex".to_string()),
+                            });
+                        }
+                        "web" => {
+                            if let Some(hp) = bprops.get("hover_popovers") {
+                                web.hover_popovers = hp.as_string_vec();
+                            }
+                            if let Some(mr) = bprops.get("math_renderer") {
+                                web.math_renderer = mr.as_string();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                self.plan.targets.push(TargetIr::Paper(PaperTarget {
+                    name: t.name.clone(),
+                    title,
+                    authors,
+                    anonymize: self.ctx.anonymize,
+                    acknowledgments,
+                    strip_git_metadata,
+                    inputs,
+                    preludes,
+                    bibliography,
+                    formal,
+                    journal,
+                    outputs,
+                    variants,
+                    glossary,
+                    web,
+                }));
+            }
+            TargetKind::Extract => {
+                let from_target = props.get("from").map(Value::as_string).unwrap_or_default();
+                let include_envs = props
+                    .get("include_envs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["theorem".to_string(), "lemma".to_string(), "definition".to_string()]);
+                let strip_envs = props
+                    .get("strip_envs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["proof".to_string()]);
+                let outputs = props
+                    .get("outputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["pdf".to_string()])
+                    .into_iter()
+                    .filter_map(|s| OutputFormat::parse(&s))
+                    .collect();
+                let out_file = props
+                    .get("out_file")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| format!("dist/{}", t.name));
+
+                self.plan.targets.push(TargetIr::Extract(ExtractTarget {
+                    name: t.name.clone(),
+                    from_target,
+                    include_envs,
+                    strip_envs,
+                    outputs,
+                    out_file,
+                }));
+            }
+            TargetKind::Anthology => {
+                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let members = props.get("members").map(Value::as_string_vec).unwrap_or_default();
+                let auto_toc = props.get("auto_toc").map(Value::as_bool).unwrap_or(true);
+                let merge_bibliography = props.get("merge_bibliography").map(Value::as_bool).unwrap_or(true);
+                let unify_glossary = props.get("unify_glossary").map(Value::as_bool).unwrap_or(true);
+                let journal = props
+                    .get("journal")
+                    .and_then(|v| JournalPreset::parse(&v.as_string()))
+                    .unwrap_or(JournalPreset::Ams);
+                let outputs = props
+                    .get("outputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["pdf".to_string()])
+                    .into_iter()
+                    .filter_map(|s| OutputFormat::parse(&s))
+                    .collect();
+                let out_file = props
+                    .get("out_file")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| format!("dist/{}", t.name));
+
+                self.plan.targets.push(TargetIr::Anthology(AnthologyTarget {
+                    name: t.name.clone(),
+                    title,
+                    members,
+                    auto_toc,
+                    merge_bibliography,
+                    unify_glossary,
+                    journal,
+                    outputs,
+                    out_file,
+                }));
+            }
+            TargetKind::Exam => {
+                let seed = props.get("seed").and_then(Value::as_int).unwrap_or(42) as u64;
+                let bank = props.get("bank").map(Value::as_string).unwrap_or_default();
+                let pick = props.get("pick").and_then(Value::as_int).unwrap_or(5) as usize;
+                let shuffle_questions = props.get("shuffle_questions").map(Value::as_bool).unwrap_or(true);
+                let shuffle_choices = props.get("shuffle_choices").map(Value::as_bool).unwrap_or(true);
+                let include_solutions = props
+                    .get("include_solutions")
+                    .map(Value::as_bool)
+                    .unwrap_or(self.ctx.solutions);
+                let journal = props
+                    .get("journal")
+                    .and_then(|v| JournalPreset::parse(&v.as_string()))
+                    .unwrap_or(JournalPreset::Abnt);
+                let out_file = props
+                    .get("out_file")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| format!("dist/exams/{}_{}.pdf", t.name, seed));
+
+                self.plan.targets.push(TargetIr::Exam(ExamTarget {
+                    name: format!("{}_{}", t.name, seed),
+                    seed,
+                    bank,
+                    pick,
+                    shuffle_questions,
+                    shuffle_choices,
+                    include_solutions,
+                    journal,
+                    out_file,
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_target_schema(
+        &self,
+        kind: TargetKind,
+        target_name: &str,
+        props: &BTreeMap<String, Value>,
+        prop_spans: &BTreeMap<String, Span>,
+        blocks: &[(String, Option<String>, BTreeMap<String, Value>, Span)],
+    ) -> Result<(), Diagnostic> {
+        let allowed_props: &[&str] = match kind {
+            TargetKind::Paper => &[
+                "title",
+                "authors",
+                "acknowledgments",
+                "strip_git_metadata",
+                "inputs",
+                "prelude",
+                "bibliography",
+                "formal",
+                "journal",
+                "outputs",
+            ],
+            TargetKind::Extract => &[
+                "from",
+                "include_envs",
+                "strip_envs",
+                "outputs",
+                "out_file",
+            ],
+            TargetKind::Anthology => &[
+                "title",
+                "members",
+                "auto_toc",
+                "merge_bibliography",
+                "unify_glossary",
+                "journal",
+                "outputs",
+                "out_file",
+            ],
+            TargetKind::Exam => &[
+                "seed",
+                "bank",
+                "pick",
+                "shuffle_questions",
+                "shuffle_choices",
+                "include_solutions",
+                "journal",
+                "out_file",
+            ],
+        };
+
+        for (key, &span) in prop_spans {
+            if !allowed_props.contains(&key.as_str()) {
+                let mut diag = Diagnostic::error(
+                    "E0210",
+                    &self.file,
+                    span,
+                    format!(
+                        "unknown property `{}` in `{} {}` block",
+                        key,
+                        kind.as_str(),
+                        target_name
+                    ),
+                )
+                .with_label("invalid property name for this target kind");
+                if let Some(closest) = suggest_closest(key, allowed_props.iter().copied()) {
+                    diag = diag.with_hint(format!("did you mean `{}`?", closest));
+                } else {
+                    diag = diag.with_hint(format!(
+                        "valid properties for `{}`: {}",
+                        kind.as_str(),
+                        allowed_props.join(", ")
+                    ));
+                }
+                return Err(diag);
+            }
+        }
+
+        // Validate `journal` preset values if present
+        if let Some(j_val) = props.get("journal") {
+            let j_str = j_val.as_string();
+            if JournalPreset::parse(&j_str).is_none() {
+                let span = prop_spans.get("journal").copied().unwrap_or(Span::NONE);
+                let presets = ["ams", "arxiv", "ieee", "abnt"];
+                let mut diag = Diagnostic::error(
+                    "E0211",
+                    &self.file,
+                    span,
+                    format!("invalid journal preset `{}`", j_str),
+                )
+                .with_label("unsupported journal target");
+                if let Some(c) = suggest_closest(&j_str, presets) {
+                    diag = diag.with_hint(format!("did you mean `journal: {};`?", c));
+                } else {
+                    diag = diag.with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`");
+                }
+                return Err(diag);
+            }
+        }
+
+        // Validate `outputs` format values if present
+        if let Some(out_val) = props.get("outputs") {
+            let span = prop_spans.get("outputs").copied().unwrap_or(Span::NONE);
+            for fmt_str in out_val.as_string_vec() {
+                if OutputFormat::parse(&fmt_str).is_none() {
+                    let fmts = ["pdf", "web-paper"];
+                    let mut diag = Diagnostic::error(
+                        "E0212",
+                        &self.file,
+                        span,
+                        format!("invalid output format `{}` in `outputs`", fmt_str),
+                    )
+                    .with_label("unsupported output target format");
+                    if let Some(c) = suggest_closest(&fmt_str, fmts) {
+                        diag = diag.with_hint(format!("did you mean `{}`?", c));
+                    } else {
+                        diag = diag.with_hint("supported output formats: `pdf`, `web-paper`");
+                    }
+                    return Err(diag);
+                }
+            }
+        }
+
+        // Validate integer types on `seed` and `pick` in `exam`
+        for int_key in ["seed", "pick"] {
+            if let Some(v) = props.get(int_key) {
+                if v.as_int().is_none() {
+                    let span = prop_spans.get(int_key).copied().unwrap_or(Span::NONE);
+                    return Err(
+                        Diagnostic::error(
+                            "E0213",
+                            &self.file,
+                            span,
+                            format!(
+                                "type mismatch for `{}`: expected integer, found `{}`",
+                                int_key,
+                                v.as_string()
+                            ),
+                        )
+                        .with_label("expected integer expression"),
+                    );
+                }
+            }
+        }
+
+        // Validate nested blocks inside `paper`
+        for (b_kind, b_label, b_props, b_span) in blocks {
+            match b_kind.as_str() {
+                "variant" => {
+                    if let Some(j_val) = b_props.get("journal") {
+                        let js = j_val.as_string();
+                        if JournalPreset::parse(&js).is_none() {
+                            return Err(
+                                Diagnostic::error(
+                                    "E0211",
+                                    &self.file,
+                                    *b_span,
+                                    format!("invalid journal preset `{}` in `variant` block", js),
+                                )
+                                .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"),
+                            );
+                        }
+                    } else if let Some(lbl) = b_label {
+                        if JournalPreset::parse(lbl).is_none() {
+                            return Err(
+                                Diagnostic::error(
+                                    "E0211",
+                                    &self.file,
+                                    *b_span,
+                                    format!("invalid variant preset `{}`", lbl),
+                                )
+                                .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"),
+                            );
+                        }
+                    }
+                }
+                "glossary" | "web" => {}
+                unknown_blk => {
+                    let allowed_blks = ["variant", "glossary", "web"];
+                    let mut diag = Diagnostic::error(
+                        "E0210",
+                        &self.file,
+                        *b_span,
+                        format!("unknown nested block `{}` inside `{}`", unknown_blk, kind.as_str()),
+                    );
+                    if let Some(c) = suggest_closest(unknown_blk, allowed_blks) {
+                        diag = diag.with_hint(format!("did you mean `{}`?", c));
+                    } else {
+                        diag = diag.with_hint("allowed nested blocks: `variant`, `glossary`, `web`");
+                    }
+                    return Err(diag);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn collect_body_items(
+        &mut self,
+        items: &[BodyItem],
+        props: &mut BTreeMap<String, Value>,
+        prop_spans: &mut BTreeMap<String, Span>,
+        blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+    ) -> Result<(), Diagnostic> {
+        for item in items {
+            match item {
+                BodyItem::Property(KvPair { key, value, span }) => {
+                    let val = self.eval_expr(value)?;
+                    props.insert(key.clone(), val);
+                    prop_spans.insert(key.clone(), *span);
+                }
+                BodyItem::NestedBlock { kind, label, body, span } => {
+                    let lbl = match label {
+                        Some(expr) => Some(self.eval_expr(expr)?.as_string()),
+                        None => None,
+                    };
+                    let mut sub_props = BTreeMap::new();
+                    let mut sub_spans = BTreeMap::new();
+                    let mut sub_blocks = Vec::new();
+                    self.collect_body_items(body, &mut sub_props, &mut sub_spans, &mut sub_blocks)?;
+                    blocks.push((kind.clone(), lbl, sub_props, *span));
+                }
+                BodyItem::For(f) => {
+                    let iter_vals = self.eval_iterable(&f.iterable)?;
+                    let prev = self.vars.get(&f.var).cloned();
+                    for v in iter_vals {
+                        self.vars.insert(f.var.clone(), v);
+                        let body_only: Vec<BodyItem> = f
+                            .body
+                            .iter()
+                            .filter_map(|s| match s {
+                                ScopedItem::Body(b) => Some(b.clone()),
+                                ScopedItem::Stmt(_) => None,
+                            })
+                            .collect();
+                        self.collect_body_items(&body_only, props, prop_spans, blocks)?;
+                    }
+                    if let Some(old) = prev {
+                        self.vars.insert(f.var.clone(), old);
+                    } else {
+                        self.vars.remove(&f.var);
+                    }
+                }
+                BodyItem::If(i) => {
+                    let cond = self.eval_expr(&i.condition)?.as_bool();
+                    let branch = if cond { &i.then_branch } else { &i.else_branch };
+                    let body_only: Vec<BodyItem> = branch
+                        .iter()
+                        .filter_map(|s| match s {
+                            ScopedItem::Body(b) => Some(b.clone()),
+                            ScopedItem::Stmt(Stmt::If(nested_if)) => Some(BodyItem::If(nested_if.clone())),
+                            ScopedItem::Stmt(_) => None,
+                        })
+                        .collect();
+                    self.collect_body_items(&body_only, props, prop_spans, blocks)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_iterable(&mut self, expr: &Expr) -> Result<Vec<Value>, Diagnostic> {
+        let val = self.eval_expr(expr)?;
+        match val {
+            Value::List(items) => Ok(items),
+            other => Err(Diagnostic::error(
+                "E0202",
+                &self.file,
+                expr.span(),
+                format!("expected iterable list or range in `for` loop, found `{}`", other.as_string()),
+            )),
+        }
+    }
+
+    pub fn eval_expr(&mut self, expr: &Expr) -> Result<Value, Diagnostic> {
+        match expr {
+            Expr::String(s, _) => Ok(Value::String(s.clone())),
+            Expr::Int(i, _) => Ok(Value::Int(*i)),
+            Expr::Bool(b, _) => Ok(Value::Bool(*b)),
+            Expr::Ident(name, _) => {
+                if let Some(v) = self.vars.get(name) {
+                    Ok(v.clone())
+                } else {
+                    Ok(Value::String(name.clone()))
+                }
+            }
+            Expr::VarRef(path, span) => {
+                let key = path.join(".");
+                self.vars.get(&key).cloned().ok_or_else(|| {
+                    let mut diag = Diagnostic::error(
+                        "E0203",
+                        &self.file,
+                        *span,
+                        format!("undefined variable `@{}`", key),
+                    )
+                    .with_label("not found in scope");
+                    if let Some(closest) = suggest_closest(&key, self.vars.keys().map(String::as_str)) {
+                        diag = diag.with_hint(format!("did you mean `@{}`?", closest));
+                    } else if !self.vars.is_empty() {
+                        let available: Vec<String> = self.vars.keys().map(|k| format!("@{}", k)).collect();
+                        diag = diag.with_hint(format!("available variables: {}", available.join(", ")));
+                    }
+                    diag
+                })
+            }
+            Expr::CliFlag(flag, _) => match flag.as_str() {
+                "anonymize" => Ok(Value::Bool(self.ctx.anonymize)),
+                "solutions" => Ok(Value::Bool(self.ctx.solutions)),
+                "locked" => Ok(Value::Bool(self.ctx.locked)),
+                "target" => Ok(Value::String(
+                    self.ctx.target_filter.clone().unwrap_or_else(|| "ams".to_string()),
+                )),
+                _ => Ok(Value::Bool(false)),
+            },
+            Expr::MemberAccess(parts, _) => {
+                let joined = parts.join(".");
+                if let Some(v) = self.vars.get(&joined) {
+                    Ok(v.clone())
+                } else {
+                    Ok(Value::String(joined))
+                }
+            }
+            Expr::List(items, _) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.eval_expr(item)?);
+                }
+                Ok(Value::List(out))
+            }
+            Expr::Map(pairs, _) => {
+                let mut map = BTreeMap::new();
+                for kv in pairs {
+                    map.insert(kv.key.clone(), self.eval_expr(&kv.value)?);
+                }
+                Ok(Value::Map(map))
+            }
+            Expr::Range {
+                start,
+                end,
+                inclusive,
+                span,
+            } => {
+                let s = self.eval_expr(start)?.as_int().ok_or_else(|| {
+                    Diagnostic::error("E0204", &self.file, *span, "range start must be an integer")
+                })?;
+                let e = self.eval_expr(end)?.as_int().ok_or_else(|| {
+                    Diagnostic::error("E0204", &self.file, *span, "range end must be an integer")
+                })?;
+                let list = if *inclusive {
+                    (s..=e).map(Value::Int).collect()
+                } else {
+                    (s..e).map(Value::Int).collect()
+                };
+                Ok(Value::List(list))
+            }
+            Expr::Binary { op, lhs, rhs, span } => {
+                let l = self.eval_expr(lhs)?;
+                let r = self.eval_expr(rhs)?;
+                match op {
+                    BinaryOp::Add => match (&l, &r) {
+                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
+                        _ => Ok(Value::String(format!("{}{}", l.as_string(), r.as_string()))),
+                    },
+                    BinaryOp::Sub => match (&l, &r) {
+                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
+                        _ => Err(Diagnostic::error(
+                            "E0205",
+                            &self.file,
+                            *span,
+                            "subtraction requires integer operands",
+                        )),
+                    },
+                    BinaryOp::Eq => Ok(Value::Bool(l == r)),
+                    BinaryOp::Ne => Ok(Value::Bool(l != r)),
+                    BinaryOp::Lt => match (l.as_int(), r.as_int()) {
+                        (Some(a), Some(b)) => Ok(Value::Bool(a < b)),
+                        _ => Ok(Value::Bool(l.as_string() < r.as_string())),
+                    },
+                    BinaryOp::Gt => match (l.as_int(), r.as_int()) {
+                        (Some(a), Some(b)) => Ok(Value::Bool(a > b)),
+                        _ => Ok(Value::Bool(l.as_string() > r.as_string())),
+                    },
+                    BinaryOp::And => Ok(Value::Bool(l.as_bool() && r.as_bool())),
+                    BinaryOp::Or => Ok(Value::Bool(l.as_bool() || r.as_bool())),
+                }
+            }
+        }
+    }
+}
+
+pub fn evaluate_file(path: &Path, ctx: EvalContext) -> Result<BuildPlan, Diagnostic> {
+    let file_str = path.to_string_lossy().to_string();
+    let src = fs::read_to_string(path).map_err(|e| {
+        Diagnostic::error(
+            "E0200",
+            &file_str,
+            Span::new(0, 0),
+            format!("unable to read '{}': {}", path.display(), e),
+        )
+    })?;
+    let program = parse_str(&src, &file_str)?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    Evaluator::new(ctx, base_dir, file_str).eval_program(&program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evaluates_loops_conditionals_and_flags() {
+        let src = r#"
+            @authors = ["A. Grothendieck", "P. Deligne"];
+            @journals = [ams, arxiv];
+
+            paper main {
+                title: "Etale Cohomology";
+                if cli.anonymize {
+                    authors: ["Anonymous"];
+                } else {
+                    authors: @authors;
+                }
+                for preset in @journals {
+                    variant preset {
+                        journal: preset;
+                        out_dir: "dist/" + preset;
+                    }
+                }
+            }
+
+            for v in 1..=2 {
+                exam test_v {
+                    seed: 1000 + v;
+                    include_solutions: cli.solutions;
+                }
+            }
+        "#;
+        let prog = parse_str(src, "eval_test.klx").unwrap();
+        let ctx = EvalContext {
+            anonymize: true,
+            solutions: true,
+            ..Default::default()
+        };
+        let plan = Evaluator::new(ctx, ".", "eval_test.klx").eval_program(&prog).unwrap();
+        assert_eq!(plan.targets.len(), 3);
+        if let TargetIr::Paper(p) = &plan.targets[0] {
+            assert_eq!(p.authors, vec!["Anonymous".to_string()]);
+            assert_eq!(p.variants.len(), 2);
+            assert_eq!(p.variants[0].out_dir, "dist/ams");
+            assert_eq!(p.variants[1].out_dir, "dist/arxiv");
+        } else {
+            panic!("expected Paper target");
+        }
+    }
+}

@@ -1,0 +1,100 @@
+import "./shared/macros.klx" as shared;
+
+@project_year = 2026;
+@authors = ["C. Almeida", "E. Noether"];
+@journals = [ams, arxiv, ieee, abnt];
+
+prelude global ```tex
+\newcommand{\Spec}{\operatorname{Spec}} % Prime spectrum of a commutative ring
+\newcommand{\Hom}{\operatorname{Hom}} % Homomorphism module
+\newcommand{\Z}{\mathbb{Z}} % Ring of rational integers
+\newcommand{\Q}{\mathbb{Q}} % Field of rational numbers
+```
+
+@formal lean_proofs {
+    toolchain: "leanprover/lean4:v4.14.0";
+    repo: "https://github.com/leanprover-community/mathlib4";
+    rev: "a94f3c2d81e0b4410f928371c2b91e882a104f11";
+    bindings: {
+        "thm:etale-descent": "AdicCohomology.Etale.Descent.etale_descent_iso";
+        "lem:adic-flatness": "AdicCohomology.Flatness.adic_stalk_flat";
+    };
+}
+
+sources refs {
+    scholze12 = arxiv:1111.4914v1 || "https://arxiv.org/abs/1111.4914v1"
+                !retry(3)
+                !sha256("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+                !bib("generated/refs.bib");
+
+    grothendieck67 = doi:10.1007/BF02684747 || hal:hal-00923419 !retry(5) !bib("generated/refs.bib");
+    hartshorne77   = isbn:978-0387902449 !bib("generated/refs.bib");
+    catalan_seq    = oeis:A000108 !pin !bib("generated/refs.bib");
+}
+
+paper main_manuscript {
+    title: "Adic Descent and Formal Cohomology";
+    inputs: ["src/01_intro.tex", "src/02_descent.md", "src/03_applications.tex"];
+    prelude: [global, shared.comm_alg];
+    bibliography: refs;
+    formal: lean_proofs;
+    outputs: [pdf, web-paper];
+
+    if cli.anonymize {
+        authors: ["Anonymous Submission"];
+        acknowledgments: false;
+        strip_git_metadata: true;
+    } else {
+        authors: @authors;
+    }
+
+    for preset in @journals {
+        variant preset {
+            journal: preset;
+            out_dir: "dist/" + preset;
+        }
+    }
+
+    glossary {
+        extract_symbols: true;
+        detect_conflicts: true;
+        output: "src/generated/glossary.tex";
+    }
+
+    web {
+        hover_popovers: ["ref", "eqref", "cite", "formal"];
+        math_renderer: "katex-ssr";
+    }
+}
+
+extract quick_reference {
+    from: main_manuscript;
+    include_envs: ["definition", "theorem", "lemma", "corollary"];
+    strip_envs: ["proof", "remark"];
+    outputs: [pdf, web-paper];
+    out_file: "dist/handout_statements";
+}
+
+anthology collected_monograph {
+    title: "Collected Works on Adic Geometry (" + @project_year + ")";
+    members: [main_manuscript];
+    auto_toc: true;
+    merge_bibliography: true;
+    unify_glossary: true;
+    journal: ams;
+    outputs: [pdf, web-paper];
+    out_file: "dist/collected_monograph";
+}
+
+for variant_id in 1..=4 {
+    exam midterm_v {
+        seed: 20261128 + variant_id;
+        bank: "exams/algebraic_geometry_bank.tex";
+        pick: 3;
+        shuffle_questions: true;
+        shuffle_choices: true;
+        include_solutions: cli.solutions;
+        journal: abnt;
+        out_file: "dist/exams/midterm_variant_" + variant_id + ".pdf";
+    }
+}

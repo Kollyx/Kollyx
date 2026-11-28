@@ -1,0 +1,9 @@
+[package]
+name = "klx-eval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Semantic evaluator and High-Level IR (BuildPlan) lowering for Kollyx"
+
+[dependencies]
+klx-syntax = { path = "../klx-syntax" }

@@ -1,0 +1,5 @@
+prelude comm_alg ```tex
+\newcommand{\Proj}{\operatorname{Proj}} % Projective spectrum
+\newcommand{\Ext}{\operatorname{Ext}} % Derived Ext functor
+\newcommand{\Tor}{\operatorname{Tor}} % Derived Tor functor
+```

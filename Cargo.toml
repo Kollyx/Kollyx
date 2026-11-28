@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/klx-syntax",
+    "crates/klx-eval",
+    "crates/klx-resolve",
+    "crates/klx-analyze",
+    "crates/klx-pdf",
+    "crates/klx-backend",
+    "crates/kollyx-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

@@ -1,0 +1,822 @@
+pub mod linter;
+pub mod tex_syntax;
+
+pub use linter::{
+    apply_lint_fixes, explain_lint_rule, run_linter, LintReport, LintRuleInfo, TextFix, LINT_RULES,
+};
+pub use tex_syntax::check_latex_syntax;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use klx_eval::{BuildPlan, TargetIr};
+use klx_syntax::{suggest_closest, Diagnostic, Span};
+
+pub type ItemId = usize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathKind {
+    Theorem,
+    Lemma,
+    Definition,
+    Corollary,
+    Proposition,
+    Equation,
+}
+
+impl MathKind {
+    pub fn from_env(env: &str) -> Option<Self> {
+        match env {
+            "theorem" => Some(Self::Theorem),
+            "lemma" => Some(Self::Lemma),
+            "definition" => Some(Self::Definition),
+            "corollary" => Some(Self::Corollary),
+            "proposition" => Some(Self::Proposition),
+            "equation" | "align" => Some(Self::Equation),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Theorem => "Theorem",
+            Self::Lemma => "Lemma",
+            Self::Definition => "Definition",
+            Self::Corollary => "Corollary",
+            Self::Proposition => "Proposition",
+            Self::Equation => "Equation",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocatedToken {
+    pub value: String,
+    pub file: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MathItem {
+    pub id: ItemId,
+    pub kind: MathKind,
+    pub env_name: String,
+    pub title: Option<String>,
+    pub label: Option<String>,
+    pub label_span: Span,
+    pub statement_tex: String,
+    pub proof_tex: Option<String>,
+    pub proof_refs: Vec<String>,
+    pub proof_ref_tokens: Vec<LocatedToken>,
+    pub formal_decl: Option<String>,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolEntry {
+    pub macro_name: String,
+    pub expansion: String,
+    pub description: Option<String>,
+    pub origin_file: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DocumentIndex {
+    pub items: Vec<MathItem>,
+    pub label_to_id: BTreeMap<String, ItemId>,
+    pub proof_deps: Vec<(ItemId, ItemId)>, // (theorem_id, depended_on_id)
+    pub citations: BTreeSet<String>,
+    pub citation_occurrences: Vec<LocatedToken>,
+    pub general_refs: BTreeSet<String>,
+    pub ref_occurrences: Vec<LocatedToken>,
+    pub eq_refs: BTreeSet<String>,
+    pub eqref_occurrences: Vec<LocatedToken>,
+    pub urls: Vec<LocatedToken>,
+    pub symbols: BTreeMap<String, Vec<SymbolEntry>>,
+    pub file_sources: BTreeMap<String, String>,
+}
+
+impl DocumentIndex {
+    pub fn to_dot(&self) -> String {
+        let mut out = String::from("digraph TheoremDAG {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Inter\"];\n");
+        for item in &self.items {
+            if item.kind == MathKind::Equation {
+                continue;
+            }
+            let lbl = item.label.as_deref().unwrap_or("unlabeled");
+            let formal_badge = if item.formal_decl.is_some() { " [Lean 4 ✓]" } else { "" };
+            let title_part = item.title.as_ref().map(|t| format!(" ({})", t)).unwrap_or_default();
+            out.push_str(&format!(
+                "  n{} [label=\"{}: {}{}{}\"];\n",
+                item.id,
+                item.kind.as_str(),
+                lbl,
+                title_part,
+                formal_badge
+            ));
+        }
+        for (from, to) in &self.proof_deps {
+            out.push_str(&format!("  n{} -> n{};\n", from, to));
+        }
+        out.push_str("}\n");
+        out
+    }
+
+    pub fn to_mermaid(&self) -> String {
+        let mut out = String::from("flowchart LR\n");
+        for item in &self.items {
+            if item.kind == MathKind::Equation {
+                continue;
+            }
+            let lbl = item.label.as_deref().unwrap_or("unlabeled");
+            let badge = if item.formal_decl.is_some() { " ✓Lean4" } else { "" };
+            out.push_str(&format!(
+                "  n{}[\"{}: {}{}\"]\n",
+                item.id,
+                item.kind.as_str(),
+                lbl,
+                badge
+            ));
+        }
+        for (from, to) in &self.proof_deps {
+            out.push_str(&format!("  n{} --> n{}\n", from, to));
+        }
+        out
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut nodes = Vec::new();
+        for item in &self.items {
+            if item.kind == MathKind::Equation {
+                continue;
+            }
+            let lbl = item.label.as_deref().unwrap_or("");
+            let formal = item.formal_decl.as_deref().unwrap_or("");
+            nodes.push(format!(
+                "    {{\"id\": {}, \"kind\": \"{}\", \"label\": \"{}\", \"formal\": \"{}\"}}",
+                item.id,
+                item.kind.as_str(),
+                lbl,
+                formal
+            ));
+        }
+        let mut edges = Vec::new();
+        for (from, to) in &self.proof_deps {
+            edges.push(format!("    {{\"from\": {}, \"to\": {}}}", from, to));
+        }
+        format!(
+            "{{\n  \"nodes\": [\n{}\n  ],\n  \"edges\": [\n{}\n  ]\n}}\n",
+            nodes.join(",\n"),
+            edges.join(",\n")
+        )
+    }
+}
+
+pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex, Vec<Diagnostic>), Diagnostic> {
+    let mut index = DocumentIndex::default();
+    let mut diagnostics = Vec::new();
+
+    // 1. Index all prelude macros for symbol glossary & conflict detection + compile-time LaTeX syntax check
+    for (name, prelude) in &plan.preludes {
+        let origin = format!("prelude:{}", name);
+        index.file_sources.insert(origin.clone(), prelude.raw_tex.clone());
+        diagnostics.extend(check_latex_syntax(&prelude.raw_tex, &origin));
+        scan_macros(&prelude.raw_tex, &origin, &mut index.symbols);
+    }
+
+    // Collect formal bindings across the plan
+    let mut formal_bindings = BTreeMap::new();
+    for fspec in plan.formal_sets.values() {
+        for (k, v) in &fspec.bindings {
+            formal_bindings.insert(k.clone(), v.clone());
+        }
+    }
+
+    // 2. Scan all input files referenced by Paper and Exam targets + compile-time LaTeX/Math syntax check
+    let mut scanned_files = BTreeSet::new();
+    for target in &plan.targets {
+        match target {
+            TargetIr::Paper(paper) => {
+                for input_rel in &paper.inputs {
+                    if !scanned_files.insert(input_rel.clone()) {
+                        continue;
+                    }
+                    let mut full_path = base_dir.join(input_rel);
+                    if !full_path.exists() {
+                        let cwd_candidate = Path::new(".").join(input_rel);
+                        if cwd_candidate.exists() {
+                            full_path = cwd_candidate;
+                        }
+                    }
+                    match fs::read_to_string(&full_path) {
+                        Ok(content) => {
+                            index.file_sources.insert(input_rel.clone(), content.clone());
+                            diagnostics.extend(check_latex_syntax(&content, input_rel));
+                            scan_document(&content, input_rel, &formal_bindings, &mut index);
+                        }
+                        Err(err) => {
+                            diagnostics.push(
+                                Diagnostic::file_error("E0400", &full_path, &err)
+                                    .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name))
+                                    .with_hint(format!("create `{}` or remove it from `inputs: [...]`", input_rel)),
+                            );
+                        }
+                    }
+                }
+            }
+            TargetIr::Exam(exam) => {
+                if !exam.bank.is_empty() && scanned_files.insert(exam.bank.clone()) {
+                    let mut full_path = base_dir.join(&exam.bank);
+                    if !full_path.exists() {
+                        let cwd_candidate = Path::new(".").join(&exam.bank);
+                        if cwd_candidate.exists() {
+                            full_path = cwd_candidate;
+                        }
+                    }
+                    if let Ok(content) = fs::read_to_string(&full_path) {
+                        index.file_sources.insert(exam.bank.clone(), content.clone());
+                        diagnostics.extend(check_latex_syntax(&content, &exam.bank));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 3. Build theorem dependency edges from `proof_refs`
+    let item_count = index.items.len();
+    for i in 0..item_count {
+        let ref_tokens = index.items[i].proof_ref_tokens.clone();
+        for tok in ref_tokens {
+            if let Some(&target_id) = index.label_to_id.get(&tok.value) {
+                if !index.proof_deps.contains(&(i, target_id)) {
+                    index.proof_deps.push((i, target_id));
+                }
+            } else {
+                let mut diag = Diagnostic::error(
+                    "E0401",
+                    &tok.file,
+                    tok.span,
+                    format!("proof references undefined label `\\ref{{{}}}`", tok.value),
+                )
+                .with_label("undefined theorem/lemma label in proof");
+                if let Some(src) = index.file_sources.get(&tok.file) {
+                    diag = diag.with_source(src.clone());
+                }
+                if let Some(closest) = suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str)) {
+                    diag = diag.with_hint(format!("did you mean `\\ref{{{}}}`?", closest));
+                }
+                diagnostics.push(diag);
+            }
+        }
+    }
+
+    // 4. Run `kollyx check` validations
+    run_static_checks(plan, &index, &formal_bindings, &mut diagnostics);
+
+    Ok((index, diagnostics))
+}
+
+pub fn scan_document(
+    content: &str,
+    file_name: &str,
+    formal_bindings: &BTreeMap<String, String>,
+    index: &mut DocumentIndex,
+) {
+    scan_macros(content, file_name, &mut index.symbols);
+
+    for tok in scan_located_args(content, "\\cite{", file_name, true, 0) {
+        index.citations.insert(tok.value.clone());
+        index.citation_occurrences.push(tok);
+    }
+    for tok in scan_located_args(content, "\\ref{", file_name, false, 0) {
+        index.general_refs.insert(tok.value.clone());
+        index.ref_occurrences.push(tok);
+    }
+    for tok in scan_located_args(content, "\\eqref{", file_name, false, 0) {
+        index.eq_refs.insert(tok.value.clone());
+        index.eqref_occurrences.push(tok);
+    }
+    for tok in scan_located_args(content, "\\url{", file_name, false, 0) {
+        index.urls.push(tok);
+    }
+    for tok in scan_located_args(content, "\\href{", file_name, false, 0) {
+        index.urls.push(tok);
+    }
+
+    let envs = [
+        "theorem",
+        "lemma",
+        "definition",
+        "corollary",
+        "proposition",
+        "equation",
+        "align",
+    ];
+
+    let mut cursor = 0;
+    while cursor < content.len() {
+        let rest = &content[cursor..];
+        let mut earliest: Option<(usize, &str, MathKind)> = None;
+
+        for env in &envs {
+            let begin_tag = format!("\\begin{{{}}}", env);
+            if let Some(pos) = rest.find(&begin_tag) {
+                let kind = MathKind::from_env(env).unwrap();
+                if earliest.is_none() || pos < earliest.unwrap().0 {
+                    earliest = Some((pos, env, kind));
+                }
+            }
+        }
+
+        let Some((rel_start, env_name, kind)) = earliest else {
+            break;
+        };
+
+        let begin_tag = format!("\\begin{{{}}}", env_name);
+        let end_tag = format!("\\end{{{}}}", env_name);
+        let body_start = cursor + rel_start + begin_tag.len();
+
+        let Some(rel_end) = content[body_start..].find(&end_tag) else {
+            break;
+        };
+        let body_end = body_start + rel_end;
+        let raw_body_slice = &content[body_start..body_end];
+        let trim_offset = raw_body_slice.len() - raw_body_slice.trim_start().len();
+        let raw_body = raw_body_slice.trim();
+        let raw_body_abs_start = body_start + trim_offset;
+
+        // Parse optional [Title]
+        let (title, body_after_title, after_title_abs_start) = if raw_body.starts_with('[') {
+            if let Some(close_bracket) = raw_body.find(']') {
+                let rest_slice = &raw_body[close_bracket + 1..];
+                let rest_trim_offset = rest_slice.len() - rest_slice.trim_start().len();
+                (
+                    Some(raw_body[1..close_bracket].trim().to_string()),
+                    rest_slice.trim(),
+                    raw_body_abs_start + close_bracket + 1 + rest_trim_offset,
+                )
+            } else {
+                (None, raw_body, raw_body_abs_start)
+            }
+        } else {
+            (None, raw_body, raw_body_abs_start)
+        };
+
+        let label_tok = scan_located_args(body_after_title, "\\label{", file_name, false, after_title_abs_start)
+            .into_iter()
+            .next();
+        let label = label_tok.as_ref().map(|t| t.value.clone());
+        let label_span = label_tok.as_ref().map(|t| t.span).unwrap_or(Span::NONE);
+        let statement_tex = strip_label_commands(body_after_title);
+
+        let after_env = body_end + end_tag.len();
+        let trailing = content[after_env..].trim_start();
+        let (proof_tex, proof_refs, proof_ref_tokens, next_cursor) = if trailing.starts_with("\\begin{proof}") {
+            let ws_skipped = content.len() - after_env - trailing.len();
+            let p_start = after_env + ws_skipped + "\\begin{proof}".len();
+            if let Some(p_rel_end) = content[p_start..].find("\\end{proof}") {
+                let p_slice = &content[p_start..p_start + p_rel_end];
+                let p_trim_off = p_slice.len() - p_slice.trim_start().len();
+                let p_body = p_slice.trim().to_string();
+                let p_tokens = scan_located_args(&p_body, "\\ref{", file_name, false, p_start + p_trim_off);
+                let mut prefs = Vec::new();
+                for t in &p_tokens {
+                    if !prefs.contains(&t.value) {
+                        prefs.push(t.value.clone());
+                    }
+                }
+                (
+                    Some(p_body),
+                    prefs,
+                    p_tokens,
+                    p_start + p_rel_end + "\\end{proof}".len(),
+                )
+            } else {
+                (None, Vec::new(), Vec::new(), after_env)
+            }
+        } else {
+            (None, Vec::new(), Vec::new(), after_env)
+        };
+
+        let id = index.items.len();
+        let formal_decl = label.as_ref().and_then(|l| formal_bindings.get(l).cloned());
+        if let Some(lbl) = &label {
+            index.label_to_id.insert(lbl.clone(), id);
+        }
+
+        index.items.push(MathItem {
+            id,
+            kind,
+            env_name: env_name.to_string(),
+            title,
+            label,
+            label_span,
+            statement_tex,
+            proof_tex,
+            proof_refs,
+            proof_ref_tokens,
+            formal_decl,
+            file: file_name.to_string(),
+        });
+
+        cursor = next_cursor;
+    }
+}
+
+fn run_static_checks(
+    plan: &BuildPlan,
+    index: &DocumentIndex,
+    formal_bindings: &BTreeMap<String, String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // 1. Citation vs Sources / BibTeX check (with exact source span & fuzzy suggestions!)
+    let mut defined_bib_keys = BTreeMap::new();
+    for entries in plan.source_blocks.values() {
+        for e in entries {
+            defined_bib_keys.insert(e.id.clone(), e.span);
+        }
+    }
+
+    for tok in &index.citation_occurrences {
+        if !defined_bib_keys.contains_key(&tok.value) {
+            let mut diag = Diagnostic::error(
+                "E0402",
+                &tok.file,
+                tok.span,
+                format!("citation `\\cite{{{}}}` is missing from `sources` / `.bib`", tok.value),
+            )
+            .with_label("undefined citation key");
+            if let Some(src) = index.file_sources.get(&tok.file) {
+                diag = diag.with_source(src.clone());
+            }
+            if let Some(closest) = suggest_closest(&tok.value, defined_bib_keys.keys().map(String::as_str)) {
+                diag = diag.with_hint(format!(
+                    "did you mean `\\cite{{{}}}`? Or add `{}` to your `sources` block in `kollyx.klx`",
+                    closest, tok.value
+                ));
+            } else {
+                diag = diag.with_hint(format!(
+                    "add `{} = arxiv:... !bib;` to your `sources` block in `kollyx.klx`",
+                    tok.value
+                ));
+            }
+            diagnostics.push(diag);
+        }
+    }
+
+    for (defined, &span) in &defined_bib_keys {
+        if !index.citations.contains(defined) {
+            diagnostics.push(
+                Diagnostic::warning(
+                    "W0401",
+                    "kollyx.klx",
+                    span,
+                    format!(
+                        "bibliography source `{}` is declared in `sources` but never cited via `\\cite{{{}}}`",
+                        defined, defined
+                    ),
+                )
+                .with_label("unused bibliography entry")
+                .with_hint(format!("cite it with `\\cite{{{}}}` or remove it from `sources`", defined)),
+            );
+        }
+    }
+
+    // 2. Unreferenced \eqref check (with exact equation \label span)
+    for item in &index.items {
+        if item.kind == MathKind::Equation {
+            if let Some(lbl) = &item.label {
+                if !index.eq_refs.contains(lbl) && !index.general_refs.contains(lbl) {
+                    let mut diag = Diagnostic::warning(
+                        "W0402",
+                        &item.file,
+                        item.label_span,
+                        format!(
+                            "unreferenced equation label `\\label{{{}}}` (no matching `\\eqref{{{}}}` found)",
+                            lbl, lbl
+                        ),
+                    )
+                    .with_label("equation is numbered and labeled but never referenced")
+                    .with_hint(format!("reference it via `\\eqref{{{}}}` or use `equation*` / `\\notag`", lbl));
+                    if let Some(src) = index.file_sources.get(&item.file) {
+                        diag = diag.with_source(src.clone());
+                    }
+                    diagnostics.push(diag);
+                }
+            }
+        }
+    }
+
+    // 3. Dead \ref / \eqref check (with exact span & fuzzy suggestions!)
+    for tok in index.ref_occurrences.iter().chain(index.eqref_occurrences.iter()) {
+        if !index.label_to_id.contains_key(&tok.value) {
+            let mut diag = Diagnostic::error(
+                "E0403",
+                &tok.file,
+                tok.span,
+                format!("dangling reference to undefined label `{}`", tok.value),
+            )
+            .with_label("target `\\label{...}` not found in manuscript");
+            if let Some(src) = index.file_sources.get(&tok.file) {
+                diag = diag.with_source(src.clone());
+            }
+            if let Some(closest) = suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str)) {
+                diag = diag.with_hint(format!("did you mean `{}`?", closest));
+            }
+            diagnostics.push(diag);
+        }
+    }
+
+    // 4. Notation conflict check across preludes and files
+    for (macro_name, defs) in &index.symbols {
+        if defs.len() > 1 {
+            let first_exp = &defs[0].expansion;
+            if let Some(conflict) = defs.iter().find(|d| &d.expansion != first_exp) {
+                let origins: Vec<String> = defs
+                    .iter()
+                    .map(|d| format!("`{}` (`{}`)", d.origin_file, d.expansion))
+                    .collect();
+                let mut diag = Diagnostic::error(
+                    "E0404",
+                    &conflict.origin_file,
+                    conflict.span,
+                    format!(
+                        "notation conflict for macro `{}`: conflicting expansions across {}",
+                        macro_name,
+                        origins.join(" vs ")
+                    ),
+                )
+                .with_label("conflicting LaTeX macro redefinition")
+                .with_hint("unify the macro definition in `prelude global` or rename one of the operators");
+                if let Some(src) = index.file_sources.get(&conflict.origin_file) {
+                    diag = diag.with_source(src.clone());
+                }
+                diagnostics.push(diag);
+            }
+        }
+    }
+
+    // 5. Broken link / malformed URL check
+    for tok in &index.urls {
+        if tok.value.contains(' ')
+            || (!tok.value.starts_with("https://")
+                && !tok.value.starts_with("http://")
+                && !tok.value.starts_with("mailto:"))
+        {
+            let mut diag = Diagnostic::error(
+                "E0405",
+                &tok.file,
+                tok.span,
+                format!("malformed or broken URL `{}`", tok.value),
+            )
+            .with_label("invalid URL scheme or unescaped spaces")
+            .with_hint("use a full `https://...` or `mailto:...` URI without spaces");
+            if let Some(src) = index.file_sources.get(&tok.file) {
+                diag = diag.with_source(src.clone());
+            }
+            diagnostics.push(diag);
+        }
+    }
+
+    // 6. Lean 4 @formal binding check
+    for (lbl, decl) in formal_bindings {
+        if !index.label_to_id.contains_key(lbl) {
+            let mut diag = Diagnostic::error(
+                "E0406",
+                "kollyx.klx",
+                Span::NONE,
+                format!(
+                    "`@formal` binding `{}` -> `{}` does not match any `\\label{{{}}}` in the manuscript",
+                    lbl, decl, lbl
+                ),
+            );
+            if let Some(closest) = suggest_closest(lbl, index.label_to_id.keys().map(String::as_str)) {
+                diag = diag.with_hint(format!("did you mean label `{}`?", closest));
+            } else {
+                diag = diag.with_hint(format!("add `\\label{{{}}}` to the corresponding theorem in your `.tex`/`.md` file", lbl));
+            }
+            diagnostics.push(diag);
+        }
+    }
+
+    // 7. Cycle check in theorem dependency graph
+    if let Some(cycle) = detect_cycle(index.items.len(), &index.proof_deps) {
+        let cycle_labels: Vec<String> = cycle
+            .into_iter()
+            .map(|id| {
+                index.items[id]
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| format!("item#{}", id))
+            })
+            .collect();
+        diagnostics.push(
+            Diagnostic::error(
+                "E0407",
+                "kollyx graph",
+                Span::NONE,
+                format!(
+                    "circular logical dependency detected in theorem proofs: {}",
+                    cycle_labels.join(" -> ")
+                ),
+            )
+            .with_hint("break the proof cycle so the theorem dependency graph forms a valid DAG"),
+        );
+    }
+}
+
+fn detect_cycle(num_nodes: usize, edges: &[(ItemId, ItemId)]) -> Option<Vec<ItemId>> {
+    let mut adj = vec![Vec::new(); num_nodes];
+    for &(u, v) in edges {
+        if u < num_nodes && v < num_nodes {
+            adj[u].push(v);
+        }
+    }
+    let mut state = vec![0u8; num_nodes];
+    let mut stack = Vec::new();
+
+    fn dfs(
+        u: usize,
+        adj: &[Vec<usize>],
+        state: &mut [u8],
+        stack: &mut Vec<usize>,
+    ) -> Option<Vec<usize>> {
+        state[u] = 1;
+        stack.push(u);
+        for &v in &adj[u] {
+            if state[v] == 1 {
+                let pos = stack.iter().position(|&x| x == v).unwrap_or(0);
+                let mut cycle = stack[pos..].to_vec();
+                cycle.push(v);
+                return Some(cycle);
+            } else if state[v] == 0 {
+                if let Some(c) = dfs(v, adj, state, stack) {
+                    return Some(c);
+                }
+            }
+        }
+        stack.pop();
+        state[u] = 2;
+        None
+    }
+
+    for i in 0..num_nodes {
+        if state[i] == 0 {
+            if let Some(cycle) = dfs(i, &adj, &mut state, &mut stack) {
+                return Some(cycle);
+            }
+        }
+    }
+    None
+}
+
+pub fn scan_macros(
+    content: &str,
+    origin_file: &str,
+    symbols: &mut BTreeMap<String, Vec<SymbolEntry>>,
+) {
+    let mut line_offset = 0usize;
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let trim_start_off = line.len() - line.trim_start().len();
+        for cmd in ["\\newcommand{", "\\renewcommand{", "\\DeclareMathOperator{"] {
+            if let Some(pos) = trimmed.find(cmd) {
+                let after = &trimmed[pos + cmd.len()..];
+                if let Some(end_name) = after.find('}') {
+                    let macro_name = after[..end_name].trim().to_string();
+                    let rest = &after[end_name + 1..];
+                    let expansion = extract_balanced_braces(rest).unwrap_or_default();
+                    let description = trimmed
+                        .find('%')
+                        .map(|idx| trimmed[idx + 1..].trim().to_string());
+                    let span_start = line_offset + trim_start_off + pos;
+                    let span_end = span_start + cmd.len() + end_name + 1;
+                    symbols
+                        .entry(macro_name.clone())
+                        .or_default()
+                        .push(SymbolEntry {
+                            macro_name,
+                            expansion,
+                            description,
+                            origin_file: origin_file.to_string(),
+                            span: Span::new(span_start, span_end),
+                        });
+                }
+            }
+        }
+        line_offset += line.len();
+    }
+}
+
+fn extract_balanced_braces(s: &str) -> Option<String> {
+    let open = s.find('{')?;
+    let mut depth = 0usize;
+    for (idx, ch) in s[open..].char_indices() {
+        if ch == '{' {
+            depth += 1;
+        } else if ch == '}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(s[open + 1..open + idx].to_string());
+            }
+        }
+    }
+    None
+}
+
+fn scan_located_args(
+    content: &str,
+    prefix: &str,
+    file: &str,
+    split_commas: bool,
+    base_offset: usize,
+) -> Vec<LocatedToken> {
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(pos) = content[cursor..].find(prefix) {
+        let cmd_start = cursor + pos;
+        let arg_start = cmd_start + prefix.len();
+        if let Some(end) = content[arg_start..].find('}') {
+            let cmd_end = arg_start + end + 1;
+            let arg = &content[arg_start..arg_start + end];
+            if split_commas {
+                let mut sub_off = 0usize;
+                for part in arg.split(',') {
+                    let trim_left = part.len() - part.trim_start().len();
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        let s = base_offset + arg_start + sub_off + trim_left;
+                        let e = s + trimmed.len();
+                        out.push(LocatedToken {
+                            value: trimmed.to_string(),
+                            file: file.to_string(),
+                            span: Span::new(s, e),
+                        });
+                    }
+                    sub_off += part.len() + 1;
+                }
+            } else {
+                let trimmed = arg.trim();
+                if !trimmed.is_empty() {
+                    out.push(LocatedToken {
+                        value: trimmed.to_string(),
+                        file: file.to_string(),
+                        span: Span::new(base_offset + cmd_start, base_offset + cmd_end),
+                    });
+                }
+            }
+            cursor = cmd_end;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn strip_label_commands(content: &str) -> String {
+    let mut out = content.to_string();
+    while let Some(pos) = out.find("\\label{") {
+        if let Some(end) = out[pos..].find('}') {
+            out.replace_range(pos..pos + end + 1, "");
+        } else {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_theorem_dag_and_detects_notation_conflicts() {
+        let mut index = DocumentIndex::default();
+        let mut formal = BTreeMap::new();
+        formal.insert("thm:descent".to_string(), "Adic.etale_descent".to_string());
+
+        let doc = r#"
+            \newcommand{\Spec}{\operatorname{Spec}} % Spectrum of a ring
+            \begin{lemma}[Adic Flatness]\label{lem:flat}
+            Every adic stalk is flat.
+            \end{lemma}
+            \begin{proof}
+            Direct localization.
+            \end{proof}
+
+            \begin{theorem}[Etale Descent]\label{thm:descent}
+            Etale descent holds for perfectoid covers.
+            \end{theorem}
+            \begin{proof}
+            By \ref{lem:flat}, flatness is preserved.
+            \end{proof}
+        "#;
+
+        scan_document(doc, "01_descent.tex", &formal, &mut index);
+        assert_eq!(index.items.len(), 2);
+        assert_eq!(index.items[1].proof_refs, vec!["lem:flat".to_string()]);
+        assert_eq!(index.items[1].formal_decl.as_deref(), Some("Adic.etale_descent"));
+    }
+}

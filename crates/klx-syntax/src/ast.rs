@@ -1,0 +1,226 @@
+use crate::diag::Span;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub statements: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stmt {
+    Import(ImportStmt),
+    Prelude(PreludeBlock),
+    VarDecl(VarDecl),
+    Formal(FormalDecl),
+    Sources(SourceBlock),
+    Target(TargetBlock),
+    For(ForStmt),
+    If(IfStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportStmt {
+    pub path: String,
+    pub alias: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreludeBlock {
+    pub name: String,
+    pub raw_tex: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarDecl {
+    pub name: String,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormalDecl {
+    pub name: String,
+    pub properties: Vec<KvPair>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceBlock {
+    pub name: String,
+    pub entries: Vec<SourceEntry>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEntry {
+    pub id: String,
+    pub chain: Vec<ProviderEndpoint>,
+    pub modifiers: Vec<Modifier>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderScheme {
+    Arxiv,
+    Doi,
+    Isbn,
+    Hal,
+    Oeis,
+}
+
+impl ProviderScheme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Arxiv => "arxiv",
+            Self::Doi => "doi",
+            Self::Isbn => "isbn",
+            Self::Hal => "hal",
+            Self::Oeis => "oeis",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderEndpoint {
+    Provider {
+        scheme: ProviderScheme,
+        reference: String,
+        span: Span,
+    },
+    MirrorUrl {
+        url: String,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Modifier {
+    Retry(u32),
+    Sha256(String),
+    Bib(Option<String>),
+    Pin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    Paper,
+    Extract,
+    Anthology,
+    Exam,
+}
+
+impl TargetKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Paper => "paper",
+            Self::Extract => "extract",
+            Self::Anthology => "anthology",
+            Self::Exam => "exam",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetBlock {
+    pub kind: TargetKind,
+    pub name: String,
+    pub body: Vec<BodyItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyItem {
+    Property(KvPair),
+    NestedBlock {
+        kind: String,
+        label: Option<Expr>,
+        body: Vec<BodyItem>,
+        span: Span,
+    },
+    For(ForStmt),
+    If(IfStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvPair {
+    pub key: String,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForStmt {
+    pub var: String,
+    pub iterable: Expr,
+    pub body: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfStmt {
+    pub condition: Expr,
+    pub then_branch: Vec<ScopedItem>,
+    pub else_branch: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScopedItem {
+    Stmt(Stmt),
+    Body(BodyItem),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expr {
+    String(String, Span),
+    Int(i64, Span),
+    Bool(bool, Span),
+    Ident(String, Span),
+    VarRef(Vec<String>, Span),
+    CliFlag(String, Span),
+    MemberAccess(Vec<String>, Span),
+    List(Vec<Expr>, Span),
+    Map(Vec<KvPair>, Span),
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+        span: Span,
+    },
+    Binary {
+        op: BinaryOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+        span: Span,
+    },
+}
+
+impl Expr {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::String(_, s)
+            | Self::Int(_, s)
+            | Self::Bool(_, s)
+            | Self::Ident(_, s)
+            | Self::VarRef(_, s)
+            | Self::CliFlag(_, s)
+            | Self::MemberAccess(_, s)
+            | Self::List(_, s)
+            | Self::Map(_, s) => *s,
+            Self::Range { span, .. } | Self::Binary { span, .. } => *span,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    And,
+    Or,
+}

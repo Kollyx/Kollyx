@@ -1,0 +1,675 @@
+use crate::ast::*;
+use crate::diag::{suggest_closest, Diagnostic};
+use crate::lexer::{Lexer, Token, TokenKind};
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+    file: String,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>, file: impl Into<String>) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            file: file.into(),
+        }
+    }
+
+    pub fn parse_program(&mut self) -> Result<Program, Diagnostic> {
+        let mut statements = Vec::new();
+        while !self.at_eof() {
+            statements.push(self.parse_stmt()?);
+        }
+        Ok(Program { statements })
+    }
+
+    fn parse_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        match &self.current().kind {
+            TokenKind::Import => self.parse_import().map(Stmt::Import),
+            TokenKind::Prelude => self.parse_prelude().map(Stmt::Prelude),
+            TokenKind::AtIdent(name) if name == "formal" => self.parse_formal().map(Stmt::Formal),
+            TokenKind::AtIdent(_) => self.parse_var_decl().map(Stmt::VarDecl),
+            TokenKind::Sources => self.parse_sources().map(Stmt::Sources),
+            TokenKind::Paper | TokenKind::Extract | TokenKind::Anthology | TokenKind::Exam => {
+                self.parse_target().map(Stmt::Target)
+            }
+            TokenKind::For => self.parse_for().map(Stmt::For),
+            TokenKind::If => self.parse_if().map(Stmt::If),
+            TokenKind::Ident(bad_kw) => {
+                let top_keywords = [
+                    "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "for", "if",
+                ];
+                let mut diag = self.error_here(format!(
+                    "unexpected identifier `{}` at top level",
+                    bad_kw
+                ));
+                if let Some(closest) = suggest_closest(bad_kw, top_keywords) {
+                    diag = diag
+                        .with_label(format!("unknown top-level keyword `{}`", bad_kw))
+                        .with_hint(format!("did you mean `{}`?", closest));
+                } else {
+                    diag = diag.with_hint(
+                        "expected `import`, `prelude`, `@var = ...;`, `@formal`, `sources`, `paper`, `extract`, `anthology`, `exam`, `for`, or `if`",
+                    );
+                }
+                Err(diag)
+            }
+            _ => Err(self.error_here("expected top-level statement (`import`, `prelude`, `@var`, `@formal`, `sources`, `paper`, `extract`, `anthology`, `exam`, `for`, or `if`)")),
+        }
+    }
+
+    fn parse_import(&mut self) -> Result<ImportStmt, Diagnostic> {
+        let start = self.advance().span;
+        let path = self.expect_string("expected import file path string")?;
+        let alias = if self.eat(&TokenKind::As) {
+            Some(self.expect_ident("expected alias identifier after `as`")?)
+        } else {
+            None
+        };
+        let end = self.expect(&TokenKind::Semi, "expected `;` after import statement")?.span;
+        Ok(ImportStmt {
+            path,
+            alias,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_prelude(&mut self) -> Result<PreludeBlock, Diagnostic> {
+        let start = self.advance().span;
+        let name = if let TokenKind::Ident(_) = self.current().kind {
+            self.expect_ident("expected prelude name")?
+        } else {
+            "default".to_string()
+        };
+        let tok = self.advance();
+        let raw_tex = match tok.kind {
+            TokenKind::RawTex(tex) => tex,
+            _ => {
+                return Err(Diagnostic::error(
+                    "E0101",
+                    &self.file,
+                    tok.span,
+                    "expected ```tex ... ``` block in prelude declaration",
+                ))
+            }
+        };
+        Ok(PreludeBlock {
+            name,
+            raw_tex,
+            span: start.merge(tok.span),
+        })
+    }
+
+    fn parse_var_decl(&mut self) -> Result<VarDecl, Diagnostic> {
+        let tok = self.advance();
+        let start = tok.span;
+        let name = match tok.kind {
+            TokenKind::AtIdent(n) => n,
+            _ => unreachable!(),
+        };
+        self.expect(&TokenKind::Assign, "expected `=` after variable declaration")?;
+        let value = self.parse_expr()?;
+        let end = self.expect(&TokenKind::Semi, "expected `;` after variable declaration")?.span;
+        Ok(VarDecl {
+            name,
+            value,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_formal(&mut self) -> Result<FormalDecl, Diagnostic> {
+        let start = self.advance().span; // @formal
+        let name = self.expect_ident("expected identifier after `@formal`")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `@formal` block")?;
+        let mut properties = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            properties.push(self.parse_kv_pair()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `@formal` block")?.span;
+        Ok(FormalDecl {
+            name,
+            properties,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_sources(&mut self) -> Result<SourceBlock, Diagnostic> {
+        let start = self.advance().span;
+        let name = if let TokenKind::Ident(_) = self.current().kind {
+            self.expect_ident("expected sources block name")?
+        } else {
+            "default".to_string()
+        };
+        self.expect(&TokenKind::LBrace, "expected `{` after `sources`")?;
+        let mut entries = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            entries.push(self.parse_source_entry()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `sources` block")?.span;
+        Ok(SourceBlock {
+            name,
+            entries,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_source_entry(&mut self) -> Result<SourceEntry, Diagnostic> {
+        let start = self.current().span;
+        let id = self.expect_ident("expected citation key identifier in `sources` block")?;
+        self.expect(&TokenKind::Assign, "expected `=` after citation key")?;
+
+        let mut chain = vec![self.parse_provider_endpoint()?];
+        while self.eat(&TokenKind::PipePipe) {
+            chain.push(self.parse_provider_endpoint()?);
+        }
+
+        let mut modifiers = Vec::new();
+        while self.eat(&TokenKind::Bang) {
+            let mod_name = self.expect_ident("expected modifier name after `!` (`retry`, `sha256`, `bib`, `pin`)")?;
+            match mod_name.as_str() {
+                "retry" => {
+                    self.expect(&TokenKind::LParen, "expected `(` after `!retry`")?;
+                    let count = self.expect_int("expected integer retry count")? as u32;
+                    self.expect(&TokenKind::RParen, "expected `)` after `!retry(n)`")?;
+                    modifiers.push(Modifier::Retry(count));
+                }
+                "sha256" => {
+                    self.expect(&TokenKind::LParen, "expected `(` after `!sha256`")?;
+                    let digest = self.expect_string("expected hex SHA-256 string inside `!sha256(\"...\")`")?;
+                    self.expect(&TokenKind::RParen, "expected `)` after `!sha256(...)`")?;
+                    modifiers.push(Modifier::Sha256(digest));
+                }
+                "bib" => {
+                    let path = if self.eat(&TokenKind::LParen) {
+                        let p = self.expect_string("expected output `.bib` path inside `!bib(\"...\")`")?;
+                        self.expect(&TokenKind::RParen, "expected `)` after `!bib(...)`")?;
+                        Some(p)
+                    } else {
+                        None
+                    };
+                    modifiers.push(Modifier::Bib(path));
+                }
+                "pin" => {
+                    modifiers.push(Modifier::Pin);
+                }
+                other => {
+                    return Err(Diagnostic::error(
+                        "E0102",
+                        &self.file,
+                        self.previous().span,
+                        format!("unknown source modifier `!{}` (supported: `!retry`, `!sha256`, `!bib`, `!pin`)", other),
+                    ));
+                }
+            }
+        }
+
+        let end = self.expect(&TokenKind::Semi, "expected `;` after source entry")?.span;
+        Ok(SourceEntry {
+            id,
+            chain,
+            modifiers,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_provider_endpoint(&mut self) -> Result<ProviderEndpoint, Diagnostic> {
+        let tok = self.advance();
+        match tok.kind {
+            TokenKind::ProviderUri { scheme, reference } => {
+                let provider_scheme = match scheme.as_str() {
+                    "arxiv" => ProviderScheme::Arxiv,
+                    "doi" => ProviderScheme::Doi,
+                    "isbn" => ProviderScheme::Isbn,
+                    "hal" => ProviderScheme::Hal,
+                    "oeis" => ProviderScheme::Oeis,
+                    _ => {
+                        return Err(Diagnostic::error(
+                            "E0103",
+                            &self.file,
+                            tok.span,
+                            format!("unsupported scientific provider `{}`", scheme),
+                        ))
+                    }
+                };
+                Ok(ProviderEndpoint::Provider {
+                    scheme: provider_scheme,
+                    reference,
+                    span: tok.span,
+                })
+            }
+            TokenKind::StringLit(url) => Ok(ProviderEndpoint::MirrorUrl {
+                url,
+                span: tok.span,
+            }),
+            _ => Err(Diagnostic::error(
+                "E0104",
+                &self.file,
+                tok.span,
+                "expected scientific provider URI (`arxiv:`, `doi:`, `isbn:`, `hal:`, `oeis:`) or mirror URL string",
+            )),
+        }
+    }
+
+    fn parse_target(&mut self) -> Result<TargetBlock, Diagnostic> {
+        let tok = self.advance();
+        let start = tok.span;
+        let kind = match tok.kind {
+            TokenKind::Paper => TargetKind::Paper,
+            TokenKind::Extract => TargetKind::Extract,
+            TokenKind::Anthology => TargetKind::Anthology,
+            TokenKind::Exam => TargetKind::Exam,
+            _ => unreachable!(),
+        };
+        let name = self.expect_ident("expected target identifier")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open target block")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_body_item()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close target block")?.span;
+        Ok(TargetBlock {
+            kind,
+            name,
+            body,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_body_item(&mut self) -> Result<BodyItem, Diagnostic> {
+        match &self.current().kind {
+            TokenKind::For => self.parse_for().map(BodyItem::For),
+            TokenKind::If => self.parse_if().map(BodyItem::If),
+            _ if self.current_key_name().is_some() => {
+                // Can be `key: expr;` or `block_name [label_expr] { ... }`
+                if self.peek_kind(1) == Some(&TokenKind::Colon) {
+                    self.parse_kv_pair().map(BodyItem::Property)
+                } else {
+                    let start = self.current().span;
+                    let kind = self.expect_key_name("expected block name")?;
+                    let label = if !self.check(&TokenKind::LBrace) {
+                        Some(self.parse_expr()?)
+                    } else {
+                        None
+                    };
+                    self.expect(&TokenKind::LBrace, "expected `{` after nested block header")?;
+                    let mut body = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                        body.push(self.parse_body_item()?);
+                    }
+                    let end = self.expect(&TokenKind::RBrace, "expected `}` to close nested block")?.span;
+                    Ok(BodyItem::NestedBlock {
+                        kind,
+                        label,
+                        body,
+                        span: start.merge(end),
+                    })
+                }
+            }
+            _ => Err(self.error_here("expected property (`key: value;`), nested block, `for`, or `if` inside target body")),
+        }
+    }
+
+    fn parse_kv_pair(&mut self) -> Result<KvPair, Diagnostic> {
+        let start = self.current().span;
+        let key = match &self.current().kind {
+            TokenKind::StringLit(_) => self.expect_string("expected key")?,
+            _ if self.current_key_name().is_some() => self.expect_key_name("expected key")?,
+            _ => return Err(self.error_here("expected property key identifier or string")),
+        };
+        self.expect(&TokenKind::Colon, "expected `:` after property key")?;
+        let value = self.parse_expr()?;
+        let end = self.expect(&TokenKind::Semi, "expected `;` after property value")?.span;
+        Ok(KvPair {
+            key,
+            value,
+            span: start.merge(end),
+        })
+    }
+
+    fn current_key_name(&self) -> Option<String> {
+        match &self.current().kind {
+            TokenKind::Ident(s) => Some(s.clone()),
+            TokenKind::Prelude => Some("prelude".to_string()),
+            TokenKind::Sources => Some("sources".to_string()),
+            TokenKind::Paper => Some("paper".to_string()),
+            TokenKind::Extract => Some("extract".to_string()),
+            TokenKind::Anthology => Some("anthology".to_string()),
+            TokenKind::Exam => Some("exam".to_string()),
+            TokenKind::Import => Some("import".to_string()),
+            _ => None,
+        }
+    }
+
+    fn expect_key_name(&mut self, msg: &'static str) -> Result<String, Diagnostic> {
+        if let Some(name) = self.current_key_name() {
+            self.advance();
+            Ok(name)
+        } else {
+            let tok = self.advance();
+            Err(Diagnostic::error("E0106", &self.file, tok.span, msg))
+        }
+    }
+
+    fn parse_for(&mut self) -> Result<ForStmt, Diagnostic> {
+        let start = self.advance().span; // for
+        let var = self.expect_ident("expected loop variable name after `for`")?;
+        self.expect(&TokenKind::In, "expected `in` after loop variable")?;
+        let iterable = self.parse_expr()?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `for` loop body")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_scoped_item()?);
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `for` loop body")?.span;
+        Ok(ForStmt {
+            var,
+            iterable,
+            body,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_if(&mut self) -> Result<IfStmt, Diagnostic> {
+        let start = self.advance().span; // if
+        let condition = self.parse_expr()?;
+        self.expect(&TokenKind::LBrace, "expected `{` after `if` condition")?;
+        let mut then_branch = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            then_branch.push(self.parse_scoped_item()?);
+        }
+        let mut end = self.expect(&TokenKind::RBrace, "expected `}` to close `if` block")?.span;
+
+        let mut else_branch = Vec::new();
+        if self.eat(&TokenKind::Else) {
+            if self.check(&TokenKind::If) {
+                let nested_if = self.parse_if()?;
+                end = nested_if.span;
+                else_branch.push(ScopedItem::Stmt(Stmt::If(nested_if)));
+            } else {
+                self.expect(&TokenKind::LBrace, "expected `{` after `else`")?;
+                while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                    else_branch.push(self.parse_scoped_item()?);
+                }
+                end = self.expect(&TokenKind::RBrace, "expected `}` to close `else` block")?.span;
+            }
+        }
+
+        Ok(IfStmt {
+            condition,
+            then_branch,
+            else_branch,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_scoped_item(&mut self) -> Result<ScopedItem, Diagnostic> {
+        match &self.current().kind {
+            TokenKind::Import
+            | TokenKind::Prelude
+            | TokenKind::AtIdent(_)
+            | TokenKind::Sources
+            | TokenKind::Paper
+            | TokenKind::Extract
+            | TokenKind::Anthology
+            | TokenKind::Exam => self.parse_stmt().map(ScopedItem::Stmt),
+            TokenKind::For => self.parse_for().map(|f| ScopedItem::Body(BodyItem::For(f))),
+            TokenKind::If => self.parse_if().map(|i| ScopedItem::Body(BodyItem::If(i))),
+            _ => self.parse_body_item().map(ScopedItem::Body),
+        }
+    }
+
+    // Pratt / Precedence climbing expression parser
+    fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
+        self.parse_logical_or()
+    }
+
+    fn parse_logical_or(&mut self) -> Result<Expr, Diagnostic> {
+        let mut lhs = self.parse_logical_and()?;
+        while self.eat(&TokenKind::PipePipe) {
+            let rhs = self.parse_logical_and()?;
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op: BinaryOp::Or,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_logical_and(&mut self) -> Result<Expr, Diagnostic> {
+        let mut lhs = self.parse_comparison()?;
+        while self.eat(&TokenKind::AmpAmp) {
+            let rhs = self.parse_comparison()?;
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op: BinaryOp::And,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr, Diagnostic> {
+        let mut lhs = self.parse_range()?;
+        let op = match self.current().kind {
+            TokenKind::EqEq => Some(BinaryOp::Eq),
+            TokenKind::BangEq => Some(BinaryOp::Ne),
+            TokenKind::Lt => Some(BinaryOp::Lt),
+            TokenKind::Gt => Some(BinaryOp::Gt),
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.advance();
+            let rhs = self.parse_range()?;
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_range(&mut self) -> Result<Expr, Diagnostic> {
+        let lhs = self.parse_term()?;
+        if self.eat(&TokenKind::DotDotEq) {
+            let rhs = self.parse_term()?;
+            let span = lhs.span().merge(rhs.span());
+            Ok(Expr::Range {
+                start: Box::new(lhs),
+                end: Box::new(rhs),
+                inclusive: true,
+                span,
+            })
+        } else if self.eat(&TokenKind::DotDot) {
+            let rhs = self.parse_term()?;
+            let span = lhs.span().merge(rhs.span());
+            Ok(Expr::Range {
+                start: Box::new(lhs),
+                end: Box::new(rhs),
+                inclusive: false,
+                span,
+            })
+        } else {
+            Ok(lhs)
+        }
+    }
+
+    fn parse_term(&mut self) -> Result<Expr, Diagnostic> {
+        let mut lhs = self.parse_primary()?;
+        loop {
+            let op = match self.current().kind {
+                TokenKind::Plus => Some(BinaryOp::Add),
+                TokenKind::Minus => Some(BinaryOp::Sub),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.advance();
+                let rhs = self.parse_primary()?;
+                let span = lhs.span().merge(rhs.span());
+                lhs = Expr::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    span,
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
+        let tok = self.advance();
+        match tok.kind {
+            TokenKind::StringLit(s) => Ok(Expr::String(s, tok.span)),
+            TokenKind::IntLit(i) => Ok(Expr::Int(i, tok.span)),
+            TokenKind::True => Ok(Expr::Bool(true, tok.span)),
+            TokenKind::False => Ok(Expr::Bool(false, tok.span)),
+            TokenKind::AtIdent(first) => {
+                let mut path = vec![first];
+                let mut end = tok.span;
+                while self.eat(&TokenKind::Dot) {
+                    let seg = self.expect_ident("expected field identifier after `.`")?;
+                    end = self.previous().span;
+                    path.push(seg);
+                }
+                Ok(Expr::VarRef(path, tok.span.merge(end)))
+            }
+            TokenKind::Ident(first) => {
+                if first == "cli" && self.eat(&TokenKind::Dot) {
+                    let flag = self.expect_ident("expected CLI flag name after `cli.`")?;
+                    let span = tok.span.merge(self.previous().span);
+                    return Ok(Expr::CliFlag(flag, span));
+                }
+                let mut parts = vec![first];
+                let mut end = tok.span;
+                while self.eat(&TokenKind::Dot) {
+                    let seg = self.expect_ident("expected member identifier after `.`")?;
+                    end = self.previous().span;
+                    parts.push(seg);
+                }
+                if parts.len() == 1 {
+                    Ok(Expr::Ident(parts.remove(0), tok.span))
+                } else {
+                    Ok(Expr::MemberAccess(parts, tok.span.merge(end)))
+                }
+            }
+            TokenKind::LBracket => {
+                let mut items = Vec::new();
+                while !self.check(&TokenKind::RBracket) && !self.at_eof() {
+                    items.push(self.parse_expr()?);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                let end = self.expect(&TokenKind::RBracket, "expected `]` to close list")?.span;
+                Ok(Expr::List(items, tok.span.merge(end)))
+            }
+            TokenKind::LBrace => {
+                let mut pairs = Vec::new();
+                while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                    pairs.push(self.parse_kv_pair()?);
+                }
+                let end = self.expect(&TokenKind::RBrace, "expected `}` to close map")?.span;
+                Ok(Expr::Map(pairs, tok.span.merge(end)))
+            }
+            _ => Err(Diagnostic::error(
+                "E0105",
+                &self.file,
+                tok.span,
+                "expected expression (literal, `@var`, `cli.<flag>`, identifier, list `[...]`, or map `{...}`)",
+            )),
+        }
+    }
+
+    // Helper methods
+    fn current(&self) -> &Token {
+        &self.tokens[self.pos.min(self.tokens.len() - 1)]
+    }
+
+    fn previous(&self) -> &Token {
+        &self.tokens[self.pos.saturating_sub(1)]
+    }
+
+    fn peek_kind(&self, offset: usize) -> Option<&TokenKind> {
+        self.tokens.get(self.pos + offset).map(|t| &t.kind)
+    }
+
+    fn at_eof(&self) -> bool {
+        matches!(self.current().kind, TokenKind::Eof)
+    }
+
+    fn check(&self, kind: &TokenKind) -> bool {
+        std::mem::discriminant(&self.current().kind) == std::mem::discriminant(kind)
+    }
+
+    fn eat(&mut self, kind: &TokenKind) -> bool {
+        if self.check(kind) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn advance(&mut self) -> Token {
+        let tok = self.current().clone();
+        if self.pos + 1 < self.tokens.len() {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn expect(&mut self, kind: &TokenKind, msg: &'static str) -> Result<Token, Diagnostic> {
+        if self.check(kind) {
+            Ok(self.advance())
+        } else {
+            Err(self.error_here(msg))
+        }
+    }
+
+    fn expect_ident(&mut self, msg: &'static str) -> Result<String, Diagnostic> {
+        let tok = self.advance();
+        match tok.kind {
+            TokenKind::Ident(s) => Ok(s),
+            _ => Err(Diagnostic::error("E0106", &self.file, tok.span, msg)),
+        }
+    }
+
+    fn expect_string(&mut self, msg: &'static str) -> Result<String, Diagnostic> {
+        let tok = self.advance();
+        match tok.kind {
+            TokenKind::StringLit(s) => Ok(s),
+            _ => Err(Diagnostic::error("E0107", &self.file, tok.span, msg)),
+        }
+    }
+
+    fn expect_int(&mut self, msg: &'static str) -> Result<i64, Diagnostic> {
+        let tok = self.advance();
+        match tok.kind {
+            TokenKind::IntLit(i) => Ok(i),
+            _ => Err(Diagnostic::error("E0108", &self.file, tok.span, msg)),
+        }
+    }
+
+    fn error_here(&self, msg: impl Into<String>) -> Diagnostic {
+        Diagnostic::error("E0100", &self.file, self.current().span, msg)
+    }
+}
+
+pub fn parse_str(source: &str, file: impl Into<String>) -> Result<Program, Diagnostic> {
+    let file_str = file.into();
+    let tokens = Lexer::new(source, file_str.clone()).tokenize()?;
+    let mut parser = Parser::new(tokens, file_str);
+    parser.parse_program()
+}

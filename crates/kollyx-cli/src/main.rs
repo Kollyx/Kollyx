@@ -1,0 +1,880 @@
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use klx_analyze::{
+    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, run_linter, LINT_RULES,
+};
+use klx_backend::compile_all_targets;
+use klx_eval::{EvalContext, Evaluator};
+use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
+use klx_resolve::{check_urls_online, collect_plan_urls, resolve_plan};
+use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Command {
+    Build,
+    Check,
+    Syntax,
+    Lint,
+    Urls,
+    Graph,
+    Lock,
+    Pdf,
+    Help,
+}
+
+#[derive(Debug, Clone)]
+struct CliArgs {
+    command: Command,
+    file: PathBuf,
+    output: Option<PathBuf>,
+    explicit_file: bool,
+    anonymize: bool,
+    solutions: bool,
+    locked: bool,
+    online: bool,
+    fix: bool,
+    strict: bool,
+    list_rules: bool,
+    explain_code: Option<String>,
+    allowed_lints: BTreeSet<String>,
+    target: Option<String>,
+    graph_format: String,
+}
+
+impl Default for CliArgs {
+    fn default() -> Self {
+        Self {
+            command: Command::Build,
+            file: PathBuf::from("kollyx.klx"),
+            output: None,
+            explicit_file: false,
+            anonymize: false,
+            solutions: false,
+            locked: false,
+            online: true,
+            fix: false,
+            strict: false,
+            list_rules: false,
+            explain_code: None,
+            allowed_lints: BTreeSet::new(),
+            target: None,
+            graph_format: "mermaid".to_string(),
+        }
+    }
+}
+
+fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
+    let mut args = env::args().skip(1);
+    let mut cfg = CliArgs::default();
+
+    if let Some(first) = args.next() {
+        match first.as_str() {
+            "build" => cfg.command = Command::Build,
+            "check" => cfg.command = Command::Check,
+            "syntax" => {
+                cfg.command = Command::Syntax;
+                cfg.online = false;
+            }
+            "lint" => {
+                cfg.command = Command::Lint;
+                cfg.online = false;
+            }
+            "urls" | "ping" => {
+                cfg.command = Command::Urls;
+                cfg.online = true;
+            }
+            "graph" => cfg.command = Command::Graph,
+            "lock" => cfg.command = Command::Lock,
+            "pdf" => cfg.command = Command::Pdf,
+            "help" | "--help" | "-h" => {
+                cfg.command = Command::Help;
+                return Ok(cfg);
+            }
+            flag if flag.starts_with('-') => {
+                apply_flag(&mut cfg, flag, &mut args)?;
+            }
+            path if path.ends_with(".klx") => {
+                cfg.file = PathBuf::from(path);
+                cfg.explicit_file = true;
+            }
+            path if path.ends_with(".tex") => {
+                cfg.command = Command::Pdf;
+                cfg.file = PathBuf::from(path);
+                cfg.explicit_file = true;
+            }
+            unknown_cmd => {
+                let cmds = ["build", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let mut diag = Diagnostic::error(
+                    "E0010",
+                    "cli",
+                    Span::NONE,
+                    format!("unknown subcommand `{}`", unknown_cmd),
+                );
+                if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
+                    diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
+                } else {
+                    diag = diag.with_hint("available subcommands: `build`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                }
+                return Err(diag);
+            }
+        }
+    }
+
+    while let Some(arg) = args.next() {
+        apply_flag(&mut cfg, &arg, &mut args)?;
+    }
+
+    Ok(cfg)
+}
+
+fn apply_flag(
+    cfg: &mut CliArgs,
+    flag: &str,
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), Diagnostic> {
+    match flag {
+        "--anonymize" => cfg.anonymize = true,
+        "--solutions" => cfg.solutions = true,
+        "--locked" => cfg.locked = true,
+        "--online" => cfg.online = true,
+        "--offline" => cfg.online = false,
+        "--fix" => cfg.fix = true,
+        "--strict" | "--deny-warnings" => cfg.strict = true,
+        "--rules" => {
+            cfg.command = Command::Lint;
+            cfg.list_rules = true;
+        }
+        "--explain" => {
+            let code = args.next().ok_or_else(|| {
+                Diagnostic::error("E0017", "cli", Span::NONE, "missing lint rule code after `--explain`")
+                    .with_hint("example: `kollyx lint --explain L202` or `kollyx lint --rules`")
+            })?;
+            cfg.command = Command::Lint;
+            cfg.explain_code = Some(code);
+        }
+        "-A" | "--allow" => {
+            let code = args.next().ok_or_else(|| {
+                Diagnostic::error("E0018", "cli", Span::NONE, "missing lint rule code after `--allow`")
+                    .with_hint("example: `kollyx lint --allow L201`")
+            })?;
+            cfg.allowed_lints.insert(code.trim().to_uppercase());
+        }
+        "-f" | "--file" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0011", "cli", Span::NONE, "missing file path after `--file`")
+                    .with_hint("example: `kollyx build --file ./kollyx.klx`")
+            })?;
+            cfg.file = PathBuf::from(val);
+            cfg.explicit_file = true;
+        }
+        "-o" | "--output" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0016", "cli", Span::NONE, "missing output file path after `--output`")
+                    .with_hint("example: `kollyx pdf src/01_intro.tex -o dist/intro.pdf`")
+            })?;
+            cfg.output = Some(PathBuf::from(val));
+        }
+        "-t" | "--target" | "--preset" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0012", "cli", Span::NONE, "missing target name after `--target`")
+                    .with_hint("example: `kollyx build --target ams` or `kollyx build --target quick_reference`")
+            })?;
+            cfg.target = Some(val);
+        }
+        "--format" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0013", "cli", Span::NONE, "missing format after `--format`")
+                    .with_hint("supported formats: `mermaid`, `dot`, `json`")
+            })?;
+            if !matches!(val.as_str(), "mermaid" | "dot" | "json") {
+                return Err(
+                    Diagnostic::error(
+                        "E0014",
+                        "cli",
+                        Span::NONE,
+                        format!("unsupported graph format `{}`", val),
+                    )
+                    .with_hint("supported formats for `kollyx graph --format`: `mermaid`, `dot`, `json`"),
+                );
+            }
+            cfg.graph_format = val;
+        }
+        "-h" | "--help" => cfg.command = Command::Help,
+        other if !other.starts_with('-') => {
+            cfg.file = PathBuf::from(other);
+            cfg.explicit_file = true;
+        }
+        other => {
+            let flags = [
+                "--anonymize",
+                "--solutions",
+                "--locked",
+                "--online",
+                "--offline",
+                "--fix",
+                "--strict",
+                "--deny-warnings",
+                "--rules",
+                "--explain",
+                "--allow",
+                "--file",
+                "--output",
+                "--target",
+                "--format",
+                "--help",
+            ];
+            let mut diag = Diagnostic::error(
+                "E0015",
+                "cli",
+                Span::NONE,
+                format!("unrecognized CLI flag `{}`", other),
+            );
+            if let Some(closest) = suggest_closest(other, flags) {
+                diag = diag.with_hint(format!("did you mean `{}`?", closest));
+            } else {
+                diag = diag.with_hint("run `kollyx --help` to see all supported options");
+            }
+            return Err(diag);
+        }
+    }
+    Ok(())
+}
+
+fn print_help() {
+    println!(
+        "Kollyx (klx) v{} — Declarative Academic Build System & Theorem Analyzer\n\n\
+USAGE:\n  \
+  kollyx <COMMAND> [OPTIONS]\n\n\
+COMMANDS:\n  \
+  build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
+  pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
+  syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
+  check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
+  lint     Run academic, LaTeX typography, mathematical rigor, and .klx DSL linter (--fix, --explain)\n  \
+  urls     Check live online connectivity (HTTP/HTTPS) of all providers, mirrors, and URLs in .klx\n  \
+  graph    Emit theorem dependency DAG from \\ref inside proof blocks (dot|mermaid|json)\n  \
+  lock     Resolve scientific providers (arxiv, doi, isbn, hal, oeis) and write kollyx.lock\n\n\
+OPTIONS:\n  \
+  -f, --file <PATH>       Path to .klx or .tex file [default: kollyx.klx]\n  \
+  -o, --output <PATH>     Output PDF path for `kollyx pdf`\n  \
+  -t, --target <NAME>     Build only a specific target or journal preset (ams|arxiv|ieee|abnt)\n  \
+      --fix               Automatically fix typographical and math lint issues (`kollyx lint --fix`)\n  \
+      --strict            Treat lint warnings as errors (`--deny-warnings`)\n  \
+      --rules             List all available Kollyx lint rules (L101..L305)\n  \
+      --explain <CODE>    Show detailed explanation and examples for a lint rule (e.g. L202)\n  \
+  -A, --allow <CODE>      Suppress a specific lint rule code\n  \
+      --online            Probe live HTTP status of all URLs and providers\n  \
+      --offline           Skip live HTTP URL probes\n  \
+      --anonymize         Double-blind review mode (masks authors, acknowledgments, git metadata)\n  \
+      --solutions         Include solutions in deterministic exam variants\n  \
+      --locked            Verify existing kollyx.lock without modifying it\n  \
+      --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn main() -> ExitCode {
+    let mut args = match parse_cli_args() {
+        Ok(a) => a,
+        Err(diag) => {
+            eprintln!("{}", diag.render(""));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if args.command == Command::Help {
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+
+    match run(&mut args) {
+        Ok(has_errors) => {
+            if has_errors {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err((diag, src)) => {
+            eprintln!("{}", diag.render(&src));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Resolves the `.klx` file path. If the user didn't pass `--file` and `kollyx.klx` isn't in CWD,
+/// walks ancestor directories (like Cargo does for `Cargo.toml`) or suggests nearby `.klx` files.
+fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
+    if args.file.exists() {
+        return Ok(args.file.clone());
+    }
+
+    // If default `kollyx.klx` was requested, search ancestor directories automatically
+    if !args.explicit_file {
+        if let Ok(cwd) = env::current_dir() {
+            let mut ancestor = cwd.as_path();
+            while let Some(parent) = ancestor.parent() {
+                let candidate = parent.join("kollyx.klx");
+                if candidate.exists() {
+                    return Ok(candidate);
+                }
+                ancestor = parent;
+            }
+        }
+    }
+
+    let err = fs::read_to_string(&args.file).unwrap_err();
+    let mut diag = Diagnostic::file_error("E0000", &args.file, &err);
+
+    // Look for any `.klx` files in the current directory or `examples/` to suggest
+    let nearby_klx = find_nearby_klx_files();
+    if !nearby_klx.is_empty() {
+        let suggested = &nearby_klx[0];
+        let cmd_name = match args.command {
+            Command::Build => "build",
+            Command::Check => "check",
+            Command::Syntax => "syntax",
+            Command::Lint => "lint",
+            Command::Urls => "urls",
+            Command::Graph => "graph",
+            Command::Lock => "lock",
+            Command::Pdf => "pdf",
+            Command::Help => "help",
+        };
+        let list_formatted: Vec<String> = nearby_klx.iter().map(|s| format!("`{}`", s)).collect();
+        diag = diag
+            .with_note(format!("found `.klx` file(s) in workspace: {}", list_formatted.join(", ")))
+            .with_hint(format!(
+                "pass `--file {}` (e.g. `kollyx {} --file {}`)",
+                suggested, cmd_name, suggested
+            ));
+    } else {
+        diag = diag.with_hint(
+            "run this command from your Kollyx project root (where `kollyx.klx` is located) or pass `--file <path/to/kollyx.klx>`",
+        );
+    }
+
+    Err((diag, String::new()))
+}
+
+fn find_nearby_klx_files() -> Vec<String> {
+    let mut found = Vec::new();
+    for dir in [".", "examples"] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "klx") {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        let rel = if dir == "." {
+                            name.to_string()
+                        } else {
+                            format!("{}/{}", dir, name)
+                        };
+                        found.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
+    if args.list_rules {
+        print_lint_rules_table();
+        return Ok(false);
+    }
+
+    if let Some(code) = &args.explain_code {
+        if let Some(doc) = explain_lint_rule(code) {
+            print!("{}", doc);
+            return Ok(false);
+        } else {
+            return Err((
+                Diagnostic::error(
+                    "E0019",
+                    "cli",
+                    Span::NONE,
+                    format!("unknown lint rule `{}`", code),
+                )
+                .with_hint("run `kollyx lint --rules` to list all lint rule codes (L101..L305)"),
+                String::new(),
+            ));
+        }
+    }
+
+    if args.command == Command::Pdf {
+        return run_standalone_pdf(args);
+    }
+
+    if args.command == Command::Syntax && args.explicit_file && args.file.extension().is_some_and(|e| e == "tex" || e == "md") {
+        return run_standalone_tex_syntax(&args.file);
+    }
+
+    let resolved_file = locate_klx_file(args)?;
+    args.file = resolved_file;
+
+    let file_str = args.file.to_string_lossy().to_string();
+    let dsl_source = fs::read_to_string(&args.file).map_err(|e| {
+        (
+            Diagnostic::file_error("E0000", &args.file, &e),
+            String::new(),
+        )
+    })?;
+
+    let program = parse_str(&dsl_source, &file_str).map_err(|d| (d, dsl_source.clone()))?;
+    let base_dir = args
+        .file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let eval_ctx = EvalContext {
+        anonymize: args.anonymize,
+        solutions: args.solutions,
+        target_filter: args.target.clone(),
+        locked: args.locked,
+        offline: false,
+    };
+
+    let plan = Evaluator::new(eval_ctx, base_dir, &file_str)
+        .eval_program(&program)
+        .map_err(|d| (d, dsl_source.clone()))?;
+
+    let write_lock = matches!(args.command, Command::Build | Command::Lock) && !args.locked;
+    let resolution = resolve_plan(&plan, &dsl_source, &file_str, base_dir, false)
+        .map_err(|d| (d, dsl_source.clone()))?;
+
+    if args.locked {
+        let lock_path = base_dir.join("kollyx.lock");
+        let existing = fs::read_to_string(&lock_path).map_err(|e| {
+            (
+                Diagnostic::file_error("E0307", &lock_path, &e)
+                    .with_note("`--locked` requires an up-to-date `kollyx.lock` file")
+                    .with_hint("run `kollyx lock` or `kollyx build` first to generate `kollyx.lock`"),
+                dsl_source.clone(),
+            )
+        })?;
+        let expected = resolution.lockfile.to_toml();
+        if existing.replace("\r\n", "\n") != expected.replace("\r\n", "\n") {
+            return Err((
+                Diagnostic::error(
+                    "E0308",
+                    "kollyx.lock",
+                    Span::NONE,
+                    "`kollyx.lock` is out of sync with `kollyx.klx` under `--locked`",
+                )
+                .with_note("the `.klx` specification or scientific sources changed since `kollyx.lock` was generated")
+                .with_hint("run `kollyx lock` to refresh the lockfile"),
+                dsl_source,
+            ));
+        }
+    }
+
+    let (index, analysis_diags) = analyze_plan(&plan, base_dir).map_err(|d| (d, dsl_source.clone()))?;
+
+    // Phase 1: Fail-fast on any compile-time LaTeX/Math syntax or static check errors BEFORE probing network URLs
+    let mut pre_net_diags = resolution.diagnostics.clone();
+    pre_net_diags.extend(analysis_diags);
+
+    let mut pre_errors = 0usize;
+    for d in &pre_net_diags {
+        if d.severity == Severity::Error {
+            pre_errors += 1;
+        }
+    }
+
+    if pre_errors > 0 && args.command != Command::Lint {
+        for d in &pre_net_diags {
+            eprintln!("{}\n", d.render(&dsl_source));
+        }
+        eprintln!(
+            "✗ Compile-time syntax/static check failed with {} error(s).",
+            pre_errors
+        );
+        return Ok(true);
+    }
+
+    if matches!(args.command, Command::Build | Command::Check) {
+        println!(
+            "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
+            file_str,
+            plan.preludes.len(),
+            index.file_sources.keys().filter(|k| !k.starts_with("prelude:")).count()
+        );
+    }
+
+    if args.command == Command::Lint {
+        return run_lint_command(args, &program, &plan, &index, &file_str, &dsl_source, base_dir);
+    }
+
+    let mut all_diags = pre_net_diags;
+
+    let should_probe_urls =
+        args.online && matches!(args.command, Command::Build | Command::Check | Command::Urls | Command::Lock);
+
+    if should_probe_urls {
+        let manuscript_urls: Vec<_> = index
+            .urls
+            .iter()
+            .map(|u| {
+                (
+                    u.value.clone(),
+                    u.file.clone(),
+                    u.span,
+                    index.file_sources.get(&u.file).cloned(),
+                )
+            })
+            .collect();
+        let probe_targets = collect_plan_urls(&plan, &file_str, manuscript_urls);
+        println!(
+            "Probing {} endpoint(s) from `{}` in parallel...\n",
+            probe_targets.len(),
+            file_str
+        );
+        let (probe_results, url_diags) = check_urls_online(&probe_targets);
+
+        println!(
+            "  {:<10} {:<30} {:<10} {:<9} {:<8} {}",
+            "STATUS", "ORIGIN", "HTTP", "LATENCY", "TRIES", "ENDPOINT"
+        );
+        println!("  {}", "─".repeat(98));
+        for r in &probe_results {
+            let status_badge = if r.online { "✓ ONLINE" } else { "✗ OFFLINE" };
+            let http_str = if r.http_code == 0 {
+                "ERR".to_string()
+            } else {
+                format!("{}", r.http_code)
+            };
+            let tries_str = format!("{}/{}", r.attempts, r.target.max_retries);
+            println!(
+                "  {:<10} {:<30} {:<10} {:>6} ms {:<8} {} -> {}",
+                status_badge,
+                r.target.role.label(),
+                http_str,
+                r.elapsed_ms,
+                tries_str,
+                r.target.display_ref,
+                r.effective_url
+            );
+        }
+        println!();
+        all_diags.extend(url_diags);
+    }
+
+    let mut error_count = 0usize;
+    let mut warning_count = 0usize;
+    for d in &all_diags {
+        match d.severity {
+            Severity::Error => error_count += 1,
+            Severity::Warning => warning_count += 1,
+            Severity::Note => {}
+        }
+        if args.command != Command::Graph {
+            eprintln!("{}\n", d.render(&dsl_source));
+        }
+    }
+
+    match args.command {
+        Command::Lock => {
+            if error_count > 0 {
+                eprintln!("✗ Lock aborted due to {} error(s) (all URLs must be online).", error_count);
+                return Ok(true);
+            }
+            if write_lock {
+                let _ = resolve_plan(&plan, &dsl_source, &file_str, base_dir, true);
+            }
+            println!(
+                "✓ Resolved {} scientific sources and {} formal proof sets -> kollyx.lock",
+                resolution.lockfile.sources.len(),
+                resolution.lockfile.formal_sets.len()
+            );
+        }
+        Command::Check | Command::Urls => {
+            println!(
+                "✓ kollyx {} completed: {} theorems/equations indexed, {} citations verified, {} formal Lean 4 bindings linked ({} errors, {} warnings)",
+                if args.command == Command::Urls { "urls" } else { "check" },
+                index.items.len(),
+                index.citations.len(),
+                plan.formal_sets.values().map(|f| f.bindings.len()).sum::<usize>(),
+                error_count,
+                warning_count
+            );
+        }
+        Command::Syntax => {
+            println!(
+                "✓ Compile-time syntax & schema check passed:\n  \
+                  • DSL specification: `{}` ({} statement(s), {} target(s) type-checked)\n  \
+                  • LaTeX preludes:    {} block(s) verified\n  \
+                  • Manuscript files:  {} file(s) verified ({} math/theorem block(s), {} error(s))",
+                file_str,
+                program.statements.len(),
+                plan.targets.len(),
+                plan.preludes.len(),
+                index.file_sources.keys().filter(|k| !k.starts_with("prelude:")).count(),
+                index.items.len(),
+                error_count
+            );
+        }
+        Command::Graph => {
+            match args.graph_format.as_str() {
+                "dot" => print!("{}", index.to_dot()),
+                "json" => print!("{}", index.to_json()),
+                _ => print!("{}", index.to_mermaid()),
+            }
+        }
+        Command::Build => {
+            if error_count > 0 {
+                eprintln!(
+                    "✗ Build aborted due to {} error(s): all URLs and static checks must pass before emitting artifacts.",
+                    error_count
+                );
+                return Ok(true);
+            }
+            if write_lock {
+                let _ = resolve_plan(&plan, &dsl_source, &file_str, base_dir, true);
+            }
+            let artifacts = compile_all_targets(
+                &plan,
+                &index,
+                &resolution,
+                base_dir,
+                args.target.as_deref(),
+            )
+            .map_err(|d| (d, dsl_source.clone()))?;
+
+            println!(
+                "✓ Kollyx build succeeded ({} artifacts emitted, anonymize={}, solutions={}):",
+                artifacts.len(),
+                args.anonymize,
+                args.solutions
+            );
+            for art in &artifacts {
+                println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
+            }
+        }
+        Command::Help | Command::Pdf | Command::Lint => unreachable!(),
+    }
+
+    Ok(error_count > 0)
+}
+
+fn print_lint_rules_table() {
+    println!(
+        "Kollyx Academic & Mathematical Linter — {} Built-in Rules\n",
+        LINT_RULES.len()
+    );
+    println!(
+        "  {:<6} {:<28} {:<20} {:<9} {:<6} {}",
+        "CODE", "NAME", "CATEGORY", "LEVEL", "FIX", "SUMMARY"
+    );
+    println!("  {}", "─".repeat(108));
+    for r in LINT_RULES {
+        let fix_str = if r.auto_fixable { "✓" } else { "—" };
+        let lvl = format!("{:?}", r.default_severity);
+        println!(
+            "  {:<6} {:<28} {:<20} {:<9} {:<6} {}",
+            r.code, r.name, r.category, lvl, fix_str, r.summary
+        );
+    }
+    println!("\nRun `kollyx lint --explain <CODE>` for detailed documentation and examples.");
+}
+
+fn run_lint_command(
+    args: &CliArgs,
+    program: &klx_syntax::Program,
+    plan: &klx_eval::BuildPlan,
+    index: &klx_analyze::DocumentIndex,
+    file_str: &str,
+    dsl_source: &str,
+    base_dir: &Path,
+) -> Result<bool, (Diagnostic, String)> {
+    let mut report = run_linter(
+        program,
+        plan,
+        index,
+        file_str,
+        dsl_source,
+        &args.allowed_lints,
+    );
+
+    if args.fix && !report.fixes.is_empty() {
+        let fixed_count = apply_lint_fixes(&report.fixes, base_dir).map_err(|e| {
+            (
+                Diagnostic::error("E0600", file_str, Span::NONE, e),
+                dsl_source.to_string(),
+            )
+        })?;
+        println!("✓ Applied {} automatic lint fix(es) across manuscript files.\n", fixed_count);
+
+        // Re-analyze and re-lint after applying fixes
+        let (new_index, _) = analyze_plan(plan, base_dir).map_err(|d| (d, dsl_source.to_string()))?;
+        report = run_linter(
+            program,
+            plan,
+            &new_index,
+            file_str,
+            dsl_source,
+            &args.allowed_lints,
+        );
+    }
+
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut notes = 0usize;
+
+    for d in &report.diagnostics {
+        match d.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+            Severity::Note => notes += 1,
+        }
+        eprintln!("{}\n", d.render(dsl_source));
+    }
+
+    if !report.counts_by_code.is_empty() {
+        println!("Lint Summary by Rule:");
+        for (code, count) in &report.counts_by_code {
+            let rule_name = LINT_RULES
+                .iter()
+                .find(|r| r.code == *code)
+                .map(|r| r.name)
+                .unwrap_or("rule");
+            println!("  • {} ({:<26}): {} occurrence(s)", code, rule_name, count);
+        }
+        println!();
+    }
+
+    let fixable_count = report.fixes.len();
+    println!(
+        "✓ kollyx lint completed: {} error(s), {} warning(s), {} note(s){}",
+        errors,
+        warnings,
+        notes,
+        if fixable_count > 0 && !args.fix {
+            format!(" ({} auto-fixable via `kollyx lint --fix`)", fixable_count)
+        } else {
+            String::new()
+        }
+    );
+
+    let failed = errors > 0 || (args.strict && warnings > 0);
+    Ok(failed)
+}
+
+fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
+    let file_str = args.file.to_string_lossy().to_string();
+    let tex_source = fs::read_to_string(&args.file).map_err(|e| {
+        (
+            Diagnostic::file_error("E0000", &args.file, &e)
+                .with_hint("pass a valid `.tex` file, e.g. `kollyx pdf dist/ams/main_manuscript.tex`"),
+            String::new(),
+        )
+    })?;
+
+    // Compile-time LaTeX/Math syntax check before typesetting
+    let syntax_diags = check_latex_syntax(&tex_source, &file_str);
+    if !syntax_diags.is_empty() {
+        for d in &syntax_diags {
+            eprintln!("{}\n", d.render(&tex_source));
+        }
+        eprintln!(
+            "✗ PDF compilation aborted due to {} LaTeX syntax error(s).",
+            syntax_diags.len()
+        );
+        return Ok(true);
+    }
+
+    let title = extract_tex_cmd(&tex_source, "\\title").unwrap_or_else(|| {
+        args.file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("LaTeX Manuscript")
+            .to_string()
+    });
+    let authors = extract_tex_cmd(&tex_source, "\\author")
+        .map(|a| {
+            a.split("\\and")
+                .map(|s| s.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| vec!["Kollyx Author".to_string()]);
+    let preset_str = args.target.as_deref().unwrap_or("ams");
+
+    let cfg = TypesetConfig {
+        preset: LayoutPreset::from_str(preset_str),
+        title,
+        authors,
+        anonymize: args.anonymize,
+        bib_entries: Vec::new(),
+    };
+
+    let pdf_bytes = render_latex_to_pdf(&tex_source, &cfg);
+    let out_path = args
+        .output
+        .clone()
+        .unwrap_or_else(|| args.file.with_extension("pdf"));
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    fs::write(&out_path, &pdf_bytes).map_err(|e| {
+        (
+            Diagnostic::file_error("E0500", &out_path, &e),
+            String::new(),
+        )
+    })?;
+
+    println!(
+        "✓ Rendered standalone LaTeX `{}` -> `{}` ({} bytes, preset={})",
+        args.file.display(),
+        out_path.display(),
+        pdf_bytes.len(),
+        preset_str
+    );
+    Ok(false)
+}
+
+fn extract_tex_cmd(tex: &str, cmd: &str) -> Option<String> {
+    let pos = tex.find(cmd)?;
+    let after = tex[pos + cmd.len()..].trim_start();
+    let (arg, _) = klx_pdf::macro_expand::read_braced(after)?;
+    Some(arg)
+}
+
+fn run_standalone_tex_syntax(path: &Path) -> Result<bool, (Diagnostic, String)> {
+    let file_str = path.to_string_lossy().to_string();
+    let tex_source = fs::read_to_string(path).map_err(|e| {
+        (
+            Diagnostic::file_error("E0000", path, &e),
+            String::new(),
+        )
+    })?;
+
+    let diags = check_latex_syntax(&tex_source, &file_str);
+    for d in &diags {
+        eprintln!("{}\n", d.render(&tex_source));
+    }
+
+    if diags.is_empty() {
+        println!(
+            "✓ Compile-time LaTeX/Math syntax check passed for `{}` (0 errors).",
+            path.display()
+        );
+        Ok(false)
+    } else {
+        eprintln!(
+            "✗ Found {} compile-time LaTeX/Math syntax error(s) in `{}`.",
+            diags.len(),
+            path.display()
+        );
+        Ok(true)
+    }
+}

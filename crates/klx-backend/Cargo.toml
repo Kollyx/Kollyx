@@ -1,0 +1,13 @@
+[package]
+name = "klx-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Multi-target codegen backend (LaTeX, PDF, interactive web-paper HTML, extract, anthology, and deterministic exam generator)"
+
+[dependencies]
+klx-syntax = { path = "../klx-syntax" }
+klx-eval = { path = "../klx-eval" }
+klx-resolve = { path = "../klx-resolve" }
+klx-analyze = { path = "../klx-analyze" }
+klx-pdf = { path = "../klx-pdf" }

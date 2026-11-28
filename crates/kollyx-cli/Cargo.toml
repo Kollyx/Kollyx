@@ -1,0 +1,24 @@
+[package]
+name = "kollyx-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kollyx CLI and build system for mathematicians and academic researchers"
+build = "build.rs"
+
+[[bin]]
+name = "kollyx"
+path = "src/main.rs"
+
+[dependencies]
+klx-syntax = { path = "../klx-syntax" }
+klx-eval = { path = "../klx-eval" }
+klx-resolve = { path = "../klx-resolve" }
+klx-analyze = { path = "../klx-analyze" }
+klx-pdf = { path = "../klx-pdf" }
+klx-backend = { path = "../klx-backend" }
+
+[build-dependencies]
+klx-syntax = { path = "../klx-syntax" }
+klx-eval = { path = "../klx-eval" }
+klx-analyze = { path = "../klx-analyze" }
