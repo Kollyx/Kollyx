@@ -206,6 +206,7 @@ fn compile_paper(
                         &paper.title,
                         &paper.authors,
                         paper.anonymize,
+                        paper.dark_mode,
                         journal,
                         &tex_source,
                         Some(resolution),
@@ -310,7 +311,7 @@ fn compile_extract(
         match fmt {
             OutputFormat::Pdf => {
                 let pdf_path = base_out.with_extension("pdf");
-                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, JournalPreset::Ams, &full_tex, None);
+                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None);
                 write_file_checked(&pdf_path, &pdf_bytes)?;
                 artifacts.push(EmittedArtifact {
                     target_name: extract.name.clone(),
@@ -428,6 +429,7 @@ fn compile_anthology(
                 let pdf_bytes = synthesize_pdf_binary(
                     &anthology.title,
                     &all_authors,
+                    false,
                     false,
                     anthology.journal,
                     &full_tex,
@@ -602,6 +604,7 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         title: title.clone(),
         authors,
         anonymize: false,
+        dark_mode: false,
         bib_entries: Vec::new(),
     };
     let pdf_bytes = render_latex_to_pdf_with_extra_pages(&full_tex, &cfg, extra_pages);
@@ -1269,6 +1272,7 @@ fn synthesize_pdf_binary(
     title: &str,
     authors: &[String],
     anonymize: bool,
+    dark_mode: bool,
     journal: JournalPreset,
     tex_source: &str,
     resolution: Option<&ResolutionReport>,
@@ -1294,6 +1298,7 @@ fn synthesize_pdf_binary(
         title: title.to_string(),
         authors: authors.to_vec(),
         anonymize,
+        dark_mode,
         bib_entries,
     };
 

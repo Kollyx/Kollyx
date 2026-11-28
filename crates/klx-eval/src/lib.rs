@@ -755,6 +755,11 @@ impl Evaluator {
                     bibliography,
                     formal,
                     journal,
+                    dark_mode: props.get("dark").map(Value::as_bool).unwrap_or(false)
+                        || props
+                            .get("theme")
+                            .map(|v| v.as_string().eq_ignore_ascii_case("dark"))
+                            .unwrap_or(false),
                     outputs,
                     variants,
                     glossary,

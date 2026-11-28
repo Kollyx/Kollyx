@@ -185,6 +185,7 @@ pub struct TypesetConfig {
     pub title: String,
     pub authors: Vec<String>,
     pub anonymize: bool,
+    pub dark_mode: bool,
     pub bib_entries: Vec<BibEntrySummary>,
 }
 
@@ -1319,6 +1320,9 @@ impl<'a> PageEngine<'a> {
 
         let page_no = self.pages.len() + 1;
         let mut canvas = PdfCanvas::new(self.page_w, self.page_h);
+        if self.cfg.dark_mode {
+            canvas.enable_dark_mode();
+        }
         let expand_thepage = |s: &str| clean_tex_text(&s.replace("\\thepage", &page_no.to_string()));
 
         // Running Header (fancyhdr or default on page >= 2)

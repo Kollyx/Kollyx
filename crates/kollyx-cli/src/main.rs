@@ -66,6 +66,7 @@ struct CliArgs {
     once: bool,
     check_fmt: bool,
     anonymize: bool,
+    dark: bool,
     registry: Option<String>,
     mirrors: Vec<String>,
     sync_from: Option<String>,
@@ -108,6 +109,7 @@ impl Default for CliArgs {
             once: false,
             check_fmt: false,
             anonymize: false,
+            dark: false,
             registry: None,
             mirrors: Vec::new(),
             sync_from: None,
@@ -355,6 +357,7 @@ fn apply_flag(
         }
         "--check" => cfg.check_fmt = true,
         "--anonymize" => cfg.anonymize = true,
+        "--dark" => cfg.dark = true,
         "--solutions" => cfg.solutions = true,
         "--locked" => cfg.locked = true,
         "--online" => cfg.online = true,
@@ -900,9 +903,16 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         offline: false,
     };
 
-    let plan = Evaluator::new(eval_ctx, base_dir, &file_str)
+    let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)
         .eval_program(&program)
         .map_err(|d| (d, dsl_source.clone()))?;
+    if args.dark {
+        for t in &mut plan.targets {
+            if let klx_eval::TargetIr::Paper(p) = t {
+                p.dark_mode = true;
+            }
+        }
+    }
 
     if args.command == Command::Doc {
         return run_doc_command(args, &plan, &file_str);
@@ -1646,6 +1656,7 @@ fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         title,
         authors,
         anonymize: args.anonymize,
+        dark_mode: args.dark,
         bib_entries: Vec::new(),
     };
 

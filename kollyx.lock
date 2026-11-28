@@ -2,7 +2,7 @@
 # It is not intended for manual editing.
 version = 1
 compiler = "0.1.0"
-dsl_sha256 = "0fba1c673cd986c9bfcbc92ebe6112ba3b406d3a079ab1dcf5ce519085597280"
+dsl_blake3 = "631c1f1611db47372a7a8ff2da33d1d13e3316980b7e3fc939a931556c4de17e"
 
 [[source]]
 id = "scholze12"
@@ -12,8 +12,8 @@ resolved_version = "v1"
 latest_upstream = "v1"
 retracted = false
 resolved_url = "https://arxiv.org/pdf/1111.4914v1.pdf"
-sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-bibtex_sha256 = "f224ffa2a9c414f4b34cd0081744cdebbd08d633e94d86808b98d342266a03fb"
+blake3 = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+bibtex_blake3 = "061670268d8ae372f340c12bf62c94ed8973d6513b91563ce166eed4961413f5"
 
 [[source]]
 id = "grothendieck67"
@@ -21,8 +21,8 @@ provider = "doi"
 requested = "10.1007/BF02684747"
 retracted = false
 resolved_url = "https://doi.org/10.1007/BF02684747"
-sha256 = "e13071e4953ccb4ed7cc79ab2a7a34af38026521b39922072e0781c4e4eea22f"
-bibtex_sha256 = "fb047b04f9a7706ab1e780569bcd658095ab4d57898292d02cf627452c27dade"
+blake3 = "b48d78d5656d77f4cc4920ee70e84e0aeb137df8ab1d121b3689ffb412aa5c46"
+bibtex_blake3 = "62f5339406e3b9adb85ba229e58f3cb10b69bcf8c201edf86c69fc657e647fbc"
 
 [[source]]
 id = "hartshorne77"
@@ -30,8 +30,8 @@ provider = "isbn"
 requested = "978-0387902449"
 retracted = false
 resolved_url = "https://openlibrary.org/isbn/9780387902449"
-sha256 = "e356d1703b8fa4a27e7b7137a35588168c448c3310487943705adc73ab26d27d"
-bibtex_sha256 = "3d4dc88af8037a7365a01986816b4be865448a21bbeffae310acb17228e8b672"
+blake3 = "2d21263021934b5787b97c4981c426d5f091e4a17503b9d6c40b811cfd6622da"
+bibtex_blake3 = "8bd6707da2e52111d2a6bfceb7cf6b81f40875d8458d47f4e7afcb9ddf10b9e7"
 
 [[source]]
 id = "catalan_seq"
@@ -39,17 +39,17 @@ provider = "oeis"
 requested = "A000108"
 retracted = false
 resolved_url = "https://oeis.org/A000108"
-sha256 = "0390e7e5eaa17fd21ad68a4ad851422ef482b7d29c1b692a04bf3d82b0c40ef4"
-bibtex_sha256 = "41d8a554c85122277c1f35293c210db08f3bf8fb984d382a68808404af215077"
+blake3 = "894ea68f010c5c34553af56ebb618a153ddb8422882e94add43a98833d41ca05"
+bibtex_blake3 = "525a4bf0d3c62b2ac7c2aa4a62ae8366afabd211a8c034c44a244e9473ef235a"
 
 [formal.lean_proofs]
 toolchain = "leanprover/lean4:v4.14.0"
 repo = "https://github.com/leanprover-community/mathlib4"
 rev = "a94f3c2d81e0b4410f928371c2b91e882a104f11"
 verified_declarations = [
-  { label = "cor:vanishing", decl = "Adic_Vanishing.proetale_cohomology_vanishing", olean_sha256 = "8273b196a85f6f87" },
-  { label = "def:huber-pair", decl = "HuberRing.AffinoidPair", olean_sha256 = "492a82e4815ed282" },
-  { label = "lem:adic-flatness", decl = "AdicFlatness.adic_stalk_flat", olean_sha256 = "a232c1068ea7d408" },
-  { label = "thm:etale-descent", decl = "AdicCohomology.Etale.Descent.etale_descent_iso", olean_sha256 = "a77a7590bca6a558" },
+  { label = "cor:vanishing", decl = "Adic_Vanishing.proetale_cohomology_vanishing", olean_blake3 = "a335225e970b5a8a" },
+  { label = "def:huber-pair", decl = "HuberRing.AffinoidPair", olean_blake3 = "834fae86568bb8cc" },
+  { label = "lem:adic-flatness", decl = "AdicFlatness.adic_stalk_flat", olean_blake3 = "4f27171685f51d1d" },
+  { label = "thm:etale-descent", decl = "AdicCohomology.Etale.Descent.etale_descent_iso", olean_blake3 = "508c279b551ab622" },
 ]
 

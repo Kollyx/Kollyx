@@ -344,6 +344,7 @@ pub struct PaperTarget {
     pub bibliography: Option<String>,
     pub formal: Option<String>,
     pub journal: JournalPreset,
+    pub dark_mode: bool,
     pub outputs: Vec<OutputFormat>,
     pub variants: Vec<PaperVariant>,
     pub glossary: Option<GlossaryConfig>,

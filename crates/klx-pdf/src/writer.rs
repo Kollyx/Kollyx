@@ -36,6 +36,7 @@ pub struct PdfCanvas {
     pub height_pt: f64,
     pub stream: String,
     pub links: Vec<PdfLinkAnnot>,
+    pub dark_mode: bool,
 }
 
 impl PdfCanvas {
@@ -45,7 +46,23 @@ impl PdfCanvas {
             height_pt,
             stream: String::with_capacity(8192),
             links: Vec::new(),
+            dark_mode: false,
         }
+    }
+
+    /// Enables dark theme on this page canvas, painting a full-bleed dark slate
+    /// background (`#11151e`) and adapting subsequent ink/card colors for contrast.
+    pub fn enable_dark_mode(&mut self) {
+        if self.dark_mode {
+            return;
+        }
+        self.dark_mode = true;
+        let _ = writeln!(
+            &mut self.stream,
+            "0.067 0.082 0.118 rg 0.00 0.00 {:.2} {:.2} re f",
+            self.width_pt, self.height_pt
+        );
+        let _ = writeln!(&mut self.stream, "0.900 0.930 0.950 rg 0.900 0.930 0.950 RG");
     }
 
     /// Registers a clickable link rectangle `[x1, y1, x2, y2]` on this page.
@@ -105,10 +122,20 @@ impl PdfCanvas {
     }
 
     pub fn set_stroke_rgb(&mut self, r: f64, g: f64, b: f64) {
+        let (r, g, b) = if self.dark_mode {
+            adapt_dark_rgb(r, g, b)
+        } else {
+            (r, g, b)
+        };
         let _ = writeln!(&mut self.stream, "{:.3} {:.3} {:.3} RG", r, g, b);
     }
 
     pub fn set_fill_rgb(&mut self, r: f64, g: f64, b: f64) {
+        let (r, g, b) = if self.dark_mode {
+            adapt_dark_rgb(r, g, b)
+        } else {
+            (r, g, b)
+        };
         let _ = writeln!(&mut self.stream, "{:.3} {:.3} {:.3} rg", r, g, b);
     }
 
@@ -488,4 +515,45 @@ fn escape_pdf_str(s: &str) -> String {
         }
     }
     out
+}
+
+/// Adapts light-mode RGB colors to a high-contrast dark slate palette (`#11151e` background).
+fn adapt_dark_rgb(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let max_c = r.max(g).max(b);
+    let min_c = r.min(g).min(b);
+    let chroma = max_c - min_c;
+
+    // Neutral / near-neutral colors
+    if chroma < 0.16 {
+        if lum < 0.18 {
+            // Black/dark ink -> crisp light text (#e6edf3)
+            return (0.900, 0.930, 0.950);
+        }
+        if lum < 0.55 {
+            // Muted dark gray -> muted light slate (#a8b7cc)
+            return (0.660, 0.720, 0.800);
+        }
+        if lum > 0.88 {
+            // Light card / table / callout fills -> dark surface (#1b222e)
+            return (0.106, 0.133, 0.180);
+        }
+        // Subtle borders / rules -> dark slate border (#3d4c66)
+        return (0.240, 0.298, 0.400);
+    }
+
+    // Chromatic accent colors (blue, green, amber, purple): lift dark accents for contrast
+    if lum < 0.50 {
+        let lift = 0.36;
+        return (
+            (r + lift * (1.0 - r)).min(0.96),
+            (g + lift * (1.0 - g)).min(0.96),
+            (b + lift * (1.0 - b)).min(0.98),
+        );
+    }
+    // Light chromatic tints (e.g. soft yellow/blue/green callout backgrounds) -> deep tinted surface
+    if lum > 0.82 {
+        return (0.10 + r * 0.12, 0.12 + g * 0.12, 0.16 + b * 0.14);
+    }
+    (r, g, b)
 }

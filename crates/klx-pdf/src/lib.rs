@@ -146,6 +146,7 @@ theorem etale_descent : IsExact CechComplex := by
             title: "Comprehensive LaTeX Engine Test".to_string(),
             authors: vec!["C. Almeida".to_string()],
             anonymize: false,
+            dark_mode: false,
             bib_entries: Vec::new(),
         };
 
@@ -158,5 +159,15 @@ theorem etale_descent : IsExact CechComplex := by
         assert!(pdf_text.contains("/Type /Outlines"));
         assert!(pdf_text.contains("/PageMode /UseOutlines"));
         assert!(pdf_bytes.len() > 4000);
+
+        let dark_cfg = TypesetConfig {
+            dark_mode: true,
+            ..cfg
+        };
+        let dark_pdf = render_latex_to_pdf(tex, &dark_cfg);
+        assert!(dark_pdf.starts_with(b"%PDF-1.4"));
+        let dark_text = String::from_utf8_lossy(&dark_pdf);
+        assert!(dark_text.contains("0.067 0.082 0.118 rg"));
+        assert!(dark_text.contains("0.900 0.930 0.950 rg"));
     }
 }
