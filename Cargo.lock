@@ -45,7 +45,7 @@ name = "klx-syntax"
 version = "0.1.0"
 
 [[package]]
-name = "kollyx-cli"
+name = "kollyx"
 version = "0.1.0"
 dependencies = [
  "klx-analyze",
