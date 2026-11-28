@@ -1164,6 +1164,8 @@ impl Evaluator {
                 "bibliography",
                 "formal",
                 "journal",
+                "theme",
+                "dark",
                 "outputs",
             ],
             TargetKind::Extract => &[

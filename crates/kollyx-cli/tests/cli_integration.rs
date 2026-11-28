@@ -1,0 +1,190 @@
+//! End-to-end CLI integration tests invoking the compiled `kollyx` binary.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn kollyx_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_kollyx")
+}
+
+fn fresh_tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn cli_init_check_build_dark_and_capsule() {
+    let tmp = fresh_tmp("klx_cli_integ_build");
+    let proj = tmp.join("my_paper");
+
+    let init_out = Command::new(kollyx_bin())
+        .args(["init", "paper", "--dir"])
+        .arg(&proj)
+        .output()
+        .unwrap();
+    assert!(
+        init_out.status.success(),
+        "kollyx init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    assert!(proj.join("kollyx.klx").exists());
+
+    let check_out = Command::new(kollyx_bin())
+        .current_dir(&proj)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        check_out.status.success(),
+        "kollyx check failed: {}",
+        String::from_utf8_lossy(&check_out.stderr)
+    );
+
+    let build_out = Command::new(kollyx_bin())
+        .current_dir(&proj)
+        .args(["build", "--offline", "--dark"])
+        .output()
+        .unwrap();
+    assert!(
+        build_out.status.success(),
+        "kollyx build --dark failed: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+
+    let cap_out = Command::new(kollyx_bin())
+        .current_dir(&proj)
+        .args(["capsule"])
+        .output()
+        .unwrap();
+    assert!(
+        cap_out.status.success(),
+        "kollyx capsule failed: {}",
+        String::from_utf8_lossy(&cap_out.stderr)
+    );
+    let cap_stdout = String::from_utf8_lossy(&cap_out.stdout);
+    assert!(cap_stdout.contains("Reproducibility Capsule packaged"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_standalone_pdf_dark_and_lint_rules() {
+    let tmp = fresh_tmp("klx_cli_integ_pdf");
+    let tex_path = tmp.join("note.tex");
+    let out_pdf = tmp.join("note_dark.pdf");
+    fs::write(
+        &tex_path,
+        r#"\documentclass{article}
+\title{Dark Mode Note}
+\author{C. Almeida}
+\begin{document}
+\maketitle
+\section{Introduction}
+Let $A$ be a Huber ring: $A^{\circ}$ is power-bounded.
+\end{document}
+"#,
+    )
+    .unwrap();
+
+    let pdf_out = Command::new(kollyx_bin())
+        .arg("pdf")
+        .arg(&tex_path)
+        .arg("--dark")
+        .arg("-o")
+        .arg(&out_pdf)
+        .output()
+        .unwrap();
+    assert!(
+        pdf_out.status.success(),
+        "kollyx pdf --dark failed: {}",
+        String::from_utf8_lossy(&pdf_out.stderr)
+    );
+    let bytes = fs::read(&out_pdf).unwrap();
+    assert!(bytes.starts_with(b"%PDF-1.4"));
+    assert!(String::from_utf8_lossy(&bytes).contains("0.067 0.082 0.118 rg"));
+
+    let lint_out = Command::new(kollyx_bin())
+        .args(["lint", "--rules"])
+        .output()
+        .unwrap();
+    assert!(lint_out.status.success());
+    assert!(String::from_utf8_lossy(&lint_out.stdout).contains("L101"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_kpm_publish_search_install_yank_and_trust() {
+    let tmp = fresh_tmp("klx_cli_integ_kpm");
+    let reg_dir = tmp.join("registry");
+    let pkg_dir = tmp.join("pkg_src");
+    let consumer_dir = tmp.join("consumer");
+    let trust_file = tmp.join("trusted_keys.toml");
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::create_dir_all(&consumer_dir).unwrap();
+
+    fs::write(
+        pkg_dir.join("kollyx.klx"),
+        r#"package cli-alg { version: "0.1.0"; kind: "package"; description: "CLI test pkg"; }"#,
+    )
+    .unwrap();
+
+    let pub_out = Command::new(kollyx_bin())
+        .current_dir(&pkg_dir)
+        .args(["publish", "--registry"])
+        .arg(&reg_dir)
+        .output()
+        .unwrap();
+    assert!(
+        pub_out.status.success(),
+        "kollyx publish failed: {}",
+        String::from_utf8_lossy(&pub_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&pub_out.stdout).contains("BLAKE3:"));
+
+    let search_out = Command::new(kollyx_bin())
+        .args(["search", "cli-alg", "--registry"])
+        .arg(&reg_dir)
+        .output()
+        .unwrap();
+    assert!(search_out.status.success());
+    assert!(String::from_utf8_lossy(&search_out.stdout).contains("cli-alg"));
+
+    let inst_out = Command::new(kollyx_bin())
+        .current_dir(&consumer_dir)
+        .args(["install", "cli-alg@^0.1.0", "--registry"])
+        .arg(&reg_dir)
+        .arg("--trust-store")
+        .arg(&trust_file)
+        .output()
+        .unwrap();
+    assert!(
+        inst_out.status.success(),
+        "kollyx install failed: {}",
+        String::from_utf8_lossy(&inst_out.stderr)
+    );
+    assert!(consumer_dir
+        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+        .exists());
+
+    let yank_out = Command::new(kollyx_bin())
+        .args(["yank", "cli-alg@0.1.0", "--registry"])
+        .arg(&reg_dir)
+        .args(["--reason", "Test retraction"])
+        .output()
+        .unwrap();
+    assert!(yank_out.status.success());
+    assert!(String::from_utf8_lossy(&yank_out.stdout).contains("Yanked cli-alg@0.1.0"));
+
+    let trust_out = Command::new(kollyx_bin())
+        .args(["trust", "--list", "--trust-store"])
+        .arg(&trust_file)
+        .output()
+        .unwrap();
+    assert!(trust_out.status.success());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
