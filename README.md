@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://i.imgur.com/1YORdPl.png" alt="kollyx logo" />
+  <img src="https://i.imgur.com/O35T46c.png" alt="kollyx logo" />
 </p>
 
 Pure-Rust declarative academic build system, static theorem DAG analyzer, symbolic CAS verifier, and native 2D LaTeX-to-PDF/HTML typesetting engine (zero external crate dependencies).
