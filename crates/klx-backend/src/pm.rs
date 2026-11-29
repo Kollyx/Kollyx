@@ -18,6 +18,7 @@ use klx_syntax::{Diagnostic, Span};
 
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
 use crate::compile_all_targets;
+use crate::docgen::generate_package_docs_markdown;
 use crate::klxpkg::{encode_klxpkg_container, has_klxpkg_magic, read_and_verify_stream};
 
 pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.vellyum.com/packages";
@@ -787,6 +788,14 @@ pub fn publish_project(
         pqc_sig: None,
     };
 
+    // Auto-generate Rustdoc-style Markdown documentation from `.klx` docstrings and bundle inside `.vlypkg`
+    let auto_docs = generate_package_docs_markdown(plan, &name, &payload);
+    for (doc_path, doc_bytes) in auto_docs {
+        if !payload.iter().any(|(p, _)| p == &doc_path) {
+            payload.push((doc_path, doc_bytes));
+        }
+    }
+
     // Add `kpm.json` manifest as the first entry
     let manifest_json = render_kpm_entry_json(&entry);
     payload.insert(0, ("kpm.json".to_string(), manifest_json.into_bytes()));
@@ -846,7 +855,7 @@ pub fn publish_project(
 
     let dist_pkg_dir = base_dir.join("dist").join("kpm");
     let _ = fs::create_dir_all(&dist_pkg_dir);
-    let local_pkg_path = dist_pkg_dir.join(format!("{}-{}.klxpkg", entry.name, entry.version));
+    let local_pkg_path = dist_pkg_dir.join(format!("{}-{}.vlypkg", entry.name, entry.version));
     fs::write(&local_pkg_path, &pkg_bytes)
         .map_err(|e| Diagnostic::file_error("E0970", &local_pkg_path, &e))?;
 
@@ -895,7 +904,7 @@ fn store_package_in_local_registry(
     let ver_dir = reg_dir.join("packages").join(&entry.name).join(&entry.version);
     fs::create_dir_all(&ver_dir).map_err(|e| Diagnostic::file_error("E0971", &ver_dir, &e))?;
 
-    let archive_dest = ver_dir.join(format!("{}-{}.klxpkg", entry.name, entry.version));
+    let archive_dest = ver_dir.join(format!("{}-{}.vlypkg", entry.name, entry.version));
     fs::write(&archive_dest, pkg_bytes)
         .map_err(|e| Diagnostic::file_error("E0971", &archive_dest, &e))?;
 
@@ -1158,7 +1167,7 @@ pub fn install_packages_with_options(
             let unwrapped_bytes = match unwrap_klxpkg_payload(&pkg_bytes) {
                 Ok((p, _)) => p,
                 Err(e) => {
-                    failover_errors.push(format!("{}: invalid `.klxpkg` container ({})", reg.display(), e));
+                    failover_errors.push(format!("{}: invalid `.vlypkg` container ({})", reg.display(), e));
                     continue;
                 }
             };
@@ -1191,11 +1200,11 @@ pub fn install_packages_with_options(
                 unwrapped_bytes
             };
 
-            // Cache downloaded `.klxpkg` container inside `<project>/.kollyx/cache/`
+            // Cache downloaded `.vlypkg` container inside `<project>/.kollyx/cache/`
             let cache_dir = base_dir.join(".kollyx").join("cache");
             if fs::create_dir_all(&cache_dir).is_ok() {
                 let _ = fs::write(
-                    cache_dir.join(format!("{}-{}.klxpkg", matched.name, matched.version)),
+                    cache_dir.join(format!("{}-{}.vlypkg", matched.name, matched.version)),
                     &pkg_bytes,
                 );
             }
@@ -1203,7 +1212,7 @@ pub fn install_packages_with_options(
             let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
                 Ok(t) => t,
                 Err(e) => {
-                    failover_errors.push(format!("{}: corrupt `.klxpkg` ({})", reg.display(), e));
+                    failover_errors.push(format!("{}: corrupt `.vlypkg` ({})", reg.display(), e));
                     continue;
                 }
             };
@@ -1590,7 +1599,7 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             .join("packages")
             .join(&entry.name)
             .join(&entry.version)
-            .join(format!("{}-{}.klxpkg", entry.name, entry.version));
+            .join(format!("{}-{}.vlypkg", entry.name, entry.version));
         if local_pkg.exists() {
             if let Ok(existing_bytes) = fs::read(&local_pkg) {
                 let existing_blake3 = blake3_hex(&blake3_bytes(&existing_bytes));
@@ -1904,7 +1913,7 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
 
     if let Some(rest) = path.as_str().strip_prefix("/api/packages/") {
         if let Some((name, file)) = rest.split_once('/') {
-            if let Some(ver_file) = file.strip_suffix(".klxpkg") {
+            if let Some(ver_file) = file.strip_suffix(".vlypkg").or_else(|| file.strip_suffix(".klxpkg")) {
                 let ver = ver_file
                     .strip_prefix(&format!("{}-", name))
                     .unwrap_or(ver_file);
@@ -1912,7 +1921,7 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
                     .join("packages")
                     .join(name)
                     .join(ver)
-                    .join(format!("{}-{}.klxpkg", name, ver));
+                    .join(format!("{}-{}.vlypkg", name, ver));
                 if let Ok(bytes) = fs::read(&pkg_path) {
                     write_http_response(&mut stream, "200 OK", "application/gzip", &bytes);
                     return;
@@ -2069,7 +2078,7 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
   <div class="meta">Authors: {authors} &bull; License: {lic} &bull; SHA-256: <code>{sha}…</code></div>
   <div class="actions">
     <code>kollyx install {name}@{ver}</code>
-    <a class="btn" href="/api/packages/{name}/{name}-{ver}.klxpkg">⬇ .klxpkg</a>
+    <a class="btn" href="/api/packages/{name}/{name}-{ver}.vlypkg">⬇ .vlypkg</a>
     {home_action}
     {paper_actions}
   </div>
@@ -2154,11 +2163,11 @@ fn fetch_package_bytes(registry: &KpmRegistry, name: &str, version: &str) -> Res
                 .join("packages")
                 .join(name)
                 .join(version)
-                .join(format!("{}-{}.klxpkg", name, version));
+                .join(format!("{}-{}.vlypkg", name, version));
             fs::read(&p).map_err(|e| Diagnostic::file_error("E0973", &p, &e))
         }
         KpmRegistry::RemoteHttp(base_url) => http_get_bytes(&format!(
-            "{}/api/packages/{}/{}-{}.klxpkg",
+            "{}/api/packages/{}/{}-{}.vlypkg",
             base_url, name, name, version
         )),
     }
@@ -3249,7 +3258,7 @@ mod tests {
         let sync_rep = sync_registry(&registry, &mirror_dir).expect("sync_registry should succeed");
         assert_eq!(sync_rep.synced_count, 2);
         assert!(mirror_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
-        assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.klxpkg").exists());
+        assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.vlypkg").exists());
 
         // 6. Test SemVer ranges (`^0.2.0`, `~1.1`) & transitive dependency resolution
         let semver_reg_dir = tmp_root.join("semver_reg");

@@ -1,4 +1,5 @@
 use klx_eval::{BuildPlan, TargetIr};
+use klx_syntax::extract_doc_comments;
 
 const KIND_SECTIONS: &[(&str, &str)] = &[
     ("var", "Variables"),
@@ -59,6 +60,76 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
     }
 
     out
+}
+
+/// Automatically scans `.klx` source files for docstrings (`//!`, `///`, `/** */`),
+/// generates per-file Markdown docs + `docs/api.md` + `docs/index.md` (Rustdoc-style),
+/// and returns `(archive_path, markdown_bytes)` pairs to be bundled inside `.vlypkg`.
+pub fn generate_package_docs_markdown(
+    plan: &BuildPlan,
+    project_name: &str,
+    klx_sources: &[(String, Vec<u8>)],
+) -> Vec<(String, Vec<u8>)> {
+    let mut out_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut index_links: Vec<(String, String)> = Vec::new();
+
+    // 1. Full project API overview
+    let api_md = render_project_docs_markdown(plan, project_name);
+    out_files.push(("docs/api.md".to_string(), api_md.into_bytes()));
+    index_links.push(("Project API Overview".to_string(), "api.md".to_string()));
+
+    // 2. Per-file docstring extraction for every `.klx` file in the package
+    for (rel_path, bytes) in klx_sources {
+        if !rel_path.ends_with(".klx") {
+            continue;
+        }
+        let src = String::from_utf8_lossy(bytes);
+        let docs = extract_doc_comments(&src);
+        let stem = rel_path.trim_end_matches(".klx").replace('\\', "/");
+        let doc_rel = format!("docs/{}.md", stem);
+        let link_rel = format!("{}.md", stem);
+
+        let mut md = format!("# `{}`\n\n", rel_path.replace('\\', "/"));
+        let module_docs: Vec<&str> = docs
+            .iter()
+            .filter(|d| d.inner)
+            .map(|d| d.text.as_str())
+            .collect();
+        if !module_docs.is_empty() {
+            md.push_str(&module_docs.join("\n\n"));
+            md.push_str("\n\n");
+        }
+
+        let item_docs: Vec<_> = docs.iter().filter(|d| !d.inner).collect();
+        if item_docs.is_empty() && module_docs.is_empty() {
+            md.push_str("_No docstrings (`//!`, `///`, `/** */`) found in this file._\n");
+        } else if !item_docs.is_empty() {
+            md.push_str("## Documented Items\n\n");
+            for d in item_docs {
+                let sig = src[d.span.end..]
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty() && !l.starts_with("//"))
+                    .unwrap_or("item");
+                let clean_sig = sig.trim_end_matches('{').trim();
+                md.push_str(&format!("### `{}`\n\n{}\n\n", clean_sig, d.text));
+            }
+        }
+
+        out_files.push((doc_rel, md.into_bytes()));
+        index_links.push((rel_path.replace('\\', "/"), link_rel));
+    }
+
+    // 3. Root `docs/index.md` indexing all generated Markdown docs
+    let mut index_md = format!("# {} — Vellyum Package Documentation\n\n", project_name);
+    index_md.push_str("Auto-generated from `.klx` docstrings (`//!`, `///`, `/** */`).\n\n");
+    index_md.push_str("## Modules & API\n\n");
+    for (label, href) in index_links {
+        index_md.push_str(&format!("- [{}]({})\n", label, href));
+    }
+    out_files.insert(0, ("docs/index.md".to_string(), index_md.into_bytes()));
+
+    out_files
 }
 
 fn target_signature(plan: &BuildPlan, kind: &str, name: &str) -> Option<String> {

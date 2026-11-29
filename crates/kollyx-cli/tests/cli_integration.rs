@@ -170,7 +170,13 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
         .exists());
     assert!(consumer_dir
-        .join(".kollyx/cache/cli-alg-0.1.0.klxpkg")
+        .join(".kollyx/cache/cli-alg-0.1.0.vlypkg")
+        .exists());
+    assert!(consumer_dir
+        .join(".kollyx/packages/cli-alg/0.1.0/docs/index.md")
+        .exists());
+    assert!(consumer_dir
+        .join(".kollyx/packages/cli-alg/0.1.0/docs/kollyx.md")
         .exists());
 
     let yank_out = Command::new(kollyx_bin())
@@ -188,6 +194,73 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         .output()
         .unwrap();
     assert!(trust_out.status.success());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_doc_generates_markdown_directory() {
+    let tmp = std::env::temp_dir().join("klx_cli_doc_dir_test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("shared")).unwrap();
+
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"//! Root module documentation for doc-demo.
+package doc-demo {
+    version: "0.1.0";
+    kind: "package";
+    description: "Doc Demo";
+    authors: ["Kollyx"];
+    license: "MIT";
+}
+
+/// Main algebraic paper target.
+paper main {
+    journal: "ams";
+    outputs: ["pdf"];
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("shared/lemmas.klx"),
+        r#"//! Shared lemmas module.
+/// Helper lemma for commutativity.
+paper lemma_helper {
+    journal: "ams";
+    outputs: ["pdf"];
+}
+"#,
+    )
+    .unwrap();
+
+    let doc_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["doc"])
+        .output()
+        .unwrap();
+    assert!(
+        doc_out.status.success(),
+        "kollyx doc failed: {}",
+        String::from_utf8_lossy(&doc_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&doc_out.stdout);
+    assert!(stdout.contains("kollyx doc: generated"), "stdout: {}", stdout);
+
+    assert!(tmp.join("docs/index.md").exists());
+    assert!(tmp.join("docs/api.md").exists());
+    assert!(tmp.join("docs/kollyx.md").exists());
+    assert!(tmp.join("docs/shared/lemmas.md").exists());
+
+    let index_md = fs::read_to_string(tmp.join("docs/index.md")).unwrap();
+    assert!(index_md.contains("doc-demo"));
+    assert!(index_md.contains("shared/lemmas.md"));
+
+    let lemmas_md = fs::read_to_string(tmp.join("docs/shared/lemmas.md")).unwrap();
+    assert!(lemmas_md.contains("Shared lemmas module."));
+    assert!(lemmas_md.contains("Helper lemma for commutativity."));
 
     let _ = fs::remove_dir_all(&tmp);
 }

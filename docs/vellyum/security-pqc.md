@@ -1,10 +1,10 @@
-# Post-Quantum Security, `.klxpkg`, and Capsules
+# Post-Quantum Security, `.vlypkg`, and Capsules
 
-## `.klxpkg` Binary Container Format (`KLXPKG\0\x01`)
+## `.vlypkg` Binary Container Format (`VLYPKG\0\x01`)
 
-Every package is serialized into a deterministic little-endian binary container:
+Every package is serialized into a deterministic little-endian binary container (with auto-generated Rustdoc-style `docs/*.md` from `.klx` docstrings bundled alongside the source):
 
-1. **Fixed Header (32 bytes)**: Magic `b"KLXPKG\0\x01"`, format version `1.0`, flags (`FLAG_GZIP`, `FLAG_SIGNED_SLH_DSA`, `FLAG_BLAKE3`, `FLAG_SHA256`, `FLAG_ENCRYPTED_ML_KEM`), `manifest_len` (max 1 MiB), and `payload_len` (max 256 MiB).
+1. **Fixed Header (32 bytes)**: Magic `b"VLYPKG\0\x01"`, format version `1.0`, flags (`FLAG_GZIP`, `FLAG_SIGNED_SLH_DSA`, `FLAG_BLAKE3`, `FLAG_SHA256`, `FLAG_ENCRYPTED_ML_KEM`), `manifest_len` (max 1 MiB), and `payload_len` (max 256 MiB).
 2. **Manifest Section**: UTF-8 JSON metadata readable without decompressing the payload (`read_manifest_only`).
 3. **Payload Section**: TAR+GZIP stream or `KLXENC1` ML-KEM-768 encrypted envelope.
 4. **Trailer**: `payload_digest` (`[u8; 32]`), `package_digest` (`[u8; 32]`), and optional `SLH-DSA` signature, verified in streaming 64 KiB chunks.

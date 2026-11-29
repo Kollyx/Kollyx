@@ -34,6 +34,6 @@ Supported constraints: `^` (caret), `~` (tilde), `>=`, `<=`, `>`, `<`, `=`, comm
 When running `kollyx install` (or `kollyx install <pkg>@<req>`):
 
 - All downloaded libraries and transitive dependencies are stored **inside the project's `.kollyx/` directory**:
-  - `.kollyx/packages/<name>/<version>/` (extracted files)
-  - `.kollyx/cache/<name>-<version>.klxpkg` (cached container archive)
+  - `.kollyx/packages/<name>/<version>/` (extracted files + auto-generated `docs/*.md` from docstrings)
+  - `.kollyx/cache/<name>-<version>.vlypkg` (cached container archive)
 - The resolved dependency graph and digests are recorded in `kpm.lock`.

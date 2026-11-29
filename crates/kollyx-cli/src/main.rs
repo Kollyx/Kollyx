@@ -15,6 +15,7 @@ use klx_backend::{
     install_packages_with_options, load_ml_kem_public_key, load_ml_kem_secret_key,
     load_pqc_secret_key, load_trust_store, parse_journal_checked, parse_template_checked,
     pin_trusted_key, publish_project, remove_trusted_key, render_project_docs_markdown,
+    generate_package_docs_markdown,
     run_watch_loop, scaffold_project, search_registry_with_mirrors, serve_kpm_registry,
     sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
     KpmRegistry, PublishOptions, WatchConfig, YankOptions,
@@ -593,9 +594,9 @@ COMMANDS:\n  \
   init     Scaffold a new Kollyx project from a template (paper, thesis, exam, slides) [--journal ams|abnt]\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
-  doc      Generate Markdown API docs from /// and /** */ docstrings in .klx (-o FILE)\n  \
+  doc      Generate Rustdoc-style Markdown docs (docs/index.md, api.md, <file>.md) from .klx docstrings (-o DIR|FILE)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
-  publish  Publish a `.klx` package or compiled paper (PDF/HTML/.klxpkg) to Vellyum\n  \
+  publish  Publish a `.klx` package or compiled paper (PDF/HTML/.vlypkg) to Vellyum\n  \
   install  Install a Vellyum package (`kollyx install <pkg>[@ver]`) or all `dependencies` into `.kollyx/packages/`\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
@@ -1157,7 +1158,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
 
     if args.command == Command::Doc {
-        return run_doc_command(args, &plan, &file_str);
+        return run_doc_command(args, &plan, base_dir, &file_str);
     }
 
     if args.command == Command::Install {
@@ -1809,33 +1810,111 @@ fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     Ok(false)
 }
 
+fn collect_klx_sources_recursive(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, Vec<u8>)>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if matches!(name, ".kollyx" | "target" | ".git" | "node_modules" | "docs") {
+                continue;
+            }
+            collect_klx_sources_recursive(root, &path, out);
+        } else if path.extension().is_some_and(|ext| ext == "klx") {
+            if let Ok(bytes) = fs::read(&path) {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, bytes));
+            }
+        }
+    }
+}
+
 fn run_doc_command(
     args: &CliArgs,
     plan: &klx_eval::BuildPlan,
+    base_dir: &Path,
     file_str: &str,
 ) -> Result<bool, (Diagnostic, String)> {
-    let project = Path::new(file_str)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("kollyx");
-    let md = render_project_docs_markdown(plan, project);
+    let project = plan
+        .package
+        .as_ref()
+        .map(|p| p.name.as_str())
+        .unwrap_or_else(|| {
+            Path::new(file_str)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("kollyx")
+        });
 
     if let Some(out) = &args.output {
-        if let Some(parent) = out.parent() {
-            let _ = fs::create_dir_all(parent);
+        if out.extension().is_some_and(|ext| ext == "md") {
+            let md = render_project_docs_markdown(plan, project);
+            if let Some(parent) = out.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(out, md.as_bytes())
+                .map_err(|e| (Diagnostic::file_error("E0960", out, &e), String::new()))?;
+            let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
+            println!(
+                "✓ kollyx doc: wrote {} ({}/{} items documented)",
+                out.display(),
+                documented,
+                plan.item_docs.len()
+            );
+            return Ok(false);
         }
-        fs::write(out, md.as_bytes())
-            .map_err(|e| (Diagnostic::file_error("E0960", out, &e), String::new()))?;
-        let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
-        println!(
-            "✓ kollyx doc: wrote {} ({}/{} items documented)",
-            out.display(),
-            documented,
-            plan.item_docs.len()
-        );
-    } else {
-        print!("{}", md);
     }
+
+    let mut klx_sources = Vec::new();
+    collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
+    if klx_sources.is_empty() {
+        if let Ok(bytes) = fs::read(file_str) {
+            let rel = Path::new(file_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("kollyx.klx")
+                .to_string();
+            klx_sources.push((rel, bytes));
+        }
+    }
+
+    let docs = generate_package_docs_markdown(plan, project, &klx_sources);
+    let out_dir = args
+        .output
+        .clone()
+        .unwrap_or_else(|| base_dir.join("docs"));
+
+    for (doc_rel, bytes) in &docs {
+        let rel = doc_rel.strip_prefix("docs/").unwrap_or(doc_rel);
+        let target_path = out_dir.join(rel);
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| (Diagnostic::file_error("E0960", parent, &e), String::new()))?;
+        }
+        fs::write(&target_path, bytes)
+            .map_err(|e| (Diagnostic::file_error("E0960", &target_path, &e), String::new()))?;
+    }
+
+    let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
+    println!(
+        "✓ kollyx doc: generated {} file(s) in {} ({} .klx source(s), {}/{} items documented)",
+        docs.len(),
+        out_dir.display(),
+        klx_sources.len(),
+        documented,
+        plan.item_docs.len()
+    );
     Ok(false)
 }
 

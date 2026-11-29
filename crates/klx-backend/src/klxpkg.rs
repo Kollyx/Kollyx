@@ -1,8 +1,8 @@
-//! Deterministic, verifiable, streaming-friendly `.klxpkg` binary container format.
+//! Deterministic, verifiable, streaming-friendly `.vlypkg` binary container format.
 //!
 //! Layout (little-endian):
 //! 1. Fixed 32-byte Header:
-//!    - Magic bytes: `b"KLXPKG\0\x01"` (8 bytes)
+//!    - Magic bytes: `b"VLYPKG\0\x01"` (8 bytes)
 //!    - `version_major`: `u16` (2 bytes, `1`)
 //!    - `version_minor`: `u16` (2 bytes, `0`)
 //!    - `flags`: `u32` (4 bytes: `FLAG_GZIP`, `FLAG_BLAKE3`, `FLAG_SHA256`, `FLAG_SIGNED_SLH_DSA`, `FLAG_ENCRYPTED_ML_KEM`)
@@ -20,7 +20,8 @@ use std::io::{self, Read, Write};
 
 use klx_resolve::{blake3_bytes, sha256_bytes, HashAlgorithm};
 
-pub const MAGIC_BYTES: &[u8; 8] = b"KLXPKG\0\x01";
+pub const MAGIC_BYTES: &[u8; 8] = b"VLYPKG\0\x01";
+pub const LEGACY_MAGIC_BYTES: &[u8; 8] = b"KLXPKG\0\x01";
 pub const HEADER_LEN: usize = 32;
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MiB
 pub const MAX_PAYLOAD_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
@@ -48,9 +49,9 @@ impl fmt::Display for KlxPkgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "i/o error: {}", e),
-            Self::InvalidMagic => write!(f, "invalid magic bytes in `.klxpkg` header"),
+            Self::InvalidMagic => write!(f, "invalid magic bytes in `.vlypkg` header"),
             Self::UnsupportedVersion { major, minor } => {
-                write!(f, "unsupported `.klxpkg` format version: {}.{}", major, minor)
+                write!(f, "unsupported `.vlypkg` format version: {}.{}", major, minor)
             }
             Self::ManifestTooLarge { size, max } => {
                 write!(f, "manifest size {} exceeds maximum allowed {}", size, max)
@@ -59,9 +60,9 @@ impl fmt::Display for KlxPkgError {
                 write!(f, "payload size {} exceeds maximum allowed {}", size, max)
             }
             Self::ManifestUtf8(e) => write!(f, "manifest utf-8 parse error: {}", e),
-            Self::PayloadChecksumMismatch => write!(f, "`.klxpkg` payload checksum mismatch"),
-            Self::PackageChecksumMismatch => write!(f, "`.klxpkg` package checksum mismatch"),
-            Self::InvalidSignatureLength => write!(f, "invalid `.klxpkg` trailer signature length"),
+            Self::PayloadChecksumMismatch => write!(f, "`.vlypkg` payload checksum mismatch"),
+            Self::PackageChecksumMismatch => write!(f, "`.vlypkg` package checksum mismatch"),
+            Self::InvalidSignatureLength => write!(f, "invalid `.vlypkg` trailer signature length"),
         }
     }
 }
@@ -137,7 +138,7 @@ impl PackageHeader {
     }
 
     pub fn decode(buf: &[u8; HEADER_LEN]) -> Result<Self, KlxPkgError> {
-        if &buf[0..8] != MAGIC_BYTES {
+        if &buf[0..8] != MAGIC_BYTES && &buf[0..8] != LEGACY_MAGIC_BYTES {
             return Err(KlxPkgError::InvalidMagic);
         }
         let version_major = u16::from_le_bytes([buf[8], buf[9]]);
@@ -180,7 +181,7 @@ impl PackageHeader {
 }
 
 pub fn has_klxpkg_magic(bytes: &[u8]) -> bool {
-    bytes.len() >= HEADER_LEN && &bytes[0..8] == MAGIC_BYTES
+    bytes.len() >= HEADER_LEN && (&bytes[0..8] == MAGIC_BYTES || &bytes[0..8] == LEGACY_MAGIC_BYTES)
 }
 
 fn digest_32(data: &[u8], alg: HashAlgorithm) -> [u8; 32] {

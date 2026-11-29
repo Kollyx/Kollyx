@@ -22,7 +22,7 @@ my-paper/
 ├── dist/               # Compiled artifacts (PDF, HTML, LaTeX, capsules)
 └── .kollyx/            # Downloaded libraries, caches, and formal_cache
     ├── packages/       # Installed packages (by name and version)
-    ├── cache/          # Cached .klxpkg containers
+    ├── cache/          # Cached .vlypkg containers
     ├── cite_cache/     # BLAKE3 digests verified by `kollyx cite`
     └── formal_cache/   # `olean_blake3` digests from formal proofs
 ```

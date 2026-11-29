@@ -19,7 +19,7 @@ pub use klxpkg::{
     DecodedKlxPkg, KlxPkgError, PackageHeader, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES,
     MAX_PAYLOAD_BYTES,
 };
-pub use docgen::render_project_docs_markdown;
+pub use docgen::{generate_package_docs_markdown, render_project_docs_markdown};
 pub use init::{
     parse_journal_checked, parse_template_checked, scaffold_project, InitOptions, InitReport,
     InitTemplate, ScaffoldedFile,
