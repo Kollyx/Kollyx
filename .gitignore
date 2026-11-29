@@ -24,6 +24,8 @@ rustc-ice-*.txt
 #.idea/
 
 *.md
+!docs/
+!docs/**/*.md
 *.tex
 *.html
 
