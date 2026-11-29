@@ -18,6 +18,7 @@ use klx_syntax::{Diagnostic, Span};
 
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
 use crate::compile_all_targets;
+use crate::klxpkg::{encode_klxpkg_container, has_klxpkg_magic, read_and_verify_stream};
 
 pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.kollyx.org/packages";
 
@@ -795,15 +796,25 @@ pub fn publish_project(
         .map(|(n, b)| (n.as_str(), b.as_slice()))
         .collect();
     let tar_bytes = build_ustar_archive(&tar_refs);
-    let mut pkg_bytes = compress_gzip(&tar_bytes);
+    let mut payload_bytes = compress_gzip(&tar_bytes);
 
     if !opts.encrypt_for.is_empty() {
-        let (enc_bytes, slots) = encrypt_package_for_recipients(&pkg_bytes, &opts.encrypt_for)?;
-        pkg_bytes = enc_bytes;
+        let (enc_bytes, slots) = encrypt_package_for_recipients(&payload_bytes, &opts.encrypt_for)?;
+        payload_bytes = enc_bytes;
         entry.encrypted = true;
         entry.kem_alg = Some("ML-KEM-768".to_string());
         entry.kem_recipients = slots;
     }
+
+    let container_manifest = render_kpm_entry_json(&entry);
+    let mut pkg_bytes = encode_klxpkg_container(
+        container_manifest.as_bytes(),
+        &payload_bytes,
+        opts.hash_alg,
+        entry.encrypted,
+        None,
+    )
+    .map_err(|e| Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string()))?;
 
     entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
     if opts.hash_alg == HashAlgorithm::Sha256 {
@@ -812,6 +823,25 @@ pub fn publish_project(
     entry.size_bytes = pkg_bytes.len();
     if let Some(sk) = &opts.signing_key {
         sign_kpm_entry(&mut entry, sk)?;
+        if let Some(sig_hex) = &entry.pqc_sig {
+            if let Ok(sig_bytes) = hex_to_bytes(sig_hex) {
+                let signed_manifest = render_kpm_entry_json(&entry);
+                pkg_bytes = encode_klxpkg_container(
+                    signed_manifest.as_bytes(),
+                    &payload_bytes,
+                    opts.hash_alg,
+                    entry.encrypted,
+                    Some(&sig_bytes),
+                )
+                .map_err(|e| Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string()))?;
+                entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+                if opts.hash_alg == HashAlgorithm::Sha256 {
+                    entry.sha256 = Some(sha256_hex(&sha256_bytes(&pkg_bytes)));
+                }
+                entry.size_bytes = pkg_bytes.len();
+                sign_kpm_entry(&mut entry, sk)?;
+            }
+        }
     }
 
     let dist_pkg_dir = base_dir.join("dist").join("kpm");
@@ -1125,6 +1155,14 @@ pub fn install_packages_with_options(
                 }
             };
 
+            let unwrapped_bytes = match unwrap_klxpkg_payload(&pkg_bytes) {
+                Ok((p, _)) => p,
+                Err(e) => {
+                    failover_errors.push(format!("{}: invalid `.klxpkg` container ({})", reg.display(), e));
+                    continue;
+                }
+            };
+
             let plain_pkg_bytes = if matched.encrypted {
                 let dk_owned;
                 let dk_ref = if let Some(dk) = kem_secret_key {
@@ -1148,17 +1186,17 @@ pub fn install_packages_with_options(
                     dk_owned = load_ml_kem_secret_key(&default_kem)?;
                     &dk_owned
                 };
-                decrypt_package_with_kem_key(&pkg_bytes, &matched.kem_recipients, dk_ref)?
+                decrypt_package_with_kem_key(&unwrapped_bytes, &matched.kem_recipients, dk_ref)?
             } else {
-                pkg_bytes
+                unwrapped_bytes
             };
 
-            // Cache downloaded archive inside `<project>/.kollyx/cache/`
+            // Cache downloaded `.klxpkg` container inside `<project>/.kollyx/cache/`
             let cache_dir = base_dir.join(".kollyx").join("cache");
             if fs::create_dir_all(&cache_dir).is_ok() {
                 let _ = fs::write(
                     cache_dir.join(format!("{}-{}.klxpkg", matched.name, matched.version)),
-                    &plain_pkg_bytes,
+                    &pkg_bytes,
                 );
             }
 
@@ -1609,7 +1647,10 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             ));
         }
 
-        let tar_bytes = decompress_gzip(&pkg_bytes).map_err(|e| {
+        let (unwrapped, _) = unwrap_klxpkg_payload(&pkg_bytes).map_err(|e| {
+            Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
+        })?;
+        let tar_bytes = decompress_gzip(&unwrapped).map_err(|e| {
             Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
         })?;
         let payload = extract_ustar_archive(&tar_bytes);
@@ -1926,6 +1967,17 @@ fn extract_http_header(headers: &str, name_lower: &str) -> Option<String> {
     })
 }
 
+fn unwrap_klxpkg_payload(raw_bytes: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
+    if has_klxpkg_magic(raw_bytes) {
+        let mut cursor = std::io::Cursor::new(raw_bytes);
+        let mut payload = Vec::new();
+        let decoded = read_and_verify_stream(&mut cursor, &mut payload).map_err(|e| e.to_string())?;
+        Ok((payload, Some(decoded.manifest_str)))
+    } else {
+        Ok((raw_bytes.to_vec(), None))
+    }
+}
+
 fn ingest_published_archive(
     reg_dir: &Path,
     pkg_bytes: &[u8],
@@ -1933,14 +1985,19 @@ fn ingest_published_archive(
     pqc_pubkey: Option<String>,
     pqc_sig: Option<String>,
 ) -> Result<KpmEntry, String> {
-    let tar_bytes = decompress_gzip(pkg_bytes)?;
+    let (unwrapped, container_manifest) = unwrap_klxpkg_payload(pkg_bytes)?;
+    let tar_bytes = decompress_gzip(&unwrapped)?;
     let files = extract_ustar_archive(&tar_bytes);
-    let manifest_bytes = files
-        .iter()
-        .find(|(n, _)| n == "kpm.json")
-        .map(|(_, b)| b.as_slice())
-        .ok_or_else(|| "missing `kpm.json` inside `.klxpkg`".to_string())?;
-    let manifest_str = String::from_utf8_lossy(manifest_bytes);
+    let manifest_str = if let Some(m) = container_manifest {
+        m
+    } else {
+        let manifest_bytes = files
+            .iter()
+            .find(|(n, _)| n == "kpm.json")
+            .map(|(_, b)| b.as_slice())
+            .ok_or_else(|| "missing `kpm.json` inside `.klxpkg`".to_string())?;
+        String::from_utf8_lossy(manifest_bytes).into_owned()
+    };
     let mut entry = parse_single_entry_json(&manifest_str)
         .ok_or_else(|| "invalid `kpm.json` manifest".to_string())?;
     entry.blake3 = blake3_hex(&blake3_bytes(pkg_bytes));
