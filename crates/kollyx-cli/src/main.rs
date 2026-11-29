@@ -595,10 +595,10 @@ COMMANDS:\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
   doc      Generate Markdown API docs from /// and /** */ docstrings in .klx (-o FILE)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
-  publish  Publish a `.klx` package or compiled paper (PDF/HTML/.klxpkg) to the KPM registry\n  \
-  install  Install a KPM package (`kollyx install <pkg>[@ver]`) or all `dependencies` into `.kollyx/packages/`\n  \
-  search   Search published packages and papers in the KPM registry\n  \
-  registry Start the self-hosted KPM HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
+  publish  Publish a `.klx` package or compiled paper (PDF/HTML/.klxpkg) to Vellyum\n  \
+  install  Install a Vellyum package (`kollyx install <pkg>[@ver]`) or all `dependencies` into `.kollyx/packages/`\n  \
+  search   Search published packages and papers in Vellyum\n  \
+  registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
   syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
@@ -880,7 +880,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             let from_reg = KpmRegistry::parse(args.sync_from.as_deref(), &cwd);
             let rep = sync_registry(&from_reg, &reg_dir).map_err(|d| (d, String::new()))?;
             println!(
-                "✓ Synchronized KPM mirror from `{}` -> `{}` ({} new/updated, {} up-to-date)",
+                "✓ Synchronized Vellyum mirror from `{}` -> `{}` ({} new/updated, {} up-to-date)",
                 rep.from_registry,
                 rep.dest_dir.display(),
                 rep.synced_count,

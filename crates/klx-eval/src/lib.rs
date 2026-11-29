@@ -106,7 +106,7 @@ impl Evaluator {
                             "E0201",
                             &self.file,
                             imp.span,
-                            format!("installed KPM package `{}` not found in `.kollyx/packages/`", pkg_spec),
+                            format!("installed Vellyum package `{}` not found in `.kollyx/packages/`", pkg_spec),
                         )
                         .with_hint(format!("run `kollyx install {}` first", pkg_spec))
                     })?

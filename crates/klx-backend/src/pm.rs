@@ -20,7 +20,7 @@ use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
 use crate::compile_all_targets;
 use crate::klxpkg::{encode_klxpkg_container, has_klxpkg_magic, read_and_verify_stream};
 
-pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.kollyx.org/packages";
+pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.vellyum.com/packages";
 
 #[derive(Debug, Clone)]
 pub enum KpmRegistry {
@@ -494,7 +494,7 @@ pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
 }
 
 /// Builds an ordered failover chain of registries:
-/// 1. Primary (`--registry` / `package.registry` / `KOLLYX_REGISTRY` / `https://api.kollyx.org/packages`)
+/// 1. Primary (`--registry` / `package.registry` / `KOLLYX_REGISTRY` / `https://api.vellyum.com/packages`)
 /// 2. Explicit `--mirror` flags + `package.mirrors` + `KOLLYX_MIRRORS` env var
 /// 3. Project-local `.kollyx/registry` cache as final offline fallback
 pub fn build_registry_chain(
@@ -1048,7 +1048,7 @@ pub fn install_packages_with_options(
             "E0973",
             "kollyx install",
             Span::NONE,
-            "no reachable KPM registries or mirrors returned any packages",
+            "no reachable Vellyum registries or mirrors returned any packages",
         ));
     }
 
@@ -1330,7 +1330,7 @@ pub fn search_registry_with_mirrors(
         }
     }
     Err(last_err.unwrap_or_else(|| {
-        Diagnostic::error("E0977", "kollyx search", Span::NONE, "no KPM registries available")
+        Diagnostic::error("E0977", "kollyx search", Span::NONE, "no Vellyum registries available")
     }))
 }
 
@@ -1731,7 +1731,7 @@ fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
         );
     }
 
-    let mut out = String::from("# Kollyx Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
+    let mut out = String::from("# Vellyum Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
     for (name, (ver, kind, reg, b3, deps)) in existing {
         out.push_str("[[package]]\n");
         out.push_str(&format!("name = \"{}\"\n", name));
@@ -1774,15 +1774,15 @@ pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), D
             "E0976",
             "kollyx registry serve",
             Span::NONE,
-            format!("failed to bind KPM registry server on `http://{}`: {}", addr, e),
+            format!("failed to bind Vellyum registry server on `http://{}`: {}", addr, e),
         )
     })?;
 
     println!(
-        "📦 Kollyx Package & Paper Registry (KPM) listening on http://{}\n   \
-         ├─ Web Portal:   http://{}/\n   \
-         ├─ Index API:    http://{}/api/index.json\n   \
-         ├─ Publish API:  POST http://{}/api/publish\n   \
+        "📦 Velluym listening on http://{}\n   \
+         ├─ Web Portal:   https://{}/\n   \
+         ├─ Index API:    http://{}/index.json\n   \
+         ├─ Publish API:  POST http://{}/publish\n   \
          └─ Storage Dir:  {}\n",
         addr,
         addr,
@@ -1848,7 +1848,7 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
         }
     }
 
-    if method == "POST" && path == "/api/publish" {
+    if method == "POST" && (path == "/publish" || path == "/api/publish") {
         let pqc_alg = extract_http_header(&header_str, "x-kollyx-pqc-alg");
         let pqc_pubkey = extract_http_header(&header_str, "x-kollyx-pqc-pubkey");
         let pqc_sig = extract_http_header(&header_str, "x-kollyx-pqc-sig");
@@ -2098,7 +2098,7 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Kollyx Package &amp; Paper Registry (KPM)</title>
+  <title>Vellyum — Kollyx Package &amp; Paper Registry</title>
   <style>
     body {{ font-family: "Inter", system-ui, sans-serif; background: #0f172a; color: #f1f5f9; max-width: 960px; margin: 2.5rem auto; padding: 0 1.25rem; }}
     header {{ border-bottom: 1px solid #334155; padding-bottom: 1rem; margin-bottom: 2rem; }}
@@ -2125,7 +2125,7 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
 <body>
   <header>
     <h1>📦 Kollyx Package &amp; Paper Registry</h1>
-    <div class="sub">Self-hosted KPM registry for reusable <code>.klx</code> packages, preprints, PDFs, and verified proofs</div>
+    <div class="sub">Vellyum registry for reusable <code>.klx</code> packages, preprints, PDFs, and verified proofs</div>
   </header>
   <main>{cards}</main>
 </body>
@@ -2170,7 +2170,7 @@ fn publish_over_http(
     pkg_bytes: &[u8],
     token: Option<&str>,
 ) -> Result<(), Diagnostic> {
-    let publish_url = format!("{}/api/publish", base_url);
+    let publish_url = format!("{}/publish", base_url.trim_end_matches('/'));
     if publish_url.starts_with("https://") {
         return curl_post_bytes(&publish_url, entry, pkg_bytes, token);
     }
@@ -2181,7 +2181,7 @@ fn publish_over_http(
             "E0977",
             "kollyx publish",
             Span::NONE,
-            format!("failed to connect to KPM registry `{}`: {}", base_url, e),
+            format!("failed to connect to Vellyum registry `{}`: {}", base_url, e),
         )
     })?;
     let auth_hdr = token
@@ -2352,7 +2352,7 @@ fn parse_http_host_and_path(url: &str) -> Result<(String, String), Diagnostic> {
                 "E0977",
                 "kollyx kpm",
                 Span::NONE,
-                format!("remote KPM client supports `http://` registries (got `{}`)", url),
+                format!("remote Vellyum client supports `http://` registries (got `{}`)", url),
             )
         })?;
     let (host, path) = match without_scheme.find('/') {

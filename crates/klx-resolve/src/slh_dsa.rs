@@ -35,7 +35,7 @@ pub const SK_BYTES: usize = 4 * N;
 /// Signature size = 7856 bytes.
 pub const SIG_BYTES: usize = (1 + K * (1 + A) + H + D * LEN) * N;
 
-/// Default domain-separation context for Kollyx KPM signatures.
+/// Default domain-separation context for Kollyx / Vellyum PQC signatures.
 pub const KOLLYX_PQC_CONTEXT: &[u8] = b"kollyx-kpm-slh-dsa-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
