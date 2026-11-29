@@ -489,17 +489,13 @@ pub fn verify_kpm_entry_pqc(entry: &KpmEntry) -> Result<Option<String>, String> 
 }
 
 pub fn default_local_registry(base_dir: &Path) -> KpmRegistry {
-    let home = env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| base_dir.to_path_buf());
-    KpmRegistry::LocalDir(home.join(".kollyx").join("registry"))
+    KpmRegistry::LocalDir(base_dir.join(".kollyx").join("registry"))
 }
 
 /// Builds an ordered failover chain of registries:
 /// 1. Primary (`--registry` / `package.registry` / `KOLLYX_REGISTRY` / `https://api.kollyx.org/packages`)
 /// 2. Explicit `--mirror` flags + `package.mirrors` + `KOLLYX_MIRRORS` env var
-/// 3. Local `~/.kollyx/registry` cache as final offline fallback
+/// 3. Project-local `.kollyx/registry` cache as final offline fallback
 pub fn build_registry_chain(
     primary: Option<&str>,
     extra_mirrors: &[String],
@@ -1156,6 +1152,15 @@ pub fn install_packages_with_options(
             } else {
                 pkg_bytes
             };
+
+            // Cache downloaded archive inside `<project>/.kollyx/cache/`
+            let cache_dir = base_dir.join(".kollyx").join("cache");
+            if fs::create_dir_all(&cache_dir).is_ok() {
+                let _ = fs::write(
+                    cache_dir.join(format!("{}-{}.klxpkg", matched.name, matched.version)),
+                    &plain_pkg_bytes,
+                );
+            }
 
             let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
                 Ok(t) => t,

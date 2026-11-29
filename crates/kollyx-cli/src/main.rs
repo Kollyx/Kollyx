@@ -1038,7 +1038,12 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Install && args.pkg_spec.is_some() {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
+        let project_dir = locate_klx_file(args)
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(cwd);
+        let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &project_dir);
         let kem_dk = if let Some(kp) = &args.kem_key {
             Some(load_ml_kem_secret_key(kp).map_err(|d| (d, String::new()))?)
         } else {
@@ -1048,7 +1053,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             args.pkg_spec.as_deref(),
             None,
             &chain,
-            &cwd,
+            &project_dir,
             &InstallOptions {
                 kem_secret_key: kem_dk,
                 require_pqc: args.require_pqc,

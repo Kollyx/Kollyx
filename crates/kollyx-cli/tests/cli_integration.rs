@@ -169,6 +169,9 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
     assert!(consumer_dir
         .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
         .exists());
+    assert!(consumer_dir
+        .join(".kollyx/cache/cli-alg-0.1.0.klxpkg")
+        .exists());
 
     let yank_out = Command::new(kollyx_bin())
         .args(["yank", "cli-alg@0.1.0", "--registry"])
