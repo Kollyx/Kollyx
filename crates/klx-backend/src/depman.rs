@@ -30,8 +30,8 @@ use klx_syntax::{Diagnostic, Span};
 
 use crate::pm::{
     decompress_gzip, extract_ustar_archive, http_get_bytes, install_packages_with_options,
-    parse_klx_dependencies_fallback, unwrap_klxpkg_payload, update_kpm_lockfile, InstallOptions,
-    InstallReport, KpmRegistry,
+    parse_klx_dependencies_fallback, read_lockfile, semver_matches, unwrap_klxpkg_payload,
+    update_kpm_lockfile, InstallOptions, InstallReport, KpmRegistry, LockedPackage, LOCKFILE,
 };
 
 /// File name of the dependency manifest, located at the project root.
@@ -575,13 +575,107 @@ fn registry_spec(name: &str, req: &str) -> String {
     }
 }
 
-/// Installs every dependency declared in `vellyum.toml`, honouring each entry's source.
+fn is_registry_origin(lp: &LockedPackage) -> bool {
+    !lp.registry.starts_with("git+") && !lp.registry.starts_with("external:")
+}
+
+/// Turns a `name` + requirement into an install spec, pinned to the `vellyum.lock` version when
+/// that version still satisfies the requirement. Under `--locked`, an unpinned dependency is an error.
+fn pin_spec(
+    lock: &BTreeMap<String, LockedPackage>,
+    name: &str,
+    req: &str,
+    locked: bool,
+) -> Result<String, Diagnostic> {
+    match lock.get(name) {
+        Some(lp) if is_registry_origin(lp) && semver_matches(&lp.version, req) => {
+            Ok(format!("{}@={}", name, lp.version))
+        }
+        _ if locked => Err(Diagnostic::error(
+            "E0994",
+            "kollyx install --locked",
+            Span::NONE,
+            format!(
+                "`{}` ({}) is not pinned in `{}` or the pinned version no longer satisfies it",
+                name,
+                if req.trim().is_empty() { "*" } else { req.trim() },
+                LOCKFILE
+            ),
+        )
+        .with_hint("run `kollyx install` without `--locked` to update the lockfile")),
+        _ => Ok(registry_spec(name, req)),
+    }
+}
+
+/// Installs every dependency declared in `vellyum.toml`, honouring each entry's source and
+/// `vellyum.lock`.
 ///
-/// Registry dependencies come from Vellyum (with mirrors from `registries`); `git` / `external`
-/// entries use their explicit source. Transitive dependencies of non-registry packages are
-/// resolved from the registry.
+/// * Registry dependencies come from Vellyum (with mirrors from `registries`) and are pinned to the
+///   locked version when it still satisfies the manifest requirement.
+/// * `git` / `external` entries use their explicit source.
+/// * Transitive dependencies of non-registry packages are resolved from the registry.
+/// * A package whose digest differs from the locked one is rejected (E0995); with
+///   `opts.locked`, every dependency must already be pinned (E0994).
 pub fn install_manifest_dependencies(
     manifest: &DependencyManifest,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    opts: &InstallOptions,
+) -> Result<Vec<InstallReport>, Diagnostic> {
+    let lock = read_lockfile(base_dir);
+    let mut pinned = manifest.clone();
+    for (name, source) in pinned.dependencies.iter_mut() {
+        match source {
+            DependencySource::Registry(req) => {
+                let spec = pin_spec(&lock, name, req, opts.locked)?;
+                if let Some((_, pinned_req)) = spec.split_once('@') {
+                    *req = pinned_req.to_string();
+                }
+            }
+            _ if opts.locked && !lock.contains_key(name) => {
+                return Err(Diagnostic::error(
+                    "E0994",
+                    "kollyx install --locked",
+                    Span::NONE,
+                    format!("`{}` is not pinned in `{}`", name, LOCKFILE),
+                )
+                .with_hint("run `kollyx install` without `--locked` to update the lockfile"));
+            }
+            _ => {}
+        }
+    }
+
+    let reports = install_manifest_dependencies_unchecked(&pinned, &lock, registries, base_dir, opts)?;
+
+    for r in &reports {
+        let Some(lp) = lock.get(&r.name) else {
+            continue;
+        };
+        let moving_git = lp.registry.starts_with("git+") && !opts.locked;
+        if lp.version == r.version
+            && !lp.blake3.is_empty()
+            && !r.blake3.is_empty()
+            && lp.blake3 != r.blake3
+            && !moving_git
+        {
+            return Err(Diagnostic::error(
+                "E0995",
+                "kollyx install",
+                Span::NONE,
+                format!(
+                    "integrity mismatch for `{}@{}`: `{}` pins {}, but the downloaded content hashes to {}",
+                    r.name, r.version, LOCKFILE, lp.blake3, r.blake3
+                ),
+            )
+            .with_hint("the package changed after it was locked; verify its source, then delete its entry from the lockfile to re-lock"));
+        }
+    }
+    Ok(reports)
+}
+
+fn install_manifest_dependencies_unchecked(
+    manifest: &DependencyManifest,
+    lock: &BTreeMap<String, LockedPackage>,
     registries: &[KpmRegistry],
     base_dir: &Path,
     opts: &InstallOptions,
@@ -628,8 +722,12 @@ pub fn install_manifest_dependencies(
             {
                 continue;
             }
+            let (dep_name_only, dep_req) = dep_spec
+                .split_once('@')
+                .unwrap_or((dep_spec.as_str(), "*"));
+            let dep_install_spec = pin_spec(lock, dep_name_only, dep_req, opts.locked)?;
             let rs = install_packages_with_options(
-                Some(&dep_spec),
+                Some(&dep_install_spec),
                 None,
                 registries,
                 base_dir,

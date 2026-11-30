@@ -68,13 +68,20 @@ pub struct Evaluator {
     pub plan: BuildPlan,
     pub docs: BTreeMap<usize, String>,
     pub cur_file: String,
+    /// Directory of the module currently being evaluated (relative imports resolve against it).
+    pub cur_dir: PathBuf,
+    /// Canonical paths of the modules currently being imported (cycle detection).
+    pub import_stack: Vec<PathBuf>,
 }
 
 impl Evaluator {
     pub fn new(ctx: EvalContext, base_dir: impl Into<PathBuf>, file: impl Into<String>) -> Self {
+        let base_dir: PathBuf = base_dir.into();
         Self {
             ctx,
-            base_dir: base_dir.into(),
+            cur_dir: base_dir.clone(),
+            import_stack: Vec::new(),
+            base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
             fns: BTreeMap::new(),
@@ -96,30 +103,66 @@ impl Evaluator {
         Ok(self.plan)
     }
 
+    fn resolve_import(&self, imp: &klx_syntax::ImportStmt) -> Result<PathBuf, Diagnostic> {
+        let raw = imp.path.as_str();
+        let pkg_spec = raw
+            .strip_prefix("pkg:")
+            .or_else(|| raw.strip_prefix("kpm:"))
+            .or_else(|| is_bare_package_specifier(raw).then_some(raw));
+        if let Some(spec) = pkg_spec {
+            return resolve_installed_pkg_entry(&self.base_dir, spec).ok_or_else(|| {
+                Diagnostic::error(
+                    "E0201",
+                    &self.file,
+                    imp.span,
+                    format!("installed Vellyum package module `{}` not found in `.kollyx/packages/`", spec),
+                )
+                .with_hint(format!(
+                    "run `kollyx install {}` first (syntax: `import \"name[@ver][/module]\" as alias;`)",
+                    spec.split(['/', '@']).next().unwrap_or(spec)
+                ))
+            });
+        }
+        let mut p = self.cur_dir.join(raw);
+        if !p.exists() {
+            for cand in [self.base_dir.join(raw), Path::new(".").join(raw)] {
+                if cand.exists() {
+                    p = cand;
+                    break;
+                }
+            }
+        }
+        Ok(p)
+    }
+
     fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
         self.record_doc_for_stmt(stmt, ns);
         match stmt {
             Stmt::Import(imp) => {
-                let resolved_path = if let Some(pkg_spec) = imp.path.strip_prefix("pkg:").or_else(|| imp.path.strip_prefix("kpm:")) {
-                    resolve_installed_pkg_entry(&self.base_dir, pkg_spec).ok_or_else(|| {
-                        Diagnostic::error(
-                            "E0201",
-                            &self.file,
-                            imp.span,
-                            format!("installed Vellyum package `{}` not found in `.kollyx/packages/`", pkg_spec),
-                        )
-                        .with_hint(format!("run `kollyx install {}` first", pkg_spec))
-                    })?
-                } else {
-                    let mut p = self.base_dir.join(&imp.path);
-                    if !p.exists() {
-                        let cwd_candidate = Path::new(".").join(&imp.path);
-                        if cwd_candidate.exists() {
-                            p = cwd_candidate;
-                        }
-                    }
-                    p
-                };
+                let resolved_path = self.resolve_import(imp)?;
+                let canonical =
+                    fs::canonicalize(&resolved_path).unwrap_or_else(|_| resolved_path.clone());
+                if self.import_stack.contains(&canonical) {
+                    let mut chain: Vec<String> = self
+                        .import_stack
+                        .iter()
+                        .map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string())
+                        .collect();
+                    chain.push(
+                        canonical
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("?")
+                            .to_string(),
+                    );
+                    return Err(Diagnostic::error(
+                        "E0202",
+                        &self.file,
+                        imp.span,
+                        format!("circular import detected: {}", chain.join(" -> ")),
+                    )
+                    .with_hint("break the cycle by moving shared declarations into a third module"));
+                }
                 let src = fs::read_to_string(&resolved_path).map_err(|e| {
                     Diagnostic::error(
                         "E0201",
@@ -137,12 +180,27 @@ impl Evaluator {
                     &mut self.cur_file,
                     resolved_path.to_string_lossy().to_string(),
                 );
+                let saved_dir = std::mem::replace(
+                    &mut self.cur_dir,
+                    resolved_path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| self.base_dir.clone()),
+                );
+                self.import_stack.push(canonical);
                 let alias = imp.alias.as_deref();
+                let mut result = Ok(());
                 for sub_stmt in &imported_prog.statements {
-                    self.eval_stmt(sub_stmt, alias)?;
+                    if let Err(e) = self.eval_stmt(sub_stmt, alias) {
+                        result = Err(e);
+                        break;
+                    }
                 }
+                self.import_stack.pop();
                 self.docs = saved_docs;
                 self.cur_file = saved_file;
+                self.cur_dir = saved_dir;
+                result?;
             }
             Stmt::Prelude(p) => self.eval_prelude(p, ns),
             Stmt::VarDecl(v) => {
@@ -1567,30 +1625,105 @@ pub fn evaluate_file(path: &Path, ctx: EvalContext) -> Result<BuildPlan, Diagnos
     Evaluator::new(ctx, base_dir, file_str).eval_program(&program)
 }
 
+/// `true` for module specifiers that name an installed package (`core-math`, `core-math/vectors`,
+/// `core-math@0.2.1/vectors`) rather than a file path (`./shared/macros.klx`).
+fn is_bare_package_specifier(spec: &str) -> bool {
+    !spec.is_empty()
+        && !spec.starts_with('.')
+        && !spec.starts_with('/')
+        && !spec.contains('\\')
+        && !spec.contains(':')
+        && !spec.ends_with(".klx")
+        && !spec.ends_with(".tex")
+}
+
+/// Version recorded for `name` in `<base_dir>/vellyum.lock`, if any.
+fn locked_package_version(base_dir: &Path, name: &str) -> Option<String> {
+    let raw = fs::read_to_string(base_dir.join("vellyum.lock")).ok()?;
+    let mut cur_name = String::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t == "[[package]]" {
+            cur_name.clear();
+        } else if let Some(v) = lock_str_value(t, "name") {
+            cur_name = v;
+        } else if let Some(v) = lock_str_value(t, "version") {
+            if cur_name == name {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn lock_str_value(line: &str, key: &str) -> Option<String> {
+    let rest = line.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
+    rest.strip_prefix('"')?.strip_suffix('"').map(str::to_string)
+}
+
+fn version_sort_key(v: &str) -> Vec<u64> {
+    v.split(['.', '-', '+'])
+        .map(|p| p.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Resolves `name[@ver][/module]` to a `.klx` file inside `.kollyx/packages/`.
+///
+/// Version choice: explicit `@ver`, else the version pinned in `vellyum.lock`, else the highest
+/// installed. Module choice: none → `kollyx.klx`; `sub` → `sub.klx`, `sub/mod.klx` or `sub/kollyx.klx`.
 fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
-    let (pkg_name, req_ver) = match spec.split_once('@') {
-        Some((n, v)) => (n.trim(), Some(v.trim())),
-        None => (spec.trim(), None),
+    let spec = spec.trim();
+    let (head, sub) = match spec.split_once('/') {
+        Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
+        None => (spec, None),
     };
+    let (pkg_name, req_ver) = match head.split_once('@') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (head.trim(), None),
+    };
+    if pkg_name.is_empty() || pkg_name.contains("..") {
+        return None;
+    }
+    if sub.is_some_and(|s| s.contains("..") || s.contains('\\') || s.contains(':')) {
+        return None;
+    }
     let pkg_root = base_dir.join(".kollyx").join("packages").join(pkg_name);
     if !pkg_root.exists() {
         return None;
     }
+    let entry_in = |dir: &Path| -> Option<PathBuf> {
+        match sub {
+            None => Some(dir.join("kollyx.klx")).filter(|p| p.exists()),
+            Some(s) => [
+                dir.join(format!("{}.klx", s)),
+                dir.join(s).join("mod.klx"),
+                dir.join(s).join("kollyx.klx"),
+            ]
+            .into_iter()
+            .find(|p| p.exists()),
+        }
+    };
     if let Some(ver) = req_ver {
-        let cand = pkg_root.join(ver).join("kollyx.klx");
-        if cand.exists() {
-            return Some(cand);
+        if !ver.contains("..") {
+            if let Some(found) = entry_in(&pkg_root.join(ver)) {
+                return Some(found);
+            }
+        }
+    } else if let Some(locked) = locked_package_version(base_dir, pkg_name) {
+        if let Some(found) = entry_in(&pkg_root.join(locked)) {
+            return Some(found);
         }
     }
-    // Otherwise pick the highest installed version directory
     let mut versions: Vec<PathBuf> = fs::read_dir(&pkg_root)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.join("kollyx.klx").exists())
+        .filter(|p| p.is_dir() && entry_in(p).is_some())
         .collect();
-    versions.sort();
-    versions.pop().map(|v| v.join("kollyx.klx"))
+    versions.sort_by_key(|p| {
+        version_sort_key(p.file_name().and_then(|n| n.to_str()).unwrap_or(""))
+    });
+    versions.pop().and_then(|v| entry_in(&v))
 }
 
 fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String, FormalStatus, ProverKind) {

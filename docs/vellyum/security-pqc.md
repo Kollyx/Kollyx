@@ -36,7 +36,7 @@ kollyx install secret-exam@1.0.0 --kem-key ~/.kollyx/keys/ml-kem-768.key
 
 ## Reproducibility Capsule (`kollyx capsule`)
 
-Builds `dist/capsules/<project>-<version>-capsule.tar.gz` (containing `kollyx.klx`, manuscripts, `kollyx.lock`, `kpm.lock`, `paper.pdf`, `CAPSULE_MANIFEST.json`, and an `SLH-DSA`-signed `.sig.json` sidecar):
+Builds `dist/capsules/<project>-<version>-capsule.tar.gz` (containing `kollyx.klx`, manuscripts, `kollyx.lock`, `vellyum.lock`, `paper.pdf`, `CAPSULE_MANIFEST.json`, and an `SLH-DSA`-signed `.sig.json` sidecar):
 
 ```bash
 kollyx capsule

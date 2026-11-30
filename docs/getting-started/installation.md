@@ -16,7 +16,7 @@ The compiled binary is `kollyx` (`target/release/kollyx` or `target/release/koll
 my-paper/
 ├── kollyx.klx          # Main project specification
 ├── kollyx.lock         # Lockfile for scientific sources and formal proofs
-├── kpm.lock            # Vellyum dependency lockfile
+├── vellyum.lock        # Vellyum dependency lockfile
 ├── src/                # Input .tex / .md files
 ├── generated/          # Auto-generated .bib files
 ├── dist/               # Compiled artifacts (PDF, HTML, LaTeX, capsules)

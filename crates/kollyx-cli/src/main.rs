@@ -1106,6 +1106,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             require_pqc: args.require_pqc,
             tofu: true,
             trust_store_path: args.trust_store.clone(),
+            locked: args.locked,
         };
         let name_hint = args
             .pkg_spec
@@ -1310,6 +1311,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             require_pqc: args.require_pqc,
             tofu: true,
             trust_store_path: args.trust_store.clone(),
+            locked: args.locked,
         };
         let manifest = DependencyManifest::load(base_dir)
             .map_err(|d| (d, dsl_source.clone()))?

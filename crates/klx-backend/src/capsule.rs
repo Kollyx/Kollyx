@@ -1,5 +1,5 @@
 //! Reproducibility Capsule (`kollyx capsule`) for Zenodo, Software Heritage, and journal appendices.
-//! Packages `kollyx.klx`, manuscripts, `kollyx.lock`, `kpm.lock`, compiled `paper.pdf`,
+//! Packages `kollyx.klx`, manuscripts, `kollyx.lock`, `vellyum.lock`, compiled `paper.pdf`,
 //! `CAPSULE_MANIFEST.json` (BLAKE3 inventory), and a post-quantum `SLH-DSA` signature.
 
 use std::fs;
@@ -119,9 +119,9 @@ pub fn build_reproducibility_capsule(
             resolution.lockfile.to_toml().into_bytes(),
         );
     }
-    let kpm_lock = base_dir.join("kpm.lock");
-    if let Ok(b) = fs::read(&kpm_lock) {
-        push_unique("kpm.lock".to_string(), b);
+    let vellyum_lock = base_dir.join("vellyum.lock");
+    if let Ok(b) = fs::read(&vellyum_lock) {
+        push_unique("vellyum.lock".to_string(), b);
     }
 
     for extra in ["README.md", "LICENSE"] {
@@ -402,7 +402,7 @@ mod tests {
         "#;
         let klx_path = tmp.join("kollyx.klx");
         fs::write(&klx_path, klx).unwrap();
-        fs::write(tmp.join("kpm.lock"), "version = 1\n").unwrap();
+        fs::write(tmp.join("vellyum.lock"), "version = 1\n").unwrap();
 
         let prog = parse_str(klx, "kollyx.klx").unwrap();
         let plan = Evaluator::new(EvalContext::default(), &tmp, "kollyx.klx")
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(rep.pqc_alg.as_deref(), Some("SLH-DSA-128s"));
         assert!(rep.files.iter().any(|f| f.archive_path == "kollyx.klx"));
         assert!(rep.files.iter().any(|f| f.archive_path == "kollyx.lock"));
-        assert!(rep.files.iter().any(|f| f.archive_path == "kpm.lock"));
+        assert!(rep.files.iter().any(|f| f.archive_path == "vellyum.lock"));
         assert!(rep.files.iter().any(|f| f.archive_path == "paper.pdf"));
 
         let gz = fs::read(&rep.archive_path).unwrap();

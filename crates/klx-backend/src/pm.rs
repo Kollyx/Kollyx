@@ -964,6 +964,9 @@ pub struct InstallOptions {
     pub require_pqc: bool,
     pub tofu: bool,
     pub trust_store_path: Option<PathBuf>,
+    /// Frozen install (`--locked`): every dependency must already be pinned in `vellyum.lock`,
+    /// and nothing may resolve to a different version or digest.
+    pub locked: bool,
 }
 
 impl Default for InstallOptions {
@@ -973,6 +976,7 @@ impl Default for InstallOptions {
             require_pqc: false,
             tofu: true,
             trust_store_path: None,
+            locked: false,
         }
     }
 }
@@ -1678,54 +1682,95 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
     })
 }
 
-pub(crate) fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
-    let lock_path = base_dir.join("kpm.lock");
-    let mut existing: BTreeMap<String, (String, String, String, String, Vec<String>)> = BTreeMap::new();
-    if let Ok(raw) = fs::read_to_string(&lock_path) {
-        let mut cur_name = String::new();
-        let mut cur_ver = String::new();
-        let mut cur_kind = String::new();
-        let mut cur_reg = String::new();
-        let mut cur_sha = String::new();
-        let mut cur_deps: Vec<String> = Vec::new();
-        for line in raw.lines() {
-            let t = line.trim();
-            if t == "[[package]]" {
-                if !cur_name.is_empty() {
-                    existing.insert(
-                        cur_name.clone(),
-                        (cur_ver.clone(), cur_kind.clone(), cur_reg.clone(), cur_sha.clone(), cur_deps.clone()),
-                    );
-                }
-                cur_name.clear();
-                cur_ver.clear();
-                cur_kind.clear();
-                cur_reg.clear();
-                cur_sha.clear();
-                cur_deps.clear();
-            } else if let Some(v) = extract_toml_str(t, "name") {
-                cur_name = v;
-            } else if let Some(v) = extract_toml_str(t, "version") {
-                cur_ver = v;
-            } else if let Some(v) = extract_toml_str(t, "kind") {
-                cur_kind = v;
-            } else if let Some(v) = extract_toml_str(t, "registry") {
-                cur_reg = v;
-            } else if let Some(v) = extract_toml_str(t, "blake3") {
-                cur_sha = v;
-            } else if let Some(rest) = t.strip_prefix("dependencies").and_then(|s| s.trim_start().strip_prefix('=')) {
-                let inner = rest.trim().trim_start_matches('[').trim_end_matches(']');
-                cur_deps = inner
-                    .split(',')
-                    .map(|s| s.trim().trim_matches('"').to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-            }
+/// Dependency lockfile written next to `vellyum.toml` / `kollyx.klx`.
+pub const LOCKFILE: &str = "vellyum.lock";
+/// Pre-rename lockfile name, still read as a fallback when `vellyum.lock` does not exist.
+const LEGACY_LOCKFILE: &str = "kpm.lock";
+
+type LockTuple = (String, String, String, String, Vec<String>);
+
+/// One pinned package in `vellyum.lock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedPackage {
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    /// Where it came from: registry URL/path, `git+<url>[#rev]` or `external:<src>`.
+    pub registry: String,
+    pub blake3: String,
+    pub dependencies: Vec<String>,
+}
+
+fn load_lock_tuples(base_dir: &Path) -> BTreeMap<String, LockTuple> {
+    let mut existing: BTreeMap<String, LockTuple> = BTreeMap::new();
+    let mut path = base_dir.join(LOCKFILE);
+    if !path.exists() {
+        path = base_dir.join(LEGACY_LOCKFILE);
+    }
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return existing;
+    };
+    let mut cur: LockTuple = Default::default();
+    let mut cur_name = String::new();
+    let flush = |name: &mut String, cur: &mut LockTuple, map: &mut BTreeMap<String, LockTuple>| {
+        if !name.is_empty() {
+            map.insert(std::mem::take(name), std::mem::take(cur));
         }
-        if !cur_name.is_empty() {
-            existing.insert(cur_name, (cur_ver, cur_kind, cur_reg, cur_sha, cur_deps));
+        *cur = Default::default();
+    };
+    for line in raw.lines() {
+        let t = line.trim();
+        if t == "[[package]]" {
+            flush(&mut cur_name, &mut cur, &mut existing);
+        } else if let Some(v) = extract_toml_str(t, "name") {
+            cur_name = v;
+        } else if let Some(v) = extract_toml_str(t, "version") {
+            cur.0 = v;
+        } else if let Some(v) = extract_toml_str(t, "kind") {
+            cur.1 = v;
+        } else if let Some(v) = extract_toml_str(t, "registry") {
+            cur.2 = v;
+        } else if let Some(v) = extract_toml_str(t, "blake3") {
+            cur.3 = v;
+        } else if let Some(rest) = t
+            .strip_prefix("dependencies")
+            .and_then(|s| s.trim_start().strip_prefix('='))
+        {
+            let inner = rest.trim().trim_start_matches('[').trim_end_matches(']');
+            cur.4 = inner
+                .split(',')
+                .map(|s| s.trim().trim_matches('"').to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
         }
     }
+    flush(&mut cur_name, &mut cur, &mut existing);
+    existing
+}
+
+/// Reads `vellyum.lock` (falling back to the legacy `kpm.lock`) into a name-indexed map.
+pub fn read_lockfile(base_dir: &Path) -> BTreeMap<String, LockedPackage> {
+    load_lock_tuples(base_dir)
+        .into_iter()
+        .map(|(name, (version, kind, registry, blake3, dependencies))| {
+            (
+                name.clone(),
+                LockedPackage {
+                    name,
+                    version,
+                    kind,
+                    registry,
+                    blake3,
+                    dependencies,
+                },
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
+    let lock_path = base_dir.join(LOCKFILE);
+    let mut existing = load_lock_tuples(base_dir);
 
     for rep in installed {
         existing.insert(
@@ -1740,7 +1785,7 @@ pub(crate) fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) 
         );
     }
 
-    let mut out = String::from("# Vellyum Package Manager Lockfile (kpm.lock) — @generated\nversion = 1\n\n");
+    let mut out = String::from("# Vellyum Lockfile (vellyum.lock) — @generated\nversion = 1\n\n");
     for (name, (ver, kind, reg, b3, deps)) in existing {
         out.push_str("[[package]]\n");
         out.push_str(&format!("name = \"{}\"\n", name));
@@ -3192,7 +3237,7 @@ mod tests {
         assert!(consumer_dir
             .join(".kollyx/packages/comm-alg/0.2.0/kollyx.klx")
             .exists());
-        assert!(consumer_dir.join("kpm.lock").exists());
+        assert!(consumer_dir.join("vellyum.lock").exists());
 
         // 3. Consumer imports `pkg:comm-alg@0.2.0` and builds!
         let consumer_klx = r#"
@@ -3314,7 +3359,7 @@ mod tests {
         assert_eq!(trans_rep[0].version, "1.1.3");
         assert_eq!(trans_rep[1].name, "leaf-math");
         assert_eq!(trans_rep[1].version, "0.2.4");
-        let lock_txt = fs::read_to_string(trans_consumer.join("kpm.lock")).unwrap();
+        let lock_txt = fs::read_to_string(trans_consumer.join("vellyum.lock")).unwrap();
         assert!(lock_txt.contains("leaf-math@^0.2.0"));
 
         // 7. Test signed `yank_package` + install rejection
@@ -3417,6 +3462,7 @@ mod tests {
                 tofu: true,
                 trust_store_path: Some(trust_path.clone()),
                 kem_secret_key: None,
+                locked: false,
             },
         );
         assert!(unsigned_err.is_err());
@@ -3432,6 +3478,7 @@ mod tests {
                 tofu: true,
                 trust_store_path: Some(trust_path.clone()),
                 kem_secret_key: Some(bob_kem.decapsulation_key),
+                locked: false,
             },
         );
         assert!(tofu_ok.is_ok());
@@ -3472,6 +3519,7 @@ mod tests {
                 tofu: true,
                 trust_store_path: Some(trust_path),
                 kem_secret_key: Some(bob_kem.decapsulation_key),
+                locked: false,
             },
         );
         assert!(rogue_err.is_err());

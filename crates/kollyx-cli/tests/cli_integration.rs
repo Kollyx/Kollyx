@@ -183,6 +183,53 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
     let manifest = fs::read_to_string(consumer_dir.join("vellyum.toml")).unwrap();
     assert!(manifest.contains("cli-alg = \"^0.1.0\""), "manifest: {}", manifest);
 
+    // The resolved graph is pinned in `vellyum.lock`; a frozen (`--locked`) install reproduces it.
+    let lock_path = consumer_dir.join("vellyum.lock");
+    let lock_txt = fs::read_to_string(&lock_path).unwrap();
+    assert!(lock_txt.contains("name = \"cli-alg\""), "lock: {}", lock_txt);
+    assert!(lock_txt.contains("version = \"0.1.0\""), "lock: {}", lock_txt);
+    let locked_out = Command::new(kollyx_bin())
+        .current_dir(&consumer_dir)
+        .args(["install", "--locked", "--registry"])
+        .arg(&reg_dir)
+        .arg("--trust-store")
+        .arg(&trust_file)
+        .output()
+        .unwrap();
+    assert!(
+        locked_out.status.success(),
+        "kollyx install --locked failed: {}",
+        String::from_utf8_lossy(&locked_out.stderr)
+    );
+
+    // A digest that differs from the locked one is rejected as an integrity mismatch.
+    let tampered: String = lock_txt
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("blake3 = ") {
+                format!("blake3 = \"{}\"", "0".repeat(64))
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&lock_path, tampered).unwrap();
+    let tamper_out = Command::new(kollyx_bin())
+        .current_dir(&consumer_dir)
+        .args(["install", "--registry"])
+        .arg(&reg_dir)
+        .arg("--trust-store")
+        .arg(&trust_file)
+        .output()
+        .unwrap();
+    assert!(!tamper_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&tamper_out.stderr).contains("integrity mismatch"),
+        "stderr: {}",
+        String::from_utf8_lossy(&tamper_out.stderr)
+    );
+
     // `--external` installs an archive from a path/URL and records its source.
     let ext_dir = tmp.join("ext_consumer");
     fs::create_dir_all(&ext_dir).unwrap();
@@ -219,6 +266,20 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
         .exists());
 
+    // `--locked` refuses dependencies that are not pinned in `vellyum.lock`.
+    let _ = fs::remove_file(ext_dir.join("vellyum.lock"));
+    let unpinned_out = Command::new(kollyx_bin())
+        .current_dir(&ext_dir)
+        .args(["install", "--locked"])
+        .output()
+        .unwrap();
+    assert!(!unpinned_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&unpinned_out.stderr).contains("not pinned"),
+        "stderr: {}",
+        String::from_utf8_lossy(&unpinned_out.stderr)
+    );
+
     let yank_out = Command::new(kollyx_bin())
         .args(["yank", "cli-alg@0.1.0", "--registry"])
         .arg(&reg_dir)
@@ -234,6 +295,75 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         .output()
         .unwrap();
     assert!(trust_out.status.success());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
+    let tmp = fresh_tmp("klx_cli_module_imports");
+    let pkgs = tmp.join(".kollyx/packages/mathlib");
+    fs::create_dir_all(pkgs.join("0.1.0/geometry")).unwrap();
+    fs::create_dir_all(pkgs.join("0.2.0")).unwrap();
+
+    fs::write(pkgs.join("0.1.0/kollyx.klx"), "package mathlib { version: \"0.1.0\"; }\n").unwrap();
+    fs::write(pkgs.join("0.1.0/vectors.klx"), "@pi = 3;\n").unwrap();
+    fs::write(pkgs.join("0.1.0/geometry/mod.klx"), "@unit = 1;\n").unwrap();
+    // 0.2.0 is deliberately broken: it must only be loaded when `vellyum.lock` does not pin 0.1.0.
+    fs::write(pkgs.join("0.2.0/kollyx.klx"), "package mathlib { version: \"0.2.0\"; }\n").unwrap();
+    fs::write(pkgs.join("0.2.0/vectors.klx"), "@@ broken\n").unwrap();
+
+    let run_doc = |dir: &PathBuf| {
+        Command::new(kollyx_bin())
+            .current_dir(dir)
+            .args(["doc"])
+            .output()
+            .unwrap()
+    };
+    let app = "package app { version: \"0.1.0\"; kind: \"package\"; description: \"app\"; }\n";
+
+    // Without a lockfile the highest installed version (0.2.0) is used -> broken module is reported.
+    fs::write(tmp.join("kollyx.klx"), format!("import \"mathlib/vectors\" as v;\n{}", app)).unwrap();
+    assert!(!run_doc(&tmp).status.success());
+
+    // `vellyum.lock` pins 0.1.0, so the same bare import now resolves to the healthy version.
+    fs::write(
+        tmp.join("vellyum.lock"),
+        "version = 1\n\n[[package]]\nname = \"mathlib\"\nversion = \"0.1.0\"\nkind = \"package\"\nregistry = \"https://api.vellyum.com/packages\"\nblake3 = \"\"\n",
+    )
+    .unwrap();
+    let pinned = run_doc(&tmp);
+    assert!(pinned.status.success(), "stderr: {}", String::from_utf8_lossy(&pinned.stderr));
+
+    // Explicit version, package root, and `dir/mod.klx` submodules.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        format!(
+            "import \"mathlib@0.1.0/vectors\" as v;\nimport \"mathlib/geometry\" as g;\nimport \"pkg:mathlib\" as m;\n{}",
+            app
+        ),
+    )
+    .unwrap();
+    let multi = run_doc(&tmp);
+    assert!(multi.status.success(), "stderr: {}", String::from_utf8_lossy(&multi.stderr));
+
+    // Unknown module inside an installed package.
+    fs::write(tmp.join("kollyx.klx"), format!("import \"mathlib/missing\" as x;\n{}", app)).unwrap();
+    let missing = run_doc(&tmp);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("not found"));
+
+    // Circular relative imports are detected instead of recursing forever.
+    fs::write(tmp.join("a.klx"), "import \"./b.klx\" as b;\n").unwrap();
+    fs::write(tmp.join("b.klx"), "import \"./a.klx\" as a;\n").unwrap();
+    fs::write(tmp.join("kollyx.klx"), format!("import \"./a.klx\" as a;\n{}", app)).unwrap();
+    let cyc = run_doc(&tmp);
+    assert!(!cyc.status.success());
+    assert!(
+        String::from_utf8_lossy(&cyc.stderr).contains("circular import"),
+        "stderr: {}",
+        String::from_utf8_lossy(&cyc.stderr)
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

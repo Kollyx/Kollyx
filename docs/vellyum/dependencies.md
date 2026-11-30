@@ -35,3 +35,34 @@ pinned = { version = ">=1.0.0, <2.0.0" }                              # Vellyum
 
 Running `kollyx install` without arguments restores every entry. Transitive dependencies of
 `git` / `external` packages (declared in their `kollyx.klx`) are resolved from Vellyum.
+
+
+## `vellyum.lock`
+
+Every install records the resolved graph in `vellyum.lock` (name, version, kind, source, BLAKE3 digest
+and dependencies). The file is generated; commit it.
+
+- **Pinning:** `kollyx install` reuses the locked version of a Vellyum dependency while it still
+  satisfies the `vellyum.toml` requirement, so installs are reproducible even after new releases.
+- **Integrity:** if a package resolves to the *same version* but a different digest than the one
+  locked, the install fails with `E0995` (git dependencies without `--rev` may move and are re-locked).
+- **Frozen installs:** `kollyx install --locked` fails with `E0994` unless every dependency is
+  already pinned, and never updates the lockfile to a different version.
+- **Legacy:** an old `kpm.lock` is read as a fallback and rewritten as `vellyum.lock`.
+
+## Modules and imports
+
+`import "<specifier>" as <alias>;` loads another `.klx` file; its declarations are namespaced under
+the alias.
+
+| Specifier | Resolves to |
+| --- | --- |
+| `"./shared/macros.klx"` | File relative to the importing module |
+| `"core-math"` | `kollyx.klx` of the installed package |
+| `"core-math/vectors"` | `vectors.klx`, `vectors/mod.klx` or `vectors/kollyx.klx` inside the package |
+| `"core-math@0.2.1/vectors"` | Same, pinned to an installed version |
+| `"pkg:core-math"` | Explicit package form (equivalent to the bare name) |
+
+Without `@version`, the version pinned in `vellyum.lock` is used, otherwise the highest installed.
+Relative imports inside a module resolve against **that module's directory**, and circular imports
+are rejected with `E0202` (`circular import detected: a.klx -> b.klx -> a.klx`).
