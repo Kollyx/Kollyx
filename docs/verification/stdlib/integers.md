@@ -1,0 +1,79 @@
+# `std:integers` — Integers
+
+The integers, with a representation in which every integer has exactly one form, and the ring operations and order on them.
+
+```kxp
+import "std:integers";
+```
+
+| | |
+| --- | --- |
+| **Source** | [`stdlib/integers.kxp`](../../../crates/klx-proof/stdlib/integers.kxp) |
+| **Depends on** | [`std:naturals`](naturals.md) |
+| **Used by** | [`std:rationals`](rationals.md) |
+| **Axioms** | none |
+
+## Representation
+
+```kxp
+data Int {
+    nonneg(n: Nat): Int;
+    negSucc(n: Nat): Int;
+}
+```
+
+| Value | Denotes |
+| --- | --- |
+| `Int.nonneg(n)` | `n` (0, 1, 2, …) |
+| `Int.negSucc(n)` | `−(n + 1)` (−1, −2, …) |
+
+This is Lean's representation. Because negative numbers start at `−1`, zero has a single form, `Int.nonneg(Nat.zero)`, and the kernel's `=` is the right equality on `Int`: two integers are equal exactly when they are the same value. Every operation below returns values in this canonical form, so closed computations are checked by `reflexive`.
+
+## Constants and conversions
+
+| Name | Value |
+| --- | --- |
+| `Int.zero` | `Int.nonneg(Nat.zero)` |
+| `Int.one` | `Int.nonneg(Nat.one)` |
+| `Int.ofNat(n)` | `Int.nonneg(n)` |
+| `Int.abs(z)` | the absolute value, as a `Nat` |
+
+## Operations
+
+| Name | Computes | Notes |
+| --- | --- | --- |
+| `Int.neg(z)` | `−z` | `Int.neg(Int.zero)` is `Int.zero`; `nonneg(k + 1)` becomes `negSucc(k)`. |
+| `Int.difference(a, b)` | `a − b` for naturals `a`, `b` | Helper that compares `a` and `b` with `Nat.leb` and subtracts the smaller from the larger. |
+| `Int.add(a, b)` | `a + b` | Four cases on the signs; mixed signs go through `Int.difference`. |
+| `Int.sub(a, b)` | `a − b` | `Int.add(a, Int.neg(b))`. |
+| `Int.mul(a, b)` | `a · b` | Multiplies the magnitudes with `Nat.mul` and fixes the sign. |
+
+## Order
+
+| Name | Meaning |
+| --- | --- |
+| `Int.leb(a, b)` | `Bool.true` when `a ≤ b`. Negatives are below non-negatives; two negatives compare their magnitudes in reverse. |
+| `Int.Le(a, b)` | The proposition `Int.leb(a, b) = Bool.true`. |
+| `Int.Lt(a, b)` | The proposition `Int.leb(b, a) = Bool.false`, that is, not `b ≤ a`. |
+
+Because `Int.Le` and `Int.Lt` are equations between booleans, a closed comparison is proved by `reflexive`.
+
+## Current scope
+
+This module provides the operations and order. The ring laws for `Int` (commutativity, associativity, distributivity) are not proved yet, so `Int` cannot yet be given an instance of `Ring` from [`std:algebra`](algebra.md).
+
+## Examples
+
+```kxp
+import "std:integers";
+
+define minusOne: Int => Int.negSucc(Nat.zero);
+define two: Int => Int.ofNat(Nat.succ(Nat.one));
+
+claim cancel: Int.add(Int.negSucc(Nat.one), two) = Int.zero { reflexive; }
+claim negate: Int.neg(minusOne) = Int.one { reflexive; }
+claim square: Int.mul(minusOne, minusOne) = Int.one { reflexive; }
+claim subtract: Int.sub(Int.one, two) = minusOne { reflexive; }
+claim below: Int.Lt(minusOne, Int.zero) { reflexive; }
+claim magnitude: Int.abs(Int.negSucc(Nat.one)) = Nat.succ(Nat.one) { reflexive; }
+```

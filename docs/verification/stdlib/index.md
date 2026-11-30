@@ -1,0 +1,83 @@
+# Standard Library Reference
+
+This folder documents every file of the proof standard library, one page per module. The overview, with the import table, is in [Proof Standard Library](../stdlib.md). The language itself is described in [Proof Language](../proof-language.md).
+
+The modules live in [`crates/klx-proof/stdlib/`](../../../crates/klx-proof/stdlib/) and are embedded in the `kollyx` executable. An `import "std:name";` line loads a module and everything it depends on. The native kernel checks each declaration when it is loaded, so every lemma on these pages is a checked theorem, not an assumption. A module imported through several paths is checked once per run.
+
+## How to read these pages
+
+Each page has the same sections:
+
+- **Import** — the line to write at the top of a `.kxp` file.
+- **Depends on / Used by** — the modules this one imports, and the modules that import it.
+- **Axioms** — the axioms its declarations depend on. Only `std:classical` has one.
+- **Declarations** — every `data`, `define`, `claim`, and `assume` in the file, with its signature and what it means. `claim` declarations are opaque theorems; `define` declarations are transparent, so the kernel can unfold them during `reflexive` and type checking.
+- **Examples** — complete `.kxp` files. Each one passes `kollyx prove`, and the CLI test `stdlib_reference_examples_are_checked_by_the_kernel` re-checks every block that starts with an `import` line, so the examples cannot drift from the library.
+
+Signatures are copied from the source. `implicit` parameters are inferred at the call site, and `levels(u, v)` declares universe parameters, which are also inferred. A call such as `Nat.mul_comm(a, b)` therefore passes only the explicit arguments.
+
+## Module map
+
+The arrows point from a module to the modules it imports.
+
+```text
+all ─┬─ core ─┬─ logic ── eq
+     │        ├─ function ── logic
+     │        ├─ products ── logic
+     │        └─ rationals ─┬─ integers ── naturals ─┬─ arith ─┬─ nat
+     │                      │                        │         └─ eq
+     │                      │                        └─ logic
+     │                      └─ collections ── naturals
+     ├─ algebra ─┬─ logic
+     │           └─ naturals
+     ├─ sets ─┬─ logic
+     │        └─ collections
+     ├─ real ─┬─ logic
+     │        └─ rationals
+     ├─ linalg ─┬─ algebra
+     │          └─ collections
+     └─ classical ── logic
+```
+
+## Modules
+
+| Module              | Page                            | Contents                                                                                       |
+| ------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `std:eq`          | [eq.md](eq.md)                   | The equality type `Eq` and the `a = b` notation.                                           |
+| `std:nat`         | [nat.md](nat.md)                 | The natural numbers `Nat`.                                                                   |
+| `std:arith`       | [arith.md](arith.md)             | Addition on `Nat` and its first lemmas.                                                      |
+| `std:logic`       | [logic.md](logic.md)             | `True`, `False`, `And`, `Or`, `Exists`, `Not`, `Iff`, and the congruence lemmas. |
+| `std:classical`   | [classical.md](classical.md)     | The excluded middle and the classical reasoning built on it.                                   |
+| `std:function`    | [function.md](function.md)       | Identity, composition, injective, surjective, and bijective functions.                         |
+| `std:products`    | [products.md](products.md)       | `Unit`, `Empty`, `Prod`, `Sum`, `Sigma`, and `Subtype`.                            |
+| `std:naturals`    | [naturals.md](naturals.md)       | `Bool`, arithmetic, order, and the algebra of `Nat`.                                       |
+| `std:integers`    | [integers.md](integers.md)       | The integers `Int`.                                                                          |
+| `std:rationals`   | [rationals.md](rationals.md)     | The rationals `Rat`.                                                                         |
+| `std:collections` | [collections.md](collections.md) | `Option`, `List`, `Fin`, and `Array`.                                                  |
+| `std:algebra`     | [algebra.md](algebra.md)         | Monoids, groups, rings, fields, and modules.                                                   |
+| `std:sets`        | [sets.md](sets.md)               | Predicate sets, finite sets, and orders.                                                       |
+| `std:real`        | [real.md](real.md)               | Cauchy reals as certified expressions.                                                         |
+| `std:linalg`      | [linalg.md](linalg.md)           | Vectors, matrices, and vector spaces.                                                          |
+| `std:core`        | [core.md](core.md)               | The axiom-free bundle for everyday use.                                                        |
+| `std:all`         | [all.md](all.md)                 | Every module, including `std:classical`.                                                     |
+
+## Naming conventions
+
+- Names follow Lean's core library where a counterpart exists: `congrArg`, `Or.elim`, `Nat.mul_comm`, `List.append_assoc`.
+- Declarations about a type live in its namespace: `Nat.add_comm`, `Rat.Equiv`, `Matrix.mul`. A namespace is part of the name; there is no `open`.
+- Propositions start with an uppercase letter (`Nat.Le`, `Set.Subset`, `Function.Injective`); functions and lemmas start with a lowercase letter.
+- Lemma names describe the statement from left to right: `Nat.zero_mul` is `0 * n = 0`, `List.length_append` is `length (xs ++ ys) = length xs + length ys`.
+- A few names from the oldest module have no namespace: `add`, `add_zero`, `zero_add`, `succ_add`, `congr_succ`, `eq_symm`, and `eq_trans` in `std:arith`.
+
+## Equality of structured values
+
+The kernel's `=` is the right equality for `Nat`, `Int`, `List`, and other inductive values with a unique representation. Some types instead provide their own equivalence, because equal values can have different representations or because equality of functions is not provable without an extensionality axiom:
+
+| Type                | Use                                      |
+| ------------------- | ---------------------------------------- |
+| `Rat`             | `Rat.Equiv` (cross multiplication)     |
+| `Real`            | `Real.Equiv` (approximations converge) |
+| `Set(A)`          | `Set.Equiv` (same members)             |
+| `FinSet(A)`       | `FinSet.Equiv` (same members)          |
+| `Vector(A, n)`    | `Vector.Equiv` (pointwise)             |
+| `Matrix(A, r, c)` | `Matrix.Equiv` (pointwise)             |

@@ -1,0 +1,149 @@
+# `std:naturals` — Arithmetic and order on `Nat`
+
+Booleans, the arithmetic operations on `Nat`, decidable comparisons, the order relation `Nat.Le`, and the algebraic laws of addition and multiplication.
+
+```kxp
+import "std:naturals";
+```
+
+| | |
+| --- | --- |
+| **Source** | [`stdlib/naturals.kxp`](../../../crates/klx-proof/stdlib/naturals.kxp) |
+| **Depends on** | [`std:arith`](arith.md), [`std:logic`](logic.md) |
+| **Used by** | [`std:integers`](integers.md), [`std:collections`](collections.md), [`std:algebra`](algebra.md) |
+| **Axioms** | none |
+
+## `Bool`
+
+```kxp
+data Bool { false: Bool; true: Bool; }
+
+define Bool.ifThenElse levels(u)(implicit A: Type[u], b: Bool, yes: A, no: A): A =>
+    Bool.rec(no, yes, b);
+```
+
+`Bool` is data, not a proposition: a `Bool` can be computed and tested, while a `Prop` is proved. `Bool.ifThenElse(b, yes, no)` returns `yes` when `b` is `Bool.true`. The constructors are declared `false` first, so `Bool.rec` takes the `false` case first.
+
+To turn a test into a proposition, compare it with `Bool.true`, as [`std:integers`](integers.md) does with `Int.Le(a, b) => Int.leb(a, b) = Bool.true`.
+
+## Operations
+
+| Name | Definition | Computes |
+| --- | --- | --- |
+| `Nat.one` | `Nat.succ(Nat.zero)` | 1 |
+| `Nat.pred(n)` | recursion on `n` | `n − 1`, with `Nat.pred(Nat.zero) = Nat.zero` |
+| `Nat.add(m, n)` | `add(m, n)` | `m + n` (the [`std:arith`](arith.md) function under its namespaced name) |
+| `Nat.sub(m, n)` | `pred` applied `n` times | truncated subtraction: `m − n`, or `0` when `n > m` |
+| `Nat.mul(m, n)` | recursion on `n` | `m · n`, with `Nat.mul(m, Nat.succ(k)) = add(Nat.mul(m, k), m)` |
+| `Nat.pow(m, n)` | recursion on `n` | `mⁿ`, with `Nat.pow(m, Nat.zero) = Nat.one` |
+
+Every operation recurses on its **second** argument, like `add`. A lemma whose statement has a constructor in the second position (`Nat.mul_succ`, `Nat.add_succ`) therefore holds by computation, while the mirrored statement (`Nat.succ_mul`, `succ_add`) needs induction.
+
+## Boolean tests
+
+| Name | Returns `Bool.true` when |
+| --- | --- |
+| `Nat.isZero(n)` | `n` is `Nat.zero` |
+| `Nat.leb(m, n)` | `m ≤ n` |
+| `Nat.eqb(m, n)` | `m = n` |
+
+`Nat.leb` is defined through `Nat.lebFrom(m)`, which recurses on `m` and returns a function on `n`; this gives the structural recursion on both arguments that the comparison needs. These tests compute, so a closed statement such as `Nat.leb(Nat.one, Nat.zero) = Bool.false` is proved by `reflexive`.
+
+## Order
+
+```kxp
+data Nat.Le: Nat -> Nat -> Prop {
+    zero(n: Nat): Nat.Le(Nat.zero, n);
+    succ(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.Le(Nat.succ(m), Nat.succ(n));
+}
+
+define Nat.Lt(m: Nat, n: Nat): Prop => Nat.Le(Nat.succ(m), n);
+```
+
+`Nat.Le(m, n)` (`m ≤ n`) is an inductive relation: `0 ≤ n` for every `n`, and `m ≤ n` implies `m + 1 ≤ n + 1`. A proof of `Nat.Le(m, n)` is a derivation built from these two rules, so it can be analysed with `Nat.Le.rec`. `Nat.Lt(m, n)` (`m < n`) is `m + 1 ≤ n`.
+
+| Lemma | Statement |
+| --- | --- |
+| `Nat.le_refl(n)` | `n ≤ n` |
+| `Nat.zero_le(n)` | `0 ≤ n` |
+| `Nat.le_succ(n)` | `n ≤ n + 1` |
+| `Nat.succ_le_succ(h)` | `m ≤ n → m + 1 ≤ n + 1` |
+| `Nat.le_of_succ_le_succ(h)` | `m + 1 ≤ n + 1 → m ≤ n` |
+| `Nat.not_succ_le_zero(n)` | `¬(n + 1 ≤ 0)` |
+| `Nat.le_trans(h1, h2)` | `a ≤ b → b ≤ c → a ≤ c` |
+| `Nat.lt_succ_self(n)` | `n < n + 1` |
+| `Nat.lt_irrefl_zero` | `¬(0 < 0)` |
+| `Nat.le_zero_aux(h)` | `a ≤ b → b = 0 → a = 0` (a helper for `not_succ_le_zero`) |
+
+## Addition
+
+| Lemma | Statement | Proof |
+| --- | --- | --- |
+| `Nat.add_succ(m, n)` | `m + (n + 1) = (m + n) + 1` | computation |
+| `Nat.add_one(n)` | `n + 1 = Nat.succ(n)` | computation |
+| `Nat.add_assoc(a, b, c)` | `(a + b) + c = a + (b + c)` | induction on `c` |
+| `Nat.add_comm(m, n)` | `m + n = n + m` | induction on `n` with `zero_add` and `succ_add` |
+| `Nat.add_right_comm(a, b, c)` | `(a + b) + c = (a + c) + b` | rewriting with `add_assoc` and `add_comm` |
+
+`zero_add`, `add_zero`, and `succ_add` are in [`std:arith`](arith.md) without the `Nat.` prefix. The statements use `add`, which `Nat.add` unfolds to, so they also rewrite goals written with `Nat.add`.
+
+## Multiplication
+
+| Lemma | Statement | Proof |
+| --- | --- | --- |
+| `Nat.mul_zero(n)` | `n · 0 = 0` | computation |
+| `Nat.mul_succ(m, n)` | `m · (n + 1) = m · n + m` | computation |
+| `Nat.mul_one(n)` | `n · 1 = n` | `zero_add` |
+| `Nat.zero_mul(n)` | `0 · n = 0` | induction |
+| `Nat.one_mul(n)` | `1 · n = n` | induction |
+| `Nat.succ_mul(m, n)` | `(m + 1) · n = m · n + n` | induction with `add_right_comm` |
+| `Nat.mul_comm(m, n)` | `m · n = n · m` | induction with `succ_mul` |
+| `Nat.left_distrib(a, b, c)` | `a · (b + c) = a · b + a · c` | induction on `c` |
+| `Nat.right_distrib(a, b, c)` | `(a + b) · c = a · c + b · c` | `mul_comm` and `left_distrib` |
+| `Nat.mul_assoc(a, b, c)` | `(a · b) · c = a · (b · c)` | induction on `c` with `left_distrib` |
+
+## Constructors
+
+| Lemma | Statement |
+| --- | --- |
+| `Nat.succ_ne_zero(n)` | `Nat.succ(n) ≠ Nat.zero` |
+| `Nat.succ_inj(h)` | `Nat.succ(a) = Nat.succ(b) → a = b` |
+
+`Nat.succ_ne_zero` uses the helper `Nat.IsSucc(n)`, a proposition that computes to `True` on successors and `False` on zero: rewriting `True.intro: Nat.IsSucc(Nat.succ(n))` along `h` gives a proof of `Nat.IsSucc(Nat.zero)`, which is `False`. This is the usual way to prove that constructors are distinct without a built-in `noConfusion`. `Nat.succ_inj` is `congrArg(Nat.pred, h)`.
+
+## Examples
+
+Closed computations are proved by `reflexive`:
+
+```kxp
+import "std:naturals";
+
+define two: Nat => Nat.succ(Nat.one);
+define four: Nat => Nat.succ(Nat.succ(two));
+
+claim two_times_two: Nat.mul(two, two) = four { reflexive; }
+claim two_squared: Nat.pow(two, two) = four { reflexive; }
+claim four_minus_two: Nat.sub(four, two) = two { reflexive; }
+claim two_le_four: Nat.leb(two, four) = Bool.true { reflexive; }
+```
+
+Equations with variables use the lemmas, here with `rewrite`:
+
+```kxp
+import "std:naturals";
+
+claim square_sum(a: Nat, b: Nat):
+    Nat.mul(add(a, b), add(a, b)) = add(Nat.mul(add(a, b), a), Nat.mul(add(a, b), b)) {
+    rewrite Nat.left_distrib(add(a, b), a, b);
+}
+
+claim mul_rearrange(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(a, b), c) = Nat.mul(Nat.mul(c, b), a) {
+    rewrite Nat.mul_comm(Nat.mul(a, b), c), reverse Nat.mul_assoc(c, a, b), Nat.mul_comm(Nat.mul(c, a), b),
+        reverse Nat.mul_assoc(b, c, a), Nat.mul_comm(b, c);
+}
+
+claim one_le_three: Nat.Le(Nat.one, Nat.succ(Nat.succ(Nat.one))) =>
+    Nat.le_trans(Nat.le_succ(Nat.one), Nat.le_succ(Nat.succ(Nat.one)));
+
+claim no_succ_zero(n: Nat, h: Nat.succ(n) = Nat.zero): False => Nat.succ_ne_zero(n, h);
+```

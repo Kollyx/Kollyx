@@ -1,0 +1,104 @@
+# `std:sets` — Sets and orders
+
+Sets as predicates, finite sets as lists, and the order structures (preorders, partial orders, total orders).
+
+```kxp
+import "std:sets";
+```
+
+| | |
+| --- | --- |
+| **Source** | [`stdlib/sets.kxp`](../../../crates/klx-proof/stdlib/sets.kxp) |
+| **Depends on** | [`std:logic`](logic.md), [`std:collections`](collections.md) |
+| **Used by** | [`std:all`](all.md) |
+| **Axioms** | none |
+
+## `Set` — predicate sets
+
+```kxp
+define Set levels(u)(A: Type[u]): Type[u] => A -> Prop;
+```
+
+A set of elements of `A` is a predicate: `s(x)` is the proposition that `x` belongs to `s`. This is how Lean's Mathlib defines `Set`. Membership and the operations unfold to logic, so a membership proof is a proof of the corresponding connective.
+
+| Name | Definition | Meaning |
+| --- | --- | --- |
+| `Set.Mem(x, s)` | `s(x)` | `x ∈ s` |
+| `Set.empty(A)` | `fn(x) => False` | `∅` |
+| `Set.univ(A)` | `fn(x) => True` | every element of `A` |
+| `Set.singleton(x)` | `fn(y) => y = x` | `{x}` |
+| `Set.union(s, t)` | `fn(x) => Or(s(x), t(x))` | `s ∪ t` |
+| `Set.inter(s, t)` | `fn(x) => And(s(x), t(x))` | `s ∩ t` |
+| `Set.diff(s, t)` | `fn(x) => And(s(x), Not(t(x)))` | `s \ t` |
+| `Set.Subset(s, t)` | `given(x: A) -> s(x) -> t(x)` | `s ⊆ t` |
+| `Set.Equiv(s, t)` | `given(x: A) -> Iff(s(x), t(x))` | same members |
+
+Two sets with the same members are not provably equal with `=`, because that would need function and propositional extensionality. Use `Set.Equiv`.
+
+| Lemma | Statement |
+| --- | --- |
+| `Set.subset_refl(s)` | `s ⊆ s` |
+| `Set.subset_trans(st, tu)` | `s ⊆ t → t ⊆ u → s ⊆ u` |
+| `Set.subsetPreorder(A)` | `Preorder(Set(A), Set.Subset)` |
+
+## `FinSet` — finite sets
+
+```kxp
+define FinSet levels(u)(A: Type[u]): Type[u] => List(A);
+```
+
+A finite set is a list whose elements are its members. Repetitions and order do not change membership, so compare finite sets with `FinSet.Equiv`.
+
+| Name | Meaning |
+| --- | --- |
+| `FinSet.empty(A)` | The empty list. |
+| `FinSet.insert(x, xs)` | Adds `x` at the front. |
+| `FinSet.union(xs, ys)` | `List.append(xs, ys)`. |
+| `FinSet.filter(keep, xs)` | The members for which `keep` returns `Bool.true`. |
+| `FinSet.Mem(x, xs)` | `Or(x = x₁, Or(x = x₂, … False))`. |
+| `FinSet.asSet(xs)` | The predicate set with the same members. |
+| `FinSet.Equiv(xs, ys)` | `Set.Equiv(FinSet.asSet(xs), FinSet.asSet(ys))`. |
+
+Membership unfolds to a chain of `Or`, so a membership proof chooses the position with `Or.left` and `Or.right` (or `construct`/`use`) and closes the equation by `reflexive`.
+
+## Orders
+
+| Structure | Laws |
+| --- | --- |
+| `Preorder(A, le)` | `refl: le(a, a)`; `trans: le(a, b) -> le(b, c) -> le(a, c)` |
+| `PartialOrder(A, le)` | `preorder: Preorder(A, le)`; `antisymm: le(a, b) -> le(b, a) -> a = b` |
+| `TotalOrder(A, le)` | `partial: PartialOrder(A, le)`; `total: Or(le(a, b), le(b, a))` |
+
+Like the structures of [`std:algebra`](algebra.md), these are propositions about an explicit relation, built with the constructor `laws`.
+
+## Examples
+
+```kxp
+import "std:sets";
+
+define Small1: Set(Nat) => fn(n) => Nat.Le(n, Nat.one);
+
+claim zero_in: Set.Mem(Nat.zero, Small1) => Nat.zero_le(Nat.one);
+
+claim union_left(A: Type, s: Set(A), t: Set(A), x: A, h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) =>
+    Or.left(s(x), t(x), h);
+
+claim inter_subset(A: Type, s: Set(A), t: Set(A)): Set.Subset(Set.inter(s, t), s) =>
+    fn(x, h) => And.left(h);
+
+claim union_comm(A: Type, s: Set(A), t: Set(A)): Set.Equiv(Set.union(s, t), Set.union(t, s)) =>
+    fn(x) => Iff.intro(fn(h: Or(s(x), t(x))) => Or.symm(h), fn(h: Or(t(x), s(x))) => Or.symm(h));
+
+claim empty_subset(A: Type, s: Set(A)): Set.Subset(Set.empty(A), s) => fn(x, h) => False.elim(h);
+
+define Small: FinSet(Nat) => FinSet.insert(Nat.one, FinSet.insert(Nat.zero, FinSet.empty(Nat)));
+
+claim zero_member: FinSet.Mem(Nat.zero, Small) {
+    use Or.right;
+    use Or.left;
+    reflexive;
+}
+
+claim nat_le_preorder: Preorder(Nat, Nat.Le) =>
+    Preorder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_refl, fn(a, b, c, h1, h2) => Nat.le_trans(h1, h2));
+```

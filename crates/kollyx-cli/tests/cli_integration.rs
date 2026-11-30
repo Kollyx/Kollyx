@@ -774,6 +774,41 @@ fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
 }
 
 #[test]
+fn stdlib_reference_examples_are_checked_by_the_kernel() {
+    // Every ```kxp block that starts with an `import` in docs/verification/stdlib/
+    // is a complete file and must pass `kollyx prove`.
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/verification/stdlib");
+    let tmp = fresh_tmp("klx_cli_stdlib_reference");
+    let mut checked = 0;
+    let mut pages: Vec<_> = fs::read_dir(&docs).unwrap().map(|e| e.unwrap().path()).collect();
+    pages.sort();
+    for page in pages.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+        let text = fs::read_to_string(page).unwrap().replace("\r\n", "\n");
+        let mut blocks = text.split("```kxp\n").skip(1);
+        let page_name = page.file_stem().unwrap().to_string_lossy().to_string();
+        let mut index = 0;
+        while let Some(rest) = blocks.next() {
+            let block = rest.split("\n```").next().unwrap();
+            index += 1;
+            if !block.starts_with("import ") {
+                continue;
+            }
+            let file = tmp.join(format!("{page_name}_{index}.kxp"));
+            fs::write(&file, block).unwrap();
+            let out = Command::new(kollyx_bin()).arg("prove").arg(&file).output().unwrap();
+            assert!(
+                out.status.success(),
+                "{page_name}.md example {index} failed:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 17, "only {checked} examples found in {}", docs.display());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();
