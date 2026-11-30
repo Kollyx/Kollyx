@@ -12,17 +12,17 @@ kollyx publish [--registry <url|dir>] [--mirror <url|dir>]... [--kind package|pa
 
 ## Options
 
-| Option | Default | Effect |
-| --- | --- | --- |
-| `--registry <url\|dir>` | `package.registry`, then `KOLLYX_REGISTRY`, then `https://api.vellyum.com/packages` | Where to publish: an `http(s)://` URL or a local directory. |
-| `--mirror <url\|dir>` | | Also publish to this registry. Repeatable; added to the `mirrors` of the `package` block. |
-| `--kind <kind>` | from the `package` block; `paper` without one | `package` or `paper`. |
-| `--key <path>` | `~/.kollyx/keys/slh-dsa-128s.key` when it exists | Sign the package with this SLH-DSA key. Without a key the package is unsigned. |
-| `--private` | off | Encrypt the payload for your own ML-KEM key (`~/.kollyx/keys/ml-kem-768.pub`). |
-| `--encrypt-for <path>` | | Encrypt the payload for this ML-KEM-768 public key. Repeatable: each recipient gets a key slot. |
-| `--hash <alg>` | `blake3` | Container digest: `blake3`, or `sha256` to also record a SHA-256 digest. |
-| `--token <token>` | | Sent as `Authorization: Bearer <token>` to HTTP registries. |
-| `--dry-run` | off | Build and sign the package and write it to `dist/kpm/`, without publishing. |
+| Option                   | Default                                                                                   | Effect                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `--registry <url\|dir>` | `package.registry`, then `KOLLYX_REGISTRY`, then `https://api.vellyum.com/packages` | Where to publish: an `http(s)://` URL or a local directory.                                   |
+| `--mirror <url\|dir>`   |                                                                                           | Also publish to this registry. Repeatable; added to the `mirrors` of the `package` block.   |
+| `--kind <kind>`        | from the `package` block; `paper` without one                                         | `package` or `paper`.                                                                       |
+| `--key <path>`         | `~/.kollyx/keys/slh-dsa-128s.key` when it exists                                        | Sign the package with this SLH-DSA key. Without a key the package is unsigned.                  |
+| `--private`            | off                                                                                       | Encrypt the payload for your own ML-KEM key (`~/.kollyx/keys/ml-kem-768.pub`).                |
+| `--encrypt-for <path>` |                                                                                           | Encrypt the payload for this ML-KEM-768 public key. Repeatable: each recipient gets a key slot. |
+| `--hash <alg>`         | `blake3`                                                                                | Container digest: `blake3`, or `sha256` to also record a SHA-256 digest.                    |
+| `--token <token>`      |                                                                                           | Sent as `Authorization: Bearer <token>` to HTTP registries.                                   |
+| `--dry-run`            | off                                                                                       | Build and sign the package and write it to `dist/kpm/`, without publishing.                   |
 
 ## What it does
 
