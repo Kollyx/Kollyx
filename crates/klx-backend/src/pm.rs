@@ -1512,6 +1512,11 @@ fn yank_over_http(
     // `--token`, then `KOLLYX_TOKEN`, then the token `kollyx login` saved for this registry.
     let resolved = crate::credentials::resolve_token(token, base_url).map(|(t, _)| t);
     let token = resolved.as_deref();
+    if let Some(t) = token {
+        crate::credentials::check_token(t).map_err(|why| {
+            Diagnostic::error("E0977", "kollyx yank", Span::NONE, format!("invalid registry token for `{}`: {}", base_url, why))
+        })?;
+    }
     let url = format!("{}/api/yank", base_url);
     let body = format!(
         "{{\"name\":\"{}\",\"version\":\"{}\",\"yanked\":{},\"reason\":\"{}\",\"pqc_pubkey\":{},\"yank_pqc_sig\":{}}}",
@@ -1524,31 +1529,8 @@ fn yank_over_http(
     );
 
     if url.starts_with("https://") {
-        let mut cmd = Command::new("curl");
-        cmd.arg("-sS")
-            .arg("-f")
-            .arg("-X")
-            .arg("POST")
-            .arg("-H")
-            .arg("Content-Type: application/json")
-            .arg("--data-binary")
-            .arg("@-");
-        if let Some(t) = token {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", t));
-        }
-        let mut child = cmd
-            .arg(&url)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(body.as_bytes());
-        }
-        let out = child
-            .wait_with_output()
-            .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
+        let headers = ["Content-Type: application/json".to_string()];
+        let out = curl_post(&url, &headers, body.as_bytes(), token, "kollyx yank")?;
         if !out.status.success() {
             return Err(Diagnostic::error(
                 "E0977",
@@ -2221,6 +2203,11 @@ fn publish_over_http(
     // `--token`, then `KOLLYX_TOKEN`, then the token `kollyx login` saved for this registry.
     let resolved = crate::credentials::resolve_token(token, base_url).map(|(t, _)| t);
     let token = resolved.as_deref();
+    if let Some(t) = token {
+        crate::credentials::check_token(t).map_err(|why| {
+            Diagnostic::error("E0977", "kollyx publish", Span::NONE, format!("invalid registry token for `{}`: {}", base_url, why))
+        })?;
+    }
     let publish_url = format!("{}/publish", base_url.trim_end_matches('/'));
     if publish_url.starts_with("https://") {
         return curl_post_bytes(&publish_url, entry, pkg_bytes, token);
@@ -2341,48 +2328,77 @@ fn curl_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
     Ok(output.stdout)
 }
 
+/// The curl configuration that carries the bearer token. It is fed to
+/// `curl --config -` on standard input, so the token never appears in the
+/// process's arguments (which other users can list with `ps`).
+fn curl_auth_config(token: Option<&str>) -> String {
+    match token {
+        Some(t) => format!(
+            "header = \"Authorization: Bearer {}\"\n",
+            t.replace('\\', "\\\\").replace('"', "\\\"")
+        ),
+        None => String::new(),
+    }
+}
+
+/// POSTs `body` to `url` with `curl`. The token travels in a configuration
+/// read from standard input; the body, which is not secret, is staged in a
+/// temporary file that is removed afterwards.
+fn curl_post(
+    url: &str,
+    headers: &[String],
+    body: &[u8],
+    token: Option<&str>,
+    action: &'static str,
+) -> Result<std::process::Output, Diagnostic> {
+    let fail = |msg: String| Diagnostic::error("E0977", action, Span::NONE, msg);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let body_path = env::temp_dir().join(format!("kollyx-upload-{}-{nanos}.bin", std::process::id()));
+    fs::write(&body_path, body).map_err(|e| fail(format!("could not stage the request body: {e}")))?;
+
+    let mut cmd = Command::new("curl");
+    cmd.args(["-fsSL", "--max-time", "30", "-X", "POST"]);
+    for h in headers {
+        cmd.arg("-H").arg(h);
+    }
+    cmd.arg("--config")
+        .arg("-")
+        .arg("--data-binary")
+        .arg(format!("@{}", body_path.display()))
+        .arg(url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let result = (|| {
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| fail(format!("failed to invoke `curl` for `{url}`: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(curl_auth_config(token).as_bytes())
+                .map_err(|e| fail(format!("could not pass the token to `curl`: {e}")))?;
+        }
+        child.wait_with_output().map_err(|e| fail(e.to_string()))
+    })();
+    let _ = fs::remove_file(&body_path);
+    result
+}
+
 fn curl_post_bytes(
     url: &str,
     entry: &KpmEntry,
     pkg_bytes: &[u8],
     token: Option<&str>,
 ) -> Result<(), Diagnostic> {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-fsSL",
-        "--max-time",
-        "30",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/gzip",
-        "-H",
-        &format!("X-Kpm-Name: {}", entry.name),
-        "-H",
-        &format!("X-Kpm-Version: {}", entry.version),
-    ]);
-    if let Some(tok) = token {
-        cmd.args(["-H", &format!("Authorization: Bearer {}", tok)]);
-    }
-    cmd.args(["--data-binary", "@-", url])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd.spawn().map_err(|e| {
-        Diagnostic::error(
-            "E0977",
-            "kollyx publish",
-            Span::NONE,
-            format!("failed to invoke `curl` for `{}`: {}", url, e),
-        )
-    })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(pkg_bytes);
-    }
-    let output = child.wait_with_output().map_err(|e| {
-        Diagnostic::error("E0977", "kollyx publish", Span::NONE, e.to_string())
-    })?;
+    let headers = [
+        "Content-Type: application/gzip".to_string(),
+        format!("X-Kpm-Name: {}", entry.name),
+        format!("X-Kpm-Version: {}", entry.version),
+    ];
+    let output = curl_post(url, &headers, pkg_bytes, token, "kollyx publish")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(Diagnostic::error(
@@ -3156,6 +3172,69 @@ fn html_esc(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curl_config_escapes_the_token() {
+        assert_eq!(curl_auth_config(None), "");
+        assert_eq!(
+            curl_auth_config(Some(r#"a"b\c"#)),
+            "header = \"Authorization: Bearer a\\\"b\\\\c\"\n"
+        );
+    }
+
+    /// `curl_post` sends the token from a config on stdin (never in argv), the
+    /// body from a temporary file, and removes that file afterwards.
+    #[test]
+    fn curl_post_sends_the_token_without_putting_it_in_argv() {
+        if Command::new("curl").arg("--version").output().is_err() {
+            return; // curl is required by every HTTPS request; skip where it is absent.
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if raw.len() >= end + 4 + len || n == 0 {
+                        break;
+                    }
+                } else if n == 0 {
+                    break;
+                }
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            String::from_utf8_lossy(&raw).to_string()
+        });
+        let before: std::collections::BTreeSet<_> = fs::read_dir(env::temp_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with("kollyx-upload-"))
+            .collect();
+        let url = format!("http://127.0.0.1:{port}/publish");
+        let out = curl_post(&url, &["X-Test: 1".into()], b"payload-bytes", Some("s3cret.Token"), "test").unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let request = server.join().unwrap();
+        assert!(request.contains("Authorization: Bearer s3cret.Token"), "{request}");
+        assert!(request.contains("X-Test: 1"), "{request}");
+        assert!(request.ends_with("payload-bytes"), "{request}");
+        let after: std::collections::BTreeSet<_> = fs::read_dir(env::temp_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().starts_with("kollyx-upload-"))
+            .collect();
+        assert!(after.is_subset(&before), "temporary body file left behind");
+    }
 
     #[test]
     fn only_vlypkg_containers_are_accepted_as_packages() {

@@ -60,12 +60,30 @@ pub fn registry_key(registry_url: &str) -> String {
     registry_url.trim().trim_end_matches('/').to_string()
 }
 
+/// Checks that a token can be sent in an `Authorization: Bearer` header: not
+/// empty, and without whitespace or control characters (a line break would
+/// let a token inject extra HTTP headers).
+pub fn check_token(token: &str) -> Result<(), String> {
+    if token.is_empty() {
+        return Err("the token is empty".into());
+    }
+    if let Some(c) = token.chars().find(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "the token contains {}; registry tokens cannot contain whitespace or control characters",
+            match c {
+                '\n' | '\r' => "a line break".to_string(),
+                ' ' | '\t' => "a space or tab".to_string(),
+                other => format!("the character U+{:04X}", other as u32),
+            }
+        ));
+    }
+    Ok(())
+}
+
 /// Saves (or replaces) the token for `registry_url`.
 pub fn save_token(registry_url: &str, token: &str) -> Result<(), CredentialError> {
     let token = token.trim();
-    if token.is_empty() {
-        return Err(CredentialError::Failed("the token is empty".into()));
-    }
+    check_token(token).map_err(CredentialError::Failed)?;
     platform::save(&registry_key(registry_url), token)
 }
 
@@ -516,6 +534,15 @@ mod tests {
             Some(("stored".into(), TokenSource::CredentialStore))
         );
         assert_eq!(resolve_with(None, None, || None), None);
+    }
+
+    #[test]
+    fn tokens_that_could_inject_headers_are_rejected() {
+        assert!(check_token("abc.DEF-123_~+/=").is_ok());
+        assert!(check_token("").is_err());
+        assert!(check_token("abc\r\nX-Evil: 1").unwrap_err().contains("line break"));
+        assert!(check_token("two words").unwrap_err().contains("space"));
+        assert!(check_token("nul\0").unwrap_err().contains("U+0000"));
     }
 
     #[test]

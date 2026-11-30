@@ -42,6 +42,8 @@ pub fn login(registry: &str, input: TokenInput) -> Result<(), Diagnostic> {
         return Err(Diagnostic::error("E0998", "kollyx login", Span::NONE, "no token was given")
             .with_hint("type or paste the token at the prompt, pipe it (`echo $TOKEN | kollyx login`), or pass `--token`"));
     }
+    credentials::check_token(&token)
+        .map_err(|why| Diagnostic::error("E0998", "kollyx login", Span::NONE, why))?;
     credentials::save_token(registry, &token).map_err(|e| store_error("kollyx login", e))?;
     println!(
         "✓ Saved the token for `{}` in {}",

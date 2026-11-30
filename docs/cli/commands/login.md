@@ -39,7 +39,7 @@ op read "op://Dev/Vellyum/token" | kollyx login      # from a password manager
 kollyx login --registry https://registry.example.org < token.txt
 ```
 
-Leading and trailing whitespace is removed, and an empty token is rejected (`E0998`). Logging in again replaces the stored token.
+Leading and trailing whitespace is removed. An empty token, or one that contains spaces, line breaks, or other control characters, is rejected (`E0998`): such a token could inject extra HTTP headers. Logging in again replaces the stored token.
 
 ## Which token a request uses
 
@@ -50,6 +50,8 @@ Leading and trailing whitespace is removed, and an empty token is rejected (`E09
 3. the token `kollyx login` saved for that registry URL.
 
 The registry URL is compared without a trailing slash: `https://r.example/` and `https://r.example` share a token. If the credential store cannot be read, the request is sent without a token and the registry decides.
+
+Kollyx never puts the token on the command line of another program. Plain `http://` registries receive it over Kollyx's own HTTP client; for `https://` registries, Kollyx runs `curl` and hands it the `Authorization` header through a configuration read from standard input (`curl --config -`), so other users cannot see the token in the process list. A token from `--token` or `KOLLYX_TOKEN` with whitespace or control characters is rejected before any request (`E0977`).
 
 ## Output
 
@@ -71,7 +73,7 @@ The registry URL is compared without a trailing slash: `https://r.example/` and 
 | --- | --- |
 | `E0996` | The registry is a local directory. |
 | `E0997` | The credential store failed or is unavailable (for example, `secret-tool` is not installed). The hint suggests `KOLLYX_TOKEN`. |
-| `E0998` | No token was given, or it could not be read. |
+| `E0998` | No token was given, it could not be read, or it contains whitespace or control characters. |
 
 ## Examples
 
