@@ -149,7 +149,7 @@ impl Elab {
     // --- Checking and inference -------------------------------------------------------
 
     pub fn check(&mut self, ctx: &mut Ctx, e: &Expr, expected: &V) -> Result<Tm, ElabError> {
-        let forced = self.force(expected);
+        let forced = self.whnf(expected);
         match (e, &*forced) {
             (Expr::Lam(binders, body, span), Val::Pi(pi_name, icit, domain, clo)) => {
                 let binder = &binders[0];
@@ -224,7 +224,7 @@ impl Elab {
 
     fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V) -> (Tm, V) {
         loop {
-            let forced = self.force(&ty);
+            let forced = self.whnf(&ty);
             let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
                 return (t, ty);
             };
@@ -375,7 +375,7 @@ impl Elab {
         let (mut f, mut fty) = self.infer(ctx, head)?;
         for arg in args {
             loop {
-                let forced = self.force(&fty);
+                let forced = self.whnf(&fty);
                 match &*forced {
                     Val::Pi(_, Icit::Implicit, domain, clo) if !explicit => {
                         let meta = self.fresh_meta(&ctx.types, domain);
@@ -404,7 +404,7 @@ impl Elab {
             }
         }
         let keeps_implicits =
-            expected.is_some_and(|e| matches!(&*self.force(e), Val::Pi(_, Icit::Implicit, ..)));
+            expected.is_some_and(|e| matches!(&*self.whnf(e), Val::Pi(_, Icit::Implicit, ..)));
         let (f, fty) = if keeps_implicits {
             (f, fty)
         } else {
@@ -464,7 +464,7 @@ impl Elab {
         let indices: Vec<Tm> = (0..k).map(|_| next(self, &mut f, &mut fty).0).collect();
 
         // The major premise first: it determines the parameters and indices.
-        let forced = self.force(&fty);
+        let forced = self.whnf(&fty);
         let Val::Pi(_, _, major_ty, clo) = &*forced else {
             unreachable!("recursor type is a telescope")
         };
@@ -641,6 +641,7 @@ impl Elab {
             d.name.clone(),
             Sig {
                 universe_params,
+                height: self.sigs.len(),
                 ty: Rc::new(ty),
                 body: if d.kind == DeclKind::Def {
                     body.map(Rc::new)
@@ -678,6 +679,7 @@ impl Elab {
             d.name.clone(),
             Sig {
                 universe_params,
+                height: self.sigs.len(),
                 ty: Rc::new(family_ty.clone()),
                 body: None,
                 recursor: None,
@@ -738,6 +740,7 @@ impl Elab {
                 c.name.clone(),
                 Sig {
                     universe_params,
+                    height: self.sigs.len(),
                     ty: Rc::new(ty),
                     body: None,
                     recursor: None,
@@ -780,6 +783,7 @@ impl Elab {
             view.recursor.clone(),
             Sig {
                 universe_params: rec.universe_params,
+                height: self.sigs.len(),
                 ty: Rc::new(rec_ty),
                 body: None,
                 recursor: Some(RecMeta {

@@ -137,7 +137,7 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 ## Workspace Crates
 
 - `crates/klx-kernel` provides dependent type checking, normalization, definitional equality (with η and proof irrelevance), inductive families with generated recursors, and axiom tracking for explicit proof terms. See the [native proof kernel guide](docs/verification/native-proof-kernel.md).
-- `crates/klx-proof` parses the `.kxp` proof language and elaborates it (implicit arguments, pattern unification, recursor motives) into terms re-checked by `klx-kernel`. See the [proof language guide](docs/verification/proof-language.md).
+- `crates/klx-proof` parses the `.kxp` proof language and elaborates it (implicit arguments, pattern unification, recursor motives, lazy unfolding) into terms re-checked by `klx-kernel`. See the [proof language guide](docs/verification/proof-language.md).
 - `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation, quantity literals), SI units and dimensions table (`units` module), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
 - `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (dimension-checked quantities, scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.

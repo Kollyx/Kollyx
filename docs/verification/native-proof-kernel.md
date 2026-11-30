@@ -145,4 +145,4 @@ CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-Phase 2 has started with the [proof language](proof-language.md) and its elaborator (implicit arguments, pattern unification, recursor motives); lazy unfolding during unification remains. Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.
+Phase 2 has started with the [proof language](proof-language.md) and its elaborator (implicit arguments, pattern unification, recursor motives, lazy unfolding). Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.

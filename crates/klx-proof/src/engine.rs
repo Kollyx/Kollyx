@@ -134,8 +134,11 @@ pub struct Sig {
     pub body: Option<Rc<Tm>>,
     pub recursor: Option<RecMeta>,
     pub constructor: Option<CtorMeta>,
+    /// Declaration order: with lazy δ, the later definition unfolds first.
+    pub height: usize,
 }
 
+#[derive(Clone)]
 pub struct MetaEntry {
     /// Closed type (a Π over the context the metavariable was created in).
     pub ty: V,
@@ -199,12 +202,11 @@ impl Elab {
                 let a = self.eval(env, univ, a);
                 self.apply(&f, a)
             }
+            // Definitions stay folded: `add m n` is unfolded only when needed
+            // (see `whnf` and the lazy δ step of `unify`).
             Tm::Const(name, levels) => {
                 let levels: Vec<Lv> = levels.iter().map(|l| l.subst(univ)).collect();
-                match self.sigs.get(name).and_then(|s| s.body.clone()) {
-                    Some(body) => self.eval(&[], &Some(levels.into()), &body),
-                    None => Rc::new(Val::Rigid(Head::Const(name.clone(), levels), Vec::new())),
-                }
+                Rc::new(Val::Rigid(Head::Const(name.clone(), levels), Vec::new()))
             }
             Tm::Meta(m) => match &self.metas[*m].solution {
                 Some(v) => v.clone(),
@@ -262,6 +264,43 @@ impl Elab {
         v.clone()
     }
 
+    /// The height of a definition applied to arguments, if `v` is one.
+    fn unfold_height(&self, v: &Val) -> Option<usize> {
+        match v {
+            Val::Rigid(Head::Const(name, _), _) => {
+                let sig = self.sigs.get(name)?;
+                sig.body.as_ref().map(|_| sig.height)
+            }
+            _ => None,
+        }
+    }
+
+    /// One δ step: a definition applied to arguments, with its body unfolded.
+    fn unfold(&self, v: &V) -> V {
+        let Val::Rigid(Head::Const(name, levels), spine) = &**v else {
+            return v.clone();
+        };
+        let Some(body) = self.sigs.get(name).and_then(|s| s.body.clone()) else {
+            return v.clone();
+        };
+        let mut value = self.eval(&[], &Some(levels.clone().into()), &body);
+        for arg in spine {
+            value = self.apply(&value, arg.clone());
+        }
+        value
+    }
+
+    /// Weak head normal form: solved metavariables and definitions at the
+    /// head are unfolded until a λ, Π, sort, constructor, variable, axiom,
+    /// stuck recursor or unsolved metavariable shows.
+    pub fn whnf(&self, v: &V) -> V {
+        let mut v = self.force(v);
+        while self.unfold_height(&v).is_some() {
+            v = self.force(&self.unfold(&v));
+        }
+        v
+    }
+
     /// ι: a recursor applied to a constructor reduces to the constructor's case.
     fn iota(&self, value: &V) -> Option<V> {
         let Val::Rigid(Head::Const(name, levels), args) = &**value else {
@@ -272,7 +311,7 @@ impl Elab {
         if args.len() != p + 1 + rec.num_minors + rec.num_indices + 1 {
             return None;
         }
-        let major = self.force(args.last()?);
+        let major = self.whnf(args.last()?);
         let Val::Rigid(Head::Const(ctor, ctor_levels), ctor_args) = &*major else {
             return None;
         };
@@ -292,12 +331,12 @@ impl Elab {
         let mut ty = self.eval(&[], &Some(ctor_levels.clone().into()), &self.sigs[ctor].ty);
         let mut indices = Vec::new();
         for (position, arg) in args[..p].iter().chain(fields).enumerate() {
-            let forced = self.force(&ty);
+            let forced = self.whnf(&ty);
             let Val::Pi(_, _, domain, clo) = &*forced else {
                 return None;
             };
             if position >= p && info.recursive.contains(&(position - p)) {
-                let Val::Rigid(_, family_args) = &*self.force(domain) else {
+                let Val::Rigid(_, family_args) = &*self.whnf(domain) else {
                     return None;
                 };
                 indices.push(family_args[p..].to_vec());
@@ -429,9 +468,42 @@ impl Elab {
         }
     }
 
+    /// Unification with lazy δ (as Lean's `lazy_delta_reduction`): definitions
+    /// stay folded; `f args =?= f args'` first tries the arguments (undoing any
+    /// assignment if that fails), and otherwise the definition declared last is
+    /// unfolded one step — both when they were declared together — and the
+    /// comparison is retried. So `add ?a ?b =?= add 2 3` solves `?a := 2,
+    /// ?b := 3` instead of comparing two computed values.
     pub fn unify(&mut self, depth: usize, a: &V, b: &V) -> Result<(), String> {
         let a = self.force(a);
         let b = self.force(b);
+        let (ha, hb) = (self.unfold_height(&a), self.unfold_height(&b));
+        let flex = matches!(&*a, Val::Flex(..)) || matches!(&*b, Val::Flex(..));
+        if flex || (ha.is_none() && hb.is_none()) {
+            return self.unify_shallow(depth, &a, &b);
+        }
+        if let (Val::Rigid(Head::Const(n1, _), _), Val::Rigid(Head::Const(n2, _), _)) = (&*a, &*b)
+            && n1 == n2
+        {
+            let snapshot = (self.metas.clone(), self.level_metas.clone());
+            if self.unify_shallow(depth, &a, &b).is_ok() {
+                return Ok(());
+            }
+            (self.metas, self.level_metas) = snapshot;
+        }
+        let (a, b) = match (ha, hb) {
+            (Some(x), Some(y)) if x > y => (self.unfold(&a), b),
+            (Some(x), Some(y)) if y > x => (a, self.unfold(&b)),
+            (Some(_), Some(_)) => (self.unfold(&a), self.unfold(&b)),
+            (Some(_), None) => (self.unfold(&a), b),
+            (None, _) => (a, self.unfold(&b)),
+        };
+        self.unify(depth, &a, &b)
+    }
+
+    /// One structural step of unification (recursive calls go through `unify`).
+    fn unify_shallow(&mut self, depth: usize, a: &V, b: &V) -> Result<(), String> {
+        let (a, b) = (a.clone(), b.clone());
         match (&*a, &*b) {
             (Val::Sort(x), Val::Sort(y)) => self.unify_level(x, y),
             (Val::Pi(_, _, a1, c1), Val::Pi(_, _, a2, c2))
@@ -535,7 +607,7 @@ impl Elab {
     /// Replaces the placeholder domains of a solution `λ x…, body` with the
     /// domains of the metavariable's Π type.
     fn annotate_lams(&self, t: &Tm, ty: &V, depth: usize) -> Tm {
-        match (t, &*self.force(ty)) {
+        match (t, &*self.whnf(ty)) {
             (Tm::Lam(n, icit, _, body), Val::Pi(_, _, domain, clo)) => {
                 let codomain = self.inst(clo, var(depth));
                 Tm::Lam(
@@ -626,7 +698,7 @@ impl Elab {
             }
             Tm::App(f, a) => {
                 let tf = self.infer_core(ctx, f)?;
-                match &*self.force(&tf) {
+                match &*self.whnf(&tf) {
                     Val::Pi(_, _, _, clo) => Ok(self.inst(clo, self.eval(&env, &None, a))),
                     _ => Err("expected a function".into()),
                 }
@@ -644,7 +716,7 @@ impl Elab {
 
     /// The level `l` of a type whose type is `Sort l`.
     pub fn sort_level(&mut self, ty: &V) -> Result<Lv, String> {
-        match &*self.force(ty) {
+        match &*self.whnf(ty) {
             Val::Sort(l) => Ok(l.clone()),
             _ => {
                 let l = self.fresh_level();

@@ -107,19 +107,50 @@ fn kernel_rejections_are_reported_and_sessions_accumulate() {
     assert!(session.kernel().declaration("add_comm").is_some());
 }
 
-/// Known limit: definitions are unfolded eagerly during unification, so an
-/// argument cannot be recovered from a computed value (`add ?m ?n` against
-/// `5`). Such arguments must be written explicitly.
+const TWO: &str = "(Nat.succ (Nat.succ Nat.zero))";
+const THREE: &str = "(Nat.succ (Nat.succ (Nat.succ Nat.zero)))";
+const ONE: &str = "(Nat.succ Nat.zero)";
+
+/// Lazy δ: definitions stay folded during unification, so implicit arguments
+/// are found under them (`add ?m ?n =?= add 2 3`) instead of comparing the
+/// computed values (`5 = 5`), which would hide them.
 #[test]
-fn arguments_hidden_by_computation_must_be_explicit() {
+fn implicit_arguments_are_found_under_definitions() {
     let mut session = Session::new();
     session.check(ARITH).unwrap();
-    let two = "(Nat.succ (Nat.succ Nat.zero))";
-    let three = "(Nat.succ (Nat.succ (Nat.succ Nat.zero)))";
+    session
+        .check(&format!(
+            "theorem t : add {TWO} {THREE} = add {THREE} {TWO} := add_comm _ _\n"
+        ))
+        .unwrap_or_else(|e| panic!("{}", e.message));
+}
+
+/// `add ?x 0 =?= add 1 1`: comparing arguments first assigns `?x := 1`, then
+/// fails on `0 =?= 1`; that assignment must be undone before unfolding both
+/// sides, which finds `?x := 2`.
+#[test]
+fn failed_argument_comparisons_are_rolled_back_before_unfolding() {
+    let mut session = Session::new();
+    session.check(ARITH).unwrap();
+    session
+        .check(&format!(
+            "theorem t : add {ONE} {ONE} = add {TWO} Nat.zero := Eq.refl (add _ Nat.zero)\n"
+        ))
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    // A genuinely false equation is still rejected after unfolding.
     let error = session
         .check(&format!(
-            "theorem t : add {two} {three} = add {three} {two} := add_comm _ _\n"
+            "theorem f : add {ONE} {ONE} = add {THREE} Nat.zero := Eq.refl (add _ Nat.zero)\n"
         ))
         .unwrap_err();
     assert!(error.message.contains("type mismatch"), "{}", error.message);
+}
+
+/// Folded definitions keep messages readable: `add Nat.zero n`, not the
+/// recursor it unfolds to.
+#[test]
+fn error_messages_show_definitions_folded() {
+    let message = error_of("theorem bad (n : Nat) : add Nat.zero n = n := Eq.refl n\n");
+    assert!(message.contains("add Nat.zero n"), "{message}");
+    assert!(!message.contains("Nat.rec"), "{message}");
 }

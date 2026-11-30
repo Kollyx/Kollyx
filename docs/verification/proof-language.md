@@ -57,27 +57,28 @@ The same proof written directly as kernel terms needs every implicit argument, e
 
 ## Syntax
 
-| Form | Meaning |
-| --- | --- |
-| `inductive I.{u} (params) : indices → Sort v where \| c : T …` | Inductive family; constructors are named `I.c`, take the parameters with the binder kind written in the header, and `I.rec` is generated |
-| `def name (binders) : T := e` | Transparent definition (unfolded during checking) |
-| `theorem name (binders) : P := proof` | Opaque theorem; `P` must be a proposition |
-| `axiom name (binders) : T` | Assumption, reported by `axioms` |
-| `(x y : A)`, `{x : A}` | Explicit and implicit binders |
-| `fun x y => e`, `fun (x : A) => e`, `λ` | Functions |
-| `∀ (x : A), B`, `∀ x : A, B`, `(x : A) → B`, `A → B` | Dependent and plain function types (`forall`, `->` also work) |
-| `a = b` | `Eq a b` |
-| `Prop`, `Type`, `Type u`, `Sort u`, `Sort (max u v)`, `Type (u+1)` | Universes; universe parameters are declared after the name: `def f.{u}` |
-| `_` | A hole the elaborator must fill |
-| `@f` | `f` with no implicit arguments inserted |
-| `(e : T)` | Type ascription |
-| `-- …`, `/- … -/` | Comments (block comments nest) |
+| Form                                                                           | Meaning                                                                                                                                      |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inductive I.{u} (params) : indices → Sort v where \| c : T …`              | Inductive family; constructors are named `I.c`, take the parameters with the binder kind written in the header, and `I.rec` is generated |
+| `def name (binders) : T := e`                                                | Transparent definition (unfolded lazily, only when needed)                                                                                   |
+| `theorem name (binders) : P := proof`                                        | Opaque theorem; `P` must be a proposition                                                                                                  |
+| `axiom name (binders) : T`                                                   | Assumption, reported by `axioms`                                                                                                           |
+| `(x y : A)`, `{x : A}`                                                     | Explicit and implicit binders                                                                                                                |
+| `fun x y => e`, `fun (x : A) => e`, `λ`                                 | Functions                                                                                                                                    |
+| `∀ (x : A), B`, `∀ x : A, B`, `(x : A) → B`, `A → B`               | Dependent and plain function types (`forall`, `->` also work)                                                                            |
+| `a = b`                                                                      | `Eq a b`                                                                                                                                   |
+| `Prop`, `Type`, `Type u`, `Sort u`, `Sort (max u v)`, `Type (u+1)` | Universes; universe parameters are declared after the name: `def f.{u}`                                                                    |
+| `_`                                                                          | A hole the elaborator must fill                                                                                                              |
+| `@f`                                                                         | `f` with no implicit arguments inserted                                                                                                    |
+| `(e : T)`                                                                    | Type ascription                                                                                                                              |
+| `-- …`, `/- … -/`                                                        | Comments (block comments nest)                                                                                                               |
 
 ## What the elaborator infers
 
 - **Implicit arguments.** `{x : A}` binders become metavariables, solved by higher-order *pattern* unification (Miller patterns). Solutions are type-checked, which also determines universe levels: in `Eq.refl n` the universe of `Eq` is inferred from the type of `n`.
 - **Recursor motives.** Applying `I.rec` with an expected type computes the motive by abstracting the expected type over the indices and the value being eliminated, as Lean's `elabAsElim` does. `Eq.rec (Eq.refl a) h` rewrites along `h : a = b` without writing the motive, and `Nat.rec base step n` is induction on `n`.
 - **Implicit λ.** A term checked against `{x : A} → B` is wrapped in an implicit function automatically.
+- **Lazy unfolding.** Definitions stay folded and are unfolded only when needed, as in Lean's lazy δ-reduction: to compute a recursor on a value, to see the shape of a type, or when unification fails. Comparing `f args` with `f args'` first compares the arguments; if that fails, any assignment it made is undone and the definition declared last is unfolded one step (both, when declared together) before retrying. So `add_comm _ _ : 2 + 3 = 3 + 2` finds both arguments, and messages and inferred motives show `add 0 n` rather than the recursor it computes to.
 
 ## Errors
 
@@ -93,7 +94,7 @@ Declarations the kernel rejects (for example a non-positive inductive) are repor
 
 ## Current limits
 
-- **Eager unfolding during unification.** Definitions are unfolded as soon as they are evaluated, so an implicit argument cannot be recovered from a computed value: `add_comm _ _` against `2 + 3 = 3 + 2` fails (both sides compute to `5`), and the arguments must be given (`add_comm 2 3`). Lazy unfolding, as in Lean, is planned.
+- Unification solves higher-order *patterns* only (a metavariable applied to distinct bound variables); other problems are not postponed, so an argument that needs one may have to be written explicitly.
 - No tactics yet (`intro`, `rw`, `induction`, `simp`): proofs are terms. Tactics are Phase 4.
 - No notation declarations, `match`, `let`, structures or type classes; `=` is the only built-in notation.
 - Only the inductive families the kernel supports (no functional, nested or mutual inductives).
