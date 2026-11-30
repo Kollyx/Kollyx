@@ -2491,26 +2491,63 @@ mod tests {
 
     #[test]
     fn renders_publication_grade_web_paper_html_without_raw_latex_pre_dump() {
-        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(|p| p.parent())
-            .unwrap();
-        let klx_path = workspace_root.join("kollyx.klx");
-        if !klx_path.exists() {
-            return;
-        }
-        let dsl = fs::read_to_string(&klx_path).unwrap();
-        let prog = parse_str(&dsl, "kollyx.klx").unwrap();
-        let plan = Evaluator::new(EvalContext::default(), workspace_root, "kollyx.klx")
+        // Self-contained fixture: the reference project's manuscripts (`src/*.tex`, `*.md`) are
+        // gitignored, so the test must not depend on them (they do not exist on CI runners).
+        let root = std::env::temp_dir().join("klx_web_paper_html_test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        let dsl = r#"
+sources refs {
+    scholze12 = arxiv:1111.4914v1 !pin;
+}
+
+paper main_manuscript {
+    title: "Adic Descent";
+    inputs: ["src/main.tex"];
+    bibliography: refs;
+    outputs: [pdf, web-paper];
+    variant ams {
+        journal: ams;
+        out_dir: "dist/ams";
+    }
+}
+"#;
+        fs::write(root.join("kollyx.klx"), dsl).unwrap();
+        fs::write(
+            root.join("src/main.tex"),
+            r"\section{Introduction}
+We follow~\cite{scholze12}.
+
+\begin{definition}[Huber Pair]\label{def:huber-pair}
+An affinoid Huber pair consists of a Huber ring $A$ and a subring $A^+$.
+\end{definition}
+
+\begin{equation}\label{eq:adic-completion}
+\widehat{A} \cong \varprojlim_{n} A / I^n
+\end{equation}
+
+\begin{theorem}[Descent]\label{thm:descent}
+Every v-cover satisfies descent.
+\end{theorem}
+\begin{proof}
+By \ref{def:huber-pair} and \eqref{eq:adic-completion}.
+\end{proof}
+",
+        )
+        .unwrap();
+
+        let prog = parse_str(dsl, "kollyx.klx").unwrap();
+        let plan = Evaluator::new(EvalContext::default(), &root, "kollyx.klx")
             .eval_program(&prog)
             .unwrap();
-        let res = resolve_plan(&plan, &dsl, "kollyx.klx", workspace_root, false).unwrap();
-        let (index, _) = analyze_plan(&plan, workspace_root).unwrap();
+        let res = resolve_plan(&plan, dsl, "kollyx.klx", &root, false).unwrap();
+        let (index, _) = analyze_plan(&plan, &root).unwrap();
 
-        let _ = compile_all_targets(&plan, &index, &res, workspace_root, None).unwrap();
+        let _ = compile_all_targets(&plan, &index, &res, &root, None).unwrap();
 
-        let html_path = workspace_root.join("dist/ams/main_manuscript.html");
+        let html_path = root.join("dist/ams/main_manuscript.html");
         let html = fs::read_to_string(&html_path).unwrap();
+        let _ = fs::remove_dir_all(&root);
 
         assert!(html.contains("class=\"klx-topbar\""));
         assert!(html.contains("class=\"klx-sidebar\""));
