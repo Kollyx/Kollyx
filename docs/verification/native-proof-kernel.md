@@ -2,6 +2,18 @@
 
 Phase 1 of `klx-kernel` checks explicitly typed proof terms through a Rust library. It is a workspace crate with no external dependencies and supports `no_std` + `alloc` and the `wasm32-unknown-unknown` target. Manuscript proof bindings continue to use the external provers supported by [`@formal`](formal-proofs.md).
 
+## Identity in `.klx`
+
+This sketch illustrates how a native proof could be written in `.klx`. Phase 2 will define the concrete syntax and provide the elaborator that turns it into a kernel term.
+
+```klx
+fn id(A: Type, x: A) -> A {
+    return x;
+}
+```
+
+Here `Type` denotes `Type 0`. The function returns `x` at its original type `A`. Its dependent signature corresponds to `(A : Type 0) → A → A` in the kernel.
+
 ## Core language
 
 The kernel stores `Var`, `Sort`, `Pi`, `Lam`, `App`, `Let`, and `Const` in an arena. Each `TermId` belongs to the `Kernel` that allocated it. Variables use de Bruijn indices in syntax, so `Var(0)` refers to the innermost binder. Evaluation uses de Bruijn levels, and readback converts them to indices.
@@ -24,36 +36,6 @@ Normalization by evaluation (NbE) computes normal forms using β-reduction for f
 ## Rust API
 
 `infer` returns a normalized type, `check` compares a term against a well-formed type, `normalize` reads back a checked term's normal form, and `definitionally_equal` compares checked terms by their types and values. These methods take terms closed over local variables and the number of universe parameters in scope. Errors identify the offending term and report its local context.
-
-The example checks `id : (A : Type 0) → A → A`. The final argument to `check` and `infer` is `0` because this example uses no universe parameters.
-
-```rust
-use klx_kernel::{Kernel, Level, Term};
-
-let mut kernel = Kernel::new();
-let type0 = kernel.alloc(Term::Sort(Level::Zero.succ()));
-let innermost = kernel.alloc(Term::Var(0));
-let outer = kernel.alloc(Term::Var(1));
-
-let a_to_a = kernel.alloc(Term::Pi {
-    domain: innermost,
-    codomain: outer,
-});
-let signature = kernel.alloc(Term::Pi {
-    domain: type0,
-    codomain: a_to_a,
-});
-
-let body = kernel.alloc(Term::Lam {
-    domain: innermost,
-    body: innermost,
-});
-let id = kernel.alloc(Term::Lam { domain: type0, body });
-
-kernel.check(id, signature, 0).unwrap();
-let inferred = kernel.infer(id, 0).unwrap();
-assert!(kernel.definitionally_equal(inferred, signature, 0).unwrap());
-```
 
 ## Verification
 
