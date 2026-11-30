@@ -3,7 +3,7 @@ pub mod capsule;
 pub mod depman;
 pub mod docgen;
 pub mod init;
-pub mod klxpkg;
+pub mod vlypkg;
 pub mod pm;
 pub mod watch;
 
@@ -15,9 +15,9 @@ pub use capsule::{
     build_reproducibility_capsule, verify_capsule_manifest_sig, CapsuleFileEntry, CapsuleOptions,
     CapsuleReport,
 };
-pub use klxpkg::{
-    encode_klxpkg_container, has_klxpkg_magic, read_and_verify_stream, read_manifest_only,
-    DecodedKlxPkg, KlxPkgError, PackageHeader, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES,
+pub use vlypkg::{
+    encode_vlypkg_container, has_vlypkg_magic, read_and_verify_stream, read_manifest_only,
+    DecodedVlyPkg, VlyPkgError, PackageHeader, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES,
     MAX_PAYLOAD_BYTES,
 };
 pub use docgen::{

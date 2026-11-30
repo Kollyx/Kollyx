@@ -10,10 +10,10 @@ Any other source must be requested explicitly with a flag.
 | `kollyx install core-math` | Vellyum (default), latest version |
 | `kollyx install core-math@^0.2.0` | Vellyum, SemVer requirement |
 | `kollyx install --git <url> [--rev <ref>] [name]` | Git repository (branch, tag or commit via `--rev`) |
-| `kollyx install --external <url\|path> [name]` | `.vlypkg` / `.tar.gz` archive from a URL or local path |
+| `kollyx install --external <url\|path> [name]` | `.vlypkg` package from a URL or local path |
 | `kollyx install` | Everything declared in `vellyum.toml` and in the `dependencies { }` block |
 
-`--git` and `--external` cannot be combined. External sources are **not** covered by the Vellyum
+`--external` accepts only `.vlypkg` packages; a bare `.tar.gz` is rejected. `--git` and `--external` cannot be combined. External sources are **not** covered by the Vellyum
 trust store, so no post-quantum signature is verified for them.
 
 ## `vellyum.toml`

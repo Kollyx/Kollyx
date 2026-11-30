@@ -2,7 +2,7 @@
 
 ## `.vlypkg` Binary Container Format (`VLYPKG\0\x01`)
 
-Each package uses a deterministic little-endian binary container. The package bundles Markdown documentation generated from `.klx` docstrings alongside the source.
+`.vlypkg` is the **only** package format: `kollyx publish` writes it, and `install`, `install --external`, registry sync and the registry server accept nothing else. A bare `.tar.gz` or the retired `.klxpkg` container (magic `KLXPKG\0\x01`) is rejected with “not a `.vlypkg` container”. Each package is a deterministic little-endian binary container that bundles Markdown documentation generated from `.klx` docstrings alongside the source.
 
 1. **Fixed Header (32 bytes)**: Magic `b"VLYPKG\0\x01"`, format version `1.0`, flags (`FLAG_GZIP`, `FLAG_SIGNED_SLH_DSA`, `FLAG_BLAKE3`, `FLAG_SHA256`, `FLAG_ENCRYPTED_ML_KEM`), `manifest_len` (max 1 MiB), and `payload_len` (max 256 MiB).
 2. **Manifest Section**: UTF-8 JSON metadata readable without decompressing the payload (`read_manifest_only`).

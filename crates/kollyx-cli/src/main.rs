@@ -687,7 +687,7 @@ OPTIONS:\n  \
       --solutions         Include solutions in deterministic exam variants\n  \
       --git <URL>         `install`: fetch the package from a Git repository instead of Vellyum\n  \
       --rev <REF>         `install --git`: branch, tag or commit to check out\n  \
-      --external <SRC>    `install`: fetch a .vlypkg/.tar.gz archive from a URL or local path\n  \
+      --external <SRC>    `install`: fetch a .vlypkg package from a URL or local path\n  \
       --no-save           `install`: do not record the dependency in vellyum.toml\n  \
       --locked            Verify existing kollyx.lock without modifying it\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",

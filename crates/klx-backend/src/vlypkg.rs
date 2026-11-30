@@ -21,7 +21,6 @@ use std::io::{self, Read, Write};
 use klx_resolve::{blake3_bytes, sha256_bytes, HashAlgorithm};
 
 pub const MAGIC_BYTES: &[u8; 8] = b"VLYPKG\0\x01";
-pub const LEGACY_MAGIC_BYTES: &[u8; 8] = b"KLXPKG\0\x01";
 pub const HEADER_LEN: usize = 32;
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024; // 1 MiB
 pub const MAX_PAYLOAD_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
@@ -33,7 +32,7 @@ pub const FLAG_SHA256: u32 = 1 << 3;
 pub const FLAG_ENCRYPTED_ML_KEM: u32 = 1 << 4;
 
 #[derive(Debug)]
-pub enum KlxPkgError {
+pub enum VlyPkgError {
     Io(io::Error),
     InvalidMagic,
     UnsupportedVersion { major: u16, minor: u16 },
@@ -45,7 +44,7 @@ pub enum KlxPkgError {
     InvalidSignatureLength,
 }
 
-impl fmt::Display for KlxPkgError {
+impl fmt::Display for VlyPkgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "i/o error: {}", e),
@@ -67,7 +66,7 @@ impl fmt::Display for KlxPkgError {
     }
 }
 
-impl From<io::Error> for KlxPkgError {
+impl From<io::Error> for VlyPkgError {
     fn from(e: io::Error) -> Self {
         Self::Io(e)
     }
@@ -137,14 +136,14 @@ impl PackageHeader {
         buf
     }
 
-    pub fn decode(buf: &[u8; HEADER_LEN]) -> Result<Self, KlxPkgError> {
-        if &buf[0..8] != MAGIC_BYTES && &buf[0..8] != LEGACY_MAGIC_BYTES {
-            return Err(KlxPkgError::InvalidMagic);
+    pub fn decode(buf: &[u8; HEADER_LEN]) -> Result<Self, VlyPkgError> {
+        if &buf[0..8] != MAGIC_BYTES {
+            return Err(VlyPkgError::InvalidMagic);
         }
         let version_major = u16::from_le_bytes([buf[8], buf[9]]);
         let version_minor = u16::from_le_bytes([buf[10], buf[11]]);
         if version_major != 1 {
-            return Err(KlxPkgError::UnsupportedVersion {
+            return Err(VlyPkgError::UnsupportedVersion {
                 major: version_major,
                 minor: version_minor,
             });
@@ -158,13 +157,13 @@ impl PackageHeader {
         ]);
 
         if manifest_len > MAX_MANIFEST_BYTES {
-            return Err(KlxPkgError::ManifestTooLarge {
+            return Err(VlyPkgError::ManifestTooLarge {
                 size: manifest_len,
                 max: MAX_MANIFEST_BYTES,
             });
         }
         if payload_len > MAX_PAYLOAD_BYTES {
-            return Err(KlxPkgError::PayloadTooLarge {
+            return Err(VlyPkgError::PayloadTooLarge {
                 size: payload_len,
                 max: MAX_PAYLOAD_BYTES,
             });
@@ -180,8 +179,8 @@ impl PackageHeader {
     }
 }
 
-pub fn has_klxpkg_magic(bytes: &[u8]) -> bool {
-    bytes.len() >= HEADER_LEN && (&bytes[0..8] == MAGIC_BYTES || &bytes[0..8] == LEGACY_MAGIC_BYTES)
+pub fn has_vlypkg_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= HEADER_LEN && &bytes[0..8] == MAGIC_BYTES
 }
 
 fn digest_32(data: &[u8], alg: HashAlgorithm) -> [u8; 32] {
@@ -191,24 +190,24 @@ fn digest_32(data: &[u8], alg: HashAlgorithm) -> [u8; 32] {
     }
 }
 
-/// Encodes a complete deterministic `.klxpkg` container.
-pub fn encode_klxpkg_container(
+/// Encodes a complete deterministic `.vlypkg` container.
+pub fn encode_vlypkg_container(
     manifest_json: &[u8],
     payload_bytes: &[u8],
     hash_alg: HashAlgorithm,
     encrypted: bool,
     signature_bytes: Option<&[u8]>,
-) -> Result<Vec<u8>, KlxPkgError> {
+) -> Result<Vec<u8>, VlyPkgError> {
     let manifest_len = manifest_json.len() as u64;
     let payload_len = payload_bytes.len() as u64;
     if manifest_len > MAX_MANIFEST_BYTES {
-        return Err(KlxPkgError::ManifestTooLarge {
+        return Err(VlyPkgError::ManifestTooLarge {
             size: manifest_len,
             max: MAX_MANIFEST_BYTES,
         });
     }
     if payload_len > MAX_PAYLOAD_BYTES {
-        return Err(KlxPkgError::PayloadTooLarge {
+        return Err(VlyPkgError::PayloadTooLarge {
             size: payload_len,
             max: MAX_PAYLOAD_BYTES,
         });
@@ -236,7 +235,7 @@ pub fn encode_klxpkg_container(
     out.extend_from_slice(&payload_digest);
     out.extend_from_slice(&package_digest);
     if let Some(sig) = signature_bytes {
-        let sig_len = u16::try_from(sig.len()).map_err(|_| KlxPkgError::InvalidSignatureLength)?;
+        let sig_len = u16::try_from(sig.len()).map_err(|_| VlyPkgError::InvalidSignatureLength)?;
         out.extend_from_slice(&sig_len.to_le_bytes());
         out.extend_from_slice(sig);
     }
@@ -244,7 +243,7 @@ pub fn encode_klxpkg_container(
 }
 
 #[derive(Debug, Clone)]
-pub struct DecodedKlxPkg {
+pub struct DecodedVlyPkg {
     pub header: PackageHeader,
     pub manifest_str: String,
     pub payload_digest: [u8; 32],
@@ -252,12 +251,12 @@ pub struct DecodedKlxPkg {
     pub signature: Option<Vec<u8>>,
 }
 
-/// Reads and verifies a `.klxpkg` stream in bounded 64 KiB chunks, writing the verified
+/// Reads and verifies a `.vlypkg` stream in bounded 64 KiB chunks, writing the verified
 /// payload into `payload_sink`.
 pub fn read_and_verify_stream<R: Read, W: Write>(
     reader: &mut R,
     payload_sink: &mut W,
-) -> Result<DecodedKlxPkg, KlxPkgError> {
+) -> Result<DecodedVlyPkg, VlyPkgError> {
     let mut header_buf = [0u8; HEADER_LEN];
     reader.read_exact(&mut header_buf)?;
     let header = PackageHeader::decode(&header_buf)?;
@@ -266,7 +265,7 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
     let mut manifest_buf = vec![0u8; header.manifest_len as usize];
     reader.read_exact(&mut manifest_buf)?;
     let manifest_str = std::str::from_utf8(&manifest_buf)
-        .map_err(|e| KlxPkgError::ManifestUtf8(e.to_string()))?
+        .map_err(|e| VlyPkgError::ManifestUtf8(e.to_string()))?
         .to_string();
 
     let mut payload_all = Vec::with_capacity((header.payload_len as usize).min(1024 * 1024));
@@ -287,7 +286,7 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
     let mut expected_payload = [0u8; 32];
     reader.read_exact(&mut expected_payload)?;
     if computed_payload != expected_payload {
-        return Err(KlxPkgError::PayloadChecksumMismatch);
+        return Err(VlyPkgError::PayloadChecksumMismatch);
     }
 
     let mut pkg_buf = Vec::with_capacity(HEADER_LEN + manifest_buf.len() + payload_all.len());
@@ -299,7 +298,7 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
     let mut expected_pkg = [0u8; 32];
     reader.read_exact(&mut expected_pkg)?;
     if computed_pkg != expected_pkg {
-        return Err(KlxPkgError::PackageChecksumMismatch);
+        return Err(VlyPkgError::PackageChecksumMismatch);
     }
 
     let signature = if header.is_signed() {
@@ -307,7 +306,7 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
         reader.read_exact(&mut len_buf)?;
         let sig_len = u16::from_le_bytes(len_buf) as usize;
         if sig_len == 0 || sig_len > 32768 {
-            return Err(KlxPkgError::InvalidSignatureLength);
+            return Err(VlyPkgError::InvalidSignatureLength);
         }
         let mut sig = vec![0u8; sig_len];
         reader.read_exact(&mut sig)?;
@@ -316,7 +315,7 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
         None
     };
 
-    Ok(DecodedKlxPkg {
+    Ok(DecodedVlyPkg {
         header,
         manifest_str,
         payload_digest: computed_payload,
@@ -326,14 +325,14 @@ pub fn read_and_verify_stream<R: Read, W: Write>(
 }
 
 /// Reads only the 32-byte header and UTF-8 manifest without reading or decompressing the payload.
-pub fn read_manifest_only<R: Read>(reader: &mut R) -> Result<(PackageHeader, String), KlxPkgError> {
+pub fn read_manifest_only<R: Read>(reader: &mut R) -> Result<(PackageHeader, String), VlyPkgError> {
     let mut header_buf = [0u8; HEADER_LEN];
     reader.read_exact(&mut header_buf)?;
     let header = PackageHeader::decode(&header_buf)?;
     let mut manifest_buf = vec![0u8; header.manifest_len as usize];
     reader.read_exact(&mut manifest_buf)?;
     let manifest_str = std::str::from_utf8(&manifest_buf)
-        .map_err(|e| KlxPkgError::ManifestUtf8(e.to_string()))?
+        .map_err(|e| VlyPkgError::ManifestUtf8(e.to_string()))?
         .to_string();
     Ok((header, manifest_str))
 }
@@ -343,12 +342,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encodes_verifies_and_rejects_tampered_klxpkg_container() {
+    fn encodes_verifies_and_rejects_tampered_vlypkg_container() {
         let manifest = br#"{"name":"core-math","version":"0.2.1"}"#;
         let payload = b"compressed-tar-payload-bytes";
         let sig = b"dummy-slh-dsa-sig";
 
-        let encoded = encode_klxpkg_container(
+        let encoded = encode_vlypkg_container(
             manifest,
             payload,
             HashAlgorithm::Blake3,
@@ -356,7 +355,7 @@ mod tests {
             Some(sig),
         )
         .unwrap();
-        assert!(has_klxpkg_magic(&encoded));
+        assert!(has_vlypkg_magic(&encoded));
 
         // Fast manifest-only inspection without reading payload
         let mut cursor = io::Cursor::new(&encoded);
@@ -379,14 +378,27 @@ mod tests {
         let mut bad_sink = Vec::new();
         assert!(matches!(
             read_and_verify_stream(&mut bad_cursor, &mut bad_sink),
-            Err(KlxPkgError::PayloadChecksumMismatch)
+            Err(VlyPkgError::PayloadChecksumMismatch)
         ));
 
         // Oversized manifest header -> anti-DoS rejection before allocation
         let bad_hdr = PackageHeader::new(MAX_MANIFEST_BYTES + 1, 10, HashAlgorithm::Blake3, false, false);
         assert!(matches!(
             PackageHeader::decode(&bad_hdr.encode()),
-            Err(KlxPkgError::ManifestTooLarge { .. })
+            Err(VlyPkgError::ManifestTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_the_retired_klxpkg_magic() {
+        let mut encoded =
+            encode_vlypkg_container(b"{}", b"payload", HashAlgorithm::Blake3, false, None).unwrap();
+        encoded[0..8].copy_from_slice(b"KLXPKG\0\x01");
+        assert!(!has_vlypkg_magic(&encoded));
+        let mut cursor = io::Cursor::new(&encoded);
+        assert!(matches!(
+            read_and_verify_stream(&mut cursor, &mut Vec::new()),
+            Err(VlyPkgError::InvalidMagic)
         ));
     }
 }

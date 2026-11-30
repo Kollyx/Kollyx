@@ -4,7 +4,7 @@
 //! (`https://api.vellyum.com/packages`). Other sources must be requested explicitly:
 //!
 //! * `kollyx install --git <url> [--rev <ref>]` — clone a Git repository
-//! * `kollyx install --external <url|path>` — fetch a `.vlypkg` / `.tar.gz` archive
+//! * `kollyx install --external <url|path>` — fetch a `.vlypkg` package
 //!
 //! The manifest (`vellyum.toml`) records every dependency together with its source:
 //!
@@ -30,7 +30,7 @@ use klx_syntax::{Diagnostic, Span};
 
 use crate::pm::{
     decompress_gzip, extract_ustar_archive, http_get_bytes, install_packages_with_options,
-    parse_klx_dependencies_fallback, read_lockfile, semver_matches, unwrap_klxpkg_payload,
+    parse_klx_dependencies_fallback, read_lockfile, semver_matches, unwrap_vlypkg_payload,
     update_kpm_lockfile, InstallOptions, InstallReport, KpmRegistry, LockedPackage, LOCKFILE,
 };
 
@@ -493,7 +493,7 @@ pub fn install_git_package(
 
 /// Installs a package from an arbitrary archive (`kollyx install --external <url|path>`).
 ///
-/// Accepts a `.vlypkg` container or a plain `.tar.gz`, from an `http(s)://` URL or a local path.
+/// Accepts only a `.vlypkg` container, from an `http(s)://` URL or a local path.
 /// External archives are not covered by the Vellyum trust store, so no PQC signature is verified.
 pub fn install_external_package(
     name_hint: Option<&str>,
@@ -507,10 +507,10 @@ pub fn install_external_package(
         fs::read(source).map_err(|e| Diagnostic::file_error("E0993", Path::new(source), &e))?
     };
 
-    let (payload, _) = unwrap_klxpkg_payload(&raw)
+    let (payload, _) = unwrap_vlypkg_payload(&raw)
         .map_err(|e| install_err(format!("invalid `.vlypkg` container in `{}`: {}", source, e)))?;
     let tar = decompress_gzip(&payload).map_err(|e| {
-        install_err(format!("`{}` is not a valid `.vlypkg` / `.tar.gz` archive ({})", source, e))
+        install_err(format!("`{}` has a corrupt `.vlypkg` payload ({})", source, e))
     })?;
     let files = extract_ustar_archive(&tar);
     if files.is_empty() {
@@ -530,8 +530,6 @@ pub fn install_external_package(
         .next()
         .unwrap_or("")
         .trim_end_matches(".vlypkg")
-        .trim_end_matches(".tar.gz")
-        .trim_end_matches(".tgz")
         .to_string();
     let (stem_name, stem_version) = match stem.rfind('-') {
         Some(i) if stem[i + 1..].chars().next().is_some_and(|c| c.is_ascii_digit()) => {

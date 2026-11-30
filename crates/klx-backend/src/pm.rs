@@ -19,7 +19,7 @@ use klx_syntax::{Diagnostic, Span};
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
 use crate::compile_all_targets;
 use crate::docgen::generate_package_docs_markdown;
-use crate::klxpkg::{encode_klxpkg_container, has_klxpkg_magic, read_and_verify_stream};
+use crate::vlypkg::{encode_vlypkg_container, has_vlypkg_magic, read_and_verify_stream};
 
 pub const DEFAULT_REMOTE_REGISTRY: &str = "https://api.vellyum.com/packages";
 
@@ -635,7 +635,7 @@ pub struct SyncReport {
     pub synced_items: Vec<String>,
 }
 
-/// Builds a `.klxpkg` archive (USTAR + GZIP) from the project and publishes it to a local or HTTP KPM registry.
+/// Builds a `.vlypkg` archive (USTAR + GZIP) from the project and publishes it to a local or HTTP KPM registry.
 pub fn publish_project(
     klx_file: &Path,
     plan: &BuildPlan,
@@ -701,7 +701,7 @@ pub fn publish_project(
         .map(|p| p.title.clone())
         .unwrap_or_else(|| name.clone());
 
-    // Collect payload files for `.klxpkg`
+    // Collect payload files for `.vlypkg`
     let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
 
     if let Ok(klx_bytes) = fs::read(klx_file) {
@@ -816,7 +816,7 @@ pub fn publish_project(
     }
 
     let container_manifest = render_kpm_entry_json(&entry);
-    let mut pkg_bytes = encode_klxpkg_container(
+    let mut pkg_bytes = encode_vlypkg_container(
         container_manifest.as_bytes(),
         &payload_bytes,
         opts.hash_alg,
@@ -835,7 +835,7 @@ pub fn publish_project(
         if let Some(sig_hex) = &entry.pqc_sig {
             if let Ok(sig_bytes) = hex_to_bytes(sig_hex) {
                 let signed_manifest = render_kpm_entry_json(&entry);
-                pkg_bytes = encode_klxpkg_container(
+                pkg_bytes = encode_vlypkg_container(
                     signed_manifest.as_bytes(),
                     &payload_bytes,
                     opts.hash_alg,
@@ -1168,7 +1168,7 @@ pub fn install_packages_with_options(
                 }
             };
 
-            let unwrapped_bytes = match unwrap_klxpkg_payload(&pkg_bytes) {
+            let unwrapped_bytes = match unwrap_vlypkg_payload(&pkg_bytes) {
                 Ok((p, _)) => p,
                 Err(e) => {
                     failover_errors.push(format!("{}: invalid `.vlypkg` container ({})", reg.display(), e));
@@ -1660,7 +1660,7 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             ));
         }
 
-        let (unwrapped, _) = unwrap_klxpkg_payload(&pkg_bytes).map_err(|e| {
+        let (unwrapped, _) = unwrap_vlypkg_payload(&pkg_bytes).map_err(|e| {
             Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
         })?;
         let tar_bytes = decompress_gzip(&unwrapped).map_err(|e| {
@@ -1958,7 +1958,7 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
 
     if let Some(rest) = path.as_str().strip_prefix("/api/packages/") {
         if let Some((name, file)) = rest.split_once('/') {
-            if let Some(ver_file) = file.strip_suffix(".vlypkg").or_else(|| file.strip_suffix(".klxpkg")) {
+            if let Some(ver_file) = file.strip_suffix(".vlypkg") {
                 let ver = ver_file
                     .strip_prefix(&format!("{}-", name))
                     .unwrap_or(ver_file);
@@ -2021,15 +2021,16 @@ fn extract_http_header(headers: &str, name_lower: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn unwrap_klxpkg_payload(raw_bytes: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
-    if has_klxpkg_magic(raw_bytes) {
-        let mut cursor = std::io::Cursor::new(raw_bytes);
-        let mut payload = Vec::new();
-        let decoded = read_and_verify_stream(&mut cursor, &mut payload).map_err(|e| e.to_string())?;
-        Ok((payload, Some(decoded.manifest_str)))
-    } else {
-        Ok((raw_bytes.to_vec(), None))
+/// Verifies a `.vlypkg` container and returns its payload and manifest.
+/// `.vlypkg` is the only package format: anything without the `VLYPKG` header is rejected.
+pub(crate) fn unwrap_vlypkg_payload(raw_bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    if !has_vlypkg_magic(raw_bytes) {
+        return Err("not a `.vlypkg` container (missing `VLYPKG` header)".to_string());
     }
+    let mut cursor = std::io::Cursor::new(raw_bytes);
+    let mut payload = Vec::new();
+    let decoded = read_and_verify_stream(&mut cursor, &mut payload).map_err(|e| e.to_string())?;
+    Ok((payload, decoded.manifest_str))
 }
 
 fn ingest_published_archive(
@@ -2039,19 +2040,9 @@ fn ingest_published_archive(
     pqc_pubkey: Option<String>,
     pqc_sig: Option<String>,
 ) -> Result<KpmEntry, String> {
-    let (unwrapped, container_manifest) = unwrap_klxpkg_payload(pkg_bytes)?;
+    let (unwrapped, manifest_str) = unwrap_vlypkg_payload(pkg_bytes)?;
     let tar_bytes = decompress_gzip(&unwrapped)?;
     let files = extract_ustar_archive(&tar_bytes);
-    let manifest_str = if let Some(m) = container_manifest {
-        m
-    } else {
-        let manifest_bytes = files
-            .iter()
-            .find(|(n, _)| n == "kpm.json")
-            .map(|(_, b)| b.as_slice())
-            .ok_or_else(|| "missing `kpm.json` inside `.klxpkg`".to_string())?;
-        String::from_utf8_lossy(manifest_bytes).into_owned()
-    };
     let mut entry = parse_single_entry_json(&manifest_str)
         .ok_or_else(|| "invalid `kpm.json` manifest".to_string())?;
     entry.blake3 = blake3_hex(&blake3_bytes(pkg_bytes));
@@ -3159,6 +3150,21 @@ fn html_esc(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_vlypkg_containers_are_accepted_as_packages() {
+        // A bare `.tar.gz` (the old second format) is rejected, not installed.
+        let bare = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let err = unwrap_vlypkg_payload(&bare).unwrap_err();
+        assert!(err.contains("not a `.vlypkg` container"), "{err}");
+
+        let encoded =
+            encode_vlypkg_container(b"{\"name\":\"a\"}", b"gz", HashAlgorithm::Blake3, false, None)
+                .unwrap();
+        let (payload, manifest) = unwrap_vlypkg_payload(&encoded).unwrap();
+        assert_eq!(payload, b"gz");
+        assert!(manifest.contains("\"a\""));
+    }
     use klx_analyze::analyze_plan;
     use klx_eval::{EvalContext, Evaluator};
     use klx_resolve::resolve_plan;
