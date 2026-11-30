@@ -1,4 +1,4 @@
-//! Pure-Rust FIPS 180-4 SHA-256 implementation (zero external dependencies).
+//! FIPS 180-4 SHA-256 implementation (zero external dependencies).
 
 use std::fmt::Write as _;
 

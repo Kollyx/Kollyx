@@ -70,7 +70,7 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
 }
 
 /// Automatically scans `.klx` source files for docstrings (`//!`, `///`, `/** */`),
-/// generates per-file Markdown docs + `docs/api.md` + `docs/index.md` (Rustdoc-style),
+/// generates per-file Markdown docs, `docs/api.md`, and `docs/index.md`,
 /// and returns `(archive_path, markdown_bytes)` pairs to be bundled inside `.vlypkg`.
 pub fn generate_package_docs_markdown(
     plan: &BuildPlan,
@@ -244,7 +244,7 @@ fn strip_hidden_doctest_lines(markdown: &str) -> String {
 
 /// Extracts all Kollyx doctest code blocks from docstrings (`//!`, `///`, `/** */`) in `src`.
 ///
-/// Supports `klx`, `kollyx`, or bare ```` ``` ```` fences, plus Rustdoc-style modifiers
+/// Supports `klx`, `kollyx`, or bare ```` ``` ```` fences, plus doctest modifiers
 /// (`ignore`, `no_run`, `should_fail`, `compile_fail`) and hidden `# ` setup lines.
 pub fn extract_doctests(rel_path: &str, src: &str) -> Vec<DoctestCase> {
     let docs = extract_doc_comments(src);

@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://kollyx.org">Home Page</a> | <a href="https://kollyx.org/docs">Documentation</a></p>
 
-Pure-Rust declarative academic build system, static theorem DAG analyzer, symbolic CAS verifier, and native 2D LaTeX-to-PDF/HTML typesetting engine (zero external crate dependencies).
+Declarative academic build system with static theorem dependency analysis, symbolic CAS verification, and native 2D LaTeX typesetting for PDF and HTML.
 
 ## Features
 
@@ -36,7 +36,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
    - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
 5. **Developer Tooling, Bundling & Editor Support**
 
-   - **`kollyx doc` (`-o <dir|file.md>`, `--no-test`)**: Rustdoc-style Markdown documentation generator (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from `//!`, `///`, and `/** */` docstrings, with built-in doctest compilation and execution (`assert`, `assert_eq`, hidden `# ` lines, `ignore`, `no_run`, `should_fail`).
+   - **`kollyx doc` (`-o <dir|file.md>`, `--no-test`)** generates Markdown documentation (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from `//!`, `///`, and `/** */` docstrings. It compiles and runs doctests with `assert`, `assert_eq`, hidden `# ` setup lines, and the `ignore`, `no_run`, and `should_fail` modifiers.
    - **`kollyx watch --serve`**: SHA-256 incremental watcher + HTTP/SSE hot-reload server (`/__kollyx_events`) for sub-15ms rebuilds and DOM hot-swap without losing scroll position.
    - **`kollyx bundle --arxiv`**: Flattens `\input`/`\include` into `ms.tex` (`\pdfoutput=1`), strips private `% TODO`/`FIXME` comments, injects static `.bbl`, audits forbidden ArXiv packages (`minted`, `\write18`, absolute paths), checks `--anonymize` leaks, and emits a `.tar.gz` archive.
    - **`kollyx fmt` / `kollyx fmt --check`**: Canonical formatter for `.klx` (with `sources` alignment and multi-line parameter/argument indentation), `.tex` (`align`/`tabular`/`tikzcd` column alignment), and `.bib` (alphabetical sorting).
@@ -135,13 +135,13 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 
 ## Workspace Crates
 
-- `crates/klx-kernel` provides dependent type checking, normalization, and definitional equality for explicit proof terms through a `no_std` + `alloc` Rust API. See the [native proof kernel guide](docs/verification/native-proof-kernel.md).
+- `crates/klx-kernel` provides dependent type checking, normalization, and definitional equality for explicit proof terms. See the [native proof kernel guide](docs/verification/native-proof-kernel.md).
 - `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation, quantity literals), SI units and dimensions table (`units` module), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
 - `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (dimension-checked quantities, scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
 - `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
-- `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).
-- `crates/klx-backend`: Multi-target compiler (`paper`, `extract`, `anthology`, `slides`, `exam`), project scaffolding (`init`), ArXiv `.tar.gz` bundler (`bundle`), Rustdoc-style Markdown doc generator and doctest runner (`docgen`), and SSE hot-reload watcher (`watch`).
+- `crates/klx-pdf` typesets LaTeX and 2D math in three passes, with PDF-1.4 outlines and links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and HTML/SVG math.
+- `crates/klx-backend` compiles `paper`, `extract`, `anthology`, `slides`, and `exam` targets. It also provides project scaffolding (`init`), arXiv `.tar.gz` bundling (`bundle`), Markdown generation and doctests (`docgen`), and SSE hot reload (`watch`).
 - `crates/kollyx-cli`: `kollyx` CLI binary (`build`, `init`, `doc`, `watch`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`).
 
 ## Kollyx CLI Quick Reference

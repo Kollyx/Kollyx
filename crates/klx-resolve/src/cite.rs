@@ -1,5 +1,5 @@
 //! Real academic metadata fetcher for `kollyx cite` (arXiv Atom XML, Crossref DOI JSON, OpenLibrary ISBN JSON).
-//! Pure Rust with zero external crate dependencies; uses `curl` for HTTPS requests.
+//! The citation resolver uses `curl` for HTTPS requests.
 
 use std::fs;
 use std::path::Path;

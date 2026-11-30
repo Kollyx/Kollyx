@@ -2,7 +2,7 @@
 
 ## `.vlypkg` Binary Container Format (`VLYPKG\0\x01`)
 
-Every package is serialized into a deterministic little-endian binary container (with auto-generated Rustdoc-style `docs/*.md` from `.klx` docstrings bundled alongside the source):
+Each package uses a deterministic little-endian binary container. The package bundles Markdown documentation generated from `.klx` docstrings alongside the source.
 
 1. **Fixed Header (32 bytes)**: Magic `b"VLYPKG\0\x01"`, format version `1.0`, flags (`FLAG_GZIP`, `FLAG_SIGNED_SLH_DSA`, `FLAG_BLAKE3`, `FLAG_SHA256`, `FLAG_ENCRYPTED_ML_KEM`), `manifest_len` (max 1 MiB), and `payload_len` (max 256 MiB).
 2. **Manifest Section**: UTF-8 JSON metadata readable without decompressing the payload (`read_manifest_only`).
@@ -11,7 +11,7 @@ Every package is serialized into a deterministic little-endian binary container 
 
 ## Post-Quantum Keys (`kollyx keygen`)
 
-Generates both pure-Rust post-quantum keypairs in `~/.kollyx/keys/`:
+`kollyx keygen` creates two post-quantum keypairs in `~/.kollyx/keys/`.
 
 - **SLH-DSA-128s** (`slh-dsa-128s.pub` / `.key`): stateless hash-based digital signature used automatically by `kollyx publish`, `kollyx yank`, and `kollyx capsule`.
 - **ML-KEM-768 (FIPS 203)** (`ml-kem-768.pub` / `.key`): key encapsulation for private packages, pre-submission manuscripts, and exams.

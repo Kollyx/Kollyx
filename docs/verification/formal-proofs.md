@@ -14,7 +14,7 @@ The `@formal` block links manuscript theorems to declarations verified by proof 
 }
 ```
 
-The Phase 1 native proof kernel is available through a separate Rust API. The `@formal` workflow uses the external provers listed above. See the [native proof kernel guide](native-proof-kernel.md).
+For the standalone checker for explicit proof terms, see the [native proof kernel guide](native-proof-kernel.md).
 
 ## Real Execution in `kollyx check` and `olean_blake3`
 

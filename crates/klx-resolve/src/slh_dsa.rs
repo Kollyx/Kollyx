@@ -1,4 +1,4 @@
-//! Pure-Rust NIST FIPS 205 SLH-DSA-SHA2-128s (Stateless Hash-Based Digital Signature)
+//! NIST FIPS 205 SLH-DSA-SHA2-128s (Stateless Hash-Based Digital Signature)
 //! implementation with zero external dependencies, built on FIPS 180-4 SHA-256.
 
 use crate::blake3::blake3_bytes;

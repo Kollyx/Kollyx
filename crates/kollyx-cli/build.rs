@@ -6,7 +6,7 @@ use klx_analyze::analyze_plan;
 use klx_eval::{EvalContext, Evaluator};
 use klx_syntax::{parse_str, Severity};
 
-/// Compile-time (`cargo build` / `cargo check`) syntax & schema verifier for `.klx` and `.tex`/`.md` files.
+/// Verifies syntax and schemas for `.klx`, `.tex`, and `.md` files during compilation.
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string()));
     let workspace_root = manifest_dir

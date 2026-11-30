@@ -1347,7 +1347,7 @@ fn render_latex_document(
     )
 }
 
-/// Invokes Kollyx's native pure-Rust LaTeX & 2D mathematical formula typesetting engine (`klx-pdf`).
+/// Invokes Kollyx's native LaTeX and 2D mathematical formula typesetting engine (`klx-pdf`).
 fn synthesize_pdf_binary(
     title: &str,
     authors: &[String],

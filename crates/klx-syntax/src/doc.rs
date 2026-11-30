@@ -7,7 +7,7 @@ use crate::diag::Span;
 /// - `//! text`      inner/module doc (documents the whole file)
 /// - `/** text */`   outer block doc (leading ` * ` on each line is stripped)
 ///
-/// `////` (4+ slashes), `/***` and `/**/` are ordinary comments, like in Rust.
+/// `////` (4+ slashes), `/***`, and `/**/` are ordinary comments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocComment {
     pub text: String,

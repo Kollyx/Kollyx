@@ -646,7 +646,7 @@ COMMANDS:\n  \
   init     Scaffold a new Kollyx project from a template (paper, thesis, exam, slides) [--journal ams|abnt]\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
-  doc      Generate Rustdoc-style Markdown docs and run docstring doctests (-o DIR|FILE, --no-test)\n  \
+  doc      Generate Markdown from docstrings and run doctests (-o DIR|FILE, --no-test)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   publish  Publish a `.klx` package or compiled paper (PDF/HTML/.vlypkg) to Vellyum\n  \
   install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
@@ -714,7 +714,7 @@ fn main() -> ExitCode {
 }
 
 /// Resolves the `.klx` file path. If the user didn't pass `--file` and `kollyx.klx` isn't in CWD,
-/// walks ancestor directories (like Cargo does for `Cargo.toml`) or suggests nearby `.klx` files.
+/// walks ancestor directories or suggests nearby `.klx` files.
 fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
     if args.file.exists() {
         return Ok(args.file.clone());

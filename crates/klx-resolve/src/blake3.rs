@@ -1,4 +1,4 @@
-//! Pure-Rust BLAKE3 cryptographic hash implementation (zero external dependencies).
+//! BLAKE3 cryptographic hash implementation (zero external dependencies).
 
 use std::fmt::Write as _;
 

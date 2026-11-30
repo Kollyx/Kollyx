@@ -1,14 +1,12 @@
 # Installation and Project Layout
 
-## Building from Source
+## Command-line Setup
 
-Kollyx is written in pure Rust (`edition = "2024"`) with zero external crate dependencies:
+Add the directory containing the `kollyx` executable (`kollyx.exe` on Windows) to your `PATH`. Open a terminal and verify that the command is available.
 
 ```bash
-cargo build --release
+kollyx help
 ```
-
-The compiled binary is `kollyx` (`target/release/kollyx` or `target/release/kollyx.exe`).
 
 ## Default Project Structure
 

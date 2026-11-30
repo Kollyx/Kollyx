@@ -1,4 +1,4 @@
-//! Pure-Rust NIST FIPS 203 ML-KEM-768 (Module-Lattice-Based Key-Encapsulation Mechanism)
+//! NIST FIPS 203 ML-KEM-768 (Module-Lattice-Based Key-Encapsulation Mechanism)
 //! with embedded NIST FIPS 202 Keccak-f[1600] (SHA3-256, SHA3-512, SHAKE-128, SHAKE-256).
 //! Zero external crate dependencies.
 

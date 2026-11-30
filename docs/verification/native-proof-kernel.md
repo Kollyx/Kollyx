@@ -1,6 +1,6 @@
 # Native Proof Kernel
 
-Phase 1 of `klx-kernel` checks explicitly typed proof terms through a Rust library. It is a workspace crate with no external dependencies and supports `no_std` + `alloc` and the `wasm32-unknown-unknown` target. Manuscript proof bindings continue to use the external provers supported by [`@formal`](formal-proofs.md).
+Phase 1 of `klx-kernel` checks explicitly typed proof terms and supports WebAssembly. Manuscript proof bindings use the external provers supported by [`@formal`](formal-proofs.md).
 
 ## Identity in `.klx`
 
@@ -33,19 +33,11 @@ The kernel stores `Var`, `Sort`, `Pi`, `Lam`, `App`, `Let`, and `Const` in an ar
 
 Normalization by evaluation (NbE) computes normal forms using β-reduction for function application, δ-reduction for transparent definitions, and ζ-reduction for `let` bindings. Conversion compares proofs structurally after reduction.
 
-## Rust API
+## Checking Proof Terms
 
 `infer` returns a normalized type, `check` compares a term against a well-formed type, `normalize` reads back a checked term's normal form, and `definitionally_equal` compares checked terms by their types and values. These methods take terms closed over local variables and the number of universe parameters in scope. Errors identify the offending term and report its local context.
 
-## Verification
-
-Run the kernel tests and build for WebAssembly from the workspace root.
-
-```sh
-cargo test -p klx-kernel --locked
-rustup target add wasm32-unknown-unknown
-cargo build -p klx-kernel --target wasm32-unknown-unknown --locked
-```
+## Test Coverage
 
 The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, and implicit cumulativity.
 
