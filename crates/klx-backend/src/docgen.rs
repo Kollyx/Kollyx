@@ -1,5 +1,7 @@
-use klx_eval::{BuildPlan, TargetIr};
-use klx_syntax::extract_doc_comments;
+use std::path::Path;
+
+use klx_eval::{BuildPlan, EvalContext, Evaluator, TargetIr};
+use klx_syntax::{extract_doc_comments, parse_str};
 
 const KIND_SECTIONS: &[(&str, &str)] = &[
     ("const", "Constants (`let`)"),
@@ -52,7 +54,7 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
             out.push_str(&format!("### `{}`\n\n", label));
             match &item.doc {
                 Some(doc) => {
-                    out.push_str(doc);
+                    out.push_str(&strip_hidden_doctest_lines(doc));
                     out.push_str("\n\n");
                 }
                 None => out.push_str("_Undocumented._\n\n"),
@@ -101,7 +103,8 @@ pub fn generate_package_docs_markdown(
             .map(|d| d.text.as_str())
             .collect();
         if !module_docs.is_empty() {
-            md.push_str(&module_docs.join("\n\n"));
+            let joined = module_docs.join("\n\n");
+            md.push_str(&strip_hidden_doctest_lines(&joined));
             md.push_str("\n\n");
         }
 
@@ -117,7 +120,8 @@ pub fn generate_package_docs_markdown(
                     .find(|l| !l.is_empty() && !l.starts_with("//"))
                     .unwrap_or("item");
                 let clean_sig = sig.trim_end_matches('{').trim();
-                md.push_str(&format!("### `{}`\n\n{}\n\n", clean_sig, d.text));
+                let rendered_doc = strip_hidden_doctest_lines(&d.text);
+                md.push_str(&format!("### `{}`\n\n{}\n\n", clean_sig, rendered_doc));
             }
         }
 
@@ -135,6 +139,229 @@ pub fn generate_package_docs_markdown(
     out_files.insert(0, ("docs/index.md".to_string(), index_md.into_bytes()));
 
     out_files
+}
+
+/// A fenced Kollyx code example extracted from a docstring (`//!`, `///`, `/** */`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctestCase {
+    pub file: String,
+    pub index: usize,
+    pub line: usize,
+    pub code: String,
+    pub ignore: bool,
+    pub no_run: bool,
+    pub should_fail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctestOutcome {
+    Passed,
+    Ignored,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctestResult {
+    pub case: DoctestCase,
+    pub outcome: DoctestOutcome,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoctestReport {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub ignored: usize,
+    pub results: Vec<DoctestResult>,
+}
+
+fn parse_fence_attrs(info: &str) -> Option<(bool, bool, bool)> {
+    let tokens: Vec<&str> = info
+        .split([',', ' ', '\t'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut is_klx = tokens.is_empty();
+    let mut ignore = false;
+    let mut no_run = false;
+    let mut should_fail = false;
+
+    for (idx, tok) in tokens.iter().enumerate() {
+        match *tok {
+            "klx" | "kollyx" => is_klx = true,
+            "ignore" => {
+                if idx == 0 {
+                    is_klx = true;
+                }
+                ignore = true;
+            }
+            "no_run" => {
+                if idx == 0 {
+                    is_klx = true;
+                }
+                no_run = true;
+            }
+            "should_fail" | "compile_fail" => {
+                if idx == 0 {
+                    is_klx = true;
+                }
+                should_fail = true;
+            }
+            other if idx == 0 && !matches!(other, "klx" | "kollyx") => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    if is_klx {
+        Some((ignore, no_run, should_fail))
+    } else {
+        None
+    }
+}
+
+fn strip_hidden_doctest_lines(markdown: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_klx_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            if !in_klx_fence {
+                in_klx_fence = parse_fence_attrs(rest).is_some();
+            } else {
+                in_klx_fence = false;
+            }
+            out.push(line);
+            continue;
+        }
+        if in_klx_fence && (trimmed == "#" || trimmed.starts_with("# ")) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// Extracts all Kollyx doctest code blocks from docstrings (`//!`, `///`, `/** */`) in `src`.
+///
+/// Supports `klx`, `kollyx`, or bare ```` ``` ```` fences, plus Rustdoc-style modifiers
+/// (`ignore`, `no_run`, `should_fail`, `compile_fail`) and hidden `# ` setup lines.
+pub fn extract_doctests(rel_path: &str, src: &str) -> Vec<DoctestCase> {
+    let docs = extract_doc_comments(src);
+    let mut cases = Vec::new();
+    let mut index = 0usize;
+
+    for doc in docs {
+        let base_line = src[..doc.span.start].bytes().filter(|&b| b == b'\n').count() + 1;
+        let mut in_fence = false;
+        let mut attrs: Option<(bool, bool, bool)> = None;
+        let mut buf = Vec::new();
+        let mut fence_line = base_line;
+
+        for (offset, line) in doc.text.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if let Some(info) = trimmed.strip_prefix("```") {
+                if !in_fence {
+                    in_fence = true;
+                    attrs = parse_fence_attrs(info);
+                    buf.clear();
+                    fence_line = base_line + offset;
+                } else {
+                    if let Some((ignore, no_run, should_fail)) = attrs.take() {
+                        index += 1;
+                        cases.push(DoctestCase {
+                            file: rel_path.replace('\\', "/"),
+                            index,
+                            line: fence_line,
+                            code: buf.join("\n"),
+                            ignore,
+                            no_run,
+                            should_fail,
+                        });
+                    }
+                    in_fence = false;
+                    buf.clear();
+                }
+                continue;
+            }
+            if in_fence && attrs.is_some() {
+                if let Some(unhidden) = trimmed.strip_prefix("# ") {
+                    buf.push(unhidden.to_string());
+                } else if trimmed == "#" {
+                    buf.push(String::new());
+                } else {
+                    buf.push(line.to_string());
+                }
+            }
+        }
+    }
+
+    cases
+}
+
+/// Compiles (`parse_str`) and executes (`Evaluator`) all Kollyx doctests found in `klx_sources`.
+pub fn run_doctests(base_dir: &Path, klx_sources: &[(String, Vec<u8>)]) -> DoctestReport {
+    let mut report = DoctestReport::default();
+
+    for (rel_path, bytes) in klx_sources {
+        if !rel_path.ends_with(".klx") {
+            continue;
+        }
+        let src = String::from_utf8_lossy(bytes);
+        for case in extract_doctests(rel_path, &src) {
+            report.total += 1;
+            if case.ignore {
+                report.ignored += 1;
+                report.results.push(DoctestResult {
+                    case,
+                    outcome: DoctestOutcome::Ignored,
+                });
+                continue;
+            }
+
+            let virtual_name = format!("{}#doctest-{}", case.file, case.index);
+            let exec_res = parse_str(&case.code, &virtual_name).and_then(|prog| {
+                if case.no_run {
+                    Ok(())
+                } else {
+                    Evaluator::new(EvalContext::default(), base_dir, &virtual_name)
+                        .eval_program(&prog)
+                        .map(|_| ())
+                }
+            });
+
+            let outcome = if case.should_fail {
+                match exec_res {
+                    Err(_) => {
+                        report.passed += 1;
+                        DoctestOutcome::Passed
+                    }
+                    Ok(()) => {
+                        report.failed += 1;
+                        DoctestOutcome::Failed(
+                            "doctest was marked `should_fail`, but compiled and ran without error"
+                                .to_string(),
+                        )
+                    }
+                }
+            } else {
+                match exec_res {
+                    Ok(()) => {
+                        report.passed += 1;
+                        DoctestOutcome::Passed
+                    }
+                    Err(diag) => {
+                        report.failed += 1;
+                        DoctestOutcome::Failed(format!("[{}] {}", diag.code, diag.message))
+                    }
+                }
+            };
+
+            report.results.push(DoctestResult { case, outcome });
+        }
+    }
+
+    report
 }
 
 fn target_signature(plan: &BuildPlan, kind: &str, name: &str) -> Option<String> {
@@ -239,5 +466,72 @@ slides talk { from: main; }
         assert!(md.contains("### `@formal lean`"));
         assert!(md.contains("_Undocumented._"));
         assert!(md.contains("journal: `ams`"));
+    }
+
+    #[test]
+    fn extracts_and_runs_doctests_with_rustdoc_attributes() {
+        let src = r#"
+//! Module with doctests.
+//! ```klx
+//! # let hidden_base = 3;
+//! fn sq(x) { return x * x; }
+//! assert_eq(sq(hidden_base), 9);
+//! ```
+//!
+//! ```tex
+//! \frac{a}{b}
+//! ```
+
+/// Example using bare fence and `assert`.
+/// ```
+/// assert(2 + 2 == 4);
+/// ```
+///
+/// ```klx,should_fail
+/// assert(1 == 2, "expected failure");
+/// ```
+///
+/// ```klx,no_run
+/// // Parsed without executing
+/// @x = 1;
+/// ```
+///
+/// ```klx,ignore
+/// @@ syntax error ignored
+/// ```
+let ok_const = 42;
+"#;
+        let cases = extract_doctests("kollyx.klx", src);
+        assert_eq!(cases.len(), 5, "tex block must be ignored, expected 5 klx doctests");
+        assert!(cases[0].code.starts_with("let hidden_base = 3;"));
+        assert!(cases[2].should_fail);
+        assert!(cases[3].no_run);
+        assert!(cases[4].ignore);
+
+        let rendered = strip_hidden_doctest_lines(
+            "```klx\n# let hidden_base = 3;\nassert_eq(3, 3);\n```",
+        );
+        assert!(!rendered.contains("hidden_base"));
+        assert!(rendered.contains("assert_eq(3, 3);"));
+
+        let report = run_doctests(
+            Path::new("."),
+            &[("kollyx.klx".to_string(), src.as_bytes().to_vec())],
+        );
+        assert_eq!(report.total, 5);
+        assert_eq!(report.passed, 4);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.ignored, 1);
+
+        let failing_src = "/// ```klx\n/// assert_eq(1, 2);\n/// ```\nlet x = 1;\n";
+        let fail_report = run_doctests(
+            Path::new("."),
+            &[("fail.klx".to_string(), failing_src.as_bytes().to_vec())],
+        );
+        assert_eq!(fail_report.failed, 1);
+        assert!(matches!(
+            fail_report.results[0].outcome,
+            DoctestOutcome::Failed(_)
+        ));
     }
 }

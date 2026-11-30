@@ -436,6 +436,88 @@ paper lemma_helper {
 }
 
 #[test]
+fn cli_doc_compiles_and_executes_doctests() {
+    let tmp = fresh_tmp("klx_cli_doctests");
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"//! Module with doctests.
+//! ```klx
+//! # let base = 5;
+//! fn sq(x) { return x * x; }
+//! assert_eq(sq(base), 25);
+//! ```
+//!
+//! ```klx,ignore
+//! @@ skipped
+//! ```
+package doctest-demo {
+    version: "0.1.0";
+    kind: "package";
+    description: "Doctest demo";
+}
+
+/// Checks `should_fail` doctests too.
+/// ```klx,should_fail
+/// assert(1 == 2);
+/// ```
+let ok = 1;
+"#,
+    )
+    .unwrap();
+
+    let ok_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["doc"])
+        .output()
+        .unwrap();
+    assert!(
+        ok_out.status.success(),
+        "kollyx doc doctests failed: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(
+        stdout.contains("doctest result: ok. 2 passed; 0 failed; 1 ignored"),
+        "stdout: {}",
+        stdout
+    );
+    let doc_md = fs::read_to_string(tmp.join("docs/kollyx.md")).unwrap();
+    assert!(!doc_md.contains("let base = 5;"), "hidden `# ` line leaked into docs");
+
+    // Failing doctest must exit non-zero unless `--no-test` is passed.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"/// ```klx
+/// assert_eq(2, 3);
+/// ```
+package doctest-demo { version: "0.1.0"; kind: "package"; description: "Doctest fail"; }
+"#,
+    )
+    .unwrap();
+
+    let fail_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["doc"])
+        .output()
+        .unwrap();
+    assert!(!fail_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&fail_out.stderr).contains("FAILED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&fail_out.stderr)
+    );
+
+    let skip_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["doc", "--no-test"])
+        .output()
+        .unwrap();
+    assert!(skip_out.status.success());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn cli_typed_templates_expand_into_manuscript_and_reject_bad_arguments() {
     let tmp = fresh_tmp("klx_cli_typed_templates");
     fs::create_dir_all(tmp.join("src")).unwrap();

@@ -12,7 +12,7 @@
 - `kollyx watch [--serve] [--port 4000]` — Incremental rebuilds with SSE live-reload server.
 - `kollyx bundle [--arxiv] [--anonymize]` — Package an arXiv/journal-compliant submission bundle.
 - `kollyx capsule [--output <file>] [--key <slh-dsa.key>] [--dark]` — Build a signed Reproducibility Capsule.
-- `kollyx doc` — Generate Markdown documentation from docstrings (`///`, `//!`, `/** */`).
+- `kollyx doc [-o <dir|file.md>] [--no-test]` — Generate Rustdoc-style Markdown documentation (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from docstrings (`///`, `//!`, `/** */`) and compile/run fenced Kollyx doctests (skip with `--no-test`).
 
 ## Verification, Citations, and Quality
 

@@ -7,7 +7,30 @@
 - Item docstring: `/// Documents the next item` or `/** Block */`
 - Module docstring: `//! File-level documentation`
 
-Docstrings are extracted by `kollyx doc` to generate Markdown documentation.
+Docstrings are extracted by `kollyx doc` to generate Markdown documentation (`docs/index.md`, `docs/api.md`, and per-file `docs/<file>.md`).
+
+### Doctests (`kollyx doc`)
+
+Fenced code blocks inside any docstring (`//!`, `///`, `/** */`) marked with `klx`, `kollyx`, or a bare fence (`` ``` ``) are compiled and executed by `kollyx doc` (pass `--no-test` to skip):
+
+```klx
+/// Doubles `n`.
+///
+/// ```klx
+/// # let seed = 4;
+/// fn double(n) { return n * 2; }
+/// assert_eq(double(seed), 8);
+/// ```
+fn double(n) { return n * 2; }
+```
+
+- **Assertions:** `assert(cond[, message])` and `assert_eq(left, right[, message])` are built-in.
+- **Hidden setup lines:** lines starting with `# ` are compiled and executed in the doctest, and stripped from the rendered Markdown.
+- **Modifiers** (comma-separated after the language tag, e.g. ```` ```klx,should_fail ````):
+  - `ignore` — skip compilation and execution.
+  - `no_run` — parse/compile only, without evaluating.
+  - `should_fail` / `compile_fail` — pass only if parsing or evaluation fails.
+- Other fence languages (such as `tex`, `bash`, `toml`) are treated as documentation-only and not executed.
 
 ## Variable Declarations (`@var`)
 

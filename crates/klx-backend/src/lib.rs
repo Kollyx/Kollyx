@@ -20,7 +20,10 @@ pub use klxpkg::{
     DecodedKlxPkg, KlxPkgError, PackageHeader, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES,
     MAX_PAYLOAD_BYTES,
 };
-pub use docgen::{generate_package_docs_markdown, render_project_docs_markdown};
+pub use docgen::{
+    extract_doctests, generate_package_docs_markdown, render_project_docs_markdown, run_doctests,
+    DoctestCase, DoctestOutcome, DoctestReport, DoctestResult,
+};
 pub use depman::{
     add_dependency_to_manifest, install_external_package, install_git_package,
     install_manifest_dependencies, DependencyManifest, DependencySource, MANIFEST_FILE,

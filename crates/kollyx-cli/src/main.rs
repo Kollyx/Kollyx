@@ -15,9 +15,9 @@ use klx_backend::{
     install_packages_with_options, load_ml_kem_public_key, load_ml_kem_secret_key,
     load_pqc_secret_key, load_trust_store, parse_journal_checked, parse_template_checked,
     pin_trusted_key, publish_project, remove_trusted_key, render_project_docs_markdown,
-    generate_package_docs_markdown, add_dependency_to_manifest, install_external_package,
-    install_git_package, install_manifest_dependencies, DependencyManifest, DependencySource,
-    MANIFEST_FILE,
+    run_doctests, generate_package_docs_markdown, add_dependency_to_manifest,
+    install_external_package, install_git_package, install_manifest_dependencies,
+    DependencyManifest, DependencySource, DoctestOutcome, MANIFEST_FILE,
     run_watch_loop, scaffold_project, search_registry_with_mirrors, serve_kpm_registry,
     sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
     KpmRegistry, PublishOptions, WatchConfig, YankOptions,
@@ -84,6 +84,7 @@ struct CliArgs {
     rev: Option<String>,
     external: Option<String>,
     no_save: bool,
+    no_test: bool,
     pkg_kind: Option<String>,
     cite_as: Option<String>,
     cite_bib: Option<String>,
@@ -143,6 +144,7 @@ impl Default for CliArgs {
             rev: None,
             external: None,
             no_save: false,
+            no_test: false,
             pkg_kind: None,
             cite_as: None,
             cite_bib: None,
@@ -368,6 +370,7 @@ fn apply_flag(
             cfg.external = Some(val);
         }
         "--no-save" => cfg.no_save = true,
+        "--no-test" => cfg.no_test = true,
         "--from" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0029", "cli", Span::NONE, "missing upstream registry URL/path after `--from`")
@@ -590,6 +593,7 @@ fn apply_flag(
                 "--rev",
                 "--external",
                 "--no-save",
+                "--no-test",
                 "--from",
                 "--kind",
                 "--token",
@@ -642,7 +646,7 @@ COMMANDS:\n  \
   init     Scaffold a new Kollyx project from a template (paper, thesis, exam, slides) [--journal ams|abnt]\n  \
   build    Compile .klx pipelines to PDF, LaTeX, and interactive web-paper HTML\n  \
   watch    Watch .klx, .tex, and .md files for changes and hot-reload web-paper via SSE (--serve)\n  \
-  doc      Generate Rustdoc-style Markdown docs (docs/index.md, api.md, <file>.md) from .klx docstrings (-o DIR|FILE)\n  \
+  doc      Generate Rustdoc-style Markdown docs and run docstring doctests (-o DIR|FILE, --no-test)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   publish  Publish a `.klx` package or compiled paper (PDF/HTML/.vlypkg) to Vellyum\n  \
   install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
@@ -2033,6 +2037,19 @@ fn run_doc_command(
                 .unwrap_or("kollyx")
         });
 
+    let mut klx_sources = Vec::new();
+    collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
+    if klx_sources.is_empty() {
+        if let Ok(bytes) = fs::read(file_str) {
+            let rel = Path::new(file_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("kollyx.klx")
+                .to_string();
+            klx_sources.push((rel, bytes));
+        }
+    }
+
     if let Some(out) = &args.output {
         if out.extension().is_some_and(|ext| ext == "md") {
             let md = render_project_docs_markdown(plan, project);
@@ -2048,20 +2065,7 @@ fn run_doc_command(
                 documented,
                 plan.item_docs.len()
             );
-            return Ok(false);
-        }
-    }
-
-    let mut klx_sources = Vec::new();
-    collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
-    if klx_sources.is_empty() {
-        if let Ok(bytes) = fs::read(file_str) {
-            let rel = Path::new(file_str)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("kollyx.klx")
-                .to_string();
-            klx_sources.push((rel, bytes));
+            return Ok(run_and_print_doctests(args, base_dir, &klx_sources));
         }
     }
 
@@ -2091,7 +2095,44 @@ fn run_doc_command(
         documented,
         plan.item_docs.len()
     );
-    Ok(false)
+    Ok(run_and_print_doctests(args, base_dir, &klx_sources))
+}
+
+fn run_and_print_doctests(
+    args: &CliArgs,
+    base_dir: &Path,
+    klx_sources: &[(String, Vec<u8>)],
+) -> bool {
+    if args.no_test {
+        return false;
+    }
+    let report = run_doctests(base_dir, klx_sources);
+    if report.total == 0 {
+        return false;
+    }
+    println!("\nrunning {} doctest(s)", report.total);
+    for res in &report.results {
+        match &res.outcome {
+            DoctestOutcome::Passed => println!(
+                "test {} (line {}) - doctest #{} ... ok",
+                res.case.file, res.case.line, res.case.index
+            ),
+            DoctestOutcome::Ignored => println!(
+                "test {} (line {}) - doctest #{} ... ignored",
+                res.case.file, res.case.line, res.case.index
+            ),
+            DoctestOutcome::Failed(err) => eprintln!(
+                "test {} (line {}) - doctest #{} ... FAILED\n  {}",
+                res.case.file, res.case.line, res.case.index, err
+            ),
+        }
+    }
+    let status = if report.failed == 0 { "ok" } else { "FAILED" };
+    println!(
+        "doctest result: {}. {} passed; {} failed; {} ignored",
+        status, report.passed, report.failed, report.ignored
+    );
+    report.failed > 0
 }
 
 fn print_lint_rules_table() {

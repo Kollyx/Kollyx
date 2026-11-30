@@ -1175,6 +1175,56 @@ impl Evaluator {
                 key
             )));
         }
+        if key == "assert" {
+            if c.args.is_empty() || c.args.len() > 2 {
+                return Err(Diagnostic::error(
+                    "E0260",
+                    &self.cur_file,
+                    c.span,
+                    "`assert` expects 1 or 2 arguments: `assert(cond[, message])`",
+                ));
+            }
+            let cond = self.eval_expr(&c.args[0])?;
+            if !cond.as_bool() {
+                let msg = if let Some(m_expr) = c.args.get(1) {
+                    self.eval_expr(m_expr)?.as_string()
+                } else {
+                    "assertion failed".to_string()
+                };
+                return Err(Diagnostic::error("E0260", &self.cur_file, c.span, msg));
+            }
+            return Ok(());
+        }
+        if key == "assert_eq" {
+            if c.args.len() < 2 || c.args.len() > 3 {
+                return Err(Diagnostic::error(
+                    "E0261",
+                    &self.cur_file,
+                    c.span,
+                    "`assert_eq` expects 2 or 3 arguments: `assert_eq(left, right[, message])`",
+                ));
+            }
+            let left = self.eval_expr(&c.args[0])?;
+            let right = self.eval_expr(&c.args[1])?;
+            if left != right {
+                let msg = if let Some(m_expr) = c.args.get(2) {
+                    format!(
+                        "assertion failed: `{}` != `{}` ({})",
+                        left.as_string(),
+                        right.as_string(),
+                        self.eval_expr(m_expr)?.as_string()
+                    )
+                } else {
+                    format!(
+                        "assertion failed: `{}` != `{}`",
+                        left.as_string(),
+                        right.as_string()
+                    )
+                };
+                return Err(Diagnostic::error("E0261", &self.cur_file, c.span, msg));
+            }
+            return Ok(());
+        }
         Err(Diagnostic::error(
             "E0211",
             &self.file,
