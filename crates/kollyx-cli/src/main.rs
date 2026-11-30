@@ -15,7 +15,9 @@ use klx_backend::{
     install_packages_with_options, load_ml_kem_public_key, load_ml_kem_secret_key,
     load_pqc_secret_key, load_trust_store, parse_journal_checked, parse_template_checked,
     pin_trusted_key, publish_project, remove_trusted_key, render_project_docs_markdown,
-    generate_package_docs_markdown,
+    generate_package_docs_markdown, add_dependency_to_manifest, install_external_package,
+    install_git_package, install_manifest_dependencies, DependencyManifest, DependencySource,
+    MANIFEST_FILE,
     run_watch_loop, scaffold_project, search_registry_with_mirrors, serve_kpm_registry,
     sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
     KpmRegistry, PublishOptions, WatchConfig, YankOptions,
@@ -78,6 +80,10 @@ struct CliArgs {
     mirrors: Vec<String>,
     sync_from: Option<String>,
     pkg_spec: Option<String>,
+    git: Option<String>,
+    rev: Option<String>,
+    external: Option<String>,
+    no_save: bool,
     pkg_kind: Option<String>,
     cite_as: Option<String>,
     cite_bib: Option<String>,
@@ -131,6 +137,10 @@ impl Default for CliArgs {
             mirrors: Vec::new(),
             sync_from: None,
             pkg_spec: None,
+            git: None,
+            rev: None,
+            external: None,
+            no_save: false,
             pkg_kind: None,
             cite_as: None,
             cite_bib: None,
@@ -336,6 +346,25 @@ fn apply_flag(
             })?;
             cfg.mirrors.push(val);
         }
+        "--git" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0031", "cli", Span::NONE, "missing repository URL after `--git`")
+            })?;
+            cfg.git = Some(val);
+        }
+        "--rev" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0032", "cli", Span::NONE, "missing branch/tag/commit after `--rev`")
+            })?;
+            cfg.rev = Some(val);
+        }
+        "--external" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0033", "cli", Span::NONE, "missing archive URL or path after `--external`")
+            })?;
+            cfg.external = Some(val);
+        }
+        "--no-save" => cfg.no_save = true,
         "--from" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0029", "cli", Span::NONE, "missing upstream registry URL/path after `--from`")
@@ -543,6 +572,10 @@ fn apply_flag(
                 "--arxiv",
                 "--registry",
                 "--mirror",
+                "--git",
+                "--rev",
+                "--external",
+                "--no-save",
                 "--from",
                 "--kind",
                 "--token",
@@ -597,7 +630,7 @@ COMMANDS:\n  \
   doc      Generate Rustdoc-style Markdown docs (docs/index.md, api.md, <file>.md) from .klx docstrings (-o DIR|FILE)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   publish  Publish a `.klx` package or compiled paper (PDF/HTML/.vlypkg) to Vellyum\n  \
-  install  Install a Vellyum package (`kollyx install <pkg>[@ver]`) or all `dependencies` into `.kollyx/packages/`\n  \
+  install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
@@ -621,6 +654,10 @@ OPTIONS:\n  \
       --offline           Skip live HTTP URL probes\n  \
       --anonymize         Double-blind review mode (masks authors, acknowledgments, git metadata)\n  \
       --solutions         Include solutions in deterministic exam variants\n  \
+      --git <URL>         `install`: fetch the package from a Git repository instead of Vellyum\n  \
+      --rev <REF>         `install --git`: branch, tag or commit to check out\n  \
+      --external <SRC>    `install`: fetch a .vlypkg/.tar.gz archive from a URL or local path\n  \
+      --no-save           `install`: do not record the dependency in vellyum.toml\n  \
       --locked            Verify existing kollyx.lock without modifying it\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
@@ -1037,7 +1074,21 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(false);
     }
 
-    if args.command == Command::Install && args.pkg_spec.is_some() {
+    let manifest_only_install = args.command == Command::Install
+        && args.pkg_spec.is_none()
+        && args.git.is_none()
+        && args.external.is_none()
+        && locate_klx_file(args).is_err()
+        && env::current_dir()
+            .map(|d| d.join(MANIFEST_FILE).exists())
+            .unwrap_or(false);
+
+    if args.command == Command::Install
+        && (args.pkg_spec.is_some()
+            || args.git.is_some()
+            || args.external.is_some()
+            || manifest_only_install)
+    {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let project_dir = locate_klx_file(args)
             .ok()
@@ -1050,19 +1101,97 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         } else {
             None
         };
-        let reports = install_packages_with_options(
-            args.pkg_spec.as_deref(),
-            None,
-            &chain,
-            &project_dir,
-            &InstallOptions {
-                kem_secret_key: kem_dk,
-                require_pqc: args.require_pqc,
-                tofu: true,
-                trust_store_path: args.trust_store.clone(),
-            },
-        )
-        .map_err(|d| (d, String::new()))?;
+        let install_opts = InstallOptions {
+            kem_secret_key: kem_dk,
+            require_pqc: args.require_pqc,
+            tofu: true,
+            trust_store_path: args.trust_store.clone(),
+        };
+        let name_hint = args
+            .pkg_spec
+            .as_deref()
+            .map(|s| s.split('@').next().unwrap_or(s).to_string());
+
+        let mut reports: Vec<klx_backend::InstallReport>;
+        let mut save_entry: Option<(String, DependencySource)> = None;
+
+        if args.git.is_some() && args.external.is_some() {
+            return Err((
+                Diagnostic::error(
+                    "E0030",
+                    "cli",
+                    Span::NONE,
+                    "`--git` and `--external` cannot be used together",
+                ),
+                String::new(),
+            ));
+        } else if let Some(url) = &args.git {
+            let r = install_git_package(name_hint.as_deref(), url, args.rev.as_deref(), &project_dir)
+                .map_err(|d| (d, String::new()))?;
+            save_entry = Some((
+                r.name.clone(),
+                DependencySource::Git {
+                    url: url.clone(),
+                    rev: args.rev.clone(),
+                },
+            ));
+            let transitive = transitive_manifest(&r.dependencies);
+            reports = vec![r];
+            if !transitive.dependencies.is_empty() {
+                reports.extend(
+                    install_manifest_dependencies(&transitive, &chain, &project_dir, &install_opts)
+                        .map_err(|d| (d, String::new()))?,
+                );
+            }
+        } else if let Some(src) = &args.external {
+            let r = install_external_package(name_hint.as_deref(), src, &project_dir)
+                .map_err(|d| (d, String::new()))?;
+            save_entry = Some((r.name.clone(), DependencySource::External(src.clone())));
+            let transitive = transitive_manifest(&r.dependencies);
+            reports = vec![r];
+            if !transitive.dependencies.is_empty() {
+                reports.extend(
+                    install_manifest_dependencies(&transitive, &chain, &project_dir, &install_opts)
+                        .map_err(|d| (d, String::new()))?,
+                );
+            }
+        } else if manifest_only_install {
+            let manifest = DependencyManifest::load(&project_dir)
+                .map_err(|d| (d, String::new()))?
+                .unwrap_or_default();
+            reports = install_manifest_dependencies(&manifest, &chain, &project_dir, &install_opts)
+                .map_err(|d| (d, String::new()))?;
+        } else {
+            // Default source: the Vellyum registry.
+            reports = install_packages_with_options(
+                args.pkg_spec.as_deref(),
+                None,
+                &chain,
+                &project_dir,
+                &install_opts,
+            )
+            .map_err(|d| (d, String::new()))?;
+            if let Some(spec) = args.pkg_spec.as_deref() {
+                let (n, req) = match spec.split_once('@') {
+                    Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
+                    None => (spec.trim().to_string(), None),
+                };
+                let resolved = reports.iter().find(|r| r.name == n).map(|r| r.version.clone());
+                let req = req.or_else(|| resolved.map(|v| format!("^{}", v)));
+                if let Some(req) = req {
+                    save_entry = Some((n, DependencySource::Registry(req)));
+                }
+            }
+        }
+
+        if !args.no_save && !manifest_only_install {
+            if let Some((name, source)) = save_entry {
+                match add_dependency_to_manifest(&project_dir, &name, source) {
+                    Ok(p) => println!("✓ Recorded `{}` in {}", name, p.display()),
+                    Err(d) => eprintln!("{}", d.render("")),
+                }
+            }
+        }
         for r in reports {
             let pqc_badge = if r.pqc_verified {
                 format!(" [PQC SLH-DSA ✓ {}]", r.pqc_key_id.as_deref().unwrap_or(""))
@@ -1176,19 +1305,32 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         } else {
             None
         };
-        let reports = install_packages_with_options(
-            args.pkg_spec.as_deref(),
-            Some(&plan),
-            &chain,
-            base_dir,
-            &InstallOptions {
-                kem_secret_key: kem_dk,
-                require_pqc: args.require_pqc,
-                tofu: true,
-                trust_store_path: args.trust_store.clone(),
-            },
-        )
-        .map_err(|d| (d, dsl_source.clone()))?;
+        let install_opts = InstallOptions {
+            kem_secret_key: kem_dk,
+            require_pqc: args.require_pqc,
+            tofu: true,
+            trust_store_path: args.trust_store.clone(),
+        };
+        let manifest = DependencyManifest::load(base_dir)
+            .map_err(|d| (d, dsl_source.clone()))?
+            .filter(|m| !m.dependencies.is_empty());
+        let mut reports = Vec::new();
+        if manifest.is_none() || !plan.dependencies.is_empty() {
+            reports = install_packages_with_options(
+                args.pkg_spec.as_deref(),
+                Some(&plan),
+                &chain,
+                base_dir,
+                &install_opts,
+            )
+            .map_err(|d| (d, dsl_source.clone()))?;
+        }
+        if let Some(m) = &manifest {
+            reports.extend(
+                install_manifest_dependencies(m, &chain, base_dir, &install_opts)
+                    .map_err(|d| (d, dsl_source.clone()))?,
+            );
+        }
         for r in reports {
             println!(
                 "✓ Installed [{}] {}@{} from `{}` ({} files) -> {}",
@@ -1808,6 +1950,19 @@ fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     println!("  kollyx watch --serve");
 
     Ok(false)
+}
+
+/// Builds a registry-only manifest from `name@req` dependency labels.
+fn transitive_manifest(labels: &[String]) -> DependencyManifest {
+    let mut m = DependencyManifest::default();
+    for label in labels {
+        let (n, req) = label.split_once('@').unwrap_or((label.as_str(), "*"));
+        if !n.is_empty() {
+            m.dependencies
+                .insert(n.to_string(), DependencySource::Registry(req.to_string()));
+        }
+    }
+    m
 }
 
 fn collect_klx_sources_recursive(

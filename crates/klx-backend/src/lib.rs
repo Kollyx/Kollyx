@@ -1,5 +1,6 @@
 pub mod bundle;
 pub mod capsule;
+pub mod depman;
 pub mod docgen;
 pub mod init;
 pub mod klxpkg;
@@ -20,6 +21,10 @@ pub use klxpkg::{
     MAX_PAYLOAD_BYTES,
 };
 pub use docgen::{generate_package_docs_markdown, render_project_docs_markdown};
+pub use depman::{
+    add_dependency_to_manifest, install_external_package, install_git_package,
+    install_manifest_dependencies, DependencyManifest, DependencySource, MANIFEST_FILE,
+};
 pub use init::{
     parse_journal_checked, parse_template_checked, scaffold_project, InitOptions, InitReport,
     InitTemplate, ScaffoldedFile,

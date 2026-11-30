@@ -1678,7 +1678,7 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
     })
 }
 
-fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
+pub(crate) fn update_kpm_lockfile(base_dir: &Path, installed: &[InstallReport]) {
     let lock_path = base_dir.join("kpm.lock");
     let mut existing: BTreeMap<String, (String, String, String, String, Vec<String>)> = BTreeMap::new();
     if let Ok(raw) = fs::read_to_string(&lock_path) {
@@ -1976,7 +1976,7 @@ fn extract_http_header(headers: &str, name_lower: &str) -> Option<String> {
     })
 }
 
-fn unwrap_klxpkg_payload(raw_bytes: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
+pub(crate) fn unwrap_klxpkg_payload(raw_bytes: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
     if has_klxpkg_magic(raw_bytes) {
         let mut cursor = std::io::Cursor::new(raw_bytes);
         let mut payload = Vec::new();
@@ -2235,7 +2235,7 @@ fn publish_over_http(
     Ok(())
 }
 
-fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
     if url.starts_with("https://") {
         return curl_get_bytes(url);
     }
@@ -2685,7 +2685,7 @@ fn extract_json_str_map(obj: &str, key: &str) -> BTreeMap<String, String> {
     map
 }
 
-fn parse_klx_dependencies_fallback(klx_src: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_klx_dependencies_fallback(klx_src: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     let Some(start) = klx_src.find("dependencies") else {
         return map;

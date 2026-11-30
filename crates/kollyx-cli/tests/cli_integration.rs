@@ -179,6 +179,46 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         .join(".kollyx/packages/cli-alg/0.1.0/docs/kollyx.md")
         .exists());
 
+    // Default (Vellyum registry) installs are recorded in `vellyum.toml`.
+    let manifest = fs::read_to_string(consumer_dir.join("vellyum.toml")).unwrap();
+    assert!(manifest.contains("cli-alg = \"^0.1.0\""), "manifest: {}", manifest);
+
+    // `--external` installs an archive from a path/URL and records its source.
+    let ext_dir = tmp.join("ext_consumer");
+    fs::create_dir_all(&ext_dir).unwrap();
+    let ext_out = Command::new(kollyx_bin())
+        .current_dir(&ext_dir)
+        .args(["install", "--external"])
+        .arg(consumer_dir.join(".kollyx/cache/cli-alg-0.1.0.vlypkg"))
+        .output()
+        .unwrap();
+    assert!(
+        ext_out.status.success(),
+        "kollyx install --external failed: {}",
+        String::from_utf8_lossy(&ext_out.stderr)
+    );
+    assert!(ext_dir
+        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+        .exists());
+    let ext_manifest = fs::read_to_string(ext_dir.join("vellyum.toml")).unwrap();
+    assert!(ext_manifest.contains("external = "), "manifest: {}", ext_manifest);
+
+    // `kollyx install` with only a `vellyum.toml` restores every recorded dependency.
+    let _ = fs::remove_dir_all(ext_dir.join(".kollyx/packages"));
+    let restore_out = Command::new(kollyx_bin())
+        .current_dir(&ext_dir)
+        .args(["install"])
+        .output()
+        .unwrap();
+    assert!(
+        restore_out.status.success(),
+        "kollyx install (manifest) failed: {}",
+        String::from_utf8_lossy(&restore_out.stderr)
+    );
+    assert!(ext_dir
+        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+        .exists());
+
     let yank_out = Command::new(kollyx_bin())
         .args(["yank", "cli-alg@0.1.0", "--registry"])
         .arg(&reg_dir)
