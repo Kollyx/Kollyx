@@ -36,12 +36,12 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
    - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
 5. **Developer Tooling, Bundling & Editor Support**
 
+   - **`kollyx doc` (`-o <dir|file.md>`, `--no-test`)**: Rustdoc-style Markdown documentation generator (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from `//!`, `///`, and `/** */` docstrings, with built-in doctest compilation and execution (`assert`, `assert_eq`, hidden `# ` lines, `ignore`, `no_run`, `should_fail`).
    - **`kollyx watch --serve`**: SHA-256 incremental watcher + HTTP/SSE hot-reload server (`/__kollyx_events`) for sub-15ms rebuilds and DOM hot-swap without losing scroll position.
    - **`kollyx bundle --arxiv`**: Flattens `\input`/`\include` into `ms.tex` (`\pdfoutput=1`), strips private `% TODO`/`FIXME` comments, injects static `.bbl`, audits forbidden ArXiv packages (`minted`, `\write18`, absolute paths), checks `--anonymize` leaks, and emits a `.tar.gz` archive.
    - **`kollyx fmt` / `kollyx fmt --check`**: Canonical formatter for `.klx` (with `sources` alignment and multi-line parameter/argument indentation), `.tex` (`align`/`tabular`/`tikzcd` column alignment), and `.bib` (alphabetical sorting).
    - **`kollyx lint` (`--fix`, `--rules`, `--explain`)**: 24-rule academic, LaTeX typography, and mathematical rigor linter (including `L106` for template fragments never placed with `\klxuse`).
    - **`kollyx init <template>`**: Project scaffolding for `paper`, `thesis`, `exam`, and `slides` (`--journal ams|arxiv|ieee|abnt|llncs|institutional`).
-   - **Editor Extensions (`editors/`)**: Syntax highlighting, embedded LaTeX injection, snippets, and custom `.klx` icons for **VS Code / Antigravity / Cursor** (`.vsix`), **Zed** (Tree-sitter), and **JetBrains** (TextMate bundle & FileType XML).
 
 ## Typed Templates
 
@@ -140,20 +140,34 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
 - `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
 - `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).
-- `crates/klx-backend`: Multi-target compiler (`paper`, `extract`, `anthology`, `slides`, `exam`), project scaffolding (`init`), ArXiv `.tar.gz` bundler (`bundle`), and SSE hot-reload watcher (`watch`).
-- `crates/kollyx-cli`: `kollyx` CLI binary (`build`, `init`, `watch`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`).
+- `crates/klx-backend`: Multi-target compiler (`paper`, `extract`, `anthology`, `slides`, `exam`), project scaffolding (`init`), ArXiv `.tar.gz` bundler (`bundle`), Rustdoc-style Markdown doc generator and doctest runner (`docgen`), and SSE hot-reload watcher (`watch`).
+- `crates/kollyx-cli`: `kollyx` CLI binary (`build`, `init`, `doc`, `watch`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`).
 
 ## Kollyx CLI Quick Reference
 
-| Command                    | Description                                                                                        |
-| :------------------------- | :------------------------------------------------------------------------------------------------- |
-| `kollyx init <template>` | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt`       |
-| `kollyx build`           | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML             |
-| `kollyx build -D year=2027` | Override a `let` constant for this build (type-checked; repeatable)                            |
-| `kollyx watch --serve`   | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload        |
-| `kollyx bundle --arxiv`  | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload                |
-| `kollyx fmt`             | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` |
-| `kollyx lint --fix`      | Run academic, mathematical rigor, and LaTeX typography linter with auto-fix                        |
-| `kollyx check`           | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs          |
-| `kollyx graph`           | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON                         |
-| `kollyx lsp`             | Start the Language Server for `import "pkg:..."` macro autocomplete, diagnostics, and hover      |
+| Command                          | Description                                                                                                             |
+| :------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| `kollyx init <template>`       | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt`                            |
+| `kollyx build`                 | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML (`-D k=v` overrides)           |
+| `kollyx pdf <file.tex>`        | Compile a standalone `.tex` file directly to PDF (`--dark`, `-o <output.pdf>`)                                    |
+| `kollyx watch --serve`         | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload                             |
+| `kollyx doc`                   | Generate `docs/*.md` from docstrings and compile/execute fenced `.klx` doctests (`--no-test` to skip)             |
+| `kollyx bundle --arxiv`        | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload                                     |
+| `kollyx capsule`               | Build an `SLH-DSA`-signed Reproducibility Capsule (`.tar.gz` + `CAPSULE_MANIFEST.json`)                           |
+| `kollyx fmt`                   | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` (`--check`)        |
+| `kollyx lint --fix`            | Run academic, mathematical rigor, and LaTeX typography linter (`--fix`, `--rules`, `--explain`, `--strict`)     |
+| `kollyx check`                 | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs                               |
+| `kollyx syntax [file.tex]`     | Run fast compile-time LaTeX/DSL syntax check                                                                            |
+| `kollyx cite <doi\|arxiv\|isbn>` | Fetch live citation metadata and insert into `sources { ... }` with `!blake3` and `!bib`                          |
+| `kollyx urls`                  | Probe live HTTP/HTTPS connectivity of all providers, mirrors, and URLs in parallel                                      |
+| `kollyx graph`                 | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON                                              |
+| `kollyx lock`                  | Resolve scientific providers and refresh `kollyx.lock` (`--locked` to verify)                                       |
+| `kollyx keygen`                | Generate `SLH-DSA-128s` signing and `ML-KEM-768` encryption post-quantum keypairs                                   |
+| `kollyx publish`               | Publish a `.vlypkg` package or compiled paper to Vellyum (`--private`, `--encrypt-for`, `--dry-run`)            |
+| `kollyx install [<pkg>[@ver]]` | Install from Vellyum (default), `--git`, `--external`, or `vellyum.toml` (`--locked` verifies `vellyum.lock`) |
+| `kollyx search [<query>]`      | Search published packages and papers in Vellyum                                                                         |
+| `kollyx yank <pkg>@<ver>`      | Retract a published version with an `SLH-DSA` signature (`--reason`, `--undo`)                                    |
+| `kollyx trust <pkg> <key>`     | Pin, list (`--list`), or remove (`--remove`) trusted PQC keys in `trusted_keys.toml`                              |
+| `kollyx registry serve\|sync`   | Start a local Vellyum HTTP registry server (`--port 4100`) or mirror an upstream registry (`--from`)                |
+| `kollyx lsp`                   | Start the Language Server for `import` autocomplete, diagnostics, and hover                                           |
+| `kollyx help`                  | Print CLI usage, commands, and flags                                                                                    |
