@@ -84,6 +84,8 @@ pub const DEFAULT_MAX_DEPTH: usize = 100_000;
 pub struct Kernel {
     arena: usize,
     terms: Vec<Term>,
+    /// Per term: one more than its largest free de Bruijn index (0 = closed).
+    loose: Vec<usize>,
     globals: BTreeMap<String, Declaration>,
     max_depth: usize,
     stack_budget: usize,
@@ -126,6 +128,7 @@ impl Kernel {
         Self {
             arena,
             terms: Vec::new(),
+            loose: Vec::new(),
             globals: BTreeMap::new(),
             max_depth: DEFAULT_MAX_DEPTH,
             stack_budget: DEFAULT_STACK_BUDGET,
@@ -160,8 +163,39 @@ impl Kernel {
             arena: self.arena,
             index: self.terms.len(),
         };
+        let loose = self.loose_range_of(&term);
         self.terms.push(term);
+        self.loose.push(loose);
         id
+    }
+
+    /// One more than the largest de Bruijn index free in `term` (zero when the
+    /// term is closed), from its already allocated children. A child from
+    /// another arena makes the range unknown (`usize::MAX`).
+    fn loose_range_of(&self, term: &Term) -> usize {
+        let child = |id: TermId| {
+            if id.arena == self.arena {
+                self.loose.get(id.index).copied().unwrap_or(usize::MAX)
+            } else {
+                usize::MAX
+            }
+        };
+        let under_binder = |range: usize| range.saturating_sub(1);
+        match term {
+            Term::Var(index) => index.saturating_add(1),
+            Term::Sort(_) | Term::Const { .. } => 0,
+            Term::Pi { domain, codomain } => child(*domain).max(under_binder(child(*codomain))),
+            Term::Lam { domain, body } => child(*domain).max(under_binder(child(*body))),
+            Term::App { function, argument } => child(*function).max(child(*argument)),
+            Term::Let { ty, value, body } => child(*ty)
+                .max(child(*value))
+                .max(under_binder(child(*body))),
+        }
+    }
+
+    /// Whether `term` mentions no local variable (and belongs to this arena).
+    pub(crate) fn is_closed(&self, term: TermId) -> bool {
+        term.arena == self.arena && self.loose.get(term.index) == Some(&0)
     }
 
     pub fn term(&self, id: TermId) -> Option<&Term> {

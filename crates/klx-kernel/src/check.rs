@@ -4,6 +4,8 @@ use alloc::{
     vec::Vec,
 };
 
+use core::cell::RefCell;
+
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
     nbe::{Closure, Env, TooDeep, Value, ValueKind, fresh, lazy},
@@ -14,6 +16,12 @@ pub(crate) struct Checker<'a> {
     universe_params: usize,
     locals: Vec<Local>,
     env: Env,
+    /// Inferred types of closed terms, by arena index. A closed term mentions
+    /// no local, so its type is the same in every context of this call (whose
+    /// universe parameters are fixed): shared subterms are inferred once.
+    closed_types: Vec<Option<Value>>,
+    /// Values of closed terms, by arena index (same reasoning: no locals).
+    closed_values: RefCell<Vec<Option<Value>>>,
 }
 
 struct Local {
@@ -33,6 +41,8 @@ impl<'a> Checker<'a> {
             universe_params,
             locals: Vec::new(),
             env: Env::default(),
+            closed_types: Vec::new(),
+            closed_values: RefCell::new(Vec::new()),
         }
     }
 
@@ -95,15 +105,28 @@ impl<'a> Checker<'a> {
     }
 
     fn infer(&mut self, term: TermId) -> Result<Value, Error> {
-        self.step(term, |checker| checker.infer_step(term))
+        if !self.kernel.is_closed(term) {
+            return self.step(term, |checker| checker.infer_step(term));
+        }
+        if let Some(Some(ty)) = self.closed_types.get(term.index) {
+            return Ok(ty.clone());
+        }
+        let ty = self.step(term, |checker| checker.infer_step(term))?;
+        if self.closed_types.len() <= term.index {
+            self.closed_types.resize(term.index + 1, None);
+        }
+        self.closed_types[term.index] = Some(ty.clone());
+        Ok(ty)
     }
 
     fn infer_step(&mut self, term: TermId) -> Result<Value, Error> {
-        let syntax = self
-            .kernel
-            .term(term)
-            .cloned()
-            .ok_or_else(|| self.error(term, ErrorKind::ForeignTerm))?;
+        // Constants are handled in place: cloning their name and universe
+        // arguments on every step was an allocation per visited node.
+        let syntax = match self.kernel.term(term) {
+            None => return Err(self.error(term, ErrorKind::ForeignTerm)),
+            Some(Term::Const { name, levels }) => return self.infer_const(term, name, levels),
+            Some(other) => other.clone(),
+        };
         match syntax {
             Term::Var(index) => self
                 .locals
@@ -156,30 +179,38 @@ impl<'a> Checker<'a> {
             Term::Let { ty, value, body } => {
                 self.with_let(ty, value, |checker| checker.infer(body))
             }
-            Term::Const { name, levels } => {
-                let decl =
-                    self.kernel.globals.get(&name).ok_or_else(|| {
-                        self.error(term, ErrorKind::UnknownConstant(name.clone()))
-                    })?;
-                if levels.len() != decl.universe_params {
-                    return Err(self.error(
-                        term,
-                        ErrorKind::UniverseArity {
-                            name,
-                            expected: decl.universe_params,
-                            found: levels.len(),
-                        },
-                    ));
-                }
-                for level in &levels {
-                    self.check_level(term, level)?;
-                }
-                let decl_ty = decl.ty;
-                self.kernel
-                    .eval(decl_ty, &Env::default(), &Some(levels.into()))
-                    .map_err(|TooDeep| self.too_deep(term))
-            }
+            Term::Const { .. } => unreachable!("constants are inferred in place"),
         }
+    }
+
+    fn infer_const(&self, term: TermId, name: &str, levels: &[Level]) -> Result<Value, Error> {
+        let decl = self
+            .kernel
+            .globals
+            .get(name)
+            .ok_or_else(|| self.error(term, ErrorKind::UnknownConstant(name.into())))?;
+        if levels.len() != decl.universe_params {
+            return Err(self.error(
+                term,
+                ErrorKind::UniverseArity {
+                    name: name.into(),
+                    expected: decl.universe_params,
+                    found: levels.len(),
+                },
+            ));
+        }
+        for level in levels {
+            self.check_level(term, level)?;
+        }
+        // A declaration without universe parameters needs no instantiation.
+        let universes = if levels.is_empty() {
+            None
+        } else {
+            Some(levels.into())
+        };
+        self.kernel
+            .eval(decl.ty, &Env::default(), &universes)
+            .map_err(|TooDeep| self.too_deep(term))
     }
 
     fn check(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
@@ -187,7 +218,20 @@ impl<'a> Checker<'a> {
     }
 
     fn check_step(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
-        match self.kernel.term(term).cloned() {
+        // Only binder shapes are checked specially; copy just their children.
+        let shape = match self.kernel.term(term) {
+            Some(Term::Lam { domain, body }) => Some(Term::Lam {
+                domain: *domain,
+                body: *body,
+            }),
+            Some(Term::Let { ty, value, body }) => Some(Term::Let {
+                ty: *ty,
+                value: *value,
+                body: *body,
+            }),
+            _ => None,
+        };
+        match shape {
             Some(Term::Lam { domain, body }) => {
                 let expected = self.force(term, expected)?;
                 if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
@@ -274,9 +318,23 @@ impl<'a> Checker<'a> {
     }
 
     fn eval(&self, term: TermId) -> Result<Value, Error> {
-        self.kernel
+        // A closed term evaluates to the same value in every environment.
+        let closed = self.kernel.is_closed(term);
+        if closed && let Some(Some(value)) = self.closed_values.borrow().get(term.index) {
+            return Ok(value.clone());
+        }
+        let value = self
+            .kernel
             .eval(term, &self.env, &None)
-            .map_err(|TooDeep| self.too_deep(term))
+            .map_err(|TooDeep| self.too_deep(term))?;
+        if closed {
+            let mut cache = self.closed_values.borrow_mut();
+            if cache.len() <= term.index {
+                cache.resize(term.index + 1, None);
+            }
+            cache[term.index] = Some(value.clone());
+        }
+        Ok(value)
     }
 
     fn apply(&self, term: TermId, closure: &Closure, argument: Value) -> Result<Value, Error> {

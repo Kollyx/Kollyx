@@ -63,18 +63,34 @@ Checking is linear in the nesting depth of a term:
 - **λ inference without readback.** When inferring `λ (x : A). b`, the type of `b` is reused as a term when it was built in the same scope, instead of being read back at every binder.
 - **Deferred arguments.** The result type of an application `f a` is instantiated with a deferred value of `a`, evaluated only if the type depends on it, and at most once. Forcing a deferred value is exactly evaluating it, so this changes cost, never results.
 
-Measured in release:
+- **Closed-term caches.** Every term records, when allocated, the range of de Bruijn indices free in it. A closed term mentions no local variable, so within one kernel call its inferred type and its value are the same in every context; both are computed once and reused. Shared subterms (such as `id P` repeated at every level) are then checked once. The caches live for a single call, whose universe parameters are fixed, and only successful results are stored.
+- **No per-step cloning.** Constants are inferred in place instead of copying their name and universe arguments at every visited node.
 
-| Nested levels | λ before | λ now | applications before | applications now |
+### Comparison with Lean 4
+
+`examples/bench_vs_lean.rs` and `examples/bench_vs_lean.lean` build the same terms directly (no elaborator) and time kernel checking only: `Kernel::check` here, `addDecl` in Lean. Medians in release, Lean 4.34.0-rc2, same machine:
+
+| Nested levels | `id P (… p)` Lean | `id P (… p)` Kollyx | λ chain Lean | λ chain Kollyx |
 | --- | --- | --- | --- | --- |
-| 800 | ≈ 2.1 s | ≈ 3 ms | ≈ 0.33 s | ≈ 3 ms |
-| 6 400 | — | ≈ 25 ms | — | ≈ 23 ms |
+| 800 | ≈ 0.86 ms | ≈ 0.74 ms | ≈ 1.17 ms | ≈ 0.81 ms |
+| 1 600 | ≈ 1.47 ms | ≈ 1.56 ms | ≈ 2.51 ms | ≈ 1.72 ms |
+| 3 200 | ≈ 2.29 ms | ≈ 3.16 ms | ≈ 5.90 ms | ≈ 3.34 ms |
+| 6 400 | ≈ 5.05 ms | ≈ 6.26 ms | ≈ 12.6 ms | ≈ 6.80 ms |
+
+Run them with:
+
+```bash
+cargo run --release -p klx-kernel --example bench_vs_lean
+lean crates/klx-kernel/examples/bench_vs_lean.lean
+```
+
+These are micro-benchmarks of a small fragment. Lean's kernel also handles inductive types, η and proof irrelevance, native `Nat` arithmetic, and hash-consed sharing of terms, which this kernel does not have yet, and in Lean most checking time is spent in the elaborator and tactics rather than the kernel. They show the kernels are in the same performance class, not which is faster on real developments.
 
 ## Test Coverage
 
 The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, implicit cumulativity, and universe parameters out of scope (in `Const` arguments and in declarations).
 
-The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms. A scaling test checks that all five shapes at 3 000 levels stay fast, and another checks that a dependent result type (`f : Π x, B x` applied to `id P p`) still evaluates the deferred argument and rejects `B q`.
+The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms. A scaling test checks that all five shapes at 3 000 levels stay fast, and another checks that a dependent result type (`f : Π x, B x` applied to `id P p`) still evaluates the deferred argument and rejects `B q`. A cache test reuses a closed subterm at top level and under a binder, checks that a failing subterm is reported every time, and that universe parameters are re-checked on every call.
 
 One current limit is pinned by a test:
 

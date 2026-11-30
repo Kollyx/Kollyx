@@ -652,3 +652,53 @@ fn dependent_result_types_use_the_deferred_argument() {
     assert!(matches!(error.kind, ErrorKind::TypeMismatch { .. }));
     assert!(error.to_string().contains("(B p)"), "{error}");
 }
+
+/// Types and values of closed subterms are cached for the duration of one
+/// call. A shared closed subterm used at top level and under binders gets the
+/// same type everywhere, failures are not cached, and nothing leaks into a
+/// later call with different universe parameters.
+#[test]
+fn closed_term_caches_do_not_change_results() {
+    let mut kernel = Kernel::new();
+    let prop = sort(&mut kernel, Level::Zero);
+    let sort_u = sort(&mut kernel, Level::Param(0));
+    let [v0, v1] = vars(&mut kernel);
+    let id_ty = bind(&mut kernel, &[sort_u, v0], v1, pi);
+    let id_body = bind(&mut kernel, &[sort_u, v0], v0, lam);
+    kernel.define("id", 1, id_ty, id_body).unwrap();
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p = constant(&mut kernel, "P", vec![]);
+    kernel.declare_axiom("p", 0, p).unwrap();
+    let proof = constant(&mut kernel, "p", vec![]);
+    let id = constant(&mut kernel, "id", vec![Level::Zero]);
+    let id_p = app(&mut kernel, id, p);
+
+    // `λ (x : P). id P (id P x)` uses the closed `id P` under a binder and
+    // `(that λ) (id P p)` uses it at top level too.
+    let inner = app(&mut kernel, id_p, v0);
+    let outer = app(&mut kernel, id_p, inner);
+    let function = lam(&mut kernel, p, outer);
+    let id_p_p = app(&mut kernel, id_p, proof);
+    let whole = app(&mut kernel, function, id_p_p);
+    kernel.check(whole, p, 0).unwrap();
+    let normal = kernel.normalize(whole, 0).unwrap();
+    assert_eq!(kernel.term(normal), kernel.term(proof));
+
+    // A closed subterm that fails is reported every time it is reached.
+    let bad = app(&mut kernel, id_p, prop); // `Prop` is not a proof of `P`
+    let pair = app(&mut kernel, function, bad);
+    for _ in 0..2 {
+        assert!(matches!(
+            kernel.check(pair, p, 0).unwrap_err().kind,
+            ErrorKind::TypeMismatch { .. }
+        ));
+    }
+
+    // The cache lives for one call: universe parameters are re-checked.
+    let sort_param = sort(&mut kernel, Level::Param(0));
+    kernel.infer(sort_param, 1).unwrap();
+    assert_eq!(
+        kernel.infer(sort_param, 0).unwrap_err().kind,
+        ErrorKind::UnboundUniverse(0)
+    );
+}

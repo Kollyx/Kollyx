@@ -24,10 +24,15 @@ rustc-ice-*.txt
 #.idea/
 
 *.md
+
 !docs/
 !docs/**/*.md
+
 *.tex
+*.lean
 *.html
+
+examples/
 
 /dist/
 /generated/
