@@ -53,13 +53,24 @@ With the default budget, the tests measured how deeply terms can nest before the
 | Debug (unoptimized) | about 40–60 (applications and `let` chains are the costliest) |
 | Release | about 200–400 or more |
 
-A host on a larger stack can raise the budget; keep it well below the thread's stack size. The error is reported as soon as the limit is reached, never as a partial result, so it cannot make a check or a conversion succeed. Error messages print subterms nested deeper than 32 levels as `…`.
+A host on a larger stack can raise the budget; keep it well below the thread's stack size.
+
+## Performance
+
+Environments of the evaluator are persistent: closures share them instead of copying, so applying a closure costs O(1) rather than O(scope depth). When inferring `λ (x : A). b`, the type of `b` is reused as a term when it was built in the same scope, instead of being read back at every binder. Measured in release:
+
+| Nested levels | λ inference before | λ inference now |
+| --- | --- | --- |
+| 800 | ≈ 2.1 s | ≈ 3 ms |
+| 3 200 | minutes | ≈ 10 ms |
+
+Nested applications such as `id P (id P (… p))` remain quadratic: each level evaluates its whole argument again to instantiate the result type (≈ 0.3 s for 800 levels, ≈ 1.2 s for 1 600). The error is reported as soon as the limit is reached, never as a partial result, so it cannot make a check or a conversion succeed. Error messages print subterms nested deeper than 32 levels as `…`.
 
 ## Test Coverage
 
 The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, implicit cumulativity, and universe parameters out of scope (in `Const` arguments and in declarations).
 
-The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms.
+The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms. A scaling test checks that inferring 3 000 nested lambdas stays fast.
 
 One current limit is pinned by a test:
 

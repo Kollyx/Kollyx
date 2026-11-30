@@ -587,3 +587,23 @@ fn raising_the_budget_admits_deeper_terms_on_a_larger_stack() {
         });
     }
 }
+
+/// Inferring nested lambdas must stay linear in the nesting depth. Reading the
+/// inferred type back at every binder made it quadratic in the size of the
+/// type (and cubic with copied environments): 800 levels took about 2 s in
+/// release, 3 000 would take minutes in debug. Now 3 000 levels take
+/// milliseconds; the bound only catches a return to super-linear behaviour.
+#[test]
+fn inferring_nested_lambdas_scales_linearly() {
+    let elapsed = on_stack(256 << 20, || {
+        let mut kernel = Kernel::new();
+        kernel.set_stack_budget(200 << 20);
+        let start = std::time::Instant::now();
+        check_shape(&mut kernel, Shape::Lambdas, 3_000).unwrap();
+        start.elapsed()
+    });
+    assert!(
+        elapsed < std::time::Duration::from_secs(20),
+        "3 000 nested lambdas took {elapsed:?}"
+    );
+}

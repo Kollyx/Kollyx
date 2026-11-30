@@ -1,4 +1,4 @@
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{rc::Rc, string::String};
 
 use crate::{Kernel, Level, Term, TermId};
 
@@ -19,9 +19,65 @@ pub(crate) enum Neutral {
 }
 
 pub(crate) struct Closure {
-    env: Vec<Value>,
+    env: Env,
     universes: Universes,
     body: TermId,
+}
+
+/// Values of the variables in scope, innermost first. Persistent: extending or
+/// sharing an environment is O(1), so closures capture it without copying —
+/// copying made each closure application cost O(scope depth).
+#[derive(Clone, Default)]
+pub(crate) struct Env {
+    head: Option<Rc<EnvNode>>,
+}
+
+struct EnvNode {
+    value: Value,
+    next: Option<Rc<EnvNode>>,
+}
+
+impl Env {
+    pub(crate) fn push(&self, value: Value) -> Self {
+        Self {
+            head: Some(Rc::new(EnvNode {
+                value,
+                next: self.head.clone(),
+            })),
+        }
+    }
+
+    /// Identity of the shared environment (both empty, or the same node).
+    fn same_as(&self, other: &Self) -> bool {
+        match (&self.head, &other.head) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+
+    /// The value of de Bruijn index `index` (zero is the innermost binder).
+    fn get(&self, index: usize) -> &Value {
+        let mut node = self.head.as_deref();
+        for _ in 0..index {
+            node = node.and_then(|n| n.next.as_deref());
+        }
+        &node.expect("checked variable is in scope").value
+    }
+}
+
+impl Drop for Env {
+    /// Unlinks uniquely owned nodes iteratively; the default recursive drop
+    /// would overflow the stack on long environments.
+    fn drop(&mut self) {
+        let mut next = self.head.take();
+        while let Some(node) = next {
+            match Rc::try_unwrap(node) {
+                Ok(mut node) => next = node.next.take(),
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 /// A kernel step would nest deeper than [`Kernel::max_depth`]. Every operation
@@ -30,18 +86,23 @@ pub(crate) struct Closure {
 pub(crate) struct TooDeep;
 
 impl Closure {
-    pub(crate) fn new(body: TermId, env: &[Value], universes: &Universes) -> Self {
+    pub(crate) fn new(body: TermId, env: &Env, universes: &Universes) -> Self {
         Self {
-            env: env.to_vec(),
+            env: env.clone(),
             universes: universes.clone(),
             body,
         }
     }
 
+    /// The body term, if this closure captured exactly `env` (the same shared
+    /// environment, not merely an equal one) without universe instantiation —
+    /// i.e. the body is a term valid under `env` plus one binder.
+    pub(crate) fn body_in(&self, env: &Env) -> Option<TermId> {
+        (self.universes.is_none() && self.env.same_as(env)).then_some(self.body)
+    }
+
     pub(crate) fn apply(&self, kernel: &Kernel, argument: Value) -> Result<Value, TooDeep> {
-        let mut env = self.env.clone();
-        env.push(argument);
-        kernel.eval(self.body, &env, &self.universes)
+        kernel.eval(self.body, &self.env.push(argument), &self.universes)
     }
 }
 
@@ -69,7 +130,7 @@ impl Kernel {
     pub(crate) fn eval(
         &self,
         term: TermId,
-        env: &[Value],
+        env: &Env,
         universes: &Universes,
     ) -> Result<Value, TooDeep> {
         self.enter()?;
@@ -78,14 +139,9 @@ impl Kernel {
         result
     }
 
-    fn eval_step(
-        &self,
-        term: TermId,
-        env: &[Value],
-        universes: &Universes,
-    ) -> Result<Value, TooDeep> {
+    fn eval_step(&self, term: TermId, env: &Env, universes: &Universes) -> Result<Value, TooDeep> {
         Ok(match self.checked_term(term) {
-            Term::Var(index) => env[env.len() - 1 - index].clone(),
+            Term::Var(index) => env.get(*index).clone(),
             Term::Sort(level) => Rc::new(ValueKind::Sort(level.instantiate(universes.as_deref()))),
             Term::Pi { domain, codomain } => Rc::new(ValueKind::Pi(
                 self.eval(*domain, env, universes)?,
@@ -109,14 +165,13 @@ impl Kernel {
             }
             Term::Let { value, body, .. } => {
                 let value = self.eval(*value, env, universes)?;
-                let mut env = env.to_vec();
-                env.push(value);
+                let env = env.push(value);
                 self.eval(*body, &env, universes)?
             }
             Term::Const { name, levels } => {
                 let levels = instantiate(levels, universes);
                 match self.globals[name].body {
-                    Some(body) => self.eval(body, &[], &Some(levels))?,
+                    Some(body) => self.eval(body, &Env::default(), &Some(levels))?,
                     None => Rc::new(ValueKind::Neutral(Rc::new(Neutral::Const {
                         name: name.clone(),
                         levels,

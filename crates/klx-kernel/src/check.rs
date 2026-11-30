@@ -6,14 +6,14 @@ use alloc::{
 
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
-    nbe::{Closure, TooDeep, Value, ValueKind, fresh},
+    nbe::{Closure, Env, TooDeep, Value, ValueKind, fresh},
 };
 
 pub(crate) struct Checker<'a> {
     kernel: &'a mut Kernel,
     universe_params: usize,
     locals: Vec<Local>,
-    env: Vec<Value>,
+    env: Env,
 }
 
 struct Local {
@@ -32,7 +32,7 @@ impl<'a> Checker<'a> {
             kernel,
             universe_params,
             locals: Vec::new(),
-            env: Vec::new(),
+            env: Env::default(),
         }
     }
 
@@ -130,8 +130,7 @@ impl<'a> Checker<'a> {
                 let var = fresh(self.locals.len());
                 let codomain = self.with_local(domain, domain_value.clone(), var, |checker| {
                     let body_ty = checker.infer(body)?;
-                    let binders = checker.locals.len();
-                    checker.quote(body, &body_ty, binders)
+                    checker.type_in_scope(body, &body_ty)
                 })?;
                 Ok(Rc::new(ValueKind::Pi(
                     domain_value,
@@ -171,7 +170,7 @@ impl<'a> Checker<'a> {
                 }
                 let decl_ty = decl.ty;
                 self.kernel
-                    .eval(decl_ty, &[], &Some(levels.into()))
+                    .eval(decl_ty, &Env::default(), &Some(levels.into()))
                     .map_err(|TooDeep| self.too_deep(term))
             }
         }
@@ -226,11 +225,36 @@ impl<'a> Checker<'a> {
         body: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.locals.push(Local { annotation, ty });
-        self.env.push(value);
+        let outer = core::mem::take(&mut self.env);
+        self.env = outer.push(value);
         let result = body(self);
-        self.env.pop();
+        self.env = outer;
         self.locals.pop();
         result
+    }
+
+    /// A term denoting `ty` in the current scope, to be closed over `self.env`.
+    ///
+    /// Reading the value back would rebuild the whole type at every binder,
+    /// which makes inferring `n` nested lambdas quadratic. When `ty` is a
+    /// product whose codomain closure was built in this very scope (same
+    /// environment, no universe instantiation), its codomain term is already
+    /// valid here and is reused; only the domain is read back. The result is
+    /// only ever evaluated in `self.env` again — never quoted on its own — so
+    /// let-bound variables it may mention stay bound.
+    fn type_in_scope(&mut self, term: TermId, ty: &Value) -> Result<TermId, Error> {
+        if let ValueKind::Pi(domain, codomain) = ty.as_ref()
+            && let Some(body) = codomain.body_in(&self.env)
+        {
+            let binders = self.locals.len();
+            let domain = self.quote(term, domain, binders)?;
+            return Ok(self.kernel.alloc(Term::Pi {
+                domain,
+                codomain: body,
+            }));
+        }
+        let binders = self.locals.len();
+        self.quote(term, ty, binders)
     }
 
     // NbE wrappers: a depth failure becomes an error that points at `term`.
