@@ -1,0 +1,4 @@
+// Infix equality abbreviates Eq(a, b), with A inferred.
+data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop {
+    refl: Eq(a, a);
+}

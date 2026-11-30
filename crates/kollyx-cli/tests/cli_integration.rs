@@ -668,3 +668,92 @@ fn cli_prove_checks_kxp_files_with_the_native_kernel() {
     assert!(stderr.contains(":4:17: error: unknown identifier `missing`"), "{stderr}");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
+    let tmp = fresh_tmp("klx_cli_proof_imports");
+    fs::create_dir_all(tmp.join("nested")).unwrap();
+    fs::write(tmp.join("base.kxp"), "data Nat { zero: Nat; }\n").unwrap();
+    fs::write(tmp.join("nested/helper.kxp"), "import \"../base.kxp\";\ndefine zero: Nat => Nat.zero;\n").unwrap();
+    let root = tmp.join("main.kxp");
+    fs::write(&root, "import \"./base.kxp\";\nimport \"nested/helper.kxp\";\ndefine example: Nat => zero;\n").unwrap();
+    let run = || Command::new(kollyx_bin()).arg("prove").arg(&root).output().unwrap();
+    let out = run();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("3 declaration(s)"));
+
+    fs::write(tmp.join("base.kxp"), "import \"./main.kxp\";\n").unwrap();
+    let out = run();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("base.kxp:1:8: error: import cycle"), "{error}");
+    assert!(error.matches("main.kxp").count() >= 2, "{error}");
+
+    fs::write(tmp.join("base.kxp"), "import \"./missing.kxp\";\n").unwrap();
+    let out = run();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("cannot import `./missing.kxp`"), "{error}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_formal_checks_native_claims_and_locks_their_imports() {
+    let tmp = fresh_tmp("klx_cli_native_formal");
+    let spec = r#"
+@formal native {
+    prover: "kollyx";
+    repo: "main.kxp";
+    bindings: {
+        "thm:identity": "identity";
+        "thm:conditional": { decl: "conditional"; status: "verified"; };
+    };
+}
+paper demo {
+    title: "Proofs";
+    inputs: ["paper.tex"];
+    outputs: [web-paper];
+    variant ams { journal: ams; out_dir: "dist/ams"; }
+}
+"#;
+    fs::write(tmp.join("kollyx.klx"), spec).unwrap();
+    fs::write(tmp.join("paper.tex"), r"
+\begin{theorem}[Identity]\label{thm:identity}
+Every proposition implies itself.
+\end{theorem}
+\begin{theorem}[Conditional]\label{thm:conditional}
+The assumed proposition holds.
+\end{theorem}
+").unwrap();
+    let foundation = tmp.join("foundation.kxp");
+    fs::write(&foundation, "assume P: Prop;\nassume witness: P;\n").unwrap();
+    fs::write(tmp.join("main.kxp"), "import \"./foundation.kxp\";\nclaim identity(A: Prop): A -> A { take h; conclude h; }\nclaim conditional: P => witness;\n").unwrap();
+    let run = |args: &[&str]| Command::new(kollyx_bin()).current_dir(&tmp).args(args).output().unwrap();
+    let out = run(&["check", "--offline"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("[Kollyx]:") && stdout.contains("axiom-dependent") && stdout.contains("axioms: P, witness"), "{stdout}");
+
+    let out = run(&["build", "--offline"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let html = fs::read_to_string(tmp.join("dist/ams/demo.html")).unwrap();
+    assert!(html.contains("Kollyx (verified)") && html.contains("Kollyx (axiom-dependent)") && html.contains("Axioms: P, witness"));
+    let lock = fs::read_to_string(tmp.join("kollyx.lock")).unwrap();
+    assert!(lock.contains("proof_source_blake3") && lock.contains("toolchain = \"kollyx\""));
+    let out = run(&["check", "--offline", "--locked"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    fs::write(&foundation, "// New source hash\nassume P: Prop;\nassume witness: P;\n").unwrap();
+    let out = run(&["check", "--offline", "--locked"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("E0308"));
+
+    fs::write(tmp.join("kollyx.klx"), spec.replace("\"identity\"", "\"witness\"")).unwrap();
+    let out = run(&["check", "--offline"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("must be a checked `claim`"), "{error}");
+
+    fs::write(tmp.join("kollyx.klx"), spec).unwrap();
+    fs::write(&foundation, "define bad: Prop => missing;\n").unwrap();
+    let out = run(&["check", "--offline"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("E0343") && error.contains("foundation.kxp:1:21"), "{error}");
+    let _ = fs::remove_dir_all(&tmp);
+}

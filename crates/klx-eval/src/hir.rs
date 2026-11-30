@@ -67,6 +67,8 @@ pub struct BuildPlan {
     pub dependencies: Vec<DependencySpec>,
     pub preludes: BTreeMap<String, PreludeIr>,
     pub formal_sets: BTreeMap<String, FormalSpec>,
+    /// Checked native proof entry points and the exact sources used by the kernel.
+    pub native_proofs: BTreeMap<std::path::PathBuf, klx_proof::CheckedFile>,
     pub verify_suites: Vec<VerifySuiteIr>,
     pub source_blocks: BTreeMap<String, Vec<SourceSpec>>,
     pub targets: Vec<TargetIr>,
@@ -105,6 +107,7 @@ pub struct PreludeIr {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProverKind {
+    Kollyx,
     Lean4,
     CoqRocq,
     IsabelleHol,
@@ -113,7 +116,9 @@ pub enum ProverKind {
 impl ProverKind {
     pub fn parse(s: &str) -> Self {
         let lower = s.trim().to_ascii_lowercase();
-        if lower.contains("coq") || lower.contains("rocq") {
+        if lower == "kollyx" {
+            Self::Kollyx
+        } else if lower.contains("coq") || lower.contains("rocq") {
             Self::CoqRocq
         } else if lower.contains("isabelle") || lower.contains("hol") {
             Self::IsabelleHol
@@ -124,6 +129,7 @@ impl ProverKind {
 
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Kollyx => "Kollyx",
             Self::Lean4 => "Lean 4",
             Self::CoqRocq => "Coq/Rocq",
             Self::IsabelleHol => "Isabelle/HOL",
@@ -132,6 +138,7 @@ impl ProverKind {
 
     pub fn short_id(self) -> &'static str {
         match self {
+            Self::Kollyx => "kollyx",
             Self::Lean4 => "lean4",
             Self::CoqRocq => "coq",
             Self::IsabelleHol => "isabelle",

@@ -14,6 +14,7 @@ use crate::blake3::blake3_hex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProverRunStatus {
+    NativeVerified,
     Verified {
         command: String,
         artifact_count: usize,
@@ -35,9 +36,8 @@ pub struct FormalProverResult {
     pub binding_hashes: BTreeMap<String, String>,
 }
 
-/// Executes `lake build` (Lean 4) or `coqc` (Coq/Rocq) for each `@formal` block in `plan`
-/// when a local prover workspace exists, computes real BLAKE3 digests of the resulting
-/// `.olean` / `.vo` binaries, and caches them in `.kollyx/formal_cache/` for `kollyx.lock`.
+/// Report native proofs already checked during evaluation, and run local external provers.
+/// Digests of external artifacts are cached for `kollyx.lock`.
 pub fn verify_formal_provers(
     plan: &BuildPlan,
     base_dir: &Path,
@@ -46,6 +46,13 @@ pub fn verify_formal_provers(
 
     for (name, fspec) in &plan.formal_sets {
         let res = match fspec.prover {
+            ProverKind::Kollyx => FormalProverResult {
+                formal_name: name.clone(),
+                prover: fspec.prover,
+                work_dir: base_dir.to_path_buf(),
+                status: ProverRunStatus::NativeVerified,
+                binding_hashes: native_binding_hashes(plan, fspec, base_dir),
+            },
             ProverKind::Lean4 => verify_lean4_set(name, fspec, base_dir)?,
             ProverKind::CoqRocq => verify_coq_set(name, fspec, base_dir)?,
             ProverKind::IsabelleHol => FormalProverResult {
@@ -59,13 +66,40 @@ pub fn verify_formal_provers(
             },
         };
 
-        if !res.binding_hashes.is_empty() {
+        if fspec.prover != ProverKind::Kollyx && !res.binding_hashes.is_empty() {
             save_formal_cache(base_dir, name, &res.binding_hashes);
         }
         results.push(res);
     }
 
     Ok(results)
+}
+
+pub(crate) fn native_binding_hashes(
+    plan: &BuildPlan,
+    fspec: &FormalSpec,
+    base_dir: &Path,
+) -> BTreeMap<String, String> {
+    let mut hashes_by_root = BTreeMap::new();
+    let mut hashes = BTreeMap::new();
+    for binding in fspec
+        .rich_bindings
+        .values()
+        .filter(|binding| binding.prover == ProverKind::Kollyx)
+    {
+        let Some(file) = &binding.source_file else { continue };
+        let Some(proof) = plan.native_proofs.get(&base_dir.join(file)) else { continue };
+        let hash = hashes_by_root.entry(file).or_insert_with(|| {
+            let mut input = b"kollyx:kxp:sources:v1\0".to_vec();
+            // Hash what was checked, including dependencies, independent of checkout location.
+            for source in &proof.sources {
+                input.extend_from_slice(blake3_hex(source.text.as_bytes()).as_bytes());
+            }
+            blake3_hex(&input)
+        });
+        hashes.insert(binding.label.clone(), hash.clone());
+    }
+    hashes
 }
 
 fn find_lean_project_dir(fspec: &FormalSpec, base_dir: &Path) -> Option<PathBuf> {

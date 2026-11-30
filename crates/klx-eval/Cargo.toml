@@ -9,3 +9,4 @@ description = "Semantic evaluator and High-Level IR (BuildPlan) lowering for Kol
 
 [dependencies]
 klx-syntax = { path = "../klx-syntax", version = "0.1.0" }
+klx-proof = { path = "../klx-proof", features = ["std"] }

@@ -7,5 +7,8 @@ homepage.workspace = true
 repository.workspace = true
 description = "Proof language (.kxp) and elaborator for the Kollyx kernel"
 
+[features]
+std = []
+
 [dependencies]
 klx-kernel = { path = "../klx-kernel" }

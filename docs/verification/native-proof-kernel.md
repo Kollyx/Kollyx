@@ -1,6 +1,6 @@
 # Native Proof Kernel
 
-`klx-kernel` checks explicitly typed proof terms and supports WebAssembly. Proofs are written in the [proof language (`.kxp`)](proof-language.md), whose elaborator produces the explicit terms this kernel re-checks; `kollyx prove file.kxp` runs both. Manuscript proof bindings use the external provers supported by [`@formal`](formal-proofs.md).
+`klx-kernel` checks explicitly typed proof terms and supports WebAssembly. `kollyx prove file.kxp` elaborates and checks a `.kxp` file and its imports. Set `prover: "kollyx"` in `@formal` to link a checked claim to a manuscript label. [Proof language](proof-language.md) · [Formal proof bindings](formal-proofs.md)
 
 ## Identity
 
@@ -147,4 +147,4 @@ CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-The [proof language](proof-language.md) supports implicit arguments, pattern unification, inferred recursor motives, lazy unfolding, and tactic blocks. The kernel supports inductive families with generated recursors. Functional, nested and mutual inductives, structure η, and native numerals remain planned. Phase 4 also includes integration with `@formal`. Verified terms can then use a new section of the existing `.vlypkg` container.
+Functional, nested and mutual inductives, structure η, and native numerals remain planned. Verified terms can use a new section of the existing `.vlypkg` container in a future release.

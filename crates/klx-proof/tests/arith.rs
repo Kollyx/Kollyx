@@ -3,12 +3,31 @@
 
 use klx_proof::{DeclKind, Session, check_source};
 
-const ARITH: &str = include_str!("../examples/arith.kxp");
+// Exercise the source-only API as well as the file-based CLI integration test.
+const ARITH: &str = concat!(
+    include_str!("../stdlib/nat.kxp"),
+    "\n",
+    include_str!("../stdlib/eq.kxp"),
+);
+
+fn arithmetic_source() -> String {
+    let mut source = ARITH.to_owned();
+    for module in [
+        include_str!("../stdlib/arith.kxp"),
+        include_str!("../examples/arith.kxp"),
+    ] {
+        for line in module.lines().filter(|line| !line.starts_with("import ")) {
+            source.push_str(line);
+            source.push('\n');
+        }
+    }
+    source
+}
 
 #[test]
 fn checks_commutativity_of_addition_written_in_kxp() {
-    let checked =
-        check_source(ARITH).unwrap_or_else(|e| panic!("{}", e.render(ARITH, "arith.kxp")));
+    let src = arithmetic_source();
+    let checked = check_source(&src).unwrap_or_else(|e| panic!("{}", e.render(&src, "arith.kxp")));
     let names: Vec<&str> = checked.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(
         names,
@@ -95,7 +114,7 @@ fn reports_missing_delimiters_and_legacy_declarations() {
 }
 
 fn error_of(extra: &str) -> String {
-    let src = format!("{ARITH}\n{extra}");
+    let src = format!("{}\n{extra}", arithmetic_source());
     let error = check_source(&src).expect_err("expected an error");
     error.render(&src, "test.kxp")
 }
@@ -103,7 +122,7 @@ fn error_of(extra: &str) -> String {
 #[test]
 fn tactics_solve_holes_and_premises_in_order() {
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     let source = r#"
 claim step(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {
     use congr_succ;
@@ -139,7 +158,7 @@ claim positional(n: Nat): add(Nat.zero, n) = n {
 #[test]
 fn rewrites_in_either_direction_and_under_binders() {
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     let source = r#"
 claim backwards(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {
     rewrite reverse h;
@@ -191,7 +210,7 @@ claim indexed_induction(a: Nat, b: Nat, h: a = b): b = a {
 #[test]
 fn tactics_report_failures_and_pending_goal_contexts() {
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     let errors = [
         (
             "claim bad(n: Nat): add(Nat.zero, n) = n { reflexive; }",
@@ -332,7 +351,7 @@ fn kernel_rejections_are_reported_and_sessions_accumulate() {
     assert!(message.contains("strict positivity"), "{message}");
 
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     let more = session
         .check(&format!(
             "claim two_plus_three: add({TWO}, {THREE}) = add({THREE}, {TWO}) => add_comm({TWO}, {THREE});"
@@ -352,7 +371,7 @@ const ONE: &str = "Nat.succ(Nat.zero)";
 #[test]
 fn implicit_arguments_are_found_under_definitions() {
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     session
         .check(&format!(
             "claim t: add({TWO}, {THREE}) = add({THREE}, {TWO}) => add_comm(_, _);"
@@ -366,7 +385,7 @@ fn implicit_arguments_are_found_under_definitions() {
 #[test]
 fn failed_argument_comparisons_are_rolled_back_before_unfolding() {
     let mut session = Session::new();
-    session.check(ARITH).unwrap();
+    session.check(&arithmetic_source()).unwrap();
     session
         .check(&format!(
             "claim t: add({ONE}, {ONE}) = add({TWO}, Nat.zero) => Eq.refl(add(_, Nat.zero));"

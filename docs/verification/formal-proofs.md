@@ -1,6 +1,26 @@
 # Formal Proofs (`@formal`)
 
-The `@formal` block links manuscript theorems to declarations verified by proof assistants (**Lean 4**, **Coq/Rocq**, **Isabelle/HOL**):
+An `@formal` block links manuscript theorem labels to proof declarations. It supports Kollyx, Lean 4, Coq/Rocq, and Isabelle/HOL.
+
+## Native Kollyx proofs
+
+```klx
+@formal arithmetic {
+    prover: "kollyx";
+    repo: "./proofs/arith.kxp";
+    bindings: {
+        "thm:add-comm": "add_comm";
+    };
+}
+```
+
+Set `repo` to a local `.kxp` entry file. A binding can choose a different project-relative entry file using `{ decl: "add_comm"; file: "./proofs/arith.kxp"; }`. The label matches `\label{thm:add-comm}` in the manuscript. The declaration must be a checked `claim` in the entry file or one of its imports. The binding records the link between the label and that claim.
+
+`kollyx check` and `kollyx build` check the proof and its imports with the native kernel. A claim with no axioms is `verified`. A claim that uses axioms is `axiom-dependent`, and the CLI and web-paper badge show their names. Invalid proofs, missing claims, and bindings to assumptions fail verification with `E0343`.
+
+`kollyx.lock` records `proof_source_blake3` over the checked entry file and its transitive imports. `--locked` detects edits to any of those files. [Proof language guide](proof-language.md)
+
+## External provers
 
 ```klx
 @formal adic_lean {
@@ -13,10 +33,6 @@ The `@formal` block links manuscript theorems to declarations verified by proof 
     };
 }
 ```
-
-For the standalone checker for explicit proof terms, see the [native proof kernel guide](native-proof-kernel.md).
-
-## Real Execution in `kollyx check` and `olean_blake3`
 
 When running `kollyx check`:
 

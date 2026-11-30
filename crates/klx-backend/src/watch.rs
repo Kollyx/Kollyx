@@ -82,8 +82,8 @@ pub fn compute_affected_targets(plan: &BuildPlan, changed_files: &[String]) -> V
         .map(|p| normalize_rel_path(p))
         .collect();
 
-    // If any `.klx` file changed, rebuild all targets
-    if normalized_changes.iter().any(|p| p.ends_with(".klx")) {
+    // A build specification or a formal proof can affect all targets.
+    if normalized_changes.iter().any(|p| p.ends_with(".klx") || p.ends_with(".kxp")) {
         return plan.targets.iter().map(|t| t.name().to_string()).collect();
     }
 
@@ -153,7 +153,7 @@ fn normalize_rel_path(p: &str) -> String {
         .to_string()
 }
 
-/// Collects all source files (`.klx`, imported `.klx`, `.tex`, `.md`) watched by the current project.
+/// Collects project sources, including the transitive sources of checked proofs.
 pub fn collect_watched_files(klx_file: &Path, base_dir: &Path, plan: &BuildPlan) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut seen = BTreeSet::new();
@@ -168,6 +168,11 @@ pub fn collect_watched_files(klx_file: &Path, base_dir: &Path, plan: &BuildPlan)
     };
 
     push_unique(klx_file.to_path_buf());
+    for proof in plan.native_proofs.values() {
+        for source in &proof.sources {
+            push_unique(source.path.clone());
+        }
+    }
 
     // Scan `shared/` for imported `.klx` files
     let shared_dir = base_dir.join("shared");
@@ -232,9 +237,9 @@ pub fn execute_incremental_cycle(
 
     let klx_changed = cached_plan.is_none()
         || changed_files.is_empty()
-        || changed_files.iter().any(|f| f.ends_with(".klx"));
+        || changed_files.iter().any(|f| f.ends_with(".klx") || f.ends_with(".kxp"));
 
-    // Parse & evaluate `.klx` and resolve sources only if `.klx` changed or on initial cycle
+    // Re-evaluate the plan when its build specification or proof sources change.
     let (plan, resolution) = if klx_changed {
         let program = match parse_str(&dsl_source, &file_str) {
             Ok(p) => p,
@@ -590,8 +595,9 @@ pub fn run_watch_loop(cfg: &WatchConfig, base_dir: &Path) -> Result<(), Diagnost
         let cur_hashes = snapshot_file_hashes(&current_files);
 
         let mut changed_rel = Vec::new();
-        for (path, digest) in &cur_hashes {
-            if last_hashes.get(path) != Some(digest) {
+        let removed = last_hashes.keys().filter(|path| !cur_hashes.contains_key(*path));
+        for path in cur_hashes.keys().chain(removed) {
+            if last_hashes.get(path) != cur_hashes.get(path) {
                 let rel = path
                     .strip_prefix(base_dir)
                     .unwrap_or(path)

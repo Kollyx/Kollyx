@@ -729,7 +729,7 @@ impl Evaluator {
     }
 
     fn eval_formal(&mut self, f: &FormalDecl) -> Result<(), Diagnostic> {
-        let mut toolchain = "leanprover/lean4:stable".to_string();
+        let mut toolchain = None;
         let mut explicit_prover: Option<ProverKind> = None;
         let mut repo = String::new();
         let mut repo_span = f.span;
@@ -740,7 +740,7 @@ impl Evaluator {
             let val = self.eval_expr(&kv.value)?;
             match kv.key.as_str() {
                 "prover" => explicit_prover = Some(ProverKind::parse(&val.as_string())),
-                "toolchain" => toolchain = val.as_string(),
+                "toolchain" => toolchain = Some(val.as_string()),
                 "repo" => {
                     repo = val.as_string();
                     repo_span = kv.value.span();
@@ -776,7 +776,12 @@ impl Evaluator {
             }
         }
 
-        let default_prover = explicit_prover.unwrap_or_else(|| ProverKind::parse(&toolchain));
+        let default_prover = explicit_prover
+            .unwrap_or_else(|| ProverKind::parse(toolchain.as_deref().unwrap_or("")));
+        let toolchain = toolchain.unwrap_or_else(|| match default_prover {
+            ProverKind::Kollyx => "kollyx".into(),
+            _ => "leanprover/lean4:stable".into(),
+        });
         let mut bindings = BTreeMap::new();
         let mut rich_bindings = BTreeMap::new();
 
@@ -805,7 +810,7 @@ impl Evaluator {
                         status = FormalStatus::AxiomDependent;
                     }
                     let source_file = m.get("file").or_else(|| m.get("source")).map(Value::as_string);
-                    if let Some(sf) = &source_file {
+                    if let Some(sf) = &source_file && prover != ProverKind::Kollyx {
                         if let Some(extracted_status) = self.inspect_proof_file_status(sf, &decl) {
                             status = extracted_status;
                         }
@@ -842,6 +847,13 @@ impl Evaluator {
             }
         }
 
+        for binding in rich_bindings
+            .values_mut()
+            .filter(|binding| binding.prover == ProverKind::Kollyx)
+        {
+            self.check_native_binding(binding, &repo, repo_span)?;
+        }
+
         self.plan.formal_sets.insert(
             f.name.clone(),
             FormalSpec {
@@ -856,6 +868,52 @@ impl Evaluator {
                 span: f.span,
             },
         );
+        Ok(())
+    }
+
+    fn check_native_binding(
+        &mut self,
+        binding: &mut FormalBinding,
+        repo: &str,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let entry = binding.source_file.as_deref().unwrap_or(repo);
+        let path = self.base_dir.join(entry);
+        let error = |message: String| {
+            Diagnostic::error(
+                "E0343",
+                &self.cur_file,
+                span,
+                format!("Kollyx proof for `{}`: {message}", binding.label),
+            )
+        };
+        if Path::new(entry).extension().is_none_or(|ext| ext != "kxp") {
+            return Err(error("expected a local `.kxp` entry point in `repo` or the binding's `file`".into()));
+        }
+        let checked = match self.plan.native_proofs.entry(path) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let proof = klx_proof::check_file(entry.key()).map_err(|cause| error(cause.to_string()))?;
+                entry.insert(proof)
+            }
+        };
+        let decl = checked
+            .declarations
+            .iter()
+            .find(|decl| decl.name == binding.decl)
+            .ok_or_else(|| {
+                error(format!("claim `{}` was not found in `{entry}` or its imports", binding.decl))
+            })?;
+        if decl.kind != klx_proof::DeclKind::Theorem {
+            return Err(error(format!("`{}` must be a checked `claim`", binding.decl)));
+        }
+        binding.axioms.clone_from(&decl.axioms);
+        binding.status = if binding.axioms.is_empty() {
+            FormalStatus::Verified
+        } else {
+            FormalStatus::AxiomDependent
+        };
+        binding.source_file = Some(entry.to_string());
         Ok(())
     }
 
@@ -2424,6 +2482,7 @@ fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String
 
     // Optional prover prefix e.g. "coq:AdicFlatness.stalk_flat" or "isabelle:Adic_Vanishing.thm"
     for (prefix, pkind) in [
+        ("kollyx:", ProverKind::Kollyx),
         ("lean4:", ProverKind::Lean4),
         ("lean:", ProverKind::Lean4),
         ("coq:", ProverKind::CoqRocq),

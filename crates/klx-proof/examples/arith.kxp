@@ -1,41 +1,5 @@
-// Natural numbers and equality checked by the Kollyx kernel.
 // kollyx prove crates/klx-proof/examples/arith.kxp
-
-data Nat {
-    zero: Nat;
-    succ(n: Nat): Nat;
-}
-
-/* `a = b` abbreviates `Eq(a, b)`. Its recursor transports proofs along
-   equalities. The elaborator infers the motive from the goal. */
-data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop {
-    refl: Eq(a, a);
-}
-
-// Addition recurses on the second argument.
-define add(m: Nat, n: Nat): Nat =>
-    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
-
-claim add_zero(n: Nat): add(n, Nat.zero) = n => Eq.refl(n);
-
-claim congr_succ(implicit a: Nat, implicit b: Nat, h: a = b):
-    Nat.succ(a) = Nat.succ(b) => Eq.rec(Eq.refl(Nat.succ(a)), h);
-
-claim eq_symm(implicit a: Nat, implicit b: Nat, h: a = b): b = a =>
-    Eq.rec(Eq.refl(a), h);
-
-claim eq_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h: a = b, j: b = c):
-    a = c => Eq.rec(h, j);
-
-claim zero_add(n: Nat): add(Nat.zero, n) = n {
-    split n {
-        case zero { reflexive; }
-        case succ(k, ih) { rewrite ih; }
-    }
-}
-
-claim succ_add(m: Nat, n: Nat): add(Nat.succ(m), n) = Nat.succ(add(m, n)) =>
-    Nat.rec(Eq.refl(Nat.succ(m)), fn(k, ih) => congr_succ(ih), n);
+import "../stdlib/arith.kxp";
 
 claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
     split n {

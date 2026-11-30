@@ -1409,7 +1409,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     Span::NONE,
                     "`kollyx.lock` is out of sync with `kollyx.klx` under `--locked`",
                 )
-                .with_note("the `.klx` specification or scientific sources changed since `kollyx.lock` was generated")
+                .with_note("the project specification, scientific sources, or formal proofs changed since `kollyx.lock` was generated")
                 .with_hint("run `kollyx lock` to refresh the lockfile"),
                 dsl_source,
             ));
@@ -1471,8 +1471,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!("  • {}", cov.summary_line());
                 for (i, fb) in cov.bindings_list.iter().enumerate() {
                     let branch = if i + 1 == cov.bindings_list.len() { "└─" } else { "├─" };
+                    let axioms = if fb.axioms.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [axioms: {}]", fb.axioms.join(", "))
+                    };
                     println!(
-                        "    {} [{:<12}] {:<18} -> {:<48} ({} {})",
+                        "    {} [{:<12}] {:<18} -> {:<48} ({} {}){axioms}",
                         branch,
                         fb.prover.display_name(),
                         fb.label,
@@ -1603,6 +1608,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 let mut any_real_artifacts = false;
                 for pr in &prover_results {
                     match &pr.status {
+                        ProverRunStatus::NativeVerified => println!(
+                            "  • @formal `{}` [Kollyx]: ✓ checked {} binding(s) with the native kernel",
+                            pr.formal_name,
+                            pr.binding_hashes.len()
+                        ),
                         ProverRunStatus::Verified {
                             command,
                             artifact_count,
@@ -1948,12 +1958,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 /// `kollyx prove file.kxp`: elaborates every declaration and re-checks it in
 /// the native kernel; prints what was checked and the axioms each one uses.
 fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
-    let src = fs::read_to_string(&args.file)
-        .map_err(|e| (Diagnostic::file_error("E0000", &args.file, &e), String::new()))?;
     let file = args.file.display().to_string();
-    match klx_proof::check_source(&src) {
+    match klx_proof::check_file(&args.file) {
         Ok(checked) => {
-            for decl in &checked {
+            for decl in &checked.declarations {
                 let kind = match decl.kind {
                     klx_proof::DeclKind::Inductive => "data",
                     klx_proof::DeclKind::Def => "define",
@@ -1969,12 +1977,12 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
             }
             println!(
                 "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel",
-                checked.len()
+                checked.declarations.len()
             );
             Ok(false)
         }
         Err(error) => {
-            eprintln!("{}", error.render(&src, &file));
+            eprintln!("{error}");
             Ok(true)
         }
     }

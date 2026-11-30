@@ -33,8 +33,8 @@ Declarative academic build system with static theorem dependency analysis, symbo
 4. **Symbolic Verification & Multi-Prover Formalization**
 
    - **Mini-CAS (`@verify` / `@check_eq`)**: Compile-time verification of algebraic identities (`sum`, `prod`, `binomial`, `C(n)`, `fib`) with counterexample diagnostics (`E0420`), OEIS series matching (`oeis:A000108`, etc. — `E0421`), matrix dimension typechecking (`E0422`), and 7-dimensional SI dimensional analysis of units and whole equations (`equation: "E = \frac{1}{2} m v^2"` with per-symbol units — `E0423`).
-   - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
-   - **Native proofs (`.kxp`, `kollyx prove`)** use `data`, `define`, and `claim` declarations, calls such as `add(m, n)`, and proof blocks delimited by braces. The bundled arithmetic example proves commutativity of addition using `split`, `case`, and `rewrite`. Kollyx's kernel checks the resulting terms and reports that the proof uses no axioms. [Proof language guide](docs/verification/proof-language.md)
+   - **Multi-prover `@formal`** links manuscript labels to Kollyx, Lean 4, Coq/Rocq, or Isabelle/HOL declarations. Native bindings report the axioms found by the kernel and contribute to formalization coverage. [Formal proof bindings](docs/verification/formal-proofs.md)
+   - **Native proofs (`.kxp`, `kollyx prove`)** support local imports, inductive types, and proof blocks. The bundled arithmetic example imports `Nat`, `Eq`, and arithmetic lemmas to prove commutativity of addition without axioms. [Proof language guide](docs/verification/proof-language.md)
 5. **Developer Tooling, Bundling & Editor Support**
 
    - **`kollyx doc` (`-o <dir|file.md>`, `--no-test`)** generates Markdown documentation (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from `//!`, `///`, and `/** */` docstrings. It compiles and runs doctests with `assert`, `assert_eq`, hidden `# ` setup lines, and the `ignore`, `no_run`, and `should_fail` modifiers.

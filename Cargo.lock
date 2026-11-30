@@ -38,6 +38,7 @@ dependencies = [
 name = "klx-eval"
 version = "0.1.0"
 dependencies = [
+ "klx-proof",
  "klx-syntax",
 ]
 

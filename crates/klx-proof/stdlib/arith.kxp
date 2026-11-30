@@ -1,0 +1,27 @@
+import "./nat.kxp";
+import "./eq.kxp";
+
+// Addition recurses on the second argument.
+define add(m: Nat, n: Nat): Nat =>
+    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
+
+claim add_zero(n: Nat): add(n, Nat.zero) = n => Eq.refl(n);
+
+claim congr_succ(implicit a: Nat, implicit b: Nat, h: a = b):
+    Nat.succ(a) = Nat.succ(b) => Eq.rec(Eq.refl(Nat.succ(a)), h);
+
+claim eq_symm(implicit a: Nat, implicit b: Nat, h: a = b): b = a =>
+    Eq.rec(Eq.refl(a), h);
+
+claim eq_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h: a = b, j: b = c):
+    a = c => Eq.rec(h, j);
+
+claim zero_add(n: Nat): add(Nat.zero, n) = n {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
+
+claim succ_add(m: Nat, n: Nat): add(Nat.succ(m), n) = Nat.succ(add(m, n)) =>
+    Nat.rec(Eq.refl(Nat.succ(m)), fn(k, ih) => congr_succ(ih), n);

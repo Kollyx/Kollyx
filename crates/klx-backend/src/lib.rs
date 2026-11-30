@@ -1291,8 +1291,11 @@ fn render_formal_badge_html(item: &klx_analyze::MathItem) -> String {
             klx_eval::FormalStatus::AxiomDependent => ("klx-axiom-badge", "◈"),
             klx_eval::FormalStatus::Incomplete => ("klx-sorry-badge", "⚠"),
         };
+        let axioms = if fb.axioms.is_empty() { String::new() } else {
+            format!(" · Axioms: {}", html_escape(&fb.axioms.join(", ")))
+        };
         format!(
-            "<div class=\"{cls}\">{icon} {prover} ({status}): <code>{decl}</code></div>",
+            "<div class=\"{cls}\">{icon} {prover} ({status}): <code>{decl}</code>{axioms}</div>",
             cls = cls,
             icon = icon,
             prover = html_escape(fb.prover.display_name()),

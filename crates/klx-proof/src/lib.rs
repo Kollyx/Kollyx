@@ -21,9 +21,13 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod elab;
 mod engine;
+#[cfg(feature = "std")]
+mod file;
 pub mod syntax;
 mod tactic;
 
@@ -32,6 +36,8 @@ use core::fmt;
 
 use klx_kernel::Kernel;
 
+#[cfg(feature = "std")]
+pub use file::{CheckedFile, FileError, ProofSource, check_file};
 pub use syntax::{DeclKind, Span};
 
 /// An error with the source range it refers to.
@@ -115,8 +121,12 @@ impl Session {
     /// first error (earlier declarations stay in the environment).
     pub fn check(&mut self, src: &str) -> Result<Vec<Checked>, ElabError> {
         let decls = syntax::parse(src)?;
+        self.check_declarations(&decls)
+    }
+
+    fn check_declarations(&mut self, decls: &[syntax::Decl]) -> Result<Vec<Checked>, ElabError> {
         let mut out = Vec::new();
-        for decl in &decls {
+        for decl in decls {
             out.push(self.elab.declare(decl)?);
         }
         Ok(out)

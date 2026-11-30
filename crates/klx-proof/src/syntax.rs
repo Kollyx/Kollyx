@@ -162,6 +162,7 @@ pub struct Decl {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Tok {
     Ident(String),
+    String(String),
     Num(u32),
     LParen,
     RParen,
@@ -239,6 +240,22 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             continue;
         }
         let (tok, len) = match c {
+            '"' => {
+                let mut end = i + 1;
+                while at(end).is_some_and(|ch| !matches!(ch, '"' | '\n' | '\r')) {
+                    end += 1;
+                }
+                if at(end) != Some('"') {
+                    return Err(ElabError::new(
+                        Span {
+                            start,
+                            end: pos(end),
+                        },
+                        "unterminated import path",
+                    ));
+                }
+                (Tok::String(src[pos(i + 1)..pos(end)].into()), end - i + 1)
+            }
             '(' => (Tok::LParen, 1),
             ')' => (Tok::RParen, 1),
             '{' => (Tok::LBrace, 1),
@@ -314,6 +331,7 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
 // --- Parser ------------------------------------------------------------------
 
 const KEYWORDS: &[&str] = &[
+    "import",
     "data",
     "define",
     "claim",
@@ -343,15 +361,50 @@ struct Parser {
 }
 
 pub fn parse(src: &str) -> Result<Vec<Decl>, ElabError> {
+    let (imports, decls) = parse_file(src)?;
+    if let Some(import) = imports.first() {
+        return Err(ElabError::new(
+            import.span,
+            format!(
+                "import `{}` needs a file path (use `kollyx prove`)",
+                import.path
+            ),
+        ));
+    }
+    Ok(decls)
+}
+
+pub(crate) struct Import {
+    pub path: String,
+    pub span: Span,
+}
+
+pub(crate) fn parse_file(src: &str) -> Result<(Vec<Import>, Vec<Decl>), ElabError> {
     let mut parser = Parser {
         toks: lex(src)?,
         pos: 0,
     };
+    let mut imports = Vec::new();
+    while parser.keyword("import") {
+        let span = parser.span();
+        let Tok::String(path) = parser.peek().clone() else {
+            return Err(ElabError::new(span, "expected a quoted `.kxp` import path"));
+        };
+        parser.bump();
+        parser.expect(Tok::Semicolon, "`;` after the import")?;
+        imports.push(Import { path, span });
+    }
     let mut decls = Vec::new();
     while parser.peek() != &Tok::Eof {
+        if parser.keyword("import") {
+            return Err(ElabError::new(
+                parser.prev_span(),
+                "imports must precede declarations",
+            ));
+        }
         decls.push(parser.decl()?);
     }
-    Ok(decls)
+    Ok((imports, decls))
 }
 
 impl Parser {

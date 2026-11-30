@@ -17,47 +17,11 @@ kollyx prove crates/klx-proof/examples/arith.kxp
 
 ## Commutativity of addition
 
-The example defines natural numbers and equality from scratch. The proof of `add_comm` splits the goal into a zero case and a successor case. In the successor case, `ih` is the induction hypothesis.
+The example imports the arithmetic library, which in turn imports natural numbers and equality. In the successor case, `ih` is the induction hypothesis.
 
 ```kxp
-// Natural numbers and equality checked by the Kollyx kernel.
 // kollyx prove crates/klx-proof/examples/arith.kxp
-
-data Nat {
-    zero: Nat;
-    succ(n: Nat): Nat;
-}
-
-/* `a = b` abbreviates `Eq(a, b)`. Its recursor transports proofs along
-   equalities. The elaborator infers the motive from the goal. */
-data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop {
-    refl: Eq(a, a);
-}
-
-// Addition recurses on the second argument.
-define add(m: Nat, n: Nat): Nat =>
-    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
-
-claim add_zero(n: Nat): add(n, Nat.zero) = n => Eq.refl(n);
-
-claim congr_succ(implicit a: Nat, implicit b: Nat, h: a = b):
-    Nat.succ(a) = Nat.succ(b) => Eq.rec(Eq.refl(Nat.succ(a)), h);
-
-claim eq_symm(implicit a: Nat, implicit b: Nat, h: a = b): b = a =>
-    Eq.rec(Eq.refl(a), h);
-
-claim eq_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h: a = b, j: b = c):
-    a = c => Eq.rec(h, j);
-
-claim zero_add(n: Nat): add(Nat.zero, n) = n {
-    split n {
-        case zero { reflexive; }
-        case succ(k, ih) { rewrite ih; }
-    }
-}
-
-claim succ_add(m: Nat, n: Nat): add(Nat.succ(m), n) = Nat.succ(add(m, n)) =>
-    Nat.rec(Eq.refl(Nat.succ(m)), fn(k, ih) => congr_succ(ih), n);
+import "../stdlib/arith.kxp";
 
 claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
     split n {
@@ -66,6 +30,14 @@ claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
     }
 }
 ```
+
+[Arithmetic library](../../crates/klx-proof/stdlib/arith.kxp) · [Natural numbers](../../crates/klx-proof/stdlib/nat.kxp) · [Equality](../../crates/klx-proof/stdlib/eq.kxp)
+
+## Local imports
+
+Put all `import "path.kxp";` statements before declarations. Each path is relative to the file containing the import. Use forward slashes for portable paths. Imports are checked before the importing file. A file reached more than once is checked once, and a cycle reports the chain of files.
+
+An entry point and its imports share a declaration environment. Give declarations distinct names and explicitly import the files that provide their dependencies.
 
 ## Proof steps
 

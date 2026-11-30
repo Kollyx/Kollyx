@@ -107,7 +107,8 @@ pub struct LockedFormal {
     pub toolchain: String,
     pub repo: String,
     pub rev: String,
-    pub verified_declarations: Vec<(String, String, String)>, // (label, decl, olean_blake3)
+    pub verified_declarations: Vec<(String, String, String)>, // (label, decl, digest)
+    pub native_labels: std::collections::BTreeSet<String>,
 }
 
 impl Lockfile {
@@ -143,9 +144,13 @@ impl Lockfile {
             out.push_str(&format!("rev = \"{}\"\n", f.rev));
             out.push_str("verified_declarations = [\n");
             for (lbl, decl, hash) in &f.verified_declarations {
+                let digest_key = if f.native_labels.contains(lbl) {
+                    "proof_source_blake3"
+                } else {
+                    "olean_blake3"
+                };
                 out.push_str(&format!(
-                    "  {{ label = \"{}\", decl = \"{}\", olean_blake3 = \"{}\" }},\n",
-                    lbl, decl, hash
+                    "  {{ label = \"{lbl}\", decl = \"{decl}\", {digest_key} = \"{hash}\" }},\n"
                 ));
             }
             out.push_str("]\n\n");
@@ -190,7 +195,7 @@ pub fn resolve_plan(
 
     let mut formal_sets = Vec::new();
     for (name, fspec) in &plan.formal_sets {
-        formal_sets.push(resolve_formal_set(name, fspec, base_dir));
+        formal_sets.push(resolve_formal_set(name, fspec, base_dir, plan));
     }
 
     let mut generated_bib_files = BTreeMap::new();
@@ -613,15 +618,25 @@ fn known_arxiv_latest_version(base_id: &str) -> Option<String> {
     }
 }
 
-fn resolve_formal_set(name: &str, fspec: &FormalSpec, base_dir: &Path) -> LockedFormal {
+fn resolve_formal_set(
+    name: &str,
+    fspec: &FormalSpec,
+    base_dir: &Path,
+    plan: &BuildPlan,
+) -> LockedFormal {
     let cached = formal::load_cached_formal_hashes(base_dir, name);
+    let native = formal::native_binding_hashes(plan, fspec, base_dir);
     let mut verified_declarations = Vec::new();
     for (label, decl) in &fspec.bindings {
-        let olean_hash = cached.get(label).cloned().unwrap_or_else(|| {
-            let synth = blake3_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
-            synth[..16].to_string()
-        });
-        verified_declarations.push((label.clone(), decl.clone(), olean_hash));
+        let hash = native
+            .get(label)
+            .or_else(|| cached.get(label))
+            .cloned()
+            .unwrap_or_else(|| {
+                let synth = blake3_hex(format!("{}:{}:{}", fspec.rev, label, decl).as_bytes());
+                synth[..16].to_string()
+            });
+        verified_declarations.push((label.clone(), decl.clone(), hash));
     }
     LockedFormal {
         name: name.to_string(),
@@ -629,6 +644,7 @@ fn resolve_formal_set(name: &str, fspec: &FormalSpec, base_dir: &Path) -> Locked
         repo: fspec.repo.clone(),
         rev: fspec.rev.clone(),
         verified_declarations,
+        native_labels: native.into_keys().collect(),
     }
 }
 
