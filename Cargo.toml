@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/klx-kernel",
     "crates/klx-syntax",
     "crates/klx-eval",
     "crates/klx-resolve",

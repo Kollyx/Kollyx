@@ -135,6 +135,7 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 
 ## Workspace Crates
 
+- `crates/klx-kernel` provides dependent type checking, normalization, and definitional equality for explicit proof terms through a `no_std` + `alloc` Rust API. See the [native proof kernel guide](docs/verification/native-proof-kernel.md).
 - `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation, quantity literals), SI units and dimensions table (`units` module), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
 - `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (dimension-checked quantities, scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.

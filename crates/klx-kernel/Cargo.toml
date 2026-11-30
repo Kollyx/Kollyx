@@ -1,0 +1,8 @@
+[package]
+name = "klx-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Dependent type checking and normalization for Kollyx proofs"

@@ -41,6 +41,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "klx-kernel"
+version = "0.1.0"
+
+[[package]]
 name = "klx-pdf"
 version = "0.1.0"
 
