@@ -1,0 +1,16 @@
+// kollyx prove crates/klx-proof/examples/local-reasoning.kxp
+import "../stdlib/arith.kxp";
+
+data Both(A: Prop, B: Prop): Prop {
+    pair(left: A, right: B): Both(A, B);
+}
+
+claim add_zero_both(n: Nat): Both(add(n, Nat.zero) = n, n = add(n, Nat.zero)) {
+    derive normalized: add(n, Nat.zero) = n {
+        reshape n = n;
+        reflexive;
+    }
+    construct;
+    focus { recall; }
+    focus { conclude eq_symm(normalized); }
+}

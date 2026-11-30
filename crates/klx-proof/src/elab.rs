@@ -104,16 +104,26 @@ impl Elab {
         found: &V,
         expected: &V,
     ) -> Result<(), ElabError> {
-        self.unify(ctx.depth(), found, expected).map_err(|why| {
-            ElabError::new(
-                span,
-                format!(
-                    "type mismatch\n  expected: {}\n  found:    {}\n  ({why})",
-                    self.show_value(ctx, expected),
-                    self.show_value(ctx, found)
-                ),
-            )
-        })
+        self.unify(ctx.depth(), found, expected)
+            .map_err(|why| self.type_mismatch(ctx, span, found, expected, &why))
+    }
+
+    pub(crate) fn type_mismatch(
+        &self,
+        ctx: &Ctx,
+        span: Span,
+        found: &V,
+        expected: &V,
+        why: &str,
+    ) -> ElabError {
+        ElabError::new(
+            span,
+            format!(
+                "type mismatch\n  expected: {}\n  found:    {}\n  ({why})",
+                self.show_value(ctx, expected),
+                self.show_value(ctx, found)
+            ),
+        )
     }
 
     fn level_expr(&self, l: &LevelExpr) -> Result<Lv, ElabError> {

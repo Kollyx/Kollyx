@@ -49,6 +49,11 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `conclude term;` | Check the term against the goal. Unresolved `_` holes become subgoals. |
 | `use rule;` | Match the rule's conclusion with the goal. Unresolved arguments and premises become subgoals. |
 | `reflexive;` | Close an equality whose sides are definitionally equal. |
+| `recall;` | Close the goal using a matching local hypothesis. The most recent hypothesis is tried first. |
+| `construct;` | Use the first constructor that matches the goal, in declaration order. Its unresolved fields become subgoals. |
+| `reshape T;` | Change the written goal to a definitionally equal type. |
+| `derive h: P { ... }` | Prove an intermediate statement and bind the checked proof as `h` in the following steps. Use `derive h: P => term;` to supply a proof term. Its unresolved holes are queued before the continuation. |
+| `focus { ... }` | Solve the current goal and its subgoals inside the block, then resume the remaining goals. |
 | `rewrite h, reverse j;` | Rewrite the first matching occurrence for each rule, in order. `reverse` uses the equality from right to left. The step then tries reflexivity. |
 | `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
 
@@ -58,6 +63,20 @@ Each step works on the first pending goal and places its new goals before the ot
 claim step(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {
     use congr_succ;
     conclude h;
+}
+```
+
+The local reasoning example constructs a proof of two equalities. `derive` proves the first equality once, and `focus` keeps the two constructor fields in separate blocks. [local-reasoning.kxp](../../crates/klx-proof/examples/local-reasoning.kxp)
+
+```kxp
+claim add_zero_both(n: Nat): Both(add(n, Nat.zero) = n, n = add(n, Nat.zero)) {
+    derive normalized: add(n, Nat.zero) = n {
+        reshape n = n;
+        reflexive;
+    }
+    construct;
+    focus { recall; }
+    focus { conclude eq_symm(normalized); }
 }
 ```
 
@@ -87,7 +106,7 @@ Earlier `.kxp` files need to be migrated to this grammar. The `.klx` build langu
 - **Implicit arguments.** The elaborator infers `implicit` parameters by pattern unification. It checks inferred terms and uses their types to solve universe constraints, such as the universe of `Eq` in `Eq.refl(n)`.
 - **Recursor motives.** When the expected type is known, the elaborator abstracts it over the indices and the value being eliminated. This makes `Eq.rec(Eq.refl(a), h)` work for `h: a = b` without an explicit motive. The `split` step uses the same inference for its recursor.
 - **Implicit lambdas.** When a term is checked against `given(implicit x: A) -> B`, the elaborator can introduce the implicit parameter automatically.
-- **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the attempted assignments and unfolds definitions as needed. For example, `add_comm(_, _)` can infer both arguments from an equality between two calls to `add`. Inferred motives and diagnostics can display folded calls such as `add(Nat.zero, n)`.
+- **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the assignments made in that attempt and unfolds definitions as needed. The same rollback is used when a tactic tries a candidate hypothesis, constructor, or rewrite occurrence. Inferred motives and diagnostics can display folded calls such as `add(Nat.zero, n)`.
 
 ## Errors
 

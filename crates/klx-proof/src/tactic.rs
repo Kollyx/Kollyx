@@ -26,6 +26,16 @@ impl Elab {
     ) -> Result<Tm, ElabError> {
         let goal = self.metas.len();
         let proof = self.fresh_meta(&ctx.names, &ctx.types, expected);
+        self.finish_tactics(goal, tactics, span)?;
+        Ok(proof)
+    }
+
+    fn finish_tactics(
+        &mut self,
+        goal: usize,
+        tactics: &[Tactic],
+        span: Span,
+    ) -> Result<(), ElabError> {
         let pending = self.run_tactics([goal], tactics)?;
         if !pending.is_empty() {
             let mut message = format!("unsolved goals ({})", pending.len());
@@ -34,7 +44,7 @@ impl Elab {
             }
             return Err(ElabError::new(span, message));
         }
-        Ok(proof)
+        Ok(())
     }
 
     fn run_tactics(
@@ -44,10 +54,9 @@ impl Elab {
     ) -> Result<Vec<usize>, ElabError> {
         let mut pending: VecDeque<_> = goals.into_iter().collect();
         for tactic in tactics {
-            pending.retain(|&id| self.metas[id].solution.is_none());
             let span = tactic.span();
-            let id = pending
-                .pop_front()
+            let id = core::iter::from_fn(|| pending.pop_front())
+                .find(|&id| self.metas[id].solution.is_none())
                 .ok_or_else(|| ElabError::new(span, "no goals to solve"))?;
             let (mut ctx, target) = self.goal_context(id);
             let start = self.metas.len();
@@ -71,6 +80,20 @@ impl Elab {
                     .and_then(|(term, ty)| self.apply_to_goal(&ctx, term, ty, &target, span))
                     .and_then(|proof| self.assign_goal(&ctx, id, &proof, span)),
                 Tactic::Rfl(_) => self.reflexivity(&ctx, id, &target, span),
+                Tactic::Recall(_) => self.recall(&ctx, id, &target, span),
+                Tactic::Construct(_) => self.construct(&ctx, id, &target, span),
+                Tactic::Reshape(ty, _) => self.check_type(&mut ctx, ty).and_then(|(term, _)| {
+                    let reshaped = self.eval_in(&ctx, &term);
+                    self.unify_at(&ctx, ty.span(), &reshaped, &target)?;
+                    let hole = self.fresh_meta(&ctx.names, &ctx.types, &reshaped);
+                    self.assign_goal(&ctx, id, &hole, span)
+                }),
+                Tactic::Derive {
+                    name, ty, proof, ..
+                } => self
+                    .intermediate(&mut ctx, &target, name, ty, proof)
+                    .and_then(|term| self.assign_goal(&ctx, id, &term, span)),
+                Tactic::Focus(steps, _) => self.finish_tactics(id, steps, span),
                 Tactic::Rw(rules, _) => self.rewrite_goal(&mut ctx, id, &target, rules, span),
                 Tactic::Induction {
                     var,
@@ -90,10 +113,11 @@ impl Elab {
                     format!("{}\n\n{}", error.message, self.show_goal(id)),
                 )
             })?;
-            let additional: Vec<_> = (start..self.metas.len())
-                .filter(|&id| self.metas[id].solution.is_none() && !ordered_goals.contains(&id))
-                .collect();
-            ordered_goals.extend(additional);
+            for id in (start..self.metas.len()).rev() {
+                if self.metas[id].solution.is_none() && !ordered_goals.contains(&id) {
+                    pending.push_front(id);
+                }
+            }
             for new in ordered_goals.into_iter().rev() {
                 pending.push_front(new);
             }
@@ -106,21 +130,13 @@ impl Elab {
 
     fn goal_context(&self, id: usize) -> (Ctx, V) {
         let entry = &self.metas[id];
-        let env: Vec<_> = (0..entry.ctx.len()).map(var).collect();
-        let mut ty = entry.ty.clone();
-        for value in &env {
-            let Val::Pi(_, _, _, clo) = &*self.force(&ty) else {
-                unreachable!("goal type includes its entire local context")
-            };
-            ty = self.inst(clo, value.clone());
-        }
         (
             Ctx {
                 names: entry.names.clone(),
                 types: entry.ctx.clone(),
-                env,
+                env: (0..entry.ctx.len()).map(var).collect(),
             },
-            ty,
+            entry.target.clone(),
         )
     }
 
@@ -191,20 +207,89 @@ impl Elab {
         span: Span,
     ) -> Result<Tm, ElabError> {
         loop {
-            let snapshot = (self.metas.clone(), self.level_metas.clone());
-            let result = self.unify_at(ctx, span, &ty, target);
-            if result.is_ok() {
-                return Ok(term);
-            }
-            (self.metas, self.level_metas) = snapshot;
+            let why = match self.attempt(|this| this.unify(ctx.depth(), &ty, target)) {
+                Ok(()) => return Ok(term),
+                Err(why) => why,
+            };
             let forced = self.whnf(&ty);
             let Val::Pi(_, _, domain, body) = &*forced else {
-                return result.map(|()| term);
+                return Err(self.type_mismatch(ctx, span, &ty, target, &why));
             };
             let arg = self.fresh_meta(&ctx.names, &ctx.types, domain);
             ty = self.inst(body, self.eval_in(ctx, &arg));
             term = app(term, arg);
         }
+    }
+
+    fn recall(&mut self, ctx: &Ctx, id: usize, target: &V, span: Span) -> Result<(), ElabError> {
+        for (index, ty) in ctx.types.iter().rev().enumerate() {
+            if self
+                .attempt(|this| {
+                    this.unify(ctx.depth(), ty, target)
+                        .map_err(|why| ElabError::new(span, why))?;
+                    this.assign_goal(ctx, id, &Tm::Var(index), span)
+                })
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err(ElabError::new(
+            span,
+            "`recall` found no hypothesis matching the goal",
+        ))
+    }
+
+    fn construct(&mut self, ctx: &Ctx, id: usize, target: &V, span: Span) -> Result<(), ElabError> {
+        let forced = self.whnf(target);
+        let view = match &*forced {
+            Val::Rigid(Head::Const(family, _), _) => self.kernel.inductive_view(family),
+            _ => None,
+        }
+        .ok_or_else(|| ElabError::new(span, "`construct` expected an inductive goal"))?;
+
+        for ctor in view.constructors {
+            if self
+                .attempt(|this| {
+                    // Constructor lookup names the declaration even if a local shadows it.
+                    let (term, ty) = this.infer_name(&Ctx::new(), &ctor.name, span)?;
+                    let proof = this.apply_to_goal(ctx, term, ty, target, span)?;
+                    this.assign_goal(ctx, id, &proof, span)
+                })
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err(ElabError::new(
+            span,
+            "`construct` found no constructor matching the goal",
+        ))
+    }
+
+    fn intermediate(
+        &mut self,
+        ctx: &mut Ctx,
+        target: &V,
+        name: &str,
+        ty: &Expr,
+        evidence: &Expr,
+    ) -> Result<Tm, ElabError> {
+        let (domain, _) = self.check_type(ctx, ty)?;
+        let ty = self.eval_in(ctx, &domain);
+        let proof = self.check(ctx, evidence, &ty)?;
+        // Check following steps against a variable. Its witness stays outside
+        // the context until the checked continuation is applied to it.
+        ctx.bind(name, ty);
+        let continuation = self.fresh_meta(&ctx.names, &ctx.types, target);
+        ctx.pop();
+        let bind = Tm::Lam(
+            name.into(),
+            Icit::Explicit,
+            Rc::new(domain),
+            Rc::new(continuation),
+        );
+        Ok(app(bind, proof))
     }
 
     fn reflexivity(
@@ -345,10 +430,7 @@ impl Elab {
         for rule in rules {
             (id, target) = self.rewrite_once(ctx, id, &target, rule)?;
         }
-        let snapshot = (self.metas.clone(), self.level_metas.clone());
-        if self.reflexivity(ctx, id, &target, span).is_err() {
-            (self.metas, self.level_metas) = snapshot;
-        }
+        let _ = self.attempt(|this| this.reflexivity(ctx, id, &target, span));
         Ok(())
     }
 
@@ -416,12 +498,12 @@ impl Elab {
             self.force(pattern)
         };
         let offset = depth - base;
-        if same_head(&forced, &pattern) {
-            let snapshot = (self.metas.clone(), self.level_metas.clone());
-            if self.unify(depth, &forced, &pattern).is_ok() {
-                return Some(Tm::Var(offset));
-            }
-            (self.metas, self.level_metas) = snapshot;
+        if same_head(&forced, &pattern)
+            && self
+                .attempt(|this| this.unify(depth, &forced, &pattern))
+                .is_ok()
+        {
+            return Some(Tm::Var(offset));
         }
 
         let result = match &*forced {

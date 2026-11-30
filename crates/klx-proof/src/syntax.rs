@@ -73,6 +73,21 @@ pub enum Tactic {
     Apply(Expr, Span),
     /// `reflexive;`: close `a = a`.
     Rfl(Span),
+    /// `recall;`: close the goal with a hypothesis from the local context.
+    Recall(Span),
+    /// `construct;`: use the first constructor that matches the goal.
+    Construct(Span),
+    /// `reshape T;`: present the goal as a definitionally equal type.
+    Reshape(Expr, Span),
+    /// `derive h: P { ... }` or `derive h: P => term;`.
+    Derive {
+        name: String,
+        ty: Expr,
+        proof: Expr,
+        span: Span,
+    },
+    /// `focus { ... }`: solve the current goal and its subgoals in a block.
+    Focus(Vec<Tactic>, Span),
     /// `rewrite h, reverse h';`: rewrite with equations, then try reflexivity.
     Rw(Vec<RwRule>, Span),
     /// `split x { case c(args) { ... } }`.
@@ -107,6 +122,11 @@ impl Tactic {
             | Tactic::Exact(_, s)
             | Tactic::Apply(_, s)
             | Tactic::Rfl(s)
+            | Tactic::Recall(s)
+            | Tactic::Construct(s)
+            | Tactic::Reshape(_, s)
+            | Tactic::Focus(_, s)
+            | Tactic::Derive { span: s, .. }
             | Tactic::Rw(_, s)
             | Tactic::Induction { span: s, .. } => *s,
         }
@@ -836,6 +856,47 @@ impl Parser {
             "reflexive" => {
                 let span = start.to(self.expect(Tok::Semicolon, "`;` after `reflexive`")?);
                 Tactic::Rfl(span)
+            }
+            "recall" | "construct" => {
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after the proof step")?);
+                if name == "recall" {
+                    Tactic::Recall(span)
+                } else {
+                    Tactic::Construct(span)
+                }
+            }
+            "reshape" => {
+                let ty = self.expr()?;
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after the goal type")?);
+                Tactic::Reshape(ty, span)
+            }
+            "derive" => {
+                let (name, _) = self.ident("a name after `derive`")?;
+                self.expect(Tok::Colon, "`:` and the intermediate statement")?;
+                let ty = self.expr()?;
+                let body_start = self.span();
+                let proof = if self.peek() == &Tok::LBrace {
+                    let steps = self.proof_block()?;
+                    Expr::By(steps, body_start.to(self.prev_span()))
+                } else {
+                    self.expect(
+                        Tok::FatArrow,
+                        "`=>` or a proof block after the intermediate statement",
+                    )?;
+                    let proof = self.expr()?;
+                    self.expect(Tok::Semicolon, "`;` after the intermediate proof")?;
+                    proof
+                };
+                Tactic::Derive {
+                    name,
+                    ty,
+                    proof,
+                    span: start.to(self.prev_span()),
+                }
+            }
+            "focus" => {
+                let steps = self.proof_block()?;
+                Tactic::Focus(steps, start.to(self.prev_span()))
             }
             "rewrite" => {
                 let rules = self.list(Tok::Semicolon, "`,` or `;` after a rewrite rule", |p| {

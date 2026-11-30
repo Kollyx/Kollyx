@@ -138,7 +138,6 @@ pub struct Sig {
     pub height: usize,
 }
 
-#[derive(Clone)]
 pub struct MetaEntry {
     /// Closed type (a Π over the context the metavariable was created in).
     pub ty: V,
@@ -147,6 +146,12 @@ pub struct MetaEntry {
     /// tactic proof is an unsolved metavariable in its context.
     pub names: Vec<String>,
     pub ctx: Vec<V>,
+    pub target: V,
+}
+
+enum Assignment {
+    Term(usize),
+    Level(usize),
 }
 
 pub struct Elab {
@@ -154,6 +159,8 @@ pub struct Elab {
     pub sigs: BTreeMap<String, Sig>,
     pub metas: Vec<MetaEntry>,
     pub level_metas: Vec<Option<Lv>>,
+    assignments: Vec<Assignment>,
+    recording_assignments: bool,
     /// Universe parameter names of the declaration being elaborated.
     pub universe_names: Vec<String>,
 }
@@ -171,8 +178,40 @@ impl Elab {
             sigs: BTreeMap::new(),
             metas: Vec::new(),
             level_metas: Vec::new(),
+            assignments: Vec::new(),
+            recording_assignments: false,
             universe_names: Vec::new(),
         }
+    }
+
+    /// Keep successful assignments. On failure, undo only writes made by this
+    /// attempt and drop its new metavariables. Nested attempts share the trail.
+    pub(crate) fn attempt<T, E>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let outer = core::mem::replace(&mut self.recording_assignments, true);
+        let (terms, levels, start) = (
+            self.metas.len(),
+            self.level_metas.len(),
+            self.assignments.len(),
+        );
+        let result = run(self);
+        if result.is_err() {
+            for assignment in self.assignments.drain(start..).rev() {
+                match assignment {
+                    Assignment::Term(id) => self.metas[id].solution = None,
+                    Assignment::Level(id) => self.level_metas[id] = None,
+                }
+            }
+            self.metas.truncate(terms);
+            self.level_metas.truncate(levels);
+        }
+        self.recording_assignments = outer;
+        if !outer {
+            self.assignments.clear();
+        }
+        result
     }
 
     // --- Evaluation ------------------------------------------------------------
@@ -413,12 +452,13 @@ impl Elab {
                 Rc::new(closed),
             );
         }
-        let ty = self.eval(&[], &None, &closed);
+        let closed_ty = self.eval(&[], &None, &closed);
         self.metas.push(MetaEntry {
-            ty,
+            ty: closed_ty,
             solution: None,
             names: names.to_vec(),
             ctx: ctx.to_vec(),
+            target: ty.clone(),
         });
         let id = self.metas.len() - 1;
         (0..n).fold(Tm::Meta(id), |t, i| {
@@ -457,6 +497,9 @@ impl Elab {
                 if level_mentions(other, *m) {
                     return Err("cyclic universe constraint".into());
                 }
+                if self.recording_assignments {
+                    self.assignments.push(Assignment::Level(*m));
+                }
                 self.level_metas[*m] = Some(other.clone());
                 Ok(())
             }
@@ -486,6 +529,9 @@ impl Elab {
     pub fn unify(&mut self, depth: usize, a: &V, b: &V) -> Result<(), String> {
         let a = self.force(a);
         let b = self.force(b);
+        if Rc::ptr_eq(&a, &b) {
+            return Ok(());
+        }
         let (ha, hb) = (self.unfold_height(&a), self.unfold_height(&b));
         let flex = matches!(&*a, Val::Flex(..)) || matches!(&*b, Val::Flex(..));
         if flex || (ha.is_none() && hb.is_none()) {
@@ -493,12 +539,11 @@ impl Elab {
         }
         if let (Val::Rigid(Head::Const(n1, _), _), Val::Rigid(Head::Const(n2, _), _)) = (&*a, &*b)
             && n1 == n2
+            && self
+                .attempt(|this| this.unify_shallow(depth, &a, &b))
+                .is_ok()
         {
-            let snapshot = (self.metas.clone(), self.level_metas.clone());
-            if self.unify_shallow(depth, &a, &b).is_ok() {
-                return Ok(());
-            }
-            (self.metas, self.level_metas) = snapshot;
+            return Ok(());
         }
         let (a, b) = match (ha, hb) {
             (Some(x), Some(y)) if x > y => (self.unfold(&a), b),
@@ -605,6 +650,9 @@ impl Elab {
         // Binder types of the solution come from the metavariable's type.
         let solution = self.annotate_lams(&solution, &self.metas[m].ty.clone(), 0);
         let value = self.eval(&[], &None, &solution);
+        if self.recording_assignments {
+            self.assignments.push(Assignment::Term(m));
+        }
         self.metas[m].solution = Some(value);
         // The solution must have the metavariable's type (this also fixes
         // universe levels, e.g. the motive's `Sort ?v`).
@@ -1009,4 +1057,39 @@ fn mentions_var0(t: &Tm) -> bool {
         }
     }
     go(t, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outer_attempt_rolls_back_successful_inner_assignments() {
+        let mut elab = Elab::new();
+        let level = elab.fresh_level();
+        let prop = Rc::new(Val::Sort(Lv::Zero));
+        let type0 = Rc::new(Val::Sort(Lv::Zero.succ()));
+        let term = elab.fresh_meta(&[], &[], &type0);
+        let value = elab.eval(&[], &None, &term);
+
+        let trial = elab.attempt(|this| {
+            this.attempt(|inner| {
+                inner.unify_level(&level, &Lv::Zero)?;
+                inner.unify(0, &value, &prop)?;
+                Ok::<_, String>(())
+            })?;
+            assert_eq!(this.zonk_level(&level), Lv::Zero);
+            assert!(this.metas[0].solution.is_some());
+            this.fresh_level();
+            this.fresh_meta(&[], &[], &type0);
+            Err::<(), String>("failed outer attempt".into())
+        });
+        assert!(trial.is_err());
+        assert_eq!(elab.level_metas, [None]);
+        assert_eq!(elab.metas.len(), 1);
+        assert!(elab.metas[0].solution.is_none());
+
+        elab.attempt(|this| this.unify(0, &value, &prop)).unwrap();
+        assert!(elab.metas[0].solution.is_some());
+    }
 }
