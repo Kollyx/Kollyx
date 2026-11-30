@@ -1,0 +1,42 @@
+import "std:arith";
+
+data Bool { false: Bool; true: Bool; }
+
+define Bool.ifThenElse levels(u)(implicit A: Type[u], b: Bool, yes: A, no: A): A =>
+    Bool.rec(no, yes, b);
+
+define Nat.one: Nat => Nat.succ(Nat.zero);
+define Nat.pred(n: Nat): Nat => Nat.rec(Nat.zero, fn(k, ih) => k, n);
+define Nat.add(m: Nat, n: Nat): Nat => add(m, n);
+define Nat.sub(m: Nat, n: Nat): Nat => Nat.rec(m, fn(k, ih) => Nat.pred(ih), n);
+define Nat.mul(m: Nat, n: Nat): Nat => Nat.rec(Nat.zero, fn(k, ih) => add(ih, m), n);
+define Nat.pow(m: Nat, n: Nat): Nat => Nat.rec(Nat.one, fn(k, ih) => Nat.mul(ih, m), n);
+
+define Nat.isZero(n: Nat): Bool => Nat.rec(Bool.true, fn(k, ih) => Bool.false, n);
+
+define Nat.lebFrom(m: Nat): Nat -> Bool =>
+    Nat.rec(
+        fn(k) => Bool.true,
+        fn(k, smaller) => fn(b) => Nat.rec(Bool.false, fn(j, ih) => smaller(j), b),
+        m
+    );
+
+define Nat.leb(m: Nat, n: Nat): Bool => Nat.lebFrom(m)(n);
+define Nat.eqb(m: Nat, n: Nat): Bool => Bool.ifThenElse(Nat.leb(m, n), Nat.leb(n, m), Bool.false);
+
+data Nat.Le: Nat -> Nat -> Prop {
+    zero(n: Nat): Nat.Le(Nat.zero, n);
+    succ(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.Le(Nat.succ(m), Nat.succ(n));
+}
+
+define Nat.Lt(m: Nat, n: Nat): Prop => Nat.Le(Nat.succ(m), n);
+
+claim Nat.le_refl(n: Nat): Nat.Le(n, n) =>
+    Nat.rec(Nat.Le.zero(Nat.zero), fn(k, ih) => Nat.Le.succ(ih), n);
+
+claim Nat.add_assoc(a: Nat, b: Nat, c: Nat): add(add(a, b), c) = add(a, add(b, c)) {
+    split c {
+        case zero { reflexive; }
+        case succ(k, ih) { conclude congr_succ(ih); }
+    }
+}

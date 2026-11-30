@@ -21,7 +21,7 @@ The example imports the arithmetic library, which in turn imports natural number
 
 ```kxp
 // kollyx prove crates/klx-proof/examples/arith.kxp
-import "../stdlib/arith.kxp";
+import "std:arith";
 
 claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
     split n {
@@ -38,6 +38,8 @@ claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
 Put all `import "path.kxp";` statements before declarations. Each path is relative to the file containing the import. Use forward slashes for portable paths. Imports are checked before the importing file. A file reached more than once is checked once, and a cycle reports the chain of files.
 
 An entry point and its imports share a declaration environment. Give declarations distinct names and explicitly import the files that provide their dependencies.
+
+Imports starting with `std:` load modules embedded in Kollyx. For example, `import "std:core";` makes the basic data types and arithmetic available in any project. [Standard library](stdlib.md)
 
 ## Proof steps
 
@@ -65,7 +67,7 @@ Each step works on the first pending goal and places its new goals before the ot
 If the simplified goal still needs a proof, the next step receives it. A repeated goal reports a rewrite cycle. A sequence that keeps changing the goal stops with a diagnostic after 64 rewrites if another rewrite applies. [simplify.kxp](../../crates/klx-proof/examples/simplify.kxp)
 
 ```kxp
-import "../stdlib/arith.kxp";
+import "std:arith";
 
 claim nested_zero(n: Nat): add(Nat.zero, add(n, Nat.zero)) = n {
     simplify add_zero, zero_add;

@@ -1,0 +1,50 @@
+import "std:logic";
+import "std:collections";
+
+define Set levels(u)(A: Type[u]): Type[u] => A -> Prop;
+
+define Set.Mem levels(u)(implicit A: Type[u], x: A, s: Set(A)): Prop => s(x);
+define Set.empty levels(u)(A: Type[u]): Set(A) => fn(x) => False;
+define Set.univ levels(u)(A: Type[u]): Set(A) => fn(x) => True;
+define Set.singleton levels(u)(implicit A: Type[u], x: A): Set(A) => fn(y) => y = x;
+define Set.union levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set(A) => fn(x) => Or(s(x), t(x));
+define Set.inter levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set(A) => fn(x) => And(s(x), t(x));
+define Set.diff levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set(A) => fn(x) => And(s(x), Not(t(x)));
+define Set.Subset levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Prop =>
+    given(x: A) -> s(x) -> t(x);
+define Set.Equiv levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Prop =>
+    given(x: A) -> Iff(s(x), t(x));
+
+claim Set.subset_refl levels(u)(implicit A: Type[u], s: Set(A)): Set.Subset(s, s) => fn(x, h) => h;
+claim Set.subset_trans levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), implicit uSet: Set(A),
+    st: Set.Subset(s, t), tu: Set.Subset(t, uSet)): Set.Subset(s, uSet) => fn(x, hx) => tu(x, st(x, hx));
+
+// Lists represent finite sets by membership. Repetitions do not change it.
+define FinSet levels(u)(A: Type[u]): Type[u] => List(A);
+define FinSet.empty levels(u)(A: Type[u]): FinSet(A) => List.nil(A);
+define FinSet.insert levels(u)(implicit A: Type[u], x: A, xs: FinSet(A)): FinSet(A) => List.cons(A, x, xs);
+define FinSet.union levels(u)(implicit A: Type[u], xs: FinSet(A), ys: FinSet(A)): FinSet(A) => List.append(xs, ys);
+define FinSet.filter levels(u)(implicit A: Type[u], keep: A -> Bool, xs: FinSet(A)): FinSet(A) => List.filter(keep, xs);
+define FinSet.Mem levels(u)(implicit A: Type[u], x: A, xs: FinSet(A)): Prop =>
+    List.rec(False, fn(head, tail, rest) => Or(x = head, rest), xs);
+define FinSet.asSet levels(u)(implicit A: Type[u], xs: FinSet(A)): Set(A) => fn(x) => FinSet.Mem(x, xs);
+define FinSet.Equiv levels(u)(implicit A: Type[u], xs: FinSet(A), ys: FinSet(A)): Prop =>
+    Set.Equiv(FinSet.asSet(xs), FinSet.asSet(ys));
+
+data Preorder levels(u)(A: Type[u], le: A -> A -> Prop): Prop {
+    laws(refl: given(a: A) -> le(a, a),
+        trans: given(a: A, b: A, c: A) -> le(a, b) -> le(b, c) -> le(a, c)): Preorder(A, le);
+}
+
+data PartialOrder levels(u)(A: Type[u], le: A -> A -> Prop): Prop {
+    laws(preorder: Preorder(A, le),
+        antisymm: given(a: A, b: A) -> le(a, b) -> le(b, a) -> a = b): PartialOrder(A, le);
+}
+
+data TotalOrder levels(u)(A: Type[u], le: A -> A -> Prop): Prop {
+    laws(partial: PartialOrder(A, le), total: given(a: A, b: A) -> Or(le(a, b), le(b, a))): TotalOrder(A, le);
+}
+
+claim Set.subsetPreorder levels(u)(A: Type[u]): Preorder(Set(A), Set.Subset) =>
+    Preorder.laws(Set(A), fn(s, t) => Set.Subset(s, t),
+        fn(s) => Set.subset_refl(s), fn(s, t, uSet, st, tu) => Set.subset_trans(st, tu));

@@ -1,0 +1,27 @@
+macro_rules! embedded_modules {
+    ($($module:literal),+ $(,)?) => {
+        pub(super) fn source(name: &str) -> Option<(&'static str, &'static str)> {
+            match name {
+                $($module => Some(($module, include_str!(concat!("../../stdlib/", $module, ".kxp")))),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+embedded_modules!(
+    "all",
+    "core",
+    "logic",
+    "eq",
+    "nat",
+    "arith",
+    "naturals",
+    "integers",
+    "rationals",
+    "collections",
+    "algebra",
+    "sets",
+    "real",
+    "linalg",
+);

@@ -1,0 +1,65 @@
+import "std:all";
+
+define Two: Nat => Nat.succ(Nat.one);
+define Half: Rat => Rat.fraction(Int.one, Nat.one);
+
+claim int_cancel: Int.add(Int.negSucc(Nat.one), Int.ofNat(Two)) = Int.zero {
+    reflexive;
+}
+
+claim half_plus_half: Rat.Equiv(Rat.add(Half, Half), Rat.one) {
+    reflexive;
+}
+
+claim divide_by_zero: Rat.div(Rat.one, Rat.zero) = Option.none(Rat) {
+    reflexive;
+}
+
+claim list_length: List.length(List.cons(Nat, Nat.one, List.cons(Nat, Nat.zero, List.nil(Nat)))) = Two {
+    reflexive;
+}
+
+define Finite: FinSet(Nat) => FinSet.insert(Nat.one, FinSet.empty(Nat));
+claim member: FinSet.Mem(Nat.one, Finite) {
+    use Or.left;
+    reflexive;
+}
+
+claim nat_monoid: Monoid(Nat, Nat.add, Nat.zero) => Nat.addMonoid;
+
+define ZeroSequence(n: Nat): Rat => Rat.zero;
+define ZeroModulus(epsilon: Rat): Nat => Nat.zero;
+claim zero_cauchy: Real.Cauchy(ZeroSequence, ZeroModulus) {
+    take epsilon, positive, i, j, hi, hj;
+    reshape Rat.Lt(Rat.zero, epsilon);
+    conclude positive;
+}
+
+define CertifiedZero: Real => Real.limit(ZeroSequence, ZeroModulus, zero_cauchy);
+claim real_approximation(n: Nat): Rat.Equiv(Real.approx(Real.add(CertifiedZero, Real.ofRat(Half)), n), Half) {
+    reflexive;
+}
+
+define Ones: Vector(Nat, Two) => fn(i) => Nat.one;
+claim dot_product: Vector.dot(Nat.zero, Nat.add, Nat.mul, Ones, Ones) = Two {
+    reflexive;
+}
+
+claim array_update: Array.get(Array.set(Ones, Fin.last(Nat.one), Nat.zero), Fin.first(Nat.one)) = Nat.one {
+    reflexive;
+}
+
+define Row: Matrix(Nat, Nat.one, Two) => fn(i, j) => Nat.one;
+define Column: Matrix(Nat, Two, Nat.one) => Matrix.transpose(Row);
+define Product: Matrix(Nat, Nat.one, Nat.one) => Matrix.mul(Nat.zero, Nat.add, Nat.mul, Row, Column);
+claim rectangular_product: Product(Fin.first(Nat.zero), Fin.first(Nat.zero)) = Two {
+    reflexive;
+}
+
+claim matrix_vector: Matrix.apply(Nat.zero, Nat.add, Nat.mul, Row, Ones)(Fin.first(Nat.zero)) = Two {
+    reflexive;
+}
+
+claim off_diagonal: Matrix.identity(Two, Nat.zero, Nat.one)(Fin.first(Nat.one), Fin.last(Nat.one)) = Nat.zero {
+    reflexive;
+}

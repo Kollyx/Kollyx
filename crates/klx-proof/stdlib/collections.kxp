@@ -1,0 +1,57 @@
+import "std:naturals";
+
+data Option levels(u)(A: Type[u]): Type[u] {
+    none: Option(A);
+    some(value: A): Option(A);
+}
+
+data List levels(u)(A: Type[u]): Type[u] {
+    nil: List(A);
+    cons(head: A, tail: List(A)): List(A);
+}
+
+define List.length levels(u)(implicit A: Type[u], items: List(A)): Nat =>
+    List.rec(Nat.zero, fn(head, tail, size) => Nat.succ(size), items);
+
+define List.append levels(u)(implicit A: Type[u], left: List(A), right: List(A)): List(A) =>
+    List.rec(right, fn(head, tail, rest) => List.cons(A, head, rest), left);
+
+define List.map levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, items: List(A)): List(B) =>
+    List.rec(List.nil(B), fn(head, tail, rest) => List.cons(B, f(head), rest), items);
+
+define List.foldRight levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B -> B, initial: B,
+    items: List(A)): B => List.rec(initial, fn(head, tail, result) => f(head, result), items);
+
+define List.head levels(u)(implicit A: Type[u], items: List(A)): Option(A) =>
+    List.rec(Option.none(A), fn(value, tail, ih) => Option.some(A, value), items);
+
+define List.filter levels(u)(implicit A: Type[u], keep: A -> Bool, items: List(A)): List(A) =>
+    List.rec(List.nil(A), fn(value, tail, rest) => Bool.ifThenElse(keep(value), List.cons(A, value, rest), rest), items);
+
+data Fin(n: Nat) {
+    index(value: Nat, bound: Nat.Lt(value, n)): Fin(n);
+}
+
+define Fin.value(implicit n: Nat, i: Fin(n)): Nat => Fin.rec(fn(value, bound) => value, i);
+
+define Fin.bound(implicit n: Nat, i: Fin(n)): Nat.Lt(Fin.value(i), n) =>
+    Fin.rec(fn(value, bound) => bound, i);
+
+define Fin.first(n: Nat): Fin(Nat.succ(n)) => Fin.index(Nat.succ(n), Nat.zero, Nat.Le.succ(Nat.Le.zero(n)));
+define Fin.last(n: Nat): Fin(Nat.succ(n)) => Fin.index(Nat.succ(n), n, Nat.le_refl(Nat.succ(n)));
+define Fin.next(implicit n: Nat, i: Fin(n)): Fin(Nat.succ(n)) =>
+    Fin.index(Nat.succ(n), Nat.succ(Fin.value(i)), Nat.Le.succ(Fin.bound(i)));
+
+// Finite, immutable tabulations with a statically checked index.
+define Array levels(u)(A: Type[u], n: Nat): Type[u] => Fin(n) -> A;
+
+define Array.tabulate levels(u)(implicit A: Type[u], implicit n: Nat, f: Fin(n) -> A): Array(A, n) => f;
+define Array.get levels(u)(implicit A: Type[u], implicit n: Nat, xs: Array(A, n), i: Fin(n)): A => xs(i);
+define Array.map levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit n: Nat, f: A -> B,
+    xs: Array(A, n)): Array(B, n) => fn(i) => f(xs(i));
+define Array.set levels(u)(implicit A: Type[u], implicit n: Nat, xs: Array(A, n), at: Fin(n), value: A): Array(A, n) =>
+    fn(i) => Bool.ifThenElse(Nat.eqb(Fin.value(at), Fin.value(i)), value, xs(i));
+
+define Fin.fold levels(u, v)(implicit A: Type[u], implicit B: Type[v], initial: B, combine: A -> B -> B,
+    n: Nat): Array(A, n) -> B =>
+    Nat.rec(fn(xs) => initial, fn(k, rest) => fn(xs) => combine(xs(Fin.first(k)), rest(fn(i) => xs(Fin.next(i)))), n);

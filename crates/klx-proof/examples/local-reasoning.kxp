@@ -1,5 +1,5 @@
 // kollyx prove crates/klx-proof/examples/local-reasoning.kxp
-import "../stdlib/arith.kxp";
+import "std:arith";
 
 data Both(A: Prop, B: Prop): Prop {
     pair(left: A, right: B): Both(A, B);

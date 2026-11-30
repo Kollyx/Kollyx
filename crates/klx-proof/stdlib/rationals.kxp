@@ -1,0 +1,43 @@
+import "std:integers";
+import "std:collections";
+
+// The denominator is stored as a predecessor and is therefore positive.
+data Rat { fraction(numerator: Int, denominatorPred: Nat): Rat; }
+
+define Rat.make(numerator: Int, denominator: Nat): Option(Rat) =>
+    Nat.rec(Option.none(Rat), fn(k, ih) => Option.some(Rat, Rat.fraction(numerator, k)), denominator);
+
+define Rat.num(q: Rat): Int => Rat.rec(fn(n, d) => n, q);
+define Rat.den(q: Rat): Nat => Rat.rec(fn(n, d) => Nat.succ(d), q);
+define Rat.ofInt(n: Int): Rat => Rat.fraction(n, Nat.zero);
+define Rat.ofNat(n: Nat): Rat => Rat.ofInt(Int.ofNat(n));
+define Rat.zero: Rat => Rat.ofInt(Int.zero);
+define Rat.one: Rat => Rat.ofInt(Int.one);
+
+define Rat.scaled(a: Rat, b: Rat): Int => Int.mul(Rat.num(a), Int.ofNat(Rat.den(b)));
+define Rat.commonDenPred(a: Rat, b: Rat): Nat => Nat.pred(Nat.mul(Rat.den(a), Rat.den(b)));
+
+define Rat.add(a: Rat, b: Rat): Rat =>
+    Rat.fraction(Int.add(Rat.scaled(a, b), Rat.scaled(b, a)), Rat.commonDenPred(a, b));
+define Rat.neg(a: Rat): Rat => Rat.fraction(Int.neg(Rat.num(a)), Nat.pred(Rat.den(a)));
+define Rat.sub(a: Rat, b: Rat): Rat => Rat.add(a, Rat.neg(b));
+define Rat.mul(a: Rat, b: Rat): Rat =>
+    Rat.fraction(Int.mul(Rat.num(a), Rat.num(b)), Rat.commonDenPred(a, b));
+define Rat.abs(a: Rat): Rat => Rat.fraction(Int.ofNat(Int.abs(Rat.num(a))), Nat.pred(Rat.den(a)));
+define Rat.distance(a: Rat, b: Rat): Rat => Rat.abs(Rat.sub(a, b));
+
+define Rat.reciprocal(q: Rat): Option(Rat) =>
+    Int.rec(
+        fn(n) => Nat.rec(Option.none(Rat), fn(k, ih) => Option.some(Rat, Rat.fraction(Int.ofNat(Rat.den(q)), k)), n),
+        fn(n) => Option.some(Rat, Rat.fraction(Int.negSucc(Nat.pred(Rat.den(q))), n)),
+        Rat.num(q)
+    );
+
+define Rat.div(a: Rat, b: Rat): Option(Rat) =>
+    Option.rec(Option.none(Rat), fn(inv) => Option.some(Rat, Rat.mul(a, inv)), Rat.reciprocal(b));
+
+define Rat.Equiv(a: Rat, b: Rat): Prop => Rat.scaled(a, b) = Rat.scaled(b, a);
+define Rat.Le(a: Rat, b: Rat): Prop => Int.Le(Rat.scaled(a, b), Rat.scaled(b, a));
+define Rat.Lt(a: Rat, b: Rat): Prop => Int.Lt(Rat.scaled(a, b), Rat.scaled(b, a));
+
+claim Rat.equiv_refl(a: Rat): Rat.Equiv(a, a) { reflexive; }

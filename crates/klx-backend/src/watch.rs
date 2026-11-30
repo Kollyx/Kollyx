@@ -170,7 +170,9 @@ pub fn collect_watched_files(klx_file: &Path, base_dir: &Path, plan: &BuildPlan)
     push_unique(klx_file.to_path_buf());
     for proof in plan.native_proofs.values() {
         for source in &proof.sources {
-            push_unique(source.path.clone());
+            if let Some(path) = source.local_path() {
+                push_unique(path.to_path_buf());
+            }
         }
     }
 

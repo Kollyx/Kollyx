@@ -1,5 +1,5 @@
 // kollyx prove crates/klx-proof/examples/arith.kxp
-import "../stdlib/arith.kxp";
+import "std:arith";
 
 claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
     split n {

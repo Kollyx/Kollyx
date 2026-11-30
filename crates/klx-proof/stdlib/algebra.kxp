@@ -1,0 +1,53 @@
+import "std:logic";
+import "std:naturals";
+
+data Monoid levels(u)(A: Type[u], op: A -> A -> A, unit: A): Prop {
+    laws(assoc: given(a: A, b: A, c: A) -> op(op(a, b), c) = op(a, op(b, c)),
+        leftId: given(a: A) -> op(unit, a) = a,
+        rightId: given(a: A) -> op(a, unit) = a): Monoid(A, op, unit);
+}
+
+data Group levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A): Prop {
+    laws(monoid: Monoid(A, op, unit), leftInv: given(a: A) -> op(inv(a), a) = unit,
+        rightInv: given(a: A) -> op(a, inv(a)) = unit): Group(A, op, unit, inv);
+}
+
+data Ring levels(u)(A: Type[u], plus: A -> A -> A, times: A -> A -> A, zero: A, one: A, neg: A -> A): Prop {
+    laws(additive: Group(A, plus, zero, neg), addComm: given(a: A, b: A) -> plus(a, b) = plus(b, a),
+        multiplicative: Monoid(A, times, one),
+        leftDistrib: given(a: A, b: A, c: A) -> times(a, plus(b, c)) = plus(times(a, b), times(a, c)),
+        rightDistrib: given(a: A, b: A, c: A) -> times(plus(a, b), c) = plus(times(a, c), times(b, c))):
+        Ring(A, plus, times, zero, one, neg);
+}
+
+data Field levels(u)(A: Type[u], plus: A -> A -> A, times: A -> A -> A, zero: A, one: A,
+    neg: A -> A, inv: A -> A): Prop {
+    laws(ring: Ring(A, plus, times, zero, one, neg),
+        mulComm: given(a: A, b: A) -> times(a, b) = times(b, a),
+        nontrivial: Not(zero = one),
+        inverse: given(a: A) -> Not(a = zero) -> times(inv(a), a) = one):
+        Field(A, plus, times, zero, one, neg, inv);
+}
+
+data Module levels(u, v)(R: Type[u], V: Type[v], addR: R -> R -> R, mulR: R -> R -> R, zeroR: R,
+    oneR: R, negR: R -> R, addV: V -> V -> V, zeroV: V, negV: V -> V, scale: R -> V -> V): Prop {
+    laws(scalars: Ring(R, addR, mulR, zeroR, oneR, negR),
+        vectors: Group(V, addV, zeroV, negV), vectorComm: given(a: V, b: V) -> addV(a, b) = addV(b, a),
+        oneScale: given(a: V) -> scale(oneR, a) = a,
+        mulScale: given(r: R, s: R, a: V) -> scale(mulR(r, s), a) = scale(r, scale(s, a)),
+        addScale: given(r: R, s: R, a: V) -> scale(addR(r, s), a) = addV(scale(r, a), scale(s, a)),
+        scaleAdd: given(r: R, a: V, b: V) -> scale(r, addV(a, b)) = addV(scale(r, a), scale(r, b))):
+        Module(R, V, addR, mulR, zeroR, oneR, negR, addV, zeroV, negV, scale);
+}
+
+claim Group.monoid levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit unit: A,
+    implicit inv: A -> A, h: Group(A, op, unit, inv)): Monoid(A, op, unit) =>
+    Group.rec(fn(monoid, left, right) => monoid, h);
+
+claim Field.ring levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, implicit inv: A -> A,
+    h: Field(A, plus, times, zero, one, neg, inv)): Ring(A, plus, times, zero, one, neg) =>
+    Field.rec(fn(ring, comm, nontrivial, inverse) => ring, h);
+
+claim Nat.addMonoid: Monoid(Nat, add, Nat.zero) =>
+    Monoid.laws(Nat, add, Nat.zero, Nat.add_assoc, zero_add, add_zero);

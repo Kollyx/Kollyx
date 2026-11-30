@@ -1,0 +1,49 @@
+import "std:naturals";
+
+// `negSucc(n)` denotes -(n + 1), so zero has a unique representation.
+data Int {
+    nonneg(n: Nat): Int;
+    negSucc(n: Nat): Int;
+}
+
+define Int.zero: Int => Int.nonneg(Nat.zero);
+define Int.one: Int => Int.nonneg(Nat.one);
+define Int.ofNat(n: Nat): Int => Int.nonneg(n);
+
+define Int.neg(z: Int): Int =>
+    Int.rec(
+        fn(n) => Nat.rec(Int.zero, fn(k, ih) => Int.negSucc(k), n),
+        fn(n) => Int.nonneg(Nat.succ(n)),
+        z
+    );
+
+define Int.abs(z: Int): Nat => Int.rec(fn(n) => n, fn(n) => Nat.succ(n), z);
+
+define Int.difference(a: Nat, b: Nat): Int =>
+    Bool.ifThenElse(Nat.leb(b, a), Int.nonneg(Nat.sub(a, b)), Int.negSucc(Nat.pred(Nat.sub(b, a))));
+
+define Int.add(a: Int, b: Int): Int =>
+    Int.rec(
+        fn(m) => Int.rec(fn(n) => Int.nonneg(add(m, n)), fn(n) => Int.difference(m, Nat.succ(n)), b),
+        fn(m) => Int.rec(fn(n) => Int.difference(n, Nat.succ(m)), fn(n) => Int.negSucc(Nat.succ(add(m, n))), b),
+        a
+    );
+
+define Int.sub(a: Int, b: Int): Int => Int.add(a, Int.neg(b));
+
+define Int.mul(a: Int, b: Int): Int =>
+    Int.rec(
+        fn(m) => Int.rec(fn(n) => Int.ofNat(Nat.mul(m, n)), fn(n) => Int.neg(Int.ofNat(Nat.mul(m, Nat.succ(n)))), b),
+        fn(m) => Int.rec(fn(n) => Int.neg(Int.ofNat(Nat.mul(Nat.succ(m), n))), fn(n) => Int.ofNat(Nat.mul(Nat.succ(m), Nat.succ(n))), b),
+        a
+    );
+
+define Int.leb(a: Int, b: Int): Bool =>
+    Int.rec(
+        fn(m) => Int.rec(fn(n) => Nat.leb(m, n), fn(n) => Bool.false, b),
+        fn(m) => Int.rec(fn(n) => Bool.true, fn(n) => Nat.leb(n, m), b),
+        a
+    );
+
+define Int.Le(a: Int, b: Int): Prop => Int.leb(a, b) = Bool.true;
+define Int.Lt(a: Int, b: Int): Prop => Int.leb(b, a) = Bool.false;

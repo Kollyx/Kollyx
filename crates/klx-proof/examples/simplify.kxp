@@ -1,4 +1,4 @@
-import "../stdlib/arith.kxp";
+import "std:arith";
 
 claim nested_zero(n: Nat): add(Nat.zero, add(n, Nat.zero)) = n {
     simplify add_zero, zero_add;

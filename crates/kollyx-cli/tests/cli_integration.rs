@@ -670,6 +670,57 @@ fn cli_prove_checks_kxp_files_with_the_native_kernel() {
 }
 
 #[test]
+fn cli_prove_loads_the_embedded_math_stdlib_from_an_independent_project() {
+    let tmp = fresh_tmp("klx_cli_embedded_stdlib");
+    let source = include_str!("../../klx-proof/examples/stdlib.kxp");
+    let entry = tmp.join("math.kxp");
+    fs::write(&entry, format!("import \"std:core\";\n{source}")).unwrap();
+    let prove = || {
+        Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .args(["prove", "math.kxp"])
+            .output()
+            .unwrap()
+    };
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for name in [
+        "int_cancel",
+        "half_plus_half",
+        "member",
+        "nat_monoid",
+        "zero_cauchy",
+        "real_approximation",
+        "dot_product",
+        "array_update",
+        "rectangular_product",
+        "matrix_vector",
+    ] {
+        assert!(
+            stdout.lines().any(|line| line.contains(name) && line.contains("(no axioms)")),
+            "{name}: {stdout}"
+        );
+    }
+
+    fs::write(
+        &entry,
+        "import \"std:linalg\";\n\
+        define ones: Vector(Nat, Nat.one) => fn(i) => Nat.one;\n\
+        define bad: Nat => Array.get(ones, Fin.last(Nat.one));\n",
+    ).unwrap();
+    let out = prove();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("type mismatch"), "{stderr}");
+
+    fs::write(&entry, "import \"std:missing\";\n").unwrap();
+    let out = prove();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("unknown standard module `missing`"), "{stderr}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();

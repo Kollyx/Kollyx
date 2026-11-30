@@ -16,11 +16,20 @@ use crate::{
     syntax::{Decl, Import, parse_file},
 };
 
+mod stdlib;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofSource {
-    /// Canonical path, also used to identify repeated imports.
+    /// Canonical file path or virtual `std:` path.
     pub path: PathBuf,
     pub text: String,
+    embedded: bool,
+}
+
+impl ProofSource {
+    pub fn local_path(&self) -> Option<&Path> {
+        (!self.embedded).then_some(self.path.as_path())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,13 +65,28 @@ struct Module {
     declarations: Vec<Decl>,
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ModuleId {
+    Local(PathBuf),
+    Standard(&'static str),
+}
+
 impl Module {
-    fn load(path: PathBuf, display_path: PathBuf) -> Result<Self, FileError> {
-        let text = fs::read_to_string(&path).map_err(|error| FileError {
-            path: display_path.clone(),
-            text: String::new(),
-            error: ElabError::new(Default::default(), error.to_string()),
-        })?;
+    fn load(id: &ModuleId, display_path: PathBuf) -> Result<Self, FileError> {
+        let (path, text, embedded) = match id {
+            ModuleId::Local(path) => {
+                let text = fs::read_to_string(path).map_err(|error| FileError {
+                    path: display_path.clone(),
+                    text: String::new(),
+                    error: ElabError::new(Default::default(), error.to_string()),
+                })?;
+                (path.clone(), text, false)
+            }
+            ModuleId::Standard(name) => {
+                let (_, text) = stdlib::source(name).expect("resolved standard module");
+                (display_path.clone(), text.into(), true)
+            }
+        };
         let (imports, declarations) = match parse_file(&text) {
             Ok(parsed) => parsed,
             Err(error) => {
@@ -74,11 +98,51 @@ impl Module {
             }
         };
         Ok(Self {
-            source: ProofSource { path, text },
+            source: ProofSource {
+                path,
+                text,
+                embedded,
+            },
             display_path,
             declarations,
             imports: imports.into_iter(),
         })
+    }
+
+    fn import(&self, import: &Import) -> Result<(ModuleId, PathBuf), FileError> {
+        let error = |message| self.error(ElabError::new(import.span, message));
+        let standard = import.path.strip_prefix("std:").or_else(|| {
+            self.source.embedded.then(|| {
+                let path = import.path.strip_prefix("./").unwrap_or(&import.path);
+                path.strip_suffix(".kxp").unwrap_or(path)
+            })
+        });
+        if let Some(name) = standard {
+            let (name, _) = stdlib::source(name)
+                .ok_or_else(|| error(format!("unknown standard module `{name}`")))?;
+            return Ok((
+                ModuleId::Standard(name),
+                PathBuf::from(format!("std:{name}")),
+            ));
+        }
+
+        let relative = Path::new(&import.path);
+        if relative.extension().is_none_or(|ext| ext != "kxp")
+            || relative
+                .components()
+                .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+        {
+            return Err(error(format!(
+                "expected a relative `.kxp` import path or `std:` module, found `{}`",
+                import.path
+            )));
+        }
+        let physical = self.source.path.with_file_name(relative);
+        let display = self.display_path.with_file_name(relative);
+        let canonical = physical
+            .canonicalize()
+            .map_err(|cause| error(format!("cannot import `{}`: {cause}", import.path)))?;
+        Ok((ModuleId::Local(canonical), display))
     }
 
     fn error(&self, error: ElabError) -> FileError {
@@ -97,57 +161,43 @@ pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
         text: String::new(),
         error: ElabError::new(Default::default(), error.to_string()),
     })?;
+    let root = ModuleId::Local(root);
     let mut active = BTreeSet::from([root.clone()]);
     let mut checked = BTreeSet::new();
-    let mut stack = vec![Module::load(root, path.to_path_buf())?];
+    let mut stack = vec![(root.clone(), Module::load(&root, path.to_path_buf())?)];
     let mut result = CheckedFile {
         declarations: Vec::new(),
         sources: Vec::new(),
     };
     let mut session = Session::new();
 
-    while let Some(module) = stack.last_mut() {
+    while let Some((_, module)) = stack.last_mut() {
         if let Some(import) = module.imports.next() {
-            let error = |message: String| module.error(ElabError::new(import.span, message));
-            let relative = Path::new(&import.path);
-            if relative.extension().is_none_or(|ext| ext != "kxp")
-                || relative
-                    .components()
-                    .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
-            {
-                return Err(error(format!(
-                    "expected a relative `.kxp` import path, found `{}`",
-                    import.path
-                )));
-            }
-            let physical = module.source.path.with_file_name(relative);
-            let display = module.display_path.with_file_name(relative);
-            let canonical = physical
-                .canonicalize()
-                .map_err(|cause| error(format!("cannot import `{}`: {cause}", import.path)))?;
-            if active.contains(&canonical) {
+            let (id, display) = module.import(&import)?;
+            if active.contains(&id) {
                 let mut cycle: Vec<_> = stack
                     .iter()
-                    .map(|module| module.display_path.display().to_string())
+                    .map(|(_, module)| module.display_path.display().to_string())
                     .collect();
                 cycle.push(display.display().to_string());
-                let module = stack.last().unwrap();
+                let (_, module) = stack.last().unwrap();
                 return Err(module.error(ElabError::new(
                     import.span,
                     format!("import cycle: {}", cycle.join(" -> ")),
                 )));
             }
-            if !checked.contains(&canonical) {
-                active.insert(canonical.clone());
-                stack.push(Module::load(canonical, display)?);
+            if !checked.contains(&id) {
+                active.insert(id.clone());
+                let module = Module::load(&id, display)?;
+                stack.push((id, module));
             }
         } else {
-            let module = stack.pop().unwrap();
+            let (id, module) = stack.pop().unwrap();
             let declarations = session
                 .check_declarations(&module.declarations)
                 .map_err(|error| module.error(error))?;
-            active.remove(&module.source.path);
-            checked.insert(module.source.path.clone());
+            active.remove(&id);
+            checked.insert(id);
             result.declarations.extend(declarations);
             result.sources.push(module.source);
         }

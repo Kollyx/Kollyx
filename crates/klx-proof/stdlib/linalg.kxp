@@ -1,0 +1,42 @@
+import "std:algebra";
+import "std:collections";
+
+define Vector levels(u)(A: Type[u], n: Nat): Type[u] => Array(A, n);
+define Matrix levels(u)(A: Type[u], rows: Nat, cols: Nat): Type[u] => Fin(rows) -> Fin(cols) -> A;
+
+define Vector.Equiv levels(u)(implicit A: Type[u], implicit n: Nat, a: Vector(A, n), b: Vector(A, n)): Prop =>
+    given(i: Fin(n)) -> a(i) = b(i);
+define Vector.add levels(u)(implicit A: Type[u], implicit n: Nat, plus: A -> A -> A,
+    a: Vector(A, n), b: Vector(A, n)): Vector(A, n) => fn(i) => plus(a(i), b(i));
+define Vector.scale levels(u, v)(implicit R: Type[u], implicit A: Type[v], implicit n: Nat, times: R -> A -> A,
+    scalar: R, values: Vector(A, n)): Vector(A, n) => fn(i) => times(scalar, values(i));
+define Vector.dot levels(u)(implicit A: Type[u], implicit n: Nat, zero: A, plus: A -> A -> A, times: A -> A -> A,
+    a: Vector(A, n), b: Vector(A, n)): A =>
+    Fin.fold(zero, plus, n, fn(i) => times(a(i), b(i)));
+
+define Matrix.Equiv levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    a: Matrix(A, rows, cols), b: Matrix(A, rows, cols)): Prop =>
+    given(i: Fin(rows), j: Fin(cols)) -> a(i, j) = b(i, j);
+define Matrix.transpose levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    m: Matrix(A, rows, cols)): Matrix(A, cols, rows) => fn(i, j) => m(j, i);
+define Matrix.add levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat, plus: A -> A -> A,
+    a: Matrix(A, rows, cols), b: Matrix(A, rows, cols)): Matrix(A, rows, cols) => fn(i, j) => plus(a(i, j), b(i, j));
+define Matrix.identity levels(u)(implicit A: Type[u], n: Nat, zero: A, one: A): Matrix(A, n, n) =>
+    fn(i, j) => Bool.ifThenElse(Nat.eqb(Fin.value(i), Fin.value(j)), one, zero);
+define Matrix.mul levels(u)(implicit A: Type[u], implicit rows: Nat, implicit inner: Nat, implicit cols: Nat,
+    zero: A, plus: A -> A -> A, times: A -> A -> A, a: Matrix(A, rows, inner), b: Matrix(A, inner, cols)):
+    Matrix(A, rows, cols) => fn(i, j) => Fin.fold(zero, plus, inner, fn(k) => times(a(i, k), b(k, j)));
+
+define Matrix.apply levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    zero: A, plus: A -> A -> A, times: A -> A -> A, m: Matrix(A, rows, cols), values: Vector(A, cols)):
+    Vector(A, rows) => fn(i) => Vector.dot(zero, plus, times, m(i), values);
+
+claim Matrix.transpose_twice levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    m: Matrix(A, rows, cols)): Matrix.Equiv(Matrix.transpose(Matrix.transpose(m)), m) {
+    take i, j;
+    reflexive;
+}
+
+define VectorSpace levels(u, v)(K: Type[u], V: Type[v], addK: K -> K -> K, mulK: K -> K -> K,
+    zeroK: K, oneK: K, negK: K -> K, invK: K -> K, addV: V -> V -> V, zeroV: V, negV: V -> V, scale: K -> V -> V): Prop =>
+    And(Field(K, addK, mulK, zeroK, oneK, negK, invK), Module(K, V, addK, mulK, zeroK, oneK, negK, addV, zeroV, negV, scale));

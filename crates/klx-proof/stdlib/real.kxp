@@ -1,0 +1,41 @@
+import "std:logic";
+import "std:rationals";
+
+define Real.Cauchy(sequence: Nat -> Rat, modulus: Rat -> Nat): Prop =>
+    given(eps: Rat) -> Rat.Lt(Rat.zero, eps) -> given(i: Nat, j: Nat) ->
+        Nat.Le(modulus(eps), i) -> Nat.Le(modulus(eps), j) ->
+        Rat.Lt(Rat.distance(sequence(i), sequence(j)), eps);
+
+// An exact expression in certified Cauchy limits and rational constants.
+data Real {
+    rational(value: Rat): Real;
+    limit(sequence: Nat -> Rat, modulus: Rat -> Nat, certificate: Real.Cauchy(sequence, modulus)): Real;
+    sum(left: Real, right: Real): Real;
+    product(left: Real, right: Real): Real;
+    opposite(value: Real): Real;
+}
+
+define Real.ofRat(q: Rat): Real => Real.rational(q);
+define Real.zero: Real => Real.ofRat(Rat.zero);
+define Real.one: Real => Real.ofRat(Rat.one);
+define Real.add(a: Real, b: Real): Real => Real.sum(a, b);
+define Real.mul(a: Real, b: Real): Real => Real.product(a, b);
+define Real.neg(a: Real): Real => Real.opposite(a);
+define Real.sub(a: Real, b: Real): Real => Real.add(a, Real.neg(b));
+
+define Real.approximants(r: Real): Nat -> Rat =>
+    Real.rec(
+        fn(q) => fn(n) => q,
+        fn(sequence, modulus, certificate) => sequence,
+        fn(a, b, left, right) => fn(n) => Rat.add(left(n), right(n)),
+        fn(a, b, left, right) => fn(n) => Rat.mul(left(n), right(n)),
+        fn(a, value) => fn(n) => Rat.neg(value(n)),
+        r
+    );
+
+define Real.approx(r: Real, n: Nat): Rat => Real.approximants(r)(n);
+
+// The distance between the two approximation sequences tends to zero.
+define Real.Equiv(a: Real, b: Real): Prop =>
+    given(eps: Rat) -> Rat.Lt(Rat.zero, eps) -> Exists(Nat, fn(bound) =>
+        given(n: Nat) -> Nat.Le(bound, n) -> Rat.Lt(Rat.distance(Real.approx(a, n), Real.approx(b, n)), eps));

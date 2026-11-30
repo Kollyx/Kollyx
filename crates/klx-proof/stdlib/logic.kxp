@@ -1,0 +1,34 @@
+import "std:eq";
+
+data True: Prop { intro: True; }
+data False: Prop {}
+
+data And(P: Prop, Q: Prop): Prop {
+    intro(left: P, right: Q): And(P, Q);
+}
+
+data Or(P: Prop, Q: Prop): Prop {
+    left(proofOfP: P): Or(P, Q);
+    right(proofOfQ: Q): Or(P, Q);
+}
+
+data Exists levels(u)(A: Type[u], P: A -> Prop): Prop {
+    intro(witness: A, evidence: P(witness)): Exists(A, P);
+}
+
+define Not(P: Prop): Prop => P -> False;
+define Iff(P: Prop, Q: Prop): Prop => And(P -> Q, Q -> P);
+
+claim And.left(implicit P: Prop, implicit Q: Prop, h: And(P, Q)): P =>
+    And.rec(fn(p, q) => p, h);
+
+claim And.right(implicit P: Prop, implicit Q: Prop, h: And(P, Q)): Q =>
+    And.rec(fn(p, q) => q, h);
+
+claim False.elim(implicit P: Prop, h: False): P => False.rec(h);
+
+claim Eq.symm levels(u)(implicit A: Sort[u], implicit x: A, implicit y: A, h: x = y): y = x =>
+    Eq.rec(Eq.refl(x), h);
+
+claim Eq.trans levels(u)(implicit A: Sort[u], implicit x: A, implicit y: A, implicit z: A, h: x = y, k: y = z):
+    x = z => Eq.rec(h, k);
