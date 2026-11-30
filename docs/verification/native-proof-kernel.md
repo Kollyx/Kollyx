@@ -55,15 +55,21 @@ with one induction hypothesis per recursive field. The generated type is **check
 
 Not supported yet, and rejected with `ErrorKind::InvalidInductive`: functional recursive fields (`(Nat → T) → T`, W-types), nested inductives (`List T` inside `T`), and mutual inductives. Natural numbers are unary (`succ (succ …)`), so arithmetic on large numerals is bounded by the depth limits.
 
-### Example: `0 + n = n` by induction
+### Example: commutativity of addition by induction
 
-The kernel tests declare `Nat`, define `add` with `Nat.rec`, declare `Eq` (parameters `α a`, one index), and prove, with no axioms:
+The kernel tests declare `Nat`, define `add` with `Nat.rec` (recursion on the second argument: `m + 0 = m`, `m + succ k = succ (m + k)`), declare `Eq` (parameters `α a`, one index), and prove, with no axioms:
 
-- `add_zero : Π n, n + 0 = n` by `Eq.refl` alone, because `n + 0` computes to `n`;
-- `congr_succ : Π a b, a = b → succ a = succ b` with `Eq.rec`;
-- `zero_add : Π n, 0 + n = n` with `Nat.rec`: the base case is `Eq.refl 0` (`0 + 0` computes to `0`), and the step turns the hypothesis `0 + k = k` into `succ (0 + k) = succ k` with `congr_succ`, which is the goal because `0 + succ k` computes to `succ (0 + k)`.
+| Theorem | Statement | Proof |
+| --- | --- | --- |
+| `add_zero` | `n + 0 = n` | `Eq.refl n`, because `n + 0` computes to `n` |
+| `congr_succ` | `a = b → succ a = succ b` | `Eq.rec`: rewrite `succ a = succ a` along `a = b` |
+| `eq_symm` | `a = b → b = a` | `Eq.rec`: rewrite `a = a` along `a = b` |
+| `eq_trans` | `a = b → b = c → a = c` | `Eq.rec`: rewrite `a = b` along `b = c` |
+| `zero_add` | `0 + n = n` | induction on `n`: base `Eq.refl 0`; step `congr_succ` on the hypothesis, since `0 + succ k` computes to `succ (0 + k)` |
+| `succ_add` | `succ m + n = succ (m + n)` | induction on `n`: base `Eq.refl (succ m)`; step `congr_succ` on the hypothesis |
+| `add_comm` | `m + n = n + m` | induction on `n`: base `eq_symm (zero_add m)`; step `eq_trans (congr_succ ih) (eq_symm (succ_add k m))`, since `m + succ k` computes to `succ (m + k)` |
 
-A wrong step (using the hypothesis as is) is rejected with a type mismatch.
+`axioms_of` is empty for every one of them, and `add_comm 2 3` checks against `2 + 3 = 3 + 2`. Wrong proofs are rejected with a type mismatch: a step of `zero_add` that uses the hypothesis as is, and a step of `add_comm` that forgets the final symmetry.
 
 ## Universes and conversion
 
@@ -135,7 +141,7 @@ The depth tests build five shapes of deep terms (nested applications, lambdas, p
 
 Conversion tests cover η (one- and two-argument expansions, in both directions, and distinct functions staying distinct) and proof irrelevance (equal proofs of one proposition, inside a dependent family, under η for proofs of implications, while elements of a `Type` and proofs of different propositions stay distinct). Declaration tests cover opaque theorems (not unfolded by `normalize`, still equal to other proofs, rejected when the statement is not a proposition or the proof is wrong) and transitive axiom tracking through types, bodies, and other declarations.
 
-Inductive tests (`tests/inductive.rs`) check the exact type of `Nat.rec`; compute `2 + 3 = 5`, `n + 0 ≡ n`, and a predecessor by ι-reduction; prove `n + 0 = n`, `0 + n = n` (with no axioms), and reject a wrong induction step; compute the length of a `Vec Nat 3` (an indexed family with a recursive field) and reject it as a `Vec Nat 2`; check elimination for `False`, `And`, `Or`, and `Exists`, including that `Or.rec` rejects a motive into `Type`; and reject non-positive, functional, wrongly returning, parameter-swapping, universe-violating, and duplicate declarations, leaving the environment unchanged.
+Inductive tests (`tests/inductive.rs`) check the exact type of `Nat.rec`; compute `2 + 3 = 5`, `n + 0 ≡ n`, and a predecessor by ι-reduction; prove `n + 0 = n`, `0 + n = n`, symmetry, transitivity, `succ m + n = succ (m + n)` and commutativity `m + n = n + m` (with no axioms), and reject wrong induction steps; compute the length of a `Vec Nat 3` (an indexed family with a recursive field) and reject it as a `Vec Nat 2`; check elimination for `False`, `And`, `Or`, and `Exists`, including that `Or.rec` rejects a motive into `Type`; and reject non-positive, functional, wrongly returning, parameter-swapping, universe-violating, and duplicate declarations, leaving the environment unchanged.
 
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 

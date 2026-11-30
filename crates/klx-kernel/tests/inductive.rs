@@ -299,6 +299,106 @@ fn recursion_on_nat_computes_by_iota_reduction() {
     assert!(kernel.definitionally_equal(pred_20, nineteen, 0).unwrap());
 }
 
+// --- Arithmetic proofs ------------------------------------------------------
+
+fn add(a: E, b: E) -> E {
+    app(c("add"), [a, b])
+}
+fn succ(a: E) -> E {
+    app(c("Nat.succ"), [a])
+}
+fn zero() -> E {
+    c("Nat.zero")
+}
+/// `Eq.refl Nat a : a = a`.
+fn refl(a: E) -> E {
+    app(cl("Eq.refl", vec![one()]), [c("Nat"), a])
+}
+/// `Eq.rec.{1, 0} Nat a motive base b h` — rewriting along `h : a = b` in a proposition.
+fn eq_rec(a: E, motive: E, base: E, b: E, h: E) -> E {
+    app(
+        cl("Eq.rec", vec![one(), Level::Zero]),
+        [c("Nat"), a, motive, base, b, h],
+    )
+}
+/// `Nat.rec.{0} motive base step n` — induction on `n` for a proposition.
+fn induction(motive: E, base: E, step: E, n: E) -> E {
+    app(cl("Nat.rec", vec![Level::Zero]), [motive, base, step, n])
+}
+
+fn theorem(
+    kernel: &mut Kernel,
+    name: &str,
+    statement: &E,
+    proof: &E,
+) -> Result<(), klx_kernel::Error> {
+    let statement = build(kernel, statement);
+    let proof = build(kernel, proof);
+    kernel.declare_theorem(name, 0, statement, proof)
+}
+
+/// `congr_succ : Π a b, a = b → succ a = succ b`, by `Eq.rec`.
+fn prove_congr_succ(kernel: &mut Kernel) {
+    let statement = pi(
+        "a",
+        c("Nat"),
+        pi(
+            "b",
+            c("Nat"),
+            arrow(eq_nat(v("a"), v("b")), eq_nat(succ(v("a")), succ(v("b")))),
+        ),
+    );
+    let proof = lam(
+        "a",
+        c("Nat"),
+        lam(
+            "b",
+            c("Nat"),
+            lam(
+                "h",
+                eq_nat(v("a"), v("b")),
+                eq_rec(
+                    v("a"),
+                    lam(
+                        "b'",
+                        c("Nat"),
+                        lam(
+                            "_",
+                            eq_nat(v("a"), v("b'")),
+                            eq_nat(succ(v("a")), succ(v("b'"))),
+                        ),
+                    ),
+                    refl(succ(v("a"))),
+                    v("b"),
+                    v("h"),
+                ),
+            ),
+        ),
+    );
+    theorem(kernel, "congr_succ", &statement, &proof).unwrap();
+}
+
+/// `Π n, 0 + n = n`.
+fn zero_add_statement() -> E {
+    pi("n", c("Nat"), eq_nat(add(zero(), v("n")), v("n")))
+}
+
+/// `zero_add`, by induction on `n` with `congr_succ` in the step.
+fn prove_zero_add(kernel: &mut Kernel) {
+    let motive = lam("k", c("Nat"), eq_nat(add(zero(), v("k")), v("k")));
+    let step = lam(
+        "k",
+        c("Nat"),
+        lam(
+            "ih",
+            eq_nat(add(zero(), v("k")), v("k")),
+            app(c("congr_succ"), [add(zero(), v("k")), v("k"), v("ih")]),
+        ),
+    );
+    let proof = lam("n", c("Nat"), induction(motive, refl(zero()), step, v("n")));
+    theorem(kernel, "zero_add", &zero_add_statement(), &proof).unwrap();
+}
+
 /// The Phase 3 milestone: `n + 0 = n` and `0 + n = n`, the latter by
 /// induction on `n` with `Eq.rec` for the congruence step — and no axioms.
 #[test]
@@ -308,156 +408,272 @@ fn proves_add_zero_and_zero_add_by_induction() {
     define_add(&mut kernel);
     eq(&mut kernel);
     assert_eq!(kernel.large_elimination("Eq"), Some(true));
-    let refl = |a: E| app(cl("Eq.refl", vec![one()]), [c("Nat"), a]);
 
     // add_zero : Π n, n + 0 = n   — by computation.
-    let statement = build(
+    let statement = pi("n", c("Nat"), eq_nat(add(v("n"), zero()), v("n")));
+    theorem(
         &mut kernel,
-        &pi(
-            "n",
-            c("Nat"),
-            eq_nat(app(c("add"), [v("n"), c("Nat.zero")]), v("n")),
-        ),
-    );
-    let proof = build(&mut kernel, &lam("n", c("Nat"), refl(v("n"))));
-    kernel
-        .declare_theorem("add_zero", 0, statement, proof)
-        .unwrap();
+        "add_zero",
+        &statement,
+        &lam("n", c("Nat"), refl(v("n"))),
+    )
+    .unwrap();
 
-    // congr_succ : Π a b, a = b → succ a = succ b   — by Eq.rec.
-    let statement = build(
-        &mut kernel,
-        &pi(
-            "a",
-            c("Nat"),
-            pi(
-                "b",
-                c("Nat"),
-                arrow(
-                    eq_nat(v("a"), v("b")),
-                    eq_nat(app(c("Nat.succ"), [v("a")]), app(c("Nat.succ"), [v("b")])),
-                ),
-            ),
-        ),
-    );
-    let proof = build(
-        &mut kernel,
-        &lam(
-            "a",
-            c("Nat"),
-            lam(
-                "b",
-                c("Nat"),
-                lam(
-                    "h",
-                    eq_nat(v("a"), v("b")),
-                    app(
-                        cl("Eq.rec", vec![one(), Level::Zero]),
-                        [
-                            c("Nat"),
-                            v("a"),
-                            lam(
-                                "b'",
-                                c("Nat"),
-                                lam(
-                                    "_",
-                                    eq_nat(v("a"), v("b'")),
-                                    eq_nat(
-                                        app(c("Nat.succ"), [v("a")]),
-                                        app(c("Nat.succ"), [v("b'")]),
-                                    ),
-                                ),
-                            ),
-                            refl(app(c("Nat.succ"), [v("a")])),
-                            v("b"),
-                            v("h"),
-                        ],
-                    ),
-                ),
-            ),
-        ),
-    );
-    kernel
-        .declare_theorem("congr_succ", 0, statement, proof)
-        .unwrap();
-
-    // zero_add : Π n, 0 + n = n   — by induction on n.
-    let statement = build(
-        &mut kernel,
-        &pi(
-            "n",
-            c("Nat"),
-            eq_nat(app(c("add"), [c("Nat.zero"), v("n")]), v("n")),
-        ),
-    );
-    let proof = build(
-        &mut kernel,
-        &lam(
-            "n",
-            c("Nat"),
-            app(
-                cl("Nat.rec", vec![Level::Zero]),
-                [
-                    lam(
-                        "k",
-                        c("Nat"),
-                        eq_nat(app(c("add"), [c("Nat.zero"), v("k")]), v("k")),
-                    ),
-                    refl(c("Nat.zero")),
-                    lam(
-                        "k",
-                        c("Nat"),
-                        lam(
-                            "ih",
-                            eq_nat(app(c("add"), [c("Nat.zero"), v("k")]), v("k")),
-                            app(
-                                c("congr_succ"),
-                                [app(c("add"), [c("Nat.zero"), v("k")]), v("k"), v("ih")],
-                            ),
-                        ),
-                    ),
-                    v("n"),
-                ],
-            ),
-        ),
-    );
-    kernel
-        .declare_theorem("zero_add", 0, statement, proof)
-        .unwrap();
+    prove_congr_succ(&mut kernel);
+    prove_zero_add(&mut kernel);
     assert_eq!(kernel.axioms_of("zero_add"), Some(&BTreeSet::new()));
 
     // A wrong induction step is rejected: `ih` alone does not prove the step.
-    let bad = build(
-        &mut kernel,
-        &lam(
-            "n",
+    let motive = lam("k", c("Nat"), eq_nat(add(zero(), v("k")), v("k")));
+    let step = lam(
+        "k",
+        c("Nat"),
+        lam("ih", eq_nat(add(zero(), v("k")), v("k")), v("ih")),
+    );
+    let bad = lam("n", c("Nat"), induction(motive, refl(zero()), step, v("n")));
+    let error = theorem(&mut kernel, "bad_zero_add", &zero_add_statement(), &bad).unwrap_err();
+    assert!(
+        matches!(error.kind, ErrorKind::TypeMismatch { .. }),
+        "{error}"
+    );
+}
+
+/// Commutativity of addition, `Π m n, m + n = n + m`, by induction — with
+/// symmetry, transitivity, `succ_add` and `zero_add` as lemmas, and no axioms.
+#[test]
+fn proves_commutativity_of_addition() {
+    let mut kernel = Kernel::new();
+    nat(&mut kernel);
+    define_add(&mut kernel);
+    eq(&mut kernel);
+    prove_congr_succ(&mut kernel);
+    prove_zero_add(&mut kernel);
+
+    // eq_symm : Π a b, a = b → b = a
+    //   rewrite `a = a` (refl) along h : a = b into `b = a`.
+    let statement = pi(
+        "a",
+        c("Nat"),
+        pi(
+            "b",
             c("Nat"),
-            app(
-                cl("Nat.rec", vec![Level::Zero]),
-                [
+            arrow(eq_nat(v("a"), v("b")), eq_nat(v("b"), v("a"))),
+        ),
+    );
+    let proof = lam(
+        "a",
+        c("Nat"),
+        lam(
+            "b",
+            c("Nat"),
+            lam(
+                "h",
+                eq_nat(v("a"), v("b")),
+                eq_rec(
+                    v("a"),
                     lam(
-                        "k",
+                        "x",
                         c("Nat"),
-                        eq_nat(app(c("add"), [c("Nat.zero"), v("k")]), v("k")),
+                        lam("_", eq_nat(v("a"), v("x")), eq_nat(v("x"), v("a"))),
                     ),
-                    refl(c("Nat.zero")),
+                    refl(v("a")),
+                    v("b"),
+                    v("h"),
+                ),
+            ),
+        ),
+    );
+    theorem(&mut kernel, "eq_symm", &statement, &proof).unwrap();
+    let symm = |a: E, b: E, h: E| app(c("eq_symm"), [a, b, h]);
+
+    // eq_trans : Π a b c, a = b → b = c → a = c
+    //   rewrite `a = b` (h₁) along h₂ : b = c into `a = c`.
+    let statement = pi(
+        "a",
+        c("Nat"),
+        pi(
+            "b",
+            c("Nat"),
+            pi(
+                "c",
+                c("Nat"),
+                arrow(
+                    eq_nat(v("a"), v("b")),
+                    arrow(eq_nat(v("b"), v("c")), eq_nat(v("a"), v("c"))),
+                ),
+            ),
+        ),
+    );
+    let proof = lam(
+        "a",
+        c("Nat"),
+        lam(
+            "b",
+            c("Nat"),
+            lam(
+                "c",
+                c("Nat"),
+                lam(
+                    "h1",
+                    eq_nat(v("a"), v("b")),
                     lam(
-                        "k",
-                        c("Nat"),
-                        lam(
-                            "ih",
-                            eq_nat(app(c("add"), [c("Nat.zero"), v("k")]), v("k")),
-                            v("ih"),
+                        "h2",
+                        eq_nat(v("b"), v("c")),
+                        eq_rec(
+                            v("b"),
+                            lam(
+                                "x",
+                                c("Nat"),
+                                lam("_", eq_nat(v("b"), v("x")), eq_nat(v("a"), v("x"))),
+                            ),
+                            v("h1"),
+                            v("c"),
+                            v("h2"),
                         ),
                     ),
-                    v("n"),
+                ),
+            ),
+        ),
+    );
+    theorem(&mut kernel, "eq_trans", &statement, &proof).unwrap();
+    let trans = |a: E, b: E, c_: E, h1: E, h2: E| app(c("eq_trans"), [a, b, c_, h1, h2]);
+
+    // succ_add : Π m n, succ m + n = succ (m + n)   — by induction on n.
+    //   base: succ m + 0 ≡ succ m ≡ succ (m + 0)            (refl)
+    //   step: succ m + succ k ≡ succ (succ m + k)
+    //         succ (m + succ k) ≡ succ (succ (m + k))       (congr_succ ih)
+    let succ_add_statement = pi(
+        "m",
+        c("Nat"),
+        pi(
+            "n",
+            c("Nat"),
+            eq_nat(add(succ(v("m")), v("n")), succ(add(v("m"), v("n")))),
+        ),
+    );
+    let motive = lam(
+        "k",
+        c("Nat"),
+        eq_nat(add(succ(v("m")), v("k")), succ(add(v("m"), v("k")))),
+    );
+    let step = lam(
+        "k",
+        c("Nat"),
+        lam(
+            "ih",
+            eq_nat(add(succ(v("m")), v("k")), succ(add(v("m"), v("k")))),
+            app(
+                c("congr_succ"),
+                [
+                    add(succ(v("m")), v("k")),
+                    succ(add(v("m"), v("k"))),
+                    v("ih"),
                 ],
             ),
         ),
     );
-    let error = kernel
-        .declare_theorem("bad_zero_add", 0, statement, bad)
-        .unwrap_err();
+    let proof = lam(
+        "m",
+        c("Nat"),
+        lam(
+            "n",
+            c("Nat"),
+            induction(motive, refl(succ(v("m"))), step, v("n")),
+        ),
+    );
+    theorem(&mut kernel, "succ_add", &succ_add_statement, &proof).unwrap();
+
+    // add_comm : Π m n, m + n = n + m   — by induction on n.
+    //   base: m + 0 ≡ m, and m = 0 + m is symm (zero_add m).
+    //   step: m + succ k ≡ succ (m + k)
+    //         = succ (k + m)                 (congr_succ ih)
+    //         = succ k + m                   (symm (succ_add k m))
+    let comm_statement = pi(
+        "m",
+        c("Nat"),
+        pi(
+            "n",
+            c("Nat"),
+            eq_nat(add(v("m"), v("n")), add(v("n"), v("m"))),
+        ),
+    );
+    let motive = lam(
+        "k",
+        c("Nat"),
+        eq_nat(add(v("m"), v("k")), add(v("k"), v("m"))),
+    );
+    let base = symm(add(zero(), v("m")), v("m"), app(c("zero_add"), [v("m")]));
+    let step = lam(
+        "k",
+        c("Nat"),
+        lam(
+            "ih",
+            eq_nat(add(v("m"), v("k")), add(v("k"), v("m"))),
+            trans(
+                succ(add(v("m"), v("k"))),
+                succ(add(v("k"), v("m"))),
+                add(succ(v("k")), v("m")),
+                app(
+                    c("congr_succ"),
+                    [add(v("m"), v("k")), add(v("k"), v("m")), v("ih")],
+                ),
+                symm(
+                    add(succ(v("k")), v("m")),
+                    succ(add(v("k"), v("m"))),
+                    app(c("succ_add"), [v("k"), v("m")]),
+                ),
+            ),
+        ),
+    );
+    let proof = lam(
+        "m",
+        c("Nat"),
+        lam(
+            "n",
+            c("Nat"),
+            induction(motive.clone(), base.clone(), step, v("n")),
+        ),
+    );
+    theorem(&mut kernel, "add_comm", &comm_statement, &proof).unwrap();
+
+    // Everything was proved from the definitions alone.
+    for name in ["eq_symm", "eq_trans", "succ_add", "add_comm"] {
+        assert_eq!(kernel.axioms_of(name), Some(&BTreeSet::new()), "{name}");
+    }
+
+    // The theorem instantiates: `2 + 3 = 3 + 2`.
+    let instance = build(&mut kernel, &app(c("add_comm"), [numeral(2), numeral(3)]));
+    let expected = build(
+        &mut kernel,
+        &eq_nat(add(numeral(2), numeral(3)), add(numeral(3), numeral(2))),
+    );
+    kernel.check(instance, expected, 0).unwrap();
+
+    // Dropping the final symmetry leaves `succ k + m` on the wrong side: rejected.
+    let bad_step = lam(
+        "k",
+        c("Nat"),
+        lam(
+            "ih",
+            eq_nat(add(v("m"), v("k")), add(v("k"), v("m"))),
+            trans(
+                succ(add(v("m"), v("k"))),
+                succ(add(v("k"), v("m"))),
+                add(succ(v("k")), v("m")),
+                app(
+                    c("congr_succ"),
+                    [add(v("m"), v("k")), add(v("k"), v("m")), v("ih")],
+                ),
+                app(c("succ_add"), [v("k"), v("m")]),
+            ),
+        ),
+    );
+    let bad = lam(
+        "m",
+        c("Nat"),
+        lam("n", c("Nat"), induction(motive, base, bad_step, v("n"))),
+    );
+    let error = theorem(&mut kernel, "bad_add_comm", &comm_statement, &bad).unwrap_err();
     assert!(
         matches!(error.kind, ErrorKind::TypeMismatch { .. }),
         "{error}"
