@@ -95,14 +95,14 @@ See [docs/language/functions-and-macros.md](docs/language/functions-and-macros.m
 
 ## Kollyx CLI Quick Reference
 
-| Command | Description |
-| :--- | :--- |
-| `kollyx init <template>` | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt` |
-| `kollyx build` | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML |
-| `kollyx watch --serve` | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload |
-| `kollyx bundle --arxiv` | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload |
-| `kollyx fmt` | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` |
-| `kollyx lint --fix` | Run academic, mathematical rigor, and LaTeX typography linter with auto-fix |
-| `kollyx check` | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs |
-| `kollyx graph` | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON |
-| `kollyx lsp` | Start the Language Server for `import "pkg:..."` macro autocomplete, diagnostics, and hover |
+| Command                    | Description                                                                                        |
+| :------------------------- | :------------------------------------------------------------------------------------------------- |
+| `kollyx init <template>` | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt`       |
+| `kollyx build`           | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML             |
+| `kollyx watch --serve`   | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload        |
+| `kollyx bundle --arxiv`  | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload                |
+| `kollyx fmt`             | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` |
+| `kollyx lint --fix`      | Run academic, mathematical rigor, and LaTeX typography linter with auto-fix                        |
+| `kollyx check`           | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs          |
+| `kollyx graph`           | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON                         |
+| `kollyx lsp`             | Start the Language Server for `import "pkg:..."` macro autocomplete, diagnostics, and hover      |
