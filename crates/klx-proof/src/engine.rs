@@ -892,14 +892,14 @@ pub fn show_level(l: &Lv) -> String {
         Lv::Zero => return offset.to_string(),
         Lv::Param(i) => format!("u{i}"),
         Lv::Meta(m) => format!("?u{m}"),
-        Lv::Max(a, b) => format!("max ({}) ({})", show_level(a), show_level(b)),
-        Lv::IMax(a, b) => format!("imax ({}) ({})", show_level(a), show_level(b)),
+        Lv::Max(a, b) => format!("max({}, {})", show_level(a), show_level(b)),
+        Lv::IMax(a, b) => format!("imax({}, {})", show_level(a), show_level(b)),
         Lv::Succ(_) => unreachable!(),
     };
     if offset == 0 {
         base_text
     } else {
-        format!("{base_text}+{offset}")
+        format!("{base_text} + {offset}")
     }
 }
 
@@ -924,7 +924,7 @@ pub(crate) fn fresh_name(names: &[String], base: &str) -> String {
         .unwrap()
 }
 
-/// `prec`: 0 top, 1 arrow domain / equality side, 2 application argument.
+/// `prec`: 0 top, 1 arrow domain or equality operand, 2 call head.
 fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
     let paren = |s: String, needed: bool| if needed { format!("({s})") } else { s };
     match t {
@@ -935,28 +935,43 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
             .unwrap_or_else(|| format!("#{i}")),
         Tm::Sort(Lv::Zero) => "Prop".into(),
         Tm::Sort(Lv::Succ(inner)) if **inner == Lv::Zero => "Type".into(),
-        Tm::Sort(l) => paren(format!("Sort {}", show_level(l)), prec >= 2),
+        Tm::Sort(Lv::Succ(l)) => format!("Type[{}]", show_level(l)),
+        Tm::Sort(l) => format!("Sort[{}]", show_level(l)),
         Tm::Const(n, _) => n.clone(),
         Tm::Meta(m) => format!("?m{m}"),
-        Tm::Pi(n, _, a, b) => {
+        Tm::Pi(n, icit, a, b) => {
             let domain = show_prec(names, a, 1);
             let name = fresh_name(names, n);
             names.push(name.clone());
             let body = show_prec(names, b, 0);
             names.pop();
-            let text = if n == "_" || n == "x" && !mentions_var0(b) {
-                format!("{domain} → {body}")
+            let text = if *icit == Icit::Explicit
+                && matches!(n.as_str(), "_" | "x")
+                && !mentions_var0(b)
+            {
+                format!("{domain} -> {body}")
             } else {
-                format!("({name} : {domain}) → {body}")
+                let prefix = if *icit == Icit::Implicit {
+                    "implicit "
+                } else {
+                    ""
+                };
+                format!("given({prefix}{name}: {domain}) -> {body}")
             };
             paren(text, prec >= 1)
         }
-        Tm::Lam(n, _, _, b) => {
+        Tm::Lam(n, icit, a, b) => {
             let name = fresh_name(names, n);
+            let domain = show_prec(names, a, 0);
+            let prefix = if *icit == Icit::Implicit {
+                "implicit "
+            } else {
+                ""
+            };
             names.push(name.clone());
             let body = show_prec(names, b, 0);
             names.pop();
-            paren(format!("fun {name} => {body}"), prec >= 1)
+            paren(format!("fn({prefix}{name}: {domain}) => {body}"), prec >= 1)
         }
         Tm::App(..) => {
             let mut args = Vec::new();
@@ -977,12 +992,9 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
                 );
                 return paren(text, prec >= 1);
             }
-            let mut text = show_prec(names, head, 2);
-            for a in args {
-                text.push(' ');
-                text.push_str(&show_prec(names, a, 2));
-            }
-            paren(text, prec >= 2)
+            let head = show_prec(names, head, 2);
+            let args: Vec<_> = args.iter().map(|a| show_prec(names, a, 0)).collect();
+            format!("{head}({})", args.join(", "))
         }
     }
 }

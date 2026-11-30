@@ -8,11 +8,13 @@
 //! make the kernel accept an invalid one.
 //!
 //! ```text
-//! inductive Nat : Type where
-//!   | zero : Nat
-//!   | succ : Nat → Nat
+//! data Nat {
+//!     zero: Nat;
+//!     succ(n: Nat): Nat;
+//! }
 //!
-//! def add (m n : Nat) : Nat := Nat.rec m (fun k ih => Nat.succ ih) n
+//! define add(m: Nat, n: Nat): Nat =>
+//!     Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
 //! ```
 
 #![no_std]

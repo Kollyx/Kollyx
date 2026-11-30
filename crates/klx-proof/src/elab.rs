@@ -125,9 +125,7 @@ impl Elab {
                     None => {
                         return Err(ElabError::new(
                             *span,
-                            format!(
-                                "unknown universe `{name}` (declare it after the name: `def name.{{{name}}}`)"
-                            ),
+                            format!("unknown universe `{name}` (declare it with `levels({name})`)"),
                         ));
                     }
                 }
@@ -266,7 +264,10 @@ impl Elab {
                 let ty = self.eval_in(ctx, &ty_tm);
                 Ok((self.fresh_meta(&ctx.names, &ctx.types, &ty), ty))
             }
-            Expr::By(_, span) => Err(ElabError::new(*span, "`by` needs an expected type")),
+            Expr::By(_, span) => Err(ElabError::new(
+                *span,
+                "a proof block needs an expected type",
+            )),
             Expr::App(head, args, span) => self.elab_app(ctx, head, args, *span, None),
             Expr::Eq(a, b, span) => {
                 let head = Expr::Var("Eq".into(), *span);

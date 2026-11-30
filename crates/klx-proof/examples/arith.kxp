@@ -1,42 +1,45 @@
--- Natural numbers and equality, from scratch, checked by the Kollyx kernel.
--- `kollyx prove crates/klx-proof/examples/arith.kxp`
+// Natural numbers and equality checked by the Kollyx kernel.
+// kollyx prove crates/klx-proof/examples/arith.kxp
 
-inductive Nat : Type where
-  | zero : Nat
-  | succ : Nat → Nat
+data Nat {
+    zero: Nat;
+    succ(n: Nat): Nat;
+}
 
-/- Equality: `a = b` is notation for `Eq a b`. Its recursor rewrites along an
-   equation; the elaborator computes the rewriting motive from the goal. -/
-inductive Eq.{u} {α : Sort u} (a : α) : α → Prop where
-  | refl : Eq a a
+/* `a = b` abbreviates `Eq(a, b)`. Its recursor transports proofs along
+   equalities. The elaborator infers the motive from the goal. */
+data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop {
+    refl: Eq(a, a);
+}
 
--- Recursion on the second argument: m + 0 = m, m + succ k = succ (m + k).
-def add (m n : Nat) : Nat :=
-  Nat.rec m (fun k ih => Nat.succ ih) n
+// Addition recurses on the second argument.
+define add(m: Nat, n: Nat): Nat =>
+    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
 
-theorem add_zero (n : Nat) : add n Nat.zero = n :=
-  Eq.refl n
+claim add_zero(n: Nat): add(n, Nat.zero) = n => Eq.refl(n);
 
-theorem congr_succ {a b : Nat} (h : a = b) : Nat.succ a = Nat.succ b :=
-  Eq.rec (Eq.refl (Nat.succ a)) h
+claim congr_succ(implicit a: Nat, implicit b: Nat, h: a = b):
+    Nat.succ(a) = Nat.succ(b) => Eq.rec(Eq.refl(Nat.succ(a)), h);
 
-theorem eq_symm {a b : Nat} (h : a = b) : b = a :=
-  Eq.rec (Eq.refl a) h
+claim eq_symm(implicit a: Nat, implicit b: Nat, h: a = b): b = a =>
+    Eq.rec(Eq.refl(a), h);
 
-theorem eq_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) : a = c :=
-  Eq.rec h₁ h₂
+claim eq_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h: a = b, j: b = c):
+    a = c => Eq.rec(h, j);
 
-theorem zero_add (n : Nat) : add Nat.zero n = n := by
-  induction n with
-  | zero => rfl
-  | succ k ih =>
-    rw [ih]
+claim zero_add(n: Nat): add(Nat.zero, n) = n {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
 
-theorem succ_add (m n : Nat) : add (Nat.succ m) n = Nat.succ (add m n) :=
-  Nat.rec (Eq.refl (Nat.succ m)) (fun k ih => congr_succ ih) n
+claim succ_add(m: Nat, n: Nat): add(Nat.succ(m), n) = Nat.succ(add(m, n)) =>
+    Nat.rec(Eq.refl(Nat.succ(m)), fn(k, ih) => congr_succ(ih), n);
 
-theorem add_comm (m n : Nat) : add m n = add n m := by
-  induction n with
-  | zero => rw [zero_add m]
-  | succ k ih =>
-    rw [ih, succ_add k m]
+claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
+    split n {
+        case zero { rewrite zero_add(m); }
+        case succ(k, ih) { rewrite ih, succ_add(k, m); }
+    }
+}

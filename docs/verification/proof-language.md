@@ -1,132 +1,138 @@
 # Proof Language (`.kxp`)
 
-Proofs live in their own files, with the `.kxp` extension, separate from the `.klx` build DSL (whose `fn` and `macro` run at build time). `kollyx prove` parses a `.kxp` file, **elaborates** each declaration into explicit terms, and has the [native proof kernel](native-proof-kernel.md) re-check every one from scratch:
+Write proofs in `.kxp` files and check them with `kollyx prove`. The elaborator turns each declaration into an explicit term. The native kernel checks the term and reports the axioms it depends on. [Native proof kernel](native-proof-kernel.md)
 
 ```bash
 kollyx prove crates/klx-proof/examples/arith.kxp
 ```
 
 ```text
-  ✓ inductive Nat                      (no axioms)
-  ✓ inductive Eq                       (no axioms)
-  ✓ def       add                      (no axioms)
+  ✓ data      Nat                      (no axioms)
+  ✓ data      Eq                       (no axioms)
+  ✓ define    add                      (no axioms)
   …
-  ✓ theorem   add_comm                 (no axioms)
+  ✓ claim     add_comm                 (no axioms)
 ✓ kollyx prove: 10 declaration(s) in `crates/klx-proof/examples/arith.kxp` checked by the native kernel
 ```
 
-The elaborator (`klx-proof`) is **not trusted**: a bug in it can only reject a valid proof, never make the kernel accept an invalid one (the de Bruijn criterion). Like the kernel, it is `no_std` with no dependencies and builds for WebAssembly.
-
 ## Commutativity of addition
 
-```text
-inductive Nat : Type where
-  | zero : Nat
-  | succ : Nat → Nat
+The example defines natural numbers and equality from scratch. The proof of `add_comm` splits the goal into a zero case and a successor case. In the successor case, `ih` is the induction hypothesis.
 
-/- `a = b` is notation for `Eq a b`. -/
-inductive Eq.{u} {α : Sort u} (a : α) : α → Prop where
-  | refl : Eq a a
+```kxp
+// Natural numbers and equality checked by the Kollyx kernel.
+// kollyx prove crates/klx-proof/examples/arith.kxp
 
--- m + 0 = m,  m + succ k = succ (m + k)
-def add (m n : Nat) : Nat :=
-  Nat.rec m (fun k ih => Nat.succ ih) n
+data Nat {
+    zero: Nat;
+    succ(n: Nat): Nat;
+}
 
-theorem add_zero (n : Nat) : add n Nat.zero = n :=
-  Eq.refl n
+/* `a = b` abbreviates `Eq(a, b)`. Its recursor transports proofs along
+   equalities. The elaborator infers the motive from the goal. */
+data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop {
+    refl: Eq(a, a);
+}
 
-theorem congr_succ {a b : Nat} (h : a = b) : Nat.succ a = Nat.succ b :=
-  Eq.rec (Eq.refl (Nat.succ a)) h
+// Addition recurses on the second argument.
+define add(m: Nat, n: Nat): Nat =>
+    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
 
-theorem eq_symm {a b : Nat} (h : a = b) : b = a :=
-  Eq.rec (Eq.refl a) h
+claim add_zero(n: Nat): add(n, Nat.zero) = n => Eq.refl(n);
 
-theorem eq_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) : a = c :=
-  Eq.rec h₁ h₂
+claim congr_succ(implicit a: Nat, implicit b: Nat, h: a = b):
+    Nat.succ(a) = Nat.succ(b) => Eq.rec(Eq.refl(Nat.succ(a)), h);
 
-theorem zero_add (n : Nat) : add Nat.zero n = n := by
-  induction n with
-  | zero => rfl
-  | succ k ih =>
-    rw [ih]
+claim eq_symm(implicit a: Nat, implicit b: Nat, h: a = b): b = a =>
+    Eq.rec(Eq.refl(a), h);
 
-theorem succ_add (m n : Nat) : add (Nat.succ m) n = Nat.succ (add m n) :=
-  Nat.rec (Eq.refl (Nat.succ m)) (fun k ih => congr_succ ih) n
+claim eq_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h: a = b, j: b = c):
+    a = c => Eq.rec(h, j);
 
-theorem add_comm (m n : Nat) : add m n = add n m := by
-  induction n with
-  | zero => rw [zero_add m]
-  | succ k ih =>
-    rw [ih, succ_add k m]
+claim zero_add(n: Nat): add(Nat.zero, n) = n {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
+
+claim succ_add(m: Nat, n: Nat): add(Nat.succ(m), n) = Nat.succ(add(m, n)) =>
+    Nat.rec(Eq.refl(Nat.succ(m)), fn(k, ih) => congr_succ(ih), n);
+
+claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
+    split n {
+        case zero { rewrite zero_add(m); }
+        case succ(k, ih) { rewrite ih, succ_add(k, m); }
+    }
+}
 ```
 
-The same proof written directly as kernel terms needs every implicit argument, every `Eq.rec` motive and every universe level spelled out ([`tests/inductive.rs`](../../crates/klx-kernel/tests/inductive.rs)); here the elaborator infers them.
+## Proof steps
 
-## Tactic blocks
+A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to put the same steps inside an expression with a known expected type. Semicolons terminate individual steps. Braces delimit `split` and `case` blocks, and indentation is optional.
 
-Use `by` where the expected type is known, such as the body of a theorem. Put tactics on equally indented lines or separate them with `;`. Each tactic works on the first pending goal. Its new goals go before the remaining goals.
-
-| Tactic | Effect |
+| Step | Effect |
 | --- | --- |
-| `intro x y` | Move binders from the goal into the local context. `intro` introduces one binder and chooses its name. |
-| `exact e` | Check `e` against the goal. Unresolved `_` holes become subgoals. |
-| `apply e` | Match the conclusion of `e` against the goal. Unresolved premises and arguments become subgoals. |
-| `rfl` | Prove an equality when both sides are definitionally equal. |
-| `rw [h₁, ← h₂]` | Rewrite the first matching occurrence per rule, in order, and then try `rfl`. Use `←` or `<-` for the reverse direction. |
-| `induction n with` | Use the recursor for `n`'s type. A branch such as `\| succ k ih => …` names the constructor fields and induction hypotheses. Omitted cases remain as goals in constructor order. |
+| `take x, y;` | Move binders from the goal into the local context. `take;` introduces one binder and chooses its name. |
+| `conclude term;` | Check the term against the goal. Unresolved `_` holes become subgoals. |
+| `use rule;` | Match the rule's conclusion with the goal. Unresolved arguments and premises become subgoals. |
+| `reflexive;` | Close an equality whose sides are definitionally equal. |
+| `rewrite h, reverse j;` | Rewrite the first matching occurrence for each rule, in order. `reverse` uses the equality from right to left. The step then tries reflexivity. |
+| `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
 
-`rw` searches the target for a matching head symbol and unifies the arguments. It can unfold definitions to expose a match and uses `Eq.rec` to transport the proof. If reflexivity leaves the rewritten target open, the following tactics work on that target.
+Each step works on the first pending goal and places its new goals before the others. `rewrite` can unfold definitions to expose a match. It builds a proof using `Eq.rec` and leaves any goal that remains after reflexivity for the next step.
 
-```text
-theorem step (a b : Nat) (h : a = b) : Nat.succ a = Nat.succ b := by
-  apply congr_succ
-  exact h
+```kxp
+claim step(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {
+    use congr_succ;
+    conclude h;
+}
 ```
 
-## Syntax
+## Declarations and terms
 
-| Form                                                                           | Meaning                                                                                                                                      |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inductive I.{u} (params) : indices → Sort v where \| c : T …`              | Inductive family; constructors are named `I.c`, take the parameters with the binder kind written in the header, and `I.rec` is generated |
-| `def name (binders) : T := e`                                                | Transparent definition (unfolded lazily, only when needed)                                                                                   |
-| `theorem name (binders) : P := proof`                                        | Opaque theorem; `P` must be a proposition                                                                                                  |
-| `axiom name (binders) : T`                                                   | Assumption, reported by `axioms`                                                                                                           |
-| `(x y : A)`, `{x : A}`                                                     | Explicit and implicit binders                                                                                                                |
-| `fun x y => e`, `fun (x : A) => e`, `λ`                                 | Functions                                                                                                                                    |
-| `∀ (x : A), B`, `∀ x : A, B`, `(x : A) → B`, `A → B`               | Dependent and plain function types (`forall`, `->` also work)                                                                            |
-| `a = b`                                                                      | `Eq a b`                                                                                                                                   |
-| `Prop`, `Type`, `Type u`, `Sort u`, `Sort (max u v)`, `Type (u+1)` | Universes; universe parameters are declared after the name: `def f.{u}`                                                                    |
-| `_`                                                                          | A hole the elaborator must fill                                                                                                              |
-| `by ...`                                                                     | A tactic proof checked against an expected type |
-| `@f`                                                                         | `f` with no implicit arguments inserted                                                                                                    |
-| `(e : T)`                                                                    | Type ascription                                                                                                                              |
-| `-- …`, `/- … -/`                                                        | Comments (block comments nest)                                                                                                               |
+| Form | Meaning |
+| --- | --- |
+| `data Nat { zero: Nat; succ(n: Nat): Nat; }` | Define an inductive family and generate its recursor. Constructors are qualified, such as `Nat.succ`. The type defaults to `Type`. |
+| `define name(x: A): T => term;` | Define a transparent constant. |
+| `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |
+| `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
+| `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
+| `f(x, y)` | Apply a function. Use `explicit f(A, x, y)` to supply the implicit arguments yourself. |
+| `fn(x, y) => term` | Write an anonymous function. Parameters can carry types, as in `fn(x: A) => x`. |
+| `given(x: A) -> B` | Write a dependent function type. Use `A -> B` when the result type needs no name for the argument. |
+| `(term: T)` | Give an expression an expected type. |
+| `a = b` | Abbreviate `Eq(a, b)`. |
+| `levels(u, v)` | Declare universe parameters after a declaration name. |
+| `Prop`, `Type`, `Type[u]`, `Sort[max(u, v + 1)]` | Write universe expressions. `Type` abbreviates `Type[0]`. |
+| `_` | Leave an argument for the elaborator or a proof step to fill. |
+| `// comment` or `/* comment */` | Write a line comment or a nestable block comment. |
+
+Earlier `.kxp` files need to be migrated to this grammar. The `.klx` build language continues to use its own grammar.
 
 ## What the elaborator infers
 
-- **Implicit arguments.** `{x : A}` binders become metavariables, solved by higher-order *pattern* unification (Miller patterns). Solutions are type-checked, which also determines universe levels: in `Eq.refl n` the universe of `Eq` is inferred from the type of `n`.
-- **Recursor motives.** Applying `I.rec` with an expected type computes the motive by abstracting the expected type over the indices and the value being eliminated, as Lean's `elabAsElim` does. `Eq.rec (Eq.refl a) h` rewrites along `h : a = b` without writing the motive, and `Nat.rec base step n` is induction on `n`.
-- **Implicit λ.** A term checked against `{x : A} → B` is wrapped in an implicit function automatically.
-- **Lazy unfolding.** Definitions stay folded and are unfolded only when needed, as in Lean's lazy δ-reduction: to compute a recursor on a value, to see the shape of a type, or when unification fails. Comparing `f args` with `f args'` first compares the arguments; if that fails, any assignment it made is undone and the definition declared last is unfolded one step (both, when declared together) before retrying. So `add_comm _ _ : 2 + 3 = 3 + 2` finds both arguments, and messages and inferred motives show `add 0 n` rather than the recursor it computes to.
+- **Implicit arguments.** The elaborator infers `implicit` parameters by pattern unification. It checks inferred terms and uses their types to solve universe constraints, such as the universe of `Eq` in `Eq.refl(n)`.
+- **Recursor motives.** When the expected type is known, the elaborator abstracts it over the indices and the value being eliminated. This makes `Eq.rec(Eq.refl(a), h)` work for `h: a = b` without an explicit motive. The `split` step uses the same inference for its recursor.
+- **Implicit lambdas.** When a term is checked against `given(implicit x: A) -> B`, the elaborator can introduce the implicit parameter automatically.
+- **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the attempted assignments and unfolds definitions as needed. For example, `add_comm(_, _)` can infer both arguments from an equality between two calls to `add`. Inferred motives and diagnostics can display folded calls such as `add(Nat.zero, n)`.
 
 ## Errors
 
-Errors point at the source with `file:line:col` and a caret, and type mismatches show both types:
+Errors point to a source location and show the expected and inferred types when a type check fails.
 
 ```text
-arith.kxp:3:20: error: unknown identifier `missing`
-    3 | theorem t : Nat := missing
-      |                    ^^^^^^^
+arith.kxp:4:17: error: unknown identifier `missing`
+    4 | claim t: Nat => missing;
+      |                 ^^^^^^^
 ```
 
-Declarations the kernel rejects (for example a non-positive inductive) are reported as `kernel rejected `name`: …` with the kernel's reason.
-
-An incomplete `by` block reports `unsolved goals` with each remaining local context and target. For example, omitting `exact h` from `step` leaves `⊢ a = b`.
+An incomplete proof block reports `unsolved goals` and shows the context and target of each goal. Omitting `conclude h;` from the `step` example leaves the goal `⊢ a = b`. Declarations rejected by the kernel, such as a data family with a non-positive constructor, include the kernel's reason.
 
 ## Current limits
 
-- Unification solves higher-order *patterns* only (a metavariable applied to distinct bound variables); other problems are not postponed, so an argument that needs one may have to be written explicitly.
-- `rw` rewrites the target. `induction` keeps the surrounding context in scope and does not generalize hypotheses that depend on the variable being eliminated.
-- No notation declarations, `match`, `let`, structures or type classes; `=` is the only built-in notation.
-- Only the inductive families the kernel supports (no functional, nested or mutual inductives).
-- Explicit universe arguments at use sites (`f.{0}`) are not supported; they are always inferred.
+- Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.
+- `rewrite` works on the goal. `split` keeps the surrounding context and does not generalize hypotheses that depend on the variable being eliminated.
+- User-defined notation, pattern matching in terms, local definitions, structures, and type classes are outside the current grammar.
+- The kernel supports directly recursive inductive families. Functional, nested, and mutual inductives remain planned.
+- The elaborator infers universe arguments at use sites.

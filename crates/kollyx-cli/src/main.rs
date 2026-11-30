@@ -1955,10 +1955,10 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         Ok(checked) => {
             for decl in &checked {
                 let kind = match decl.kind {
-                    klx_proof::DeclKind::Inductive => "inductive",
-                    klx_proof::DeclKind::Def => "def",
-                    klx_proof::DeclKind::Theorem => "theorem",
-                    klx_proof::DeclKind::Axiom => "axiom",
+                    klx_proof::DeclKind::Inductive => "data",
+                    klx_proof::DeclKind::Def => "define",
+                    klx_proof::DeclKind::Theorem => "claim",
+                    klx_proof::DeclKind::Axiom => "assume",
                 };
                 let axioms = if decl.axioms.is_empty() {
                     "no axioms".to_string()

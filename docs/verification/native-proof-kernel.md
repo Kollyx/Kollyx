@@ -4,10 +4,10 @@
 
 ## Identity
 
-In the proof language:
+The identity function declares a universe parameter and an inferred type argument.
 
-```text
-def id.{u} {A : Sort u} (x : A) : A := x
+```kxp
+define id levels(u)(implicit A: Sort[u], x: A): A => x;
 ```
 
 The kernel receives the explicit term `λ (A : Sort u) (x : A). x` with type `(A : Sort u) → A → A`.
@@ -69,7 +69,7 @@ The kernel tests declare `Nat`, define `add` with `Nat.rec` (recursion on the se
 
 `axioms_of` is empty for every one of them, and `add_comm 2 3` checks against `2 + 3 = 3 + 2`. Wrong proofs are rejected with a type mismatch: a step of `zero_add` that uses the hypothesis as is, and a step of `add_comm` that forgets the final symmetry.
 
-The [`.kxp` arithmetic example](../../crates/klx-proof/examples/arith.kxp) also proves `zero_add` and `add_comm` with `by` blocks. The elaborator translates `induction` into the generated `Nat.rec` and `rw` into applications of `Eq.rec`. It reports any remaining goals with their local contexts before submitting the completed proof term to the kernel. See [tactic blocks](proof-language.md#tactic-blocks).
+The `.kxp` arithmetic example proves `zero_add` and `add_comm` with brace-delimited claims. The elaborator translates `split` into the generated `Nat.rec` and `rewrite` into applications of `Eq.rec`. It reports pending goals and their local contexts before submitting the completed proof to the kernel. [Arithmetic example](../../crates/klx-proof/examples/arith.kxp) · [Proof steps](proof-language.md#proof-steps)
 
 ## Universes and conversion
 

@@ -161,7 +161,7 @@ impl Elab {
             for (requested, span) in names {
                 let forced = self.whnf(&target);
                 let Val::Pi(name, icit, domain, body) = &*forced else {
-                    return Err(ElabError::new(*span, "`intro` expected a function type"));
+                    return Err(ElabError::new(*span, "`take` expected a function type"));
                 };
                 let name = if requested.is_empty() {
                     fresh_name(&ctx.names, name)
@@ -216,7 +216,10 @@ impl Elab {
     ) -> Result<(), ElabError> {
         let forced = self.whnf(target);
         let Some(eq) = Equality::from_value(&forced) else {
-            return Err(ElabError::new(span, "`rfl` expected an equality goal"));
+            return Err(ElabError::new(
+                span,
+                "`reflexive` expected an equality goal",
+            ));
         };
         self.unify_at(ctx, span, eq.left, eq.right)?;
         let (refl, ty) = self.infer_name(&Ctx::new(), "Eq.refl", span)?;
@@ -228,7 +231,7 @@ impl Elab {
         {
             return Err(ElabError::new(
                 span,
-                "`rfl` could not infer the arguments of `Eq.refl`",
+                "`reflexive` could not infer the arguments of `Eq.refl`",
             ));
         }
         self.assign_goal(ctx, id, &proof, span)
@@ -246,14 +249,14 @@ impl Elab {
         let level = ctx.lookup(name).ok_or_else(|| {
             ElabError::new(
                 name_span,
-                format!("`induction` requires a local variable, found `{name}`"),
+                format!("`split` requires a local variable, found `{name}`"),
             )
         })?;
         let ty = self.whnf(&ctx.types[level]);
         let Val::Rigid(Head::Const(family, _), _) = &*ty else {
             return Err(ElabError::new(
                 name_span,
-                "`induction` requires an inductive type",
+                "`split` requires an inductive type",
             ));
         };
         let recursor = self
@@ -365,7 +368,7 @@ impl Elab {
         }
         let ty = self.whnf(&ty);
         let eq = Equality::from_value(&ty)
-            .ok_or_else(|| ElabError::new(span, "`rw` expected a proof of equality"))?;
+            .ok_or_else(|| ElabError::new(span, "`rewrite` expected a proof of equality"))?;
         let (pattern, replacement) = if rule.reverse {
             (eq.right, eq.left)
         } else {
@@ -379,7 +382,7 @@ impl Elab {
                 ElabError::new(
                     span,
                     format!(
-                        "`rw` found no occurrence of {} in the goal",
+                        "`rewrite` found no occurrence of {} in the goal",
                         self.show_value(ctx, pattern)
                     ),
                 )
@@ -489,7 +492,7 @@ impl Elab {
         if !rec.is_some_and(|rec| (rec.num_params, rec.num_indices, rec.num_minors) == (2, 1, 1)) {
             return Err(ElabError::new(
                 span,
-                "`rw` requires the equality recursor `Eq.rec`",
+                "`rewrite` requires the equality recursor `Eq.rec`",
             ));
         }
         let depth = ctx.depth();
@@ -501,7 +504,7 @@ impl Elab {
         let Val::Pi(_, _, index_ty, rest) = &*self.whnf(&motive_ty) else {
             return Err(ElabError::new(
                 span,
-                "`rw` expected an index binder in `Eq.rec`",
+                "`rewrite` expected an index binder in `Eq.rec`",
             ));
         };
         let equality_ty = self.pi_domain(&self.inst(rest, var(depth)), span)?;
@@ -556,7 +559,7 @@ impl Elab {
             Val::Pi(_, _, domain, _) => Ok(domain.clone()),
             _ => Err(ElabError::new(
                 span,
-                "`rw` expected a function type in `Eq.rec`",
+                "`rewrite` expected a function type in `Eq.rec`",
             )),
         }
     }
@@ -573,7 +576,7 @@ impl Elab {
         let Val::Pi(_, _, domain, body) = &*forced else {
             return Err(ElabError::new(
                 span,
-                "`rw` expected a function type in `Eq.rec`",
+                "`rewrite` expected a function type in `Eq.rec`",
             ));
         };
         let found = self
