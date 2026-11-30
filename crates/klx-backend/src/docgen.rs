@@ -2,6 +2,7 @@ use klx_eval::{BuildPlan, TargetIr};
 use klx_syntax::extract_doc_comments;
 
 const KIND_SECTIONS: &[(&str, &str)] = &[
+    ("const", "Constants (`let`)"),
     ("var", "Variables"),
     ("prelude", "LaTeX Preludes"),
     ("formal", "Formal Verification (`@formal`)"),
@@ -43,6 +44,7 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
         for item in items {
             let label = match *kind {
                 "var" | "source" => item.name.clone(),
+                "const" => format!("let {}", item.name),
                 "formal" => format!("@formal {}", item.name),
                 "verify" => format!("@verify {}", item.name),
                 other => format!("{} {}", other, item.name),

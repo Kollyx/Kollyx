@@ -2,7 +2,11 @@
 
 ## Building and Manuscripts
 
-- `kollyx build [--dark] [--offline] [--locked] [--anonymize] [--solutions] [--target <name>]` — Compile all targets and update `kollyx.lock`.
+- `kollyx build [--dark] [--offline] [--locked] [--anonymize] [--solutions] [--target <name>] [-D <name>=<value>]...` — Compile all targets and update `kollyx.lock`.
+  `-D` / `--define` overrides a top-level `let` constant (type-checked; repeatable), and is also
+  accepted by `check`, `lint`, `watch`, `bundle`, and the other commands that evaluate `kollyx.klx`.
+  Set `SOURCE_DATE_EPOCH` to pin the `build.*` date variables. See
+  [Constants and build variables](../language/syntax-and-types.md#constants-let).
 - `kollyx pdf <file.tex> [--dark] [-o <output.pdf>]` — Compile a standalone `.tex` file to PDF.
 - `kollyx init <paper|thesis|exam> [--journal <preset>] [--dir <dir>]` — Scaffold a new project.
 - `kollyx watch [--serve] [--port 4000]` — Incremental rebuilds with SSE live-reload server.

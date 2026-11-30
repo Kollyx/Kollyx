@@ -6,6 +6,14 @@ pub struct Token {
     pub span: Span,
 }
 
+/// Piece of an interpolated string: literal text, or the source of a `${...}` expression
+/// together with its absolute byte offset in the file (for diagnostics).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StrPart {
+    Lit(String),
+    Code { src: String, offset: usize },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     // Keywords
@@ -31,6 +39,8 @@ pub enum TokenKind {
     StringLit(String),
     IntLit(i64),
     RawTex(String),      // ```tex ... ```
+    /// String literal containing `${expr}` interpolations.
+    InterpString(Vec<StrPart>),
     ProviderUri {
         scheme: String,
         reference: String,
@@ -333,14 +343,64 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         self.pos += 1; // skip opening "
         let mut s = String::new();
+        let mut parts: Vec<StrPart> = Vec::new();
         while self.pos < self.bytes.len() {
             let ch = self.src[self.pos..].chars().next().unwrap();
             self.pos += ch.len_utf8();
             if ch == '"' {
+                let kind = if parts.is_empty() {
+                    TokenKind::StringLit(s)
+                } else {
+                    if !s.is_empty() {
+                        parts.push(StrPart::Lit(s));
+                    }
+                    TokenKind::InterpString(parts)
+                };
                 return Ok(Token {
-                    kind: TokenKind::StringLit(s),
+                    kind,
                     span: Span::new(start, self.pos),
                 });
+            } else if ch == '$' && self.peek_at(0) == Some(b'{') {
+                // `${expr}`: capture the expression source up to the matching `}`.
+                let open = self.pos - 1;
+                self.pos += 1;
+                let code_start = self.pos;
+                let mut depth = 1usize;
+                let mut in_str = false;
+                while self.pos < self.bytes.len() {
+                    let b = self.bytes[self.pos];
+                    match b {
+                        b'\\' if in_str => self.pos += 1,
+                        b'"' => in_str = !in_str,
+                        b'{' if !in_str => depth += 1,
+                        b'}' if !in_str => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        b'\n' if !in_str => break,
+                        _ => {}
+                    }
+                    self.pos += 1;
+                }
+                if depth != 0 || self.pos >= self.bytes.len() {
+                    return Err(Diagnostic::error(
+                        "E0006",
+                        &self.file,
+                        Span::new(open, self.pos.min(self.bytes.len())),
+                        "unterminated `${...}` interpolation in string literal",
+                    )
+                    .with_hint("close the interpolation with `}` (write `\\${` for a literal `${`)"));
+                }
+                if !s.is_empty() {
+                    parts.push(StrPart::Lit(std::mem::take(&mut s)));
+                }
+                parts.push(StrPart::Code {
+                    src: self.src[code_start..self.pos].to_string(),
+                    offset: code_start,
+                });
+                self.pos += 1; // closing `}`
             } else if ch == '\\' {
                 if self.pos >= self.bytes.len() {
                     break;
@@ -353,6 +413,11 @@ impl<'a> Lexer<'a> {
                     't' => s.push('\t'),
                     '\\' => s.push('\\'),
                     '"' => s.push('"'),
+                    // `\${` is a literal `${` (no interpolation); a lone `\$` stays `\$` for TeX.
+                    '$' if self.peek_at(0) == Some(b'{') => {
+                        s.push_str("${");
+                        self.pos += 1;
+                    }
                     other => {
                         s.push('\\');
                         s.push(other);

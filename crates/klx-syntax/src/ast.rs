@@ -120,7 +120,16 @@ pub struct PreludeBlock {
 pub struct VarDecl {
     pub name: String,
     pub value: Expr,
+    /// `let name = expr;` — an immutable build constant (overridable with `kollyx -D name=value`).
+    pub is_const: bool,
     pub span: Span,
+}
+
+/// Piece of an interpolated string `"text ${expr} text"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterpPart {
+    Lit(String),
+    Expr(Expr),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,6 +296,8 @@ pub enum Expr {
     Bool(bool, Span),
     /// Inline ```tex ... ``` block used as a value.
     Tex(String, Span),
+    /// `"Report ${year} — ${build.date}"`.
+    Interp(Vec<InterpPart>, Span),
     /// `name: value` — only valid inside a call argument list.
     NamedArg {
         name: String,
@@ -325,6 +336,7 @@ impl Expr {
             | Self::Int(_, s)
             | Self::Bool(_, s)
             | Self::Tex(_, s)
+            | Self::Interp(_, s)
             | Self::Ident(_, s)
             | Self::VarRef(_, s)
             | Self::CliFlag(_, s)

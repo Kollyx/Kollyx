@@ -11,6 +11,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
 1. **Declarative DSL (`.klx`)**
 
    - Variables (`@var`), loops (`for`), conditionals (`if/else`), `import`, and `prelude` (global LaTeX macros).
+   - Build constants (`let year = 2026;`) with `${...}` string interpolation in titles, file names (`out_file: "dist/report_${year}.pdf"`), and metadata; built-in `build.*` variables (`build.date`, `build.year`, `build.target`, …, pinned by `SOURCE_DATE_EPOCH` for reproducible builds); and type-checked CLI overrides (`kollyx build -D year=2027`).
    - Functions (`fn`), macros (`macro`), and typed `template` blocks (e.g. *theorem + proof + reference*) with `string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>`, `map` parameters, optional params (`T?`), defaults, and named arguments — all checked at compile time (`E0220`–`E0234`: wrong types, malformed labels, unknown citation keys, duplicate labels, unbalanced TeX, missing/unknown arguments), even in `if` branches that never run. Expansions become fragments placed in manuscripts with `\klxuse{name}` (see [Typed Templates](#typed-templates)).
    - Unified line comments (`//`, `#`, `%`) and nested block comments (`/* ... /* ... */ ... */`, `<!-- ... -->`).
    - Native scientific providers: `arxiv:`, `doi:`, `isbn:`, `hal:`, `oeis:` with automatic `.bib` generation (`!bib`), retries (`!retry(n)`), fallback mirrors (`||`), pinning (`!pin`), and FIPS 180-4 SHA-256 verification (`!sha256`), plus parallel live HTTP/HTTPS URL verification (`kollyx urls`).
@@ -83,10 +84,32 @@ error[E0220]: mismatched type for argument `title` of template `theorem_block`: 
 
 See [docs/language/functions-and-macros.md](docs/language/functions-and-macros.md) for the full type list, placeholder syntax (`{{x}}`, `{{#if}}`, `{{#each}}`), and error codes.
 
+## Constants and Build Variables
+
+```klx
+let year = 2026;
+let edition = "2nd";
+
+paper report {
+    title: "Annual Report ${year} (${edition} ed.) — built ${build.date}";
+    variant ams {
+        journal: ams;
+        out_dir: "dist/report_${year}";
+    }
+}
+```
+
+```bash
+kollyx build -D year=2027 -D edition=3rd       # override constants (type-checked)
+SOURCE_DATE_EPOCH=1796040000 kollyx build      # pin build.date for reproducible output
+```
+
+`let` constants are immutable (`E0240`), `-D` values must match the constant's type (`E0241`) and name a declared constant (`E0242`), and `build.*` names are checked (`E0243`). See [docs/language/syntax-and-types.md](docs/language/syntax-and-types.md#constants-let).
+
 ## Workspace Crates
 
-- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments), span diagnostics engine, AST (including typed parameters and `template` declarations), and recursive-descent/Pratt parser.
-- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator, static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
+- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
+- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
 - `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
 - `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).
@@ -99,6 +122,7 @@ See [docs/language/functions-and-macros.md](docs/language/functions-and-macros.m
 | :------------------------- | :------------------------------------------------------------------------------------------------- |
 | `kollyx init <template>` | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt`       |
 | `kollyx build`           | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML             |
+| `kollyx build -D year=2027` | Override a `let` constant for this build (type-checked; repeatable)                            |
 | `kollyx watch --serve`   | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload        |
 | `kollyx bundle --arxiv`  | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload                |
 | `kollyx fmt`             | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` |

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,6 +111,8 @@ struct CliArgs {
     allowed_lints: BTreeSet<String>,
     target: Option<String>,
     graph_format: String,
+    /// `-D name=value` / `--define name=value` overrides for `let` constants.
+    defines: BTreeMap<String, String>,
 }
 
 impl Default for CliArgs {
@@ -168,6 +170,7 @@ impl Default for CliArgs {
             allowed_lints: BTreeSet::new(),
             target: None,
             graph_format: "mermaid".to_string(),
+            defines: BTreeMap::new(),
         }
     }
 }
@@ -518,6 +521,17 @@ fn apply_flag(
             })?;
             cfg.output = Some(PathBuf::from(val));
         }
+        "-D" | "--define" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0025", "cli", Span::NONE, "missing `name=value` after `--define`")
+                    .with_hint("example: `kollyx build -D year=2027 -D edition=\"2nd\"`")
+            })?;
+            let (name, value) = val.split_once('=').ok_or_else(|| {
+                Diagnostic::error("E0025", "cli", Span::NONE, format!("invalid define `{}`: expected `name=value`", val))
+                    .with_hint("example: `kollyx build -D year=2027`")
+            })?;
+            cfg.defines.insert(name.trim().to_string(), value.to_string());
+        }
         "-t" | "--target" | "--preset" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0012", "cli", Span::NONE, "missing target name after `--target`")
@@ -598,6 +612,7 @@ fn apply_flag(
                 "--file",
                 "--output",
                 "--target",
+                "--define",
                 "--format",
                 "--help",
             ];
@@ -645,6 +660,7 @@ OPTIONS:\n  \
   -f, --file <PATH>       Path to .klx or .tex file [default: kollyx.klx]\n  \
   -o, --output <PATH>     Output PDF path for `kollyx pdf`\n  \
   -t, --target <NAME>     Build only a specific target or journal preset (ams|arxiv|ieee|abnt)\n  \
+  -D, --define <K=V>      Override a top-level `let` constant (type-checked), e.g. `-D year=2027`\n  \
       --fix               Automatically fix typographical and math lint issues (`kollyx lint --fix`)\n  \
       --strict            Treat lint warnings as errors (`--deny-warnings`)\n  \
       --rules             List all available Kollyx lint rules (L101..L305)\n  \
@@ -1252,6 +1268,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             anonymize: args.anonymize,
             solutions: args.solutions,
             target_filter: args.target.clone(),
+            defines: args.defines.clone(),
             max_cycles: if args.once { Some(0) } else { None },
         };
         run_watch_loop(&watch_cfg, base_dir).map_err(|d| (d, String::new()))?;
@@ -1274,6 +1291,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         target_filter: args.target.clone(),
         locked: args.locked,
         offline: false,
+        defines: args.defines.clone(),
+        build_epoch: None,
     };
 
     let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)

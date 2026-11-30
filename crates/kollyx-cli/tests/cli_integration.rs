@@ -510,3 +510,56 @@ paper main {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_let_constants_interpolation_build_vars_and_defines() {
+    let tmp = fresh_tmp("klx_cli_let_constants");
+    fs::create_dir_all(tmp.join("src")).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"
+let year = 2026;
+let edition = "1st";
+
+paper report {
+    title: "Report ${year} (${edition} ed., built ${build.date})";
+    inputs: ["src/main.tex"];
+    outputs: [pdf];
+    variant ams {
+        journal: ams;
+        out_dir: "dist/report_${year}";
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(tmp.join("src/main.tex"), "\\section{Intro}\nHello.\n").unwrap();
+
+    let build_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .env("SOURCE_DATE_EPOCH", "1796040000") // 2026-11-30T12:00:00Z
+        .args(["build", "--offline", "-D", "year=2027", "--define", "edition=2nd"])
+        .output()
+        .unwrap();
+    assert!(
+        build_out.status.success(),
+        "kollyx build failed: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let tex = fs::read_to_string(tmp.join("dist/report_2027/report.tex")).unwrap();
+    assert!(tex.contains("Report 2027 (2nd ed., built 2026-11-30)"), "{}", tex);
+
+    // `-D` must name a declared constant and match its type.
+    for (define, code) in [("yaer=2027", "E0242"), ("year=next", "E0241")] {
+        let out = Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .args(["check", "--offline", "-D", define])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "`-D {}` should fail", define);
+        let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(all.contains(code), "expected {} for `-D {}`: {}", code, define, all);
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}

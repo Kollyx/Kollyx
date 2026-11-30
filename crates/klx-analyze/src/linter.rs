@@ -329,25 +329,31 @@ fn lint_klx_dsl(
     report: &mut LintReport,
 ) {
     // L101: Unused @var declarations
-    let mut declared_vars: BTreeMap<String, Span> = BTreeMap::new();
+    let mut declared_vars: BTreeMap<String, (Span, bool)> = BTreeMap::new();
     let mut referenced_vars: BTreeSet<String> = BTreeSet::new();
 
     for stmt in &program.statements {
         collect_vars_in_stmt(stmt, &mut declared_vars, &mut referenced_vars);
     }
 
-    for (var_name, span) in declared_vars {
+    for (var_name, (span, is_const)) in declared_vars {
         // Fragments are consumed by `\klxuse{...}` in input files (checked by L106).
         if !referenced_vars.contains(&var_name) && !plan.fragments.contains_key(&var_name) {
+            let (what, label, usage) = if is_const {
+                ("constant", "unused `let` constant", format!("`{}` or `${{{}}}`", var_name, var_name))
+            } else {
+                ("variable", "unused `@var` declaration", format!("`@{}`", var_name))
+            };
+            let shown = if is_const { var_name.clone() } else { format!("@{}", var_name) };
             report.diagnostics.push(
                 Diagnostic::warning(
                     "L101",
                     klx_file,
                     span,
-                    format!("variable `@{}` is declared but never used", var_name),
+                    format!("{} `{}` is declared but never used", what, shown),
                 )
-                .with_label("unused `@var` declaration")
-                .with_hint(format!("reference `@{}` in a target or remove this declaration", var_name))
+                .with_label(label)
+                .with_hint(format!("reference {} in a target or remove this declaration", usage))
                 .with_source(klx_source.to_string()),
             );
         }
@@ -457,12 +463,12 @@ fn lint_klx_dsl(
 
 fn collect_vars_in_stmt(
     stmt: &Stmt,
-    declared: &mut BTreeMap<String, Span>,
+    declared: &mut BTreeMap<String, (Span, bool)>,
     referenced: &mut BTreeSet<String>,
 ) {
     match stmt {
         Stmt::VarDecl(v) => {
-            declared.insert(v.name.clone(), v.span);
+            declared.insert(v.name.clone(), (v.span, v.is_const));
             collect_vars_in_expr(&v.value, referenced);
         }
         Stmt::Formal(f) => {
@@ -523,7 +529,7 @@ fn collect_vars_in_stmt(
 
 fn collect_vars_in_scoped(
     items: &[ScopedItem],
-    declared: &mut BTreeMap<String, Span>,
+    declared: &mut BTreeMap<String, (Span, bool)>,
     referenced: &mut BTreeSet<String>,
 ) {
     for s in items {
@@ -536,7 +542,7 @@ fn collect_vars_in_scoped(
 
 fn collect_vars_in_body_item(
     item: &BodyItem,
-    declared: &mut BTreeMap<String, Span>,
+    declared: &mut BTreeMap<String, (Span, bool)>,
     referenced: &mut BTreeSet<String>,
 ) {
     match item {
@@ -575,6 +581,17 @@ fn collect_vars_in_expr(expr: &Expr, referenced: &mut BTreeSet<String>) {
         Expr::VarRef(path, _) => {
             if let Some(first) = path.first() {
                 referenced.insert(first.clone());
+            }
+        }
+        // `let` constants are referenced by bare name.
+        Expr::Ident(name, _) => {
+            referenced.insert(name.clone());
+        }
+        Expr::Interp(parts, _) => {
+            for p in parts {
+                if let klx_syntax::InterpPart::Expr(e) = p {
+                    collect_vars_in_expr(e, referenced);
+                }
             }
         }
         Expr::List(items, _) => {

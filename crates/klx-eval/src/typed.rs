@@ -839,6 +839,10 @@ impl StaticChecker<'_> {
         match e {
             Expr::Call { name, args, span } => self.call(name, args, *span),
             Expr::NamedArg { value, .. } => self.expr(value),
+            Expr::Interp(parts, _) => parts.iter().try_for_each(|p| match p {
+                klx_syntax::InterpPart::Expr(e) => self.expr(e),
+                klx_syntax::InterpPart::Lit(_) => Ok(()),
+            }),
             Expr::List(items, _) => items.iter().try_for_each(|i| self.expr(i)),
             Expr::Map(pairs, _) => pairs.iter().try_for_each(|kv| self.expr(&kv.value)),
             Expr::Range { start, end, .. } => {

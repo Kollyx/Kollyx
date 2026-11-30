@@ -23,6 +23,8 @@ pub struct WatchConfig {
     pub anonymize: bool,
     pub solutions: bool,
     pub target_filter: Option<String>,
+    /// `-D name=value` overrides for `let` constants.
+    pub defines: std::collections::BTreeMap<String, String>,
     pub max_cycles: Option<usize>,
 }
 
@@ -36,6 +38,7 @@ impl Default for WatchConfig {
             anonymize: false,
             solutions: false,
             target_filter: None,
+            defines: std::collections::BTreeMap::new(),
             max_cycles: None,
         }
     }
@@ -251,6 +254,8 @@ pub fn execute_incremental_cycle(
             target_filter: cfg.target_filter.clone(),
             locked: false,
             offline: true,
+            defines: cfg.defines.clone(),
+            build_epoch: None,
         };
         let plan = match Evaluator::new(eval_ctx, base_dir, &file_str).eval_program(&program) {
             Ok(pl) => pl,

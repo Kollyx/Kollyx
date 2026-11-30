@@ -7,7 +7,7 @@ pub mod parser;
 pub use ast::*;
 pub use diag::{edit_distance, locate_line, suggest_closest, Diagnostic, Severity, Span};
 pub use doc::{extract_doc_comments, DocComment};
-pub use lexer::{Lexer, Token, TokenKind};
+pub use lexer::{Lexer, StrPart, Token, TokenKind};
 pub use parser::{parse_str, Parser};
 
 #[cfg(test)]

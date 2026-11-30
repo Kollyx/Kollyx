@@ -8,6 +8,11 @@ pub struct EvalContext {
     pub target_filter: Option<String>,
     pub locked: bool,
     pub offline: bool,
+    /// `kollyx -D name=value`: overrides for top-level `let` constants (type-checked).
+    pub defines: BTreeMap<String, String>,
+    /// Fixed build time (Unix seconds) behind `build.*`; `None` reads `SOURCE_DATE_EPOCH`
+    /// or the current clock.
+    pub build_epoch: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -82,6 +82,12 @@ pub struct Evaluator {
     pub cur_dir: PathBuf,
     /// Canonical paths of the modules currently being imported (cycle detection).
     pub import_stack: Vec<PathBuf>,
+    /// `let` constants in declaration order, with the value each one shadowed (scope restore).
+    pub const_stack: Vec<(String, Option<Value>)>,
+    /// Index in `const_stack` where the innermost scope (`fn`/`macro` body, loop iteration) starts.
+    pub const_scope_start: usize,
+    /// `-D name=value` overrides that matched a `let`.
+    pub defines_used: std::collections::BTreeSet<String>,
 }
 
 impl Evaluator {
@@ -91,6 +97,9 @@ impl Evaluator {
             ctx,
             cur_dir: base_dir.clone(),
             import_stack: Vec::new(),
+            const_stack: Vec::new(),
+            const_scope_start: 0,
+            defines_used: std::collections::BTreeSet::new(),
             base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
@@ -115,6 +124,7 @@ impl Evaluator {
             self.eval_stmt(stmt, None)?;
         }
         self.check_pending_cites()?;
+        self.check_unused_defines()?;
         Ok(self.plan)
     }
 
@@ -145,6 +155,110 @@ impl Evaluator {
             return Err(d);
         }
         Ok(())
+    }
+
+    /// Every `-D name=value` must name a top-level `let` constant.
+    fn check_unused_defines(&self) -> Result<(), Diagnostic> {
+        for name in self.ctx.defines.keys() {
+            if self.defines_used.contains(name) {
+                continue;
+            }
+            let consts: Vec<&str> = self.const_stack.iter().map(|(n, _)| n.as_str()).collect();
+            let mut d = Diagnostic::error(
+                "E0242",
+                "kollyx -D",
+                Span::NONE,
+                format!("`-D {}=...` does not match any top-level `let` constant", name),
+            );
+            d = match suggest_closest(name, consts.iter().copied()) {
+                Some(c) => d.with_hint(format!("did you mean `-D {}=...`?", c)),
+                None => d.with_hint(format!("declare it in `{}`: `let {} = ...;`", self.file, name)),
+            };
+            return Err(d);
+        }
+        Ok(())
+    }
+
+    /// Converts a `-D name=value` string to the type of the constant's declared value.
+    fn apply_define(&self, name: &str, raw: &str, declared: Value, span: Span) -> Result<Value, Diagnostic> {
+        let bad = |expected: &str| {
+            Diagnostic::error(
+                "E0241",
+                &self.cur_file,
+                span,
+                format!("`-D {}={}` does not match the type of constant `{}`: expected `{}`", name, raw, name, expected),
+            )
+            .with_label("constant declared here")
+        };
+        Ok(match declared {
+            Value::Int(_) => Value::Int(raw.trim().parse().map_err(|_| bad("int"))?),
+            Value::Bool(_) => match raw.trim() {
+                "true" => Value::Bool(true),
+                "false" => Value::Bool(false),
+                _ => return Err(bad("bool")),
+            },
+            Value::String(_) => Value::String(raw.to_string()),
+            Value::Tex(_) => Value::Tex(raw.to_string()),
+            Value::List(_) => return Err(bad("list (lists cannot be overridden from the CLI)")),
+            Value::Map(_) => return Err(bad("map (maps cannot be overridden from the CLI)")),
+        })
+    }
+
+    /// Opens a `let` scope (fn/macro body, loop iteration); returns the token for `exit_const_scope`.
+    fn enter_const_scope(&mut self) -> (usize, usize) {
+        let saved = (self.const_stack.len(), self.const_scope_start);
+        self.const_scope_start = self.const_stack.len();
+        saved
+    }
+
+    /// Drops the constants declared since `enter_const_scope`, restoring what they shadowed.
+    fn exit_const_scope(&mut self, saved: (usize, usize)) {
+        while self.const_stack.len() > saved.0 {
+            let (name, shadowed) = self.const_stack.pop().expect("len checked");
+            match shadowed {
+                Some(v) => {
+                    self.vars.insert(name, v);
+                }
+                None => {
+                    self.vars.remove(&name);
+                }
+            }
+        }
+        self.const_scope_start = saved.1;
+    }
+
+    /// `build.*` variables: build date (from `SOURCE_DATE_EPOCH` when set), CLI mode, version.
+    fn build_var(&self, field: &str, span: Span) -> Result<Value, Diagnostic> {
+        let epoch = self.ctx.build_epoch.unwrap_or_else(build_epoch_now);
+        let (y, m, d) = civil_from_unix(epoch);
+        Ok(match field {
+            "year" => Value::Int(y),
+            "month" => Value::Int(m as i64),
+            "day" => Value::Int(d as i64),
+            "date" => Value::String(format!("{:04}-{:02}-{:02}", y, m, d)),
+            "timestamp" => Value::Int(epoch),
+            "target" => Value::String(self.ctx.target_filter.clone().unwrap_or_default()),
+            "anonymize" => Value::Bool(self.ctx.anonymize),
+            "solutions" => Value::Bool(self.ctx.solutions),
+            "kollyx_version" => Value::String(env!("CARGO_PKG_VERSION").to_string()),
+            other => {
+                let mut diag = Diagnostic::error(
+                    "E0243",
+                    &self.cur_file,
+                    span,
+                    format!("unknown build variable `build.{}`", other),
+                )
+                .with_label("not a build variable");
+                diag = match suggest_closest(other, BUILD_VARS.iter().copied()) {
+                    Some(c) => diag.with_hint(format!("did you mean `build.{}`?", c)),
+                    None => diag.with_hint(format!(
+                        "available: {}",
+                        BUILD_VARS.iter().map(|v| format!("build.{}", v)).collect::<Vec<_>>().join(", ")
+                    )),
+                };
+                return Err(diag);
+            }
+        })
     }
 
     fn compile_template(&self, t: &TemplateDecl) -> Result<CompiledTemplate, Diagnostic> {
@@ -352,11 +466,45 @@ impl Evaluator {
             }
             Stmt::Prelude(p) => self.eval_prelude(p, ns),
             Stmt::VarDecl(v) => {
-                let val = self.eval_expr(&v.value)?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, v.name),
                     None => v.name.clone(),
                 };
+                if let Some(idx) = self.const_stack.iter().rposition(|(n, _)| *n == key) {
+                    if !v.is_const {
+                        return Err(Diagnostic::error(
+                            "E0240",
+                            &self.cur_file,
+                            v.span,
+                            format!("cannot assign to constant `{}`", key),
+                        )
+                        .with_label("declared with `let`, which is immutable")
+                        .with_hint(format!(
+                            "declare a new name, or make it a variable: `@{} = ...;` instead of `let`",
+                            key
+                        )));
+                    }
+                    if idx >= self.const_scope_start {
+                        return Err(Diagnostic::error(
+                            "E0240",
+                            &self.cur_file,
+                            v.span,
+                            format!("constant `{}` is already defined in this scope", key),
+                        )
+                        .with_hint("`let` constants are immutable; pick another name"));
+                    }
+                }
+                let mut val = self.eval_expr(&v.value)?;
+                if v.is_const {
+                    if let Some(raw) = self.ctx.defines.get(&key).cloned() {
+                        if self.const_scope_start == 0 && self.call_depth == 0 {
+                            val = self.apply_define(&key, &raw, val, v.span)?;
+                            self.defines_used.insert(key.clone());
+                        }
+                    }
+                    let shadowed = self.vars.get(&key).cloned();
+                    self.const_stack.push((key.clone(), shadowed));
+                }
                 if let Value::Tex(tex) = &val {
                     self.plan.fragments.insert(
                         key.clone(),
@@ -435,6 +583,7 @@ impl Evaluator {
     fn record_doc_for_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) {
         let (kind, name, start) = match stmt {
             Stmt::Prelude(p) => ("prelude", p.name.clone(), p.span.start),
+            Stmt::VarDecl(v) if v.is_const => ("const", v.name.clone(), v.span.start),
             Stmt::VarDecl(v) => ("var", format!("@{}", v.name), v.span.start),
             Stmt::Formal(f) => ("formal", f.name.clone(), f.span.start),
             Stmt::Verify(v) => ("verify", v.name.clone(), v.span.start),
@@ -896,6 +1045,8 @@ impl Evaluator {
         let prev = self.vars.get(&f.var).cloned();
         for item in items {
             self.vars.insert(f.var.clone(), item);
+            // Each iteration is its own `let` scope.
+            let scope = self.enter_const_scope();
             for scoped in &f.body {
                 match scoped {
                     ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
@@ -904,6 +1055,7 @@ impl Evaluator {
                     ScopedItem::Body(_) => {}
                 }
             }
+            self.exit_const_scope(scope);
         }
         if let Some(old) = prev {
             self.vars.insert(f.var.clone(), old);
@@ -978,6 +1130,7 @@ impl Evaluator {
             saved.push((param.clone(), self.vars.insert(param, val)));
         }
         self.call_depth += 1;
+        let scope = self.enter_const_scope();
         let mut res = Ok(());
         for scoped in &m.body {
             res = match scoped {
@@ -990,6 +1143,7 @@ impl Evaluator {
                 break;
             }
         }
+        self.exit_const_scope(scope);
         self.call_depth -= 1;
         for (param, old) in saved {
             if let Some(v) = old {
@@ -1030,7 +1184,9 @@ impl Evaluator {
             saved.push((param.clone(), self.vars.insert(param, val)));
         }
         self.call_depth += 1;
+        let scope = self.enter_const_scope();
         let ret = self.eval_fn_body(&f.body);
+        self.exit_const_scope(scope);
         self.call_depth -= 1;
         for (param, old) in saved {
             if let Some(v) = old {
@@ -1067,7 +1223,10 @@ impl Evaluator {
                     let prev = self.vars.get(&f.var).cloned();
                     for item in items_list {
                         self.vars.insert(f.var.clone(), item);
-                        if let Some(ret) = self.eval_fn_body(&f.body)? {
+                        let scope = self.enter_const_scope();
+                        let body_ret = self.eval_fn_body(&f.body)?;
+                        self.exit_const_scope(scope);
+                        if let Some(ret) = body_ret {
                             if let Some(old) = prev {
                                 self.vars.insert(f.var.clone(), old);
                             } else {
@@ -1650,6 +1809,27 @@ impl Evaluator {
             Expr::Int(i, _) => Ok(Value::Int(*i)),
             Expr::Bool(b, _) => Ok(Value::Bool(*b)),
             Expr::Tex(t, _) => Ok(Value::Tex(t.clone())),
+            Expr::Interp(parts, _) => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        klx_syntax::InterpPart::Lit(s) => out.push_str(s),
+                        klx_syntax::InterpPart::Expr(e) => match self.eval_expr(e)? {
+                            Value::Map(_) => {
+                                return Err(Diagnostic::error(
+                                    "E0244",
+                                    &self.cur_file,
+                                    e.span(),
+                                    "a `map` cannot be interpolated into a string",
+                                )
+                                .with_hint("interpolate one of its fields instead"))
+                            }
+                            v => out.push_str(&v.as_string()),
+                        },
+                    }
+                }
+                Ok(Value::String(out))
+            }
             Expr::NamedArg { name, span, .. } => Err(Diagnostic::error(
                 "E0221",
                 &self.cur_file,
@@ -1691,10 +1871,12 @@ impl Evaluator {
                 )),
                 _ => Ok(Value::Bool(false)),
             },
-            Expr::MemberAccess(parts, _) => {
+            Expr::MemberAccess(parts, span) => {
                 let joined = parts.join(".");
                 if let Some(v) = self.vars.get(&joined) {
                     Ok(v.clone())
+                } else if parts.len() == 2 && parts[0] == "build" {
+                    self.build_var(&parts[1], *span)
                 } else {
                     Ok(Value::String(joined))
                 }
@@ -1772,6 +1954,43 @@ impl Evaluator {
             }
         }
     }
+}
+
+pub const BUILD_VARS: &[&str] = &[
+    "year",
+    "month",
+    "day",
+    "date",
+    "timestamp",
+    "target",
+    "anonymize",
+    "solutions",
+    "kollyx_version",
+];
+
+/// Build time for `build.*`: `SOURCE_DATE_EPOCH` (reproducible builds) or the system clock.
+fn build_epoch_now() -> i64 {
+    if let Some(e) = std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|s| s.trim().parse().ok()) {
+        return e;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Proleptic Gregorian (year, month, day) in UTC for Unix seconds (H. Hinnant's algorithm).
+pub fn civil_from_unix(secs: i64) -> (i64, u32, u32) {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
 }
 
 /// `name(a: int, b: list<cite>?, c = 1)` — signature shown in generated docs.
@@ -2157,5 +2376,150 @@ mod tests {
         assert_eq!(d.code, "E0220");
         let d = eval_src(&format!("{}\nmake_paper(name: \"p3\", 3);", src)).unwrap_err();
         assert_eq!(d.code, "E0221");
+    }
+
+    /// 2026-11-30T12:00:00Z
+    const EPOCH_2026_11_30: i64 = 1_796_040_000;
+
+    fn eval_with(src: &str, defines: &[(&str, &str)]) -> Result<BuildPlan, Diagnostic> {
+        let prog = parse_str(src, "consts.klx")?;
+        let ctx = EvalContext {
+            defines: defines.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            build_epoch: Some(EPOCH_2026_11_30),
+            ..Default::default()
+        };
+        Evaluator::new(ctx, ".", "consts.klx").eval_program(&prog)
+    }
+
+    const CONST_SRC: &str = r#"
+        let year = 2026;
+        let edition = "2nd";
+        let authors = ["C. Almeida", "E. Noether"];
+
+        paper report {
+            title: "Annual Report ${year} (${edition} ed.)";
+            authors: authors;
+        }
+
+        anthology collected {
+            title: "Collected Works ${year - 1}–${year}, built ${build.date}";
+            members: [report];
+            out_file: "dist/collected_${year}_${build.kollyx_version}";
+        }
+
+        for v in 1..=2 {
+            let seed_base = year + 100;
+            exam midterm {
+                seed: seed_base + v;
+                bank: "bank.tex";
+                out_file: "dist/exams/midterm_${year}_v${v}.pdf";
+            }
+        }
+    "#;
+
+    #[test]
+    fn let_constants_interpolate_into_titles_file_names_and_metadata() {
+        let plan = eval_with(CONST_SRC, &[]).unwrap();
+        let TargetIr::Paper(p) = &plan.targets[0] else { panic!("paper first") };
+        assert_eq!(p.title, "Annual Report 2026 (2nd ed.)");
+        assert_eq!(p.authors, vec!["C. Almeida".to_string(), "E. Noether".to_string()]);
+        let TargetIr::Anthology(a) = &plan.targets[1] else { panic!("anthology second") };
+        assert_eq!(a.title, "Collected Works 2025–2026, built 2026-11-30");
+        assert_eq!(a.out_file, format!("dist/collected_2026_{}", env!("CARGO_PKG_VERSION")));
+        let exams: Vec<&str> = plan
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetIr::Exam(e) => Some(e.out_file.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(exams, ["dist/exams/midterm_2026_v1.pdf", "dist/exams/midterm_2026_v2.pdf"]);
+        let docs: Vec<&str> = plan.item_docs.iter().filter(|d| d.kind == "const").map(|d| d.name.as_str()).collect();
+        assert!(docs.contains(&"year") && docs.contains(&"edition"));
+    }
+
+    #[test]
+    fn cli_defines_override_constants_with_type_checks() {
+        let plan = eval_with(CONST_SRC, &[("year", "2027"), ("edition", "3rd")]).unwrap();
+        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        assert_eq!(p.title, "Annual Report 2027 (3rd ed.)");
+
+        let d = eval_with(CONST_SRC, &[("year", "next")]).unwrap_err();
+        assert_eq!(d.code, "E0241");
+        assert!(d.message.contains("expected `int`"));
+
+        let d = eval_with(CONST_SRC, &[("yaer", "2027")]).unwrap_err();
+        assert_eq!(d.code, "E0242");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `-D year=...`?"));
+
+        let d = eval_with(CONST_SRC, &[("authors", "x")]).unwrap_err();
+        assert_eq!(d.code, "E0241");
+    }
+
+    #[test]
+    fn constants_are_immutable_and_scoped() {
+        let d = eval_with("let year = 2026;\n@year = 2027;", &[]).unwrap_err();
+        assert_eq!(d.code, "E0240");
+        assert!(d.message.contains("cannot assign"));
+
+        let d = eval_with("let year = 2026;\nlet year = 2027;", &[]).unwrap_err();
+        assert_eq!(d.code, "E0240");
+        assert!(d.message.contains("already defined"));
+
+        // A `let` inside a macro body is local to each call and does not leak.
+        let src = r#"
+            macro mk(name: string, n: int) {
+                let label = "Part ${n}";
+                paper name { title: label; }
+            }
+            mk("a", 1);
+            mk("b", 2);
+            paper c { title: "${label}"; }
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        let titles: Vec<String> = plan
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetIr::Paper(p) => Some(p.title.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, ["Part 1", "Part 2", "label"]);
+    }
+
+    #[test]
+    fn build_variables_and_interpolation_errors() {
+        let plan = eval_with(
+            "paper p { title: \"${build.year}/${build.month}/${build.day} ${build.timestamp} [${build.target}]\"; }",
+            &[],
+        )
+        .unwrap();
+        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        assert_eq!(p.title, format!("2026/11/30 {} []", EPOCH_2026_11_30));
+
+        let d = eval_with("paper p { title: \"${build.yaer}\"; }", &[]).unwrap_err();
+        assert_eq!(d.code, "E0243");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `build.year`?"));
+
+        let d = eval_with("let m = { a: 1; };\npaper p { title: \"${m}\"; }", &[]).unwrap_err();
+        assert_eq!(d.code, "E0244");
+
+        assert_eq!(parse_str("@x = \"${}\";", "e.klx").unwrap_err().code, "E0110");
+        assert_eq!(parse_str("@x = \"${year\";", "e.klx").unwrap_err().code, "E0006");
+        assert_eq!(parse_str("@x = \"${year 1}\";", "e.klx").unwrap_err().code, "E0110");
+
+        let plan = eval_with("paper p { title: \"literal \\${x} and \\$5\"; }", &[]).unwrap();
+        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        assert_eq!(p.title, "literal ${x} and \\$5");
+    }
+
+    #[test]
+    fn civil_dates_from_unix_seconds() {
+        assert_eq!(civil_from_unix(0), (1970, 1, 1));
+        assert_eq!(civil_from_unix(951_782_400), (2000, 2, 29));
+        assert_eq!(civil_from_unix(EPOCH_2026_11_30), (2026, 11, 30));
+        assert_eq!(civil_from_unix(-86_400), (1969, 12, 31));
     }
 }

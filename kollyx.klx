@@ -4,7 +4,7 @@
 import "./shared/macros.klx" as shared;
 
 /// Project year, used in anthology titles.
-@project_year = 2026;
+let project_year = 2026;
 @authors = ["C. Almeida", "E. Noether"];
 @journals = [ams, arxiv, ieee, abnt];
 
@@ -140,7 +140,7 @@ extract quick_reference {
 }
 
 anthology collected_monograph {
-    title: "Collected Works on Adic Geometry (" + @project_year + ")";
+    title: "Collected Works on Adic Geometry (${project_year})";
     members: [main_manuscript];
     auto_toc: true;
     merge_bibliography: true;
@@ -171,6 +171,6 @@ for variant_id in 1..=4 {
         omr_sheet: true;
         answer_key: "dist/exams/answer_key";
         journal: abnt;
-        out_file: "dist/exams/midterm_variant_" + variant_id + ".pdf";
+        out_file: "dist/exams/midterm_variant_${variant_id}.pdf";
     }
 }

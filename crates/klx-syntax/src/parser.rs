@@ -1,7 +1,7 @@
 use crate::ast::*;
-use crate::diag::{suggest_closest, Diagnostic};
+use crate::diag::{suggest_closest, Diagnostic, Span};
 use crate::doc::{extract_doc_comments, DocComment};
-use crate::lexer::{Lexer, Token, TokenKind};
+use crate::lexer::{Lexer, StrPart, Token, TokenKind};
 use std::collections::BTreeMap;
 
 pub struct Parser {
@@ -102,6 +102,9 @@ impl Parser {
                 self.parse_template_decl().map(Stmt::TemplateDef)
             }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
+            TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
+                self.parse_let_decl().map(Stmt::VarDecl)
+            }
             TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
                 self.parse_call_stmt().map(Stmt::Call)
             }
@@ -117,7 +120,7 @@ impl Parser {
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
                     "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
-                    "fn", "macro", "template",
+                    "fn", "macro", "template", "let",
                 ];
                 let mut diag = self.error_here(format!(
                     "unexpected identifier `{}` at top level",
@@ -193,8 +196,73 @@ impl Parser {
         Ok(VarDecl {
             name,
             value,
+            is_const: false,
             span: start.merge(end),
         })
+    }
+
+    /// `let` followed by `name =` (so `let` stays usable as a property key or identifier).
+    fn is_let_ahead(&self) -> bool {
+        matches!(self.peek_kind(1), Some(TokenKind::Ident(_))) && self.peek_kind(2) == Some(&TokenKind::Assign)
+    }
+
+    /// `let name = expr;`
+    fn parse_let_decl(&mut self) -> Result<VarDecl, Diagnostic> {
+        let start = self.advance().span; // let
+        let name = self.expect_ident("expected constant name after `let`")?;
+        self.expect(&TokenKind::Assign, "expected `=` after constant name")?;
+        let value = self.parse_expr()?;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after `let` declaration")?
+            .span;
+        Ok(VarDecl {
+            name,
+            value,
+            is_const: true,
+            span: start.merge(end),
+        })
+    }
+
+    /// Parses the `${...}` pieces of an interpolated string into expressions.
+    fn parse_interp_string(&self, parts: Vec<StrPart>, span: Span) -> Result<Expr, Diagnostic> {
+        let mut out = Vec::with_capacity(parts.len());
+        for part in parts {
+            match part {
+                StrPart::Lit(s) => out.push(InterpPart::Lit(s)),
+                StrPart::Code { src, offset } => {
+                    let code_span = Span::new(offset.saturating_sub(2), offset + src.len() + 1);
+                    if src.trim().is_empty() {
+                        return Err(Diagnostic::error(
+                            "E0110",
+                            &self.file,
+                            code_span,
+                            "empty `${}` interpolation",
+                        )
+                        .with_hint("write an expression inside, e.g. `${year}` or `${build.date}`"));
+                    }
+                    let mut tokens = Lexer::new(&src, self.file.clone()).tokenize().map_err(|mut d| {
+                        d.span = Span::new(d.span.start + offset, d.span.end + offset);
+                        d
+                    })?;
+                    for t in &mut tokens {
+                        t.span = Span::new(t.span.start + offset, t.span.end + offset);
+                    }
+                    let mut sub = Parser::new(tokens, self.file.clone());
+                    let expr = sub.parse_expr()?;
+                    if !sub.at_eof() {
+                        return Err(Diagnostic::error(
+                            "E0110",
+                            &self.file,
+                            sub.current().span,
+                            "unexpected tokens after the expression in `${...}`",
+                        )
+                        .with_hint("an interpolation holds a single expression, e.g. `${\"v\" + version}`"));
+                    }
+                    out.push(InterpPart::Expr(expr));
+                }
+            }
+        }
+        Ok(Expr::Interp(out, span))
     }
 
     fn parse_formal(&mut self) -> Result<FormalDecl, Diagnostic> {
@@ -576,6 +644,9 @@ impl Parser {
             TokenKind::Ident(name) if matches!(name.as_str(), "fn" | "macro" | "return") => {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }
+            TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
+                self.parse_stmt().map(ScopedItem::Stmt)
+            }
             TokenKind::Ident(name)
                 if name == "template" && matches!(self.peek_kind(1), Some(TokenKind::Ident(_))) =>
             {
@@ -705,6 +776,7 @@ impl Parser {
             }
             TokenKind::IntLit(i) => Ok(Expr::Int(i, tok.span)),
             TokenKind::RawTex(tex) => Ok(Expr::Tex(tex, tok.span)),
+            TokenKind::InterpString(parts) => self.parse_interp_string(parts, tok.span),
             TokenKind::Minus => {
                 let inner = self.parse_primary()?;
                 let sp = tok.span.merge(inner.span());
