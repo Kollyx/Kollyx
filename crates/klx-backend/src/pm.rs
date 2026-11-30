@@ -1833,9 +1833,9 @@ pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), D
     })?;
 
     println!(
-        "📦 Velluym listening on http://{}\n   \
-         ├─ Web Portal:   https://{}/\n   \
-         ├─ Index API:    http://{}/index.json\n   \
+        "📦 Vellyum listening on http://{}\n   \
+         ├─ Web Portal:   http://{}/\n   \
+         ├─ Index API:    http://{}/api/index.json\n   \
          ├─ Publish API:  POST http://{}/publish\n   \
          └─ Storage Dir:  {}\n",
         addr,

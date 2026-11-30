@@ -317,7 +317,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "doc", "bundle", "publish", "install", "search", "registry", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "help"];
+                let cmds = ["build", "init", "doc", "bundle", "capsule", "publish", "install", "search", "yank", "registry", "keygen", "trust", "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -327,7 +327,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `publish`, `install`, `search`, `registry`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `help`");
                 }
                 return Err(diag);
             }
@@ -627,6 +627,20 @@ fn apply_flag(
                 "--output",
                 "--target",
                 "--define",
+                "--key",
+                "--kem-key",
+                "--encrypt-for",
+                "--private",
+                "--require-pqc",
+                "--trust-store",
+                "--list",
+                "--remove",
+                "--hash",
+                "--as",
+                "--bib",
+                "--reason",
+                "--undo",
+                "--dark",
                 "--format",
                 "--help",
             ];
