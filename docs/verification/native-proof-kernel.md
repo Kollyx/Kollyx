@@ -39,7 +39,14 @@ Normalization by evaluation (NbE) computes normal forms using β-reduction for f
 
 ## Test Coverage
 
-The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, and implicit cumulativity.
+The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, implicit cumulativity, and universe parameters out of scope (in `Const` arguments and in declarations).
+
+Two current limits are pinned by tests:
+
+- **No η-rule.** A function `f` and its expansion `λ x. f x` are not definitionally equal; β still identifies them once applied to an argument.
+- **Nesting depth.** Checking, evaluation, and readback recurse on the term structure. On a 1 MiB stack (Rust's default for WebAssembly), debug builds overflow between 100 and 150 nested applications and release builds between 400 and 1000. The test pins 100 levels.
+
+CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 

@@ -349,3 +349,115 @@ fn declarations_are_checked_before_the_environment_changes() {
         }
     );
 }
+
+#[test]
+fn rejects_out_of_range_universe_arguments_and_declarations() {
+    let mut kernel = Kernel::new();
+    let sort_u = sort(&mut kernel, Level::Param(0));
+    kernel.declare_axiom("Carrier", 1, sort_u).unwrap();
+
+    // `Carrier.{u1}` with a single parameter in scope.
+    let escaping = constant(&mut kernel, "Carrier", vec![Level::Param(1)]);
+    assert_eq!(
+        kernel.infer(escaping, 1).unwrap_err().kind,
+        ErrorKind::UnboundUniverse(1)
+    );
+    // The same parameter hidden inside `max` / `succ` is still caught.
+    let nested = constant(
+        &mut kernel,
+        "Carrier",
+        vec![Level::Zero.max(Level::Param(2).succ())],
+    );
+    assert_eq!(
+        kernel.infer(nested, 2).unwrap_err().kind,
+        ErrorKind::UnboundUniverse(2)
+    );
+    kernel.infer(nested, 3).unwrap();
+
+    // A declaration may only mention its own universe parameters, and a
+    // rejected declaration leaves the environment unchanged.
+    let sort_v = sort(&mut kernel, Level::Param(1));
+    assert_eq!(
+        kernel.declare_axiom("Escapes", 1, sort_v).unwrap_err().kind,
+        ErrorKind::UnboundUniverse(1)
+    );
+    let escapes = constant(&mut kernel, "Escapes", vec![Level::Zero]);
+    assert_eq!(
+        kernel.infer(escapes, 0).unwrap_err().kind,
+        ErrorKind::UnknownConstant("Escapes".into())
+    );
+}
+
+/// Documents current behaviour: conversion has no η-rule, so a function and
+/// its η-expansion are different. Flip this test when η is added.
+#[test]
+fn conversion_has_no_eta_rule_yet() {
+    let mut kernel = Kernel::new();
+    let prop = sort(&mut kernel, Level::Zero);
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p = constant(&mut kernel, "P", vec![]);
+    let p_to_p = pi(&mut kernel, p, p);
+    kernel.declare_axiom("f", 0, p_to_p).unwrap();
+    let f = constant(&mut kernel, "f", vec![]);
+
+    let [v0] = vars(&mut kernel);
+    let f_x = app(&mut kernel, f, v0);
+    let expanded = lam(&mut kernel, p, f_x);
+    kernel.check(expanded, p_to_p, 0).unwrap();
+    assert!(!kernel.definitionally_equal(f, expanded, 0).unwrap());
+    // β still identifies the expansion applied to an argument with `f` applied to it.
+    kernel.declare_axiom("x", 0, p).unwrap();
+    let x = constant(&mut kernel, "x", vec![]);
+    let left = app(&mut kernel, expanded, x);
+    let right = app(&mut kernel, f, x);
+    assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+}
+
+/// `id P (id P (… (id P p)))` nested `depth` times, checked on a thread whose
+/// stack matches Rust's default WebAssembly stack (1 MiB).
+fn check_nested_identity(depth: usize) -> std::thread::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let mut kernel = Kernel::new();
+            let sort_u = sort(&mut kernel, Level::Param(0));
+            let [v0, v1] = vars(&mut kernel);
+            let ty = bind(&mut kernel, &[sort_u, v0], v1, pi);
+            let body = bind(&mut kernel, &[sort_u, v0], v0, lam);
+            kernel.define("id", 1, ty, body).unwrap();
+
+            let prop = sort(&mut kernel, Level::Zero);
+            kernel.declare_axiom("P", 0, prop).unwrap();
+            let p = constant(&mut kernel, "P", vec![]);
+            kernel.declare_axiom("p", 0, p).unwrap();
+            let id = constant(&mut kernel, "id", vec![Level::Zero]);
+            let id_p = app(&mut kernel, id, p);
+            let mut term = constant(&mut kernel, "p", vec![]);
+            for _ in 0..depth {
+                term = app(&mut kernel, id_p, term);
+            }
+            kernel.check(term, p, 0).unwrap();
+            let normal = kernel.normalize(term, 0).unwrap();
+            assert_eq!(
+                kernel.term(normal),
+                Some(&Term::Const {
+                    name: "p".into(),
+                    levels: vec![]
+                })
+            );
+        })
+        .unwrap()
+        .join()
+}
+
+/// Checking, evaluation and readback recurse on the term structure, so nesting
+/// depth is bounded by the stack. Measured on a 1 MiB stack: debug builds
+/// overflow between 100 and 150 levels, release builds between 400 and 1000.
+/// This pins the depth that must keep fitting (in the debug builds CI runs);
+/// raise it once checking no longer recurses per level.
+#[test]
+fn checks_deeply_nested_terms_within_a_wasm_sized_stack() {
+    check_nested_identity(KERNEL_DEPTH_BUDGET).unwrap();
+}
+
+const KERNEL_DEPTH_BUDGET: usize = 100;

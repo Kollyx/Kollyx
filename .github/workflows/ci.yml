@@ -38,3 +38,19 @@ jobs:
         env:
           KOLLYX_TRUST_STORE: ${{ runner.temp }}/kollyx-trusted_keys.toml
         run: cargo test --workspace --locked
+
+  kernel-wasm:
+    name: Kernel (wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      # `klx-kernel` is `no_std` + `alloc` so proofs can be checked in the browser.
+      - name: Build klx-kernel for WebAssembly
+        run: cargo build -p klx-kernel --target wasm32-unknown-unknown --locked --release
