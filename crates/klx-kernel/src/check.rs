@@ -1,8 +1,12 @@
-use alloc::{rc::Rc, string::ToString, vec::Vec};
+use alloc::{
+    rc::Rc,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
-    nbe::{Closure, Value, ValueKind, fresh},
+    nbe::{Closure, TooDeep, Value, ValueKind, fresh},
 };
 
 pub(crate) struct Checker<'a> {
@@ -19,6 +23,11 @@ struct Local {
 
 impl<'a> Checker<'a> {
     pub(crate) fn new(kernel: &'a mut Kernel, universe_params: usize) -> Self {
+        // Every public entry point starts a fresh checker: stack use is measured
+        // from here, and a previous run that panicked must not leave a stale
+        // depth behind.
+        kernel.depth.set(0);
+        kernel.stack_base.set(crate::stack_position());
         Self {
             kernel,
             universe_params,
@@ -29,17 +38,19 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn infer_closed(&mut self, term: TermId) -> Result<TermId, Error> {
         let ty = self.infer(term)?;
-        Ok(self.kernel.quote(&ty, 0))
+        self.quote(term, &ty, 0)
     }
 
     pub(crate) fn check_closed(&mut self, term: TermId, ty: TermId) -> Result<(), Error> {
         self.infer_sort(ty)?;
-        self.check(term, &self.eval(ty))
+        let expected = self.eval(ty)?;
+        self.check(term, &expected)
     }
 
     pub(crate) fn normalize(&mut self, term: TermId) -> Result<TermId, Error> {
         self.infer(term)?;
-        Ok(self.kernel.quote(&self.eval(term), 0))
+        let value = self.eval(term)?;
+        self.quote(term, &value, 0)
     }
 
     pub(crate) fn definitionally_equal(
@@ -49,8 +60,12 @@ impl<'a> Checker<'a> {
     ) -> Result<bool, Error> {
         let left_ty = self.infer(left)?;
         let right_ty = self.infer(right)?;
-        Ok(self.kernel.convert(&left_ty, &right_ty, 0)
-            && self.kernel.convert(&self.eval(left), &self.eval(right), 0))
+        if !self.convert(left, &left_ty, &right_ty)? {
+            return Ok(false);
+        }
+        let left_value = self.eval(left)?;
+        let right_value = self.eval(right)?;
+        self.convert(left, &left_value, &right_value)
     }
 
     pub(crate) fn infer_sort(&mut self, term: TermId) -> Result<Level, Error> {
@@ -64,7 +79,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Runs one nested checking step under the kernel's depth bound.
+    fn step<T>(
+        &mut self,
+        term: TermId,
+        body: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if self.kernel.enter().is_err() {
+            return Err(self.too_deep(term));
+        }
+        let result = body(self);
+        self.kernel.leave();
+        result
+    }
+
     fn infer(&mut self, term: TermId) -> Result<Value, Error> {
+        self.step(term, |checker| checker.infer_step(term))
+    }
+
+    fn infer_step(&mut self, term: TermId) -> Result<Value, Error> {
         let syntax = self
             .kernel
             .term(term)
@@ -84,20 +117,21 @@ impl<'a> Checker<'a> {
             }
             Term::Pi { domain, codomain } => {
                 let domain_level = self.infer_sort(domain)?;
+                let domain_value = self.eval(domain)?;
                 let var = fresh(self.locals.len());
-                let codomain_level =
-                    self.with_local(domain, self.eval(domain), var, |checker| {
-                        checker.infer_sort(codomain)
-                    })?;
+                let codomain_level = self.with_local(domain, domain_value, var, |checker| {
+                    checker.infer_sort(codomain)
+                })?;
                 Ok(Rc::new(ValueKind::Sort(domain_level.imax(codomain_level))))
             }
             Term::Lam { domain, body } => {
                 self.infer_sort(domain)?;
-                let domain_value = self.eval(domain);
+                let domain_value = self.eval(domain)?;
                 let var = fresh(self.locals.len());
                 let codomain = self.with_local(domain, domain_value.clone(), var, |checker| {
                     let body_ty = checker.infer(body)?;
-                    Ok(checker.kernel.quote(&body_ty, checker.locals.len()))
+                    let binders = checker.locals.len();
+                    checker.quote(body, &body_ty, binders)
                 })?;
                 Ok(Rc::new(ValueKind::Pi(
                     domain_value,
@@ -111,7 +145,8 @@ impl<'a> Checker<'a> {
                     return Err(self.error(function, ErrorKind::ExpectedFunction { found }));
                 };
                 self.check(argument, domain)?;
-                Ok(codomain.apply(self.kernel, self.eval(argument)))
+                let argument_value = self.eval(argument)?;
+                self.apply(argument, codomain, argument_value)
             }
             Term::Let { ty, value, body } => {
                 self.with_let(ty, value, |checker| checker.infer(body))
@@ -134,20 +169,27 @@ impl<'a> Checker<'a> {
                 for level in &levels {
                     self.check_level(term, level)?;
                 }
-                Ok(self.kernel.eval(decl.ty, &[], &Some(levels.into())))
+                let decl_ty = decl.ty;
+                self.kernel
+                    .eval(decl_ty, &[], &Some(levels.into()))
+                    .map_err(|TooDeep| self.too_deep(term))
             }
         }
     }
 
     fn check(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
+        self.step(term, |checker| checker.check_step(term, expected))
+    }
+
+    fn check_step(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
         match self.kernel.term(term).cloned() {
             Some(Term::Lam { domain, body }) => {
                 if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
                     self.infer_sort(domain)?;
-                    let domain_value = self.eval(domain);
+                    let domain_value = self.eval(domain)?;
                     self.require_equal(domain, &domain_value, expected_domain)?;
                     let var = fresh(self.locals.len());
-                    let body_ty = expected_body.apply(self.kernel, var.clone());
+                    let body_ty = self.apply(term, expected_body, var.clone())?;
                     return self.with_local(domain, domain_value, var, |checker| {
                         checker.check(body, &body_ty)
                     });
@@ -170,9 +212,10 @@ impl<'a> Checker<'a> {
         body: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.infer_sort(annotation)?;
-        let ty = self.eval(annotation);
+        let ty = self.eval(annotation)?;
         self.check(value, &ty)?;
-        self.with_local(annotation, ty, self.eval(value), body)
+        let value = self.eval(value)?;
+        self.with_local(annotation, ty, value, body)
     }
 
     fn with_local<T>(
@@ -190,8 +233,31 @@ impl<'a> Checker<'a> {
         result
     }
 
-    fn eval(&self, term: TermId) -> Value {
-        self.kernel.eval(term, &self.env, &None)
+    // NbE wrappers: a depth failure becomes an error that points at `term`.
+
+    fn eval(&self, term: TermId) -> Result<Value, Error> {
+        self.kernel
+            .eval(term, &self.env, &None)
+            .map_err(|TooDeep| self.too_deep(term))
+    }
+
+    fn apply(&self, term: TermId, closure: &Closure, argument: Value) -> Result<Value, Error> {
+        closure
+            .apply(self.kernel, argument)
+            .map_err(|TooDeep| self.too_deep(term))
+    }
+
+    fn quote(&mut self, term: TermId, value: &Value, binders: usize) -> Result<TermId, Error> {
+        match self.kernel.quote(value, binders) {
+            Ok(quoted) => Ok(quoted),
+            Err(TooDeep) => Err(self.too_deep(term)),
+        }
+    }
+
+    fn convert(&self, term: TermId, left: &Value, right: &Value) -> Result<bool, Error> {
+        self.kernel
+            .convert(left, right, self.locals.len())
+            .map_err(|TooDeep| self.too_deep(term))
     }
 
     fn check_level(&self, term: TermId, level: &Level) -> Result<(), Error> {
@@ -207,7 +273,7 @@ impl<'a> Checker<'a> {
         found: &Value,
         expected: &Value,
     ) -> Result<(), Error> {
-        if self.kernel.convert(found, expected, self.locals.len()) {
+        if self.convert(term, found, expected)? {
             return Ok(());
         }
         let expected = self.describe(expected);
@@ -215,9 +281,23 @@ impl<'a> Checker<'a> {
         Err(self.error(term, ErrorKind::TypeMismatch { expected, found }))
     }
 
-    fn describe(&mut self, value: &Value) -> alloc::string::String {
-        let term = self.kernel.quote(value, self.locals.len());
-        self.kernel.display_term(term).to_string()
+    /// Readable form of a value for an error message. Reading back may itself
+    /// hit the depth bound, which must not mask the original error.
+    fn describe(&mut self, value: &Value) -> String {
+        match self.kernel.quote(value, self.locals.len()) {
+            Ok(term) => self.kernel.display_term(term).to_string(),
+            Err(TooDeep) => "<term too deep to display>".to_string(),
+        }
+    }
+
+    fn too_deep(&self, term: TermId) -> Error {
+        self.error(
+            term,
+            ErrorKind::DepthExceeded {
+                stack_budget: self.kernel.stack_budget,
+                max_depth: self.kernel.max_depth,
+            },
+        )
     }
 
     fn error(&self, term: TermId, kind: ErrorKind) -> Error {

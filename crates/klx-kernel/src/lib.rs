@@ -22,6 +22,7 @@ pub use level::Level;
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::{
+    cell::Cell,
     fmt,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -63,11 +64,40 @@ pub enum Term {
     },
 }
 
+/// Default stack, in bytes, that one kernel call may use below its entry point.
+///
+/// Checking, evaluation, readback and conversion recurse on the structure of
+/// terms and values, and the stack cost of one level varies by term shape and
+/// build profile (several kilobytes per level in unoptimized builds). So the
+/// kernel measures the stack it actually uses and fails with
+/// [`ErrorKind::DepthExceeded`] past this budget, instead of overflowing.
+/// Half of a 1 MiB stack — the default for Rust on WebAssembly — leaves room
+/// for the caller and for building the error. Raise it with
+/// [`Kernel::set_stack_budget`] on a larger stack.
+pub const DEFAULT_STACK_BUDGET: usize = 512 * 1024;
+
+/// Default backstop on nested kernel steps, independent of the stack budget
+/// (e.g. for engines whose call stack is separate from linear memory).
+pub const DEFAULT_MAX_DEPTH: usize = 100_000;
+
 /// An arena of explicit terms and an append-only environment of checked declarations.
 pub struct Kernel {
     arena: usize,
     terms: Vec<Term>,
     globals: BTreeMap<String, Declaration>,
+    max_depth: usize,
+    stack_budget: usize,
+    /// Nested kernel steps currently on the stack.
+    depth: Cell<usize>,
+    /// Stack address at the entry of the current kernel call.
+    stack_base: Cell<usize>,
+}
+
+/// Approximate current stack position: the address of a local.
+#[inline(always)]
+pub(crate) fn stack_position() -> usize {
+    let marker = 0u8;
+    core::hint::black_box(&marker) as *const u8 as usize
 }
 
 struct Declaration {
@@ -97,7 +127,31 @@ impl Kernel {
             arena,
             terms: Vec::new(),
             globals: BTreeMap::new(),
+            max_depth: DEFAULT_MAX_DEPTH,
+            stack_budget: DEFAULT_STACK_BUDGET,
+            depth: Cell::new(0),
+            stack_base: Cell::new(0),
         }
+    }
+
+    /// Bytes of stack a kernel call may use before failing with
+    /// [`ErrorKind::DepthExceeded`]. Keep it well below the stack size of the
+    /// thread that calls the kernel; see [`DEFAULT_STACK_BUDGET`].
+    pub fn set_stack_budget(&mut self, bytes: usize) {
+        self.stack_budget = bytes;
+    }
+
+    pub fn stack_budget(&self) -> usize {
+        self.stack_budget
+    }
+
+    /// Bounds the number of nested kernel steps, in addition to the stack budget.
+    pub fn set_max_depth(&mut self, max_depth: usize) {
+        self.max_depth = max_depth;
+    }
+
+    pub fn max_depth(&self) -> usize {
+        self.max_depth
     }
 
     /// Allocates syntax. Typing and scope are checked when the term is used.
@@ -119,7 +173,11 @@ impl Kernel {
 
     /// Formats explicit syntax using binder indices and universe parameter numbers.
     pub fn display_term(&self, term: TermId) -> impl fmt::Display + '_ {
-        TermDisplay { kernel: self, term }
+        TermDisplay {
+            kernel: self,
+            term,
+            depth: 0,
+        }
     }
 
     /// Infers the normalized type of a term closed over locals, with the given
@@ -243,6 +301,12 @@ pub enum ErrorKind {
         expected: String,
         found: String,
     },
+    /// Checking the term would use more stack than [`Kernel::stack_budget`]
+    /// or more nested steps than [`Kernel::max_depth`].
+    DepthExceeded {
+        stack_budget: usize,
+        max_depth: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -269,6 +333,15 @@ impl fmt::Display for Error {
             ErrorKind::ExpectedFunction { found } => {
                 write!(f, "expected a function type, found {found}")?
             }
+            ErrorKind::DepthExceeded {
+                stack_budget,
+                max_depth,
+            } => write!(
+                f,
+                "term nests too deeply for the kernel limits ({} KiB of stack, {max_depth} nested steps); \
+                 raise them with `Kernel::set_stack_budget` / `Kernel::set_max_depth` on a larger stack",
+                stack_budget / 1024
+            )?,
             ErrorKind::TypeMismatch { expected, found } => {
                 write!(f, "type mismatch: expected {expected}, found {found}")?;
             }
@@ -285,14 +358,25 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
+/// Subterms nested deeper than this print as `…`, keeping messages short and the stack bounded.
+const DISPLAY_DEPTH: usize = 32;
+
 struct TermDisplay<'a> {
     kernel: &'a Kernel,
     term: TermId,
+    depth: usize,
 }
 
 impl fmt::Display for TermDisplay<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let show = |id| self.kernel.display_term(id);
+        if self.depth >= DISPLAY_DEPTH {
+            return f.write_str("…");
+        }
+        let show = |term| TermDisplay {
+            kernel: self.kernel,
+            term,
+            depth: self.depth + 1,
+        };
         match self.kernel.term(self.term) {
             Some(Term::Var(index)) => write!(f, "#{index}"),
             Some(Term::Sort(Level::Zero)) => f.write_str("Prop"),

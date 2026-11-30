@@ -37,14 +37,33 @@ Normalization by evaluation (NbE) computes normal forms using β-reduction for f
 
 `infer` returns a normalized type, `check` compares a term against a well-formed type, `normalize` reads back a checked term's normal form, and `definitionally_equal` compares checked terms by their types and values. These methods take terms closed over local variables and the number of universe parameters in scope. Errors identify the offending term and report its local context.
 
+## Depth limits
+
+Checking, evaluation, readback, and conversion recurse on the structure of terms and values, and the stack cost of one level depends on the term's shape and on the build profile. The kernel therefore measures the stack it uses during each call and fails with `ErrorKind::DepthExceeded` instead of overflowing the stack — which, in a browser, would crash the page without an error message.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Kernel::set_stack_budget(bytes)` | `DEFAULT_STACK_BUDGET` = 512 KiB | Stack one kernel call may use below its entry point: half of a 1 MiB stack, Rust's default on WebAssembly. |
+| `Kernel::set_max_depth(steps)` | `DEFAULT_MAX_DEPTH` = 100 000 | Backstop on nested steps, for engines whose call stack is separate from linear memory. |
+
+With the default budget, the tests measured how deeply terms can nest before the error:
+
+| Build | Nested levels that fit |
+| --- | --- |
+| Debug (unoptimized) | about 40–60 (applications and `let` chains are the costliest) |
+| Release | about 200–400 or more |
+
+A host on a larger stack can raise the budget; keep it well below the thread's stack size. The error is reported as soon as the limit is reached, never as a partial result, so it cannot make a check or a conversion succeed. Error messages print subterms nested deeper than 32 levels as `…`.
+
 ## Test Coverage
 
 The tests cover identity, modus ponens, hypothetical syllogism, reduction through polymorphic definitions, and rejection of malformed terms, `Type : Type`, implicit cumulativity, and universe parameters out of scope (in `Const` arguments and in declarations).
 
-Two current limits are pinned by tests:
+The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms.
+
+One current limit is pinned by a test:
 
 - **No η-rule.** A function `f` and its expansion `λ x. f x` are not definitionally equal; β still identifies them once applied to an argument.
-- **Nesting depth.** Checking, evaluation, and readback recurse on the term structure. On a 1 MiB stack (Rust's default for WebAssembly), debug builds overflow between 100 and 150 nested applications and release builds between 400 and 1000. The test pins 100 levels.
 
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 

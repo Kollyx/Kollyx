@@ -1,4 +1,4 @@
-use klx_kernel::{ErrorKind, Kernel, Level, Term, TermId};
+use klx_kernel::{DEFAULT_MAX_DEPTH, DEFAULT_STACK_BUDGET, ErrorKind, Kernel, Level, Term, TermId};
 
 fn sort(kernel: &mut Kernel, level: Level) -> TermId {
     kernel.alloc(Term::Sort(level))
@@ -413,51 +413,177 @@ fn conversion_has_no_eta_rule_yet() {
     assert!(kernel.definitionally_equal(left, right, 0).unwrap());
 }
 
-/// `id P (id P (… (id P p)))` nested `depth` times, checked on a thread whose
-/// stack matches Rust's default WebAssembly stack (1 MiB).
-fn check_nested_identity(depth: usize) -> std::thread::Result<()> {
-    std::thread::Builder::new()
-        .stack_size(1 << 20)
-        .spawn(move || {
-            let mut kernel = Kernel::new();
-            let sort_u = sort(&mut kernel, Level::Param(0));
-            let [v0, v1] = vars(&mut kernel);
-            let ty = bind(&mut kernel, &[sort_u, v0], v1, pi);
-            let body = bind(&mut kernel, &[sort_u, v0], v0, lam);
-            kernel.define("id", 1, ty, body).unwrap();
+/// Rust's default stack size on WebAssembly.
+const WASM_STACK: usize = 1 << 20;
 
-            let prop = sort(&mut kernel, Level::Zero);
-            kernel.declare_axiom("P", 0, prop).unwrap();
-            let p = constant(&mut kernel, "P", vec![]);
-            kernel.declare_axiom("p", 0, p).unwrap();
-            let id = constant(&mut kernel, "id", vec![Level::Zero]);
-            let id_p = app(&mut kernel, id, p);
-            let mut term = constant(&mut kernel, "p", vec![]);
-            for _ in 0..depth {
-                term = app(&mut kernel, id_p, term);
-            }
-            kernel.check(term, p, 0).unwrap();
-            let normal = kernel.normalize(term, 0).unwrap();
-            assert_eq!(
-                kernel.term(normal),
-                Some(&Term::Const {
-                    name: "p".into(),
-                    levels: vec![]
-                })
-            );
-        })
+fn on_stack<T: Send + 'static>(size: usize, f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(size)
+        .spawn(f)
         .unwrap()
         .join()
+        .unwrap()
 }
 
-/// Checking, evaluation and readback recurse on the term structure, so nesting
-/// depth is bounded by the stack. Measured on a 1 MiB stack: debug builds
-/// overflow between 100 and 150 levels, release builds between 400 and 1000.
-/// This pins the depth that must keep fitting (in the debug builds CI runs);
-/// raise it once checking no longer recurses per level.
+/// Ways a term can nest: each exercises a different recursion in the kernel.
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    /// `id P (id P (… p))`: inference, β-reduction and δ-unfolding of `id`.
+    Applications,
+    /// `λ (_ : P). λ (_ : P). … #0`: readback of the inferred Π type.
+    Lambdas,
+    /// `P → P → … → P`: sort inference under binders.
+    Products,
+    /// `let _ : P := p; let … ; #0`: ζ-reduction and checking under lets.
+    Lets,
+    /// `d_n := d_{n-1}`, …, `d_0 := p`: each definition is shallow, but
+    /// normalizing `d_n` unfolds the whole chain (δ).
+    Definitions,
+}
+
+const SHAPES: [Shape; 5] = [
+    Shape::Applications,
+    Shape::Lambdas,
+    Shape::Products,
+    Shape::Lets,
+    Shape::Definitions,
+];
+
+/// Builds a term nested `depth` levels deep, then checks and normalizes it.
+fn check_shape(kernel: &mut Kernel, shape: Shape, depth: usize) -> Result<(), ErrorKind> {
+    let prop = sort(kernel, Level::Zero);
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p = constant(kernel, "P", vec![]);
+    kernel.declare_axiom("p", 0, p).unwrap();
+    let proof = constant(kernel, "p", vec![]);
+    let [v0, v1] = vars(kernel);
+
+    let (term, ty) = match shape {
+        Shape::Applications => {
+            let sort_u = sort(kernel, Level::Param(0));
+            let id_ty = bind(kernel, &[sort_u, v0], v1, pi);
+            let id_body = bind(kernel, &[sort_u, v0], v0, lam);
+            kernel.define("id", 1, id_ty, id_body).unwrap();
+            let id = constant(kernel, "id", vec![Level::Zero]);
+            let id_p = app(kernel, id, p);
+            let term = (0..depth).fold(proof, |term, _| app(kernel, id_p, term));
+            (term, Some(p))
+        }
+        Shape::Lambdas => (
+            (0..depth.max(1)).fold(v0, |body, _| lam(kernel, p, body)),
+            None,
+        ),
+        Shape::Products => (
+            (0..depth).fold(p, |body, _| pi(kernel, p, body)),
+            Some(prop),
+        ),
+        Shape::Lets => {
+            let term = (0..depth.max(1)).fold(v0, |body, _| {
+                kernel.alloc(Term::Let {
+                    ty: p,
+                    value: proof,
+                    body,
+                })
+            });
+            (term, Some(p))
+        }
+        Shape::Definitions => {
+            let mut previous = String::from("p");
+            for index in 0..depth {
+                let name = format!("d{index}");
+                let body = constant(kernel, &previous, vec![]);
+                kernel
+                    .define(name.as_str(), 0, p, body)
+                    .map_err(|e| e.kind)?;
+                previous = name;
+            }
+            (constant(kernel, &previous, vec![]), Some(p))
+        }
+    };
+    match ty {
+        Some(ty) => kernel.check(term, ty, 0),
+        None => kernel.infer(term, 0).map(|_| ()),
+    }
+    .map_err(|e| e.kind)?;
+    kernel.normalize(term, 0).map(|_| ()).map_err(|e| e.kind)
+}
+
+fn is_depth_error(kind: &ErrorKind) -> bool {
+    matches!(kind, ErrorKind::DepthExceeded { .. })
+}
+
+/// Nesting that fits the default stack budget in every build profile.
+const MODERATE_DEPTH: usize = 40;
+
 #[test]
-fn checks_deeply_nested_terms_within_a_wasm_sized_stack() {
-    check_nested_identity(KERNEL_DEPTH_BUDGET).unwrap();
+fn moderately_nested_terms_fit_the_default_budget() {
+    for shape in SHAPES {
+        on_stack(WASM_STACK, move || {
+            let mut kernel = Kernel::new();
+            check_shape(&mut kernel, shape, MODERATE_DEPTH)
+                .unwrap_or_else(|kind| panic!("{shape:?} at depth {MODERATE_DEPTH}: {kind:?}"));
+        });
+    }
 }
 
-const KERNEL_DEPTH_BUDGET: usize = 100;
+/// Deep terms must be rejected with an error on a WebAssembly-sized stack,
+/// never by overflowing it — in the unoptimized builds CI runs, too.
+#[test]
+fn deep_terms_fail_with_a_depth_error_instead_of_overflowing() {
+    for shape in SHAPES {
+        let kind = on_stack(WASM_STACK, move || {
+            let mut kernel = Kernel::new();
+            check_shape(&mut kernel, shape, 3_000).unwrap_err()
+        });
+        assert_eq!(
+            kind,
+            ErrorKind::DepthExceeded {
+                stack_budget: DEFAULT_STACK_BUDGET,
+                max_depth: DEFAULT_MAX_DEPTH,
+            },
+            "{shape:?}"
+        );
+    }
+}
+
+#[test]
+fn depth_errors_explain_the_limits_and_leave_the_kernel_usable() {
+    let mut kernel = Kernel::new();
+    kernel.set_max_depth(16);
+    assert_eq!(kernel.max_depth(), 16);
+    let error = check_shape(&mut kernel, Shape::Applications, 64).unwrap_err();
+    assert!(is_depth_error(&error), "{error:?}");
+
+    // The failed check does not leak depth into later ones.
+    let prop = sort(&mut kernel, Level::Zero);
+    let type0 = sort(&mut kernel, Level::Zero.succ());
+    for _ in 0..4 {
+        kernel.check(prop, type0, 0).unwrap();
+    }
+
+    let p = constant(&mut kernel, "P", vec![]);
+    let deep = (0..64).fold(p, |body, _| pi(&mut kernel, p, body));
+    let message = kernel.infer(deep, 0).unwrap_err().to_string();
+    assert!(message.contains("16 nested steps"), "{message}");
+    assert!(message.contains("set_stack_budget"), "{message}");
+
+    // A tiny stack budget is enforced as well.
+    let mut kernel = Kernel::new();
+    kernel.set_stack_budget(32 * 1024);
+    assert_eq!(kernel.stack_budget(), 32 * 1024);
+    let error = check_shape(&mut kernel, Shape::Products, 2_000).unwrap_err();
+    assert!(is_depth_error(&error), "{error:?}");
+}
+
+/// A host with a larger stack can raise the budget and check deeper terms.
+#[test]
+fn raising_the_budget_admits_deeper_terms_on_a_larger_stack() {
+    for shape in SHAPES {
+        on_stack(64 << 20, move || {
+            let mut kernel = Kernel::new();
+            kernel.set_stack_budget(48 << 20);
+            check_shape(&mut kernel, shape, 400)
+                .unwrap_or_else(|kind| panic!("{shape:?} at depth 400: {kind:?}"));
+        });
+    }
+}
