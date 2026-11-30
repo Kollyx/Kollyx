@@ -1,0 +1,37 @@
+import "std:sets";
+import "std:function";
+
+// Extensionality. Both are axioms here, as `propext` is in Lean (Lean derives `funext`
+// from quotients, which this kernel does not have). `kollyx prove` lists them where used.
+assume propext(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): P = Q;
+assume funext levels(u, v)(implicit A: Sort[u], implicit B: A -> Sort[v], implicit f: given(x: A) -> B(x),
+    implicit g: given(x: A) -> B(x), h: given(x: A) -> f(x) = g(x)): f = g;
+
+claim funext_iff levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], f: A -> B, g: A -> B):
+    Iff(f = g, given(x: A) -> f(x) = g(x)) =>
+    Iff.intro(fn(h, x) => congrFun(h, x), fn(h) => funext(h));
+
+claim propext_iff(P: Prop, Q: Prop): Iff(P = Q, Iff(P, Q)) =>
+    Iff.intro(fn(h) => Iff.of_eq(h), fn(h) => propext(h));
+
+claim eq_true_of(implicit P: Prop, h: P): P = True => propext(Iff.intro(fn(p) => True.intro, fn(t) => h));
+claim eq_false_of(implicit P: Prop, h: Not(P)): P = False => propext(Iff.intro(h, fn(f) => False.elim(f)));
+
+// Extensional sets: equivalent sets are equal.
+claim Set.ext levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), h: Set.Equiv(s, t)): s = t =>
+    funext(fn(x) => propext(h(x)));
+
+claim Set.union_comm_eq levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.union(s, t) = Set.union(t, s) =>
+    Set.ext(Set.union_comm(s, t));
+claim Set.inter_comm_eq levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.inter(s, t) = Set.inter(t, s) =>
+    Set.ext(Set.inter_comm(s, t));
+claim Set.subset_antisymm_eq levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A),
+    st: Set.Subset(s, t), ts: Set.Subset(t, s)): s = t => Set.ext(Set.subset_antisymm(st, ts));
+
+claim Set.subsetPartialOrder levels(u)(A: Type[u]): PartialOrder(Set(A), Set.Subset) =>
+    PartialOrder.laws(Set(A), fn(s, t) => Set.Subset(s, t), Set.subsetPreorder(A),
+        fn(s, t, st, ts) => Set.subset_antisymm_eq(st, ts));
+
+// A left inverse composes to the identity function.
+claim Function.LeftInverse.comp_eq_id levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit g: B -> A,
+    implicit f: A -> B, h: Function.LeftInverse(g, f)): Function.comp(g, f) = Function.id => funext(h);

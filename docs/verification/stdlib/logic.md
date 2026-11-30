@@ -10,7 +10,7 @@ import "std:logic";
 | --- | --- |
 | **Source** | [`stdlib/logic.kxp`](../../../crates/klx-proof/stdlib/logic.kxp) |
 | **Depends on** | [`std:eq`](eq.md) |
-| **Used by** | [`std:classical`](classical.md), [`std:function`](function.md), [`std:products`](products.md), [`std:naturals`](naturals.md), [`std:algebra`](algebra.md), [`std:sets`](sets.md), [`std:real`](real.md), [`std:core`](core.md) |
+| **Used by** | [`std:classical`](classical.md), [`std:function`](function.md), [`std:products`](products.md), [`std:naturals`](naturals.md), [`std:algebra`](algebra.md), [`std:sets`](sets.md), [`std:real`](real.md), [`std:relations`](relations.md), [`std:core`](core.md) |
 | **Axioms** | none |
 
 Propositions are types in `Prop`, and a proof of `P` is a value of type `P`. A proof of `P -> Q` is a function from proofs of `P` to proofs of `Q`, and a proof of `given(x: A) -> P(x)` is a function that returns a proof for every `x`.
@@ -112,6 +112,51 @@ These lemmas work for values of any type `A: Sort[u]`, including functions and p
 | `congr(hf, hab)` | `f = g → a = b → f(a) = g(b)` | Both at once. |
 
 `congrArg` is how a fact about a function's output is obtained from an equation, for example `Nat.succ_inj` is `congrArg(Nat.pred, h)` in [`std:naturals`](naturals.md).
+
+## Connective lemmas
+
+Lean's names for the everyday propositional facts. Each `Iff` lemma takes its propositions explicitly.
+
+| Name | Statement |
+| --- | --- |
+| `Or.inl(h)`, `Or.inr(h)` | `Or.left` and `Or.right` with both propositions inferred from the goal. |
+| `And.mk(p, q)` | `And.intro` with both propositions inferred. |
+| `And.imp(f, g, h)`, `Or.imp(f, g, h)` | Map each side of a conjunction or disjunction. |
+| `Or.resolve_right(h, nq)` | `Or(P, Q)` and `Not(Q)` give `P`. |
+| `and_comm`, `or_comm`, `and_assoc`, `or_assoc` | Commutativity and associativity, as `Iff`s. |
+| `and_self`, `or_self`, `and_true`, `or_false`, `and_false`, `or_true` | Idempotence, units, and absorbing elements. |
+| `and_or_left(P, Q, R)` | `Iff(And(P, Or(Q, R)), Or(And(P, Q), And(P, R)))` |
+| `or_and_left(P, Q, R)` | `Iff(Or(P, And(Q, R)), And(Or(P, Q), Or(P, R)))` |
+| `Iff.not`, `Iff.and`, `Iff.or` | `Iff` is a congruence for `Not`, `And`, and `Or`. |
+| `Iff.of_eq(h)` | Equal propositions are equivalent. |
+
+`Nonempty(A)` is the proposition that `A` has an element, introduced with `Nonempty.intro(A, a)`. It is the hypothesis of `Classical.choice`.
+
+## Negation
+
+These are the constructive halves of De Morgan's laws; the classical halves are in [`std:classical`](classical.md).
+
+| Name | Statement |
+| --- | --- |
+| `not_false` | `Not(False)` |
+| `not_or(P, Q)` | `Iff(Not(Or(P, Q)), And(Not(P), Not(Q)))` |
+| `not_and_of_not_or_not(h)` | `Or(Not(P), Not(Q))` gives `Not(And(P, Q))`. |
+| `not_not_not(P)` | `Iff(Not(Not(Not(P))), Not(P))` |
+| `not_not_em(P)` | `Not(Not(Or(P, Not(P))))`: excluded middle cannot be refuted. |
+| `imp_not_comm(h)` | `P -> Not(Q)` gives `Q -> Not(P)`. |
+| `iff_not_self(P)` | `Not(Iff(P, Not(P)))` |
+
+## Quantifiers
+
+| Name | Statement |
+| --- | --- |
+| `Exists.imp(f, h)` | Map the property of a witness. |
+| `not_exists(A, P)` | `Iff(Not(Exists(A, P)), given(a: A) -> Not(P(a)))` |
+| `exists_not_of_not_forall_not(h)` | A counterexample refutes a universal statement. |
+| `forall_and(A, P, Q)` | `given(a) -> And(P(a), Q(a))` is `And` of the two universal statements. |
+| `exists_or(A, P, Q)` | `Exists` distributes over `Or`. |
+| `Eq.congr_left(h)` | `a = b` gives `Iff(a = c, b = c)`. |
+| `ne_comm(h)` | `Not(a = b)` gives `Not(b = a)`. |
 
 ## Examples
 

@@ -773,6 +773,64 @@ fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
+    let tmp = fresh_tmp("klx_cli_mathlib_stdlib");
+    let entry = tmp.join("math.kxp");
+    fs::write(
+        &entry,
+        "import \"std:divisibility\";\n\
+        import \"std:lists\";\n\
+        import \"std:groups\";\n\
+        import \"std:relations\";\n\
+        claim six_even: Nat.Even(add(Nat.two, add(Nat.two, Nat.two))) =>\n\
+            Nat.even_add(Nat.even_mul_two(Nat.one), Nat.even_add(Nat.even_mul_two(Nat.one), Nat.even_mul_two(Nat.one)));\n\
+        claim dvd_chain(a: Nat, b: Nat, c: Nat): Nat.Dvd(a, Nat.mul(Nat.mul(a, b), c)) =>\n\
+            Nat.dvd_mul_of_dvd_left(Nat.dvd_mul_right(a, b), c);\n\
+        claim prime: Nat.Prime(Nat.two) => Nat.prime_two;\n\
+        claim back(xs: List(Nat)): List.reverse(List.reverse(xs)) = xs => List.reverse_reverse(xs);\n\
+        claim bounded(n: Nat): Nat.Le(n, Nat.max(n, Nat.zero)) => Nat.le_max_left(n, Nat.zero);\n\
+        claim cancel(A: Type, op: A -> A -> A, e: A, inv: A -> A, g: Group(A, op, e, inv), a: A):\n\
+            inv(inv(a)) = a => Group.inv_inv(g, a);\n\
+        claim closure(r: Nat -> Nat -> Prop, a: Nat, b: Nat, h: r(a, b)): ReflTransGen(Nat, r, a, b) =>\n\
+            ReflTransGen.single(h);\n",
+    )
+    .unwrap();
+    let prove = || {
+        Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .args(["prove", "math.kxp"])
+            .output()
+            .unwrap()
+    };
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("axioms: "), "{stdout}");
+    for name in ["six_even", "dvd_chain", "prime", "back", "bounded", "cancel", "closure", "Nat.strong_induction"] {
+        assert!(stdout.lines().any(|line| line.contains(name)), "{name}: {stdout}");
+    }
+
+    // Extensionality and choice are axioms, reported wherever they are used.
+    fs::write(
+        &entry,
+        "import \"std:extensionality\";\n\
+        import \"std:classical\";\n\
+        claim sets_equal(s: Set(Nat), t: Set(Nat)): Set.union(s, t) = Set.union(t, s) => Set.union_comm_eq(s, t);\n\
+        define pick(h: Nonempty(Nat)): Nat => Classical.choice(h);\n\
+        claim pointwise(s: Set(Nat), t: Set(Nat)): Set.Equiv(Set.union(s, t), Set.union(t, s)) => Set.union_comm(s, t);\n",
+    )
+    .unwrap();
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
+    assert!(line("sets_equal").contains("funext") && line("sets_equal").contains("propext"), "{stdout}");
+    assert!(line(" pick ").contains("Classical.choice"), "{stdout}");
+    assert!(line("pointwise").contains("(no axioms)"), "{stdout}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 /// Accepts `count` HTTP requests on a free local port, answers `200 OK`, and
 /// returns the port and a handle yielding each request's header block.
 fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {

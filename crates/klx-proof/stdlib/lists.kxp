@@ -1,0 +1,216 @@
+import "std:collections";
+import "std:order";
+
+// Reversal.
+claim List.reverse_append levels(u)(implicit A: Type[u], xs: List(A), ys: List(A)):
+    List.reverse(List.append(xs, ys)) = List.append(List.reverse(ys), List.reverse(xs)) {
+    split xs {
+        case nil { rewrite List.append_nil(List.reverse(ys)); }
+        case cons(h, t, ih) {
+            reshape List.append(List.reverse(List.append(t, ys)), List.cons(A, h, List.nil(A)))
+                = List.append(List.reverse(ys), List.append(List.reverse(t), List.cons(A, h, List.nil(A))));
+            rewrite ih, List.append_assoc(List.reverse(ys), List.reverse(t), List.cons(A, h, List.nil(A)));
+        }
+    }
+}
+
+claim List.reverse_reverse levels(u)(implicit A: Type[u], xs: List(A)): List.reverse(List.reverse(xs)) = xs {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) {
+            reshape List.reverse(List.append(List.reverse(t), List.cons(A, h, List.nil(A)))) = List.cons(A, h, t);
+            rewrite List.reverse_append(List.reverse(t), List.cons(A, h, List.nil(A))), ih;
+        }
+    }
+}
+
+// Map and fold.
+claim List.map_map levels(u, v, w)(implicit A: Type[u], implicit B: Type[v], implicit C: Type[w],
+    g: B -> C, f: A -> B, xs: List(A)): List.map(g, List.map(f, xs)) = List.map(fn(x: A) => g(f(x)), xs) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+claim List.map_reverse levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, xs: List(A)):
+    List.map(f, List.reverse(xs)) = List.reverse(List.map(f, xs)) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) {
+            reshape List.map(f, List.append(List.reverse(t), List.cons(A, h, List.nil(A))))
+                = List.append(List.reverse(List.map(f, t)), List.cons(B, f(h), List.nil(B)));
+            rewrite List.map_append(f, List.reverse(t), List.cons(A, h, List.nil(A))), ih;
+        }
+    }
+}
+claim List.foldRight_append levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B -> B, initial: B,
+    xs: List(A), ys: List(A)):
+    List.foldRight(f, initial, List.append(xs, ys)) = List.foldRight(f, List.foldRight(f, initial, ys), xs) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+// Sums of naturals.
+define List.sum(xs: List(Nat)): Nat => List.foldRight(fn(x, acc) => add(x, acc), Nat.zero, xs);
+
+claim List.sum_nil: List.sum(List.nil(Nat)) = Nat.zero => Eq.refl(Nat.zero);
+claim List.sum_cons(x: Nat, xs: List(Nat)): List.sum(List.cons(Nat, x, xs)) = add(x, List.sum(xs)) =>
+    Eq.refl(add(x, List.sum(xs)));
+claim List.sum_append(xs: List(Nat), ys: List(Nat)): List.sum(List.append(xs, ys)) = add(List.sum(xs), List.sum(ys)) {
+    split xs {
+        case nil { reshape List.sum(ys) = add(Nat.zero, List.sum(ys)); rewrite zero_add(List.sum(ys)); }
+        case cons(h, t, ih) {
+            reshape add(h, List.sum(List.append(t, ys))) = add(add(h, List.sum(t)), List.sum(ys));
+            rewrite ih, Nat.add_assoc(h, List.sum(t), List.sum(ys));
+        }
+    }
+}
+
+// Replicate.
+define List.replicate levels(u)(implicit A: Type[u], n: Nat, value: A): List(A) =>
+    Nat.rec(List.nil(A), fn(k, rest) => List.cons(A, value, rest), n);
+
+claim List.length_replicate levels(u)(implicit A: Type[u], n: Nat, value: A): List.length(List.replicate(n, value)) = n {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
+
+// Membership.
+define List.Mem levels(u)(implicit A: Type[u], x: A, xs: List(A)): Prop =>
+    List.rec(False, fn(head, tail, rest) => Or(x = head, rest), xs);
+
+claim List.not_mem_nil levels(u)(implicit A: Type[u], x: A): Not(List.Mem(x, List.nil(A))) => fn(h) => h;
+claim List.mem_cons_self levels(u)(implicit A: Type[u], x: A, xs: List(A)): List.Mem(x, List.cons(A, x, xs)) =>
+    Or.inl(Eq.refl(x));
+claim List.mem_cons_of_mem levels(u)(implicit A: Type[u], implicit x: A, y: A, implicit xs: List(A), h: List.Mem(x, xs)):
+    List.Mem(x, List.cons(A, y, xs)) => Or.inr(h);
+
+claim List.mem_append_left levels(u)(implicit A: Type[u], x: A, xs: List(A), ys: List(A)):
+    List.Mem(x, xs) -> List.Mem(x, List.append(xs, ys)) {
+    split xs {
+        case nil { take h; conclude False.elim(h); }
+        case cons(h, t, ih) {
+            take m;
+            conclude Or.elim(m, fn(e) => Or.inl(e), fn(r) => Or.inr(ih(r)));
+        }
+    }
+}
+claim List.mem_append_right levels(u)(implicit A: Type[u], x: A, xs: List(A), ys: List(A)):
+    List.Mem(x, ys) -> List.Mem(x, List.append(xs, ys)) {
+    split xs {
+        case nil { take h; recall; }
+        case cons(h, t, ih) { take m; conclude Or.inr(ih(m)); }
+    }
+}
+claim List.mem_append levels(u)(implicit A: Type[u], x: A, xs: List(A), ys: List(A)):
+    List.Mem(x, List.append(xs, ys)) -> Or(List.Mem(x, xs), List.Mem(x, ys)) {
+    split xs {
+        case nil { take h; conclude Or.inr(h); }
+        case cons(h, t, ih) {
+            take m;
+            conclude Or.elim(m, fn(e) => Or.inl(Or.inl(e)),
+                fn(r) => Or.elim(ih(r), fn(l) => Or.inl(Or.inr(l)), fn(k) => Or.inr(k)));
+        }
+    }
+}
+claim List.mem_map_of_mem levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, x: A, xs: List(A)):
+    List.Mem(x, xs) -> List.Mem(f(x), List.map(f, xs)) {
+    split xs {
+        case nil { take h; conclude False.elim(h); }
+        case cons(h, t, ih) {
+            take m;
+            conclude Or.elim(m, fn(e) => Or.inl(congrArg(f, e)), fn(r) => Or.inr(ih(r)));
+        }
+    }
+}
+claim List.mem_reverse levels(u)(implicit A: Type[u], x: A, xs: List(A)):
+    List.Mem(x, xs) -> List.Mem(x, List.reverse(xs)) {
+    split xs {
+        case nil { take h; recall; }
+        case cons(h, t, ih) {
+            take m;
+            conclude Or.elim(m,
+                fn(e) => List.mem_append_right(x, List.reverse(t), List.cons(A, h, List.nil(A)), Or.inl(e)),
+                fn(r) => List.mem_append_left(x, List.reverse(t), List.cons(A, h, List.nil(A)), ih(r)));
+        }
+    }
+}
+
+// Every element satisfies a predicate.
+define List.All levels(u)(implicit A: Type[u], P: A -> Prop, xs: List(A)): Prop =>
+    List.rec(True, fn(head, tail, rest) => And(P(head), rest), xs);
+
+claim List.all_of_forall_mem levels(u)(implicit A: Type[u], P: A -> Prop, xs: List(A)):
+    (given(x: A) -> List.Mem(x, xs) -> P(x)) -> List.All(P, xs) {
+    split xs {
+        case nil { take h; conclude True.intro; }
+        case cons(h, t, ih) {
+            take all;
+            conclude And.mk(all(h, Or.inl(Eq.refl(h))), ih(fn(x, m) => all(x, Or.inr(m))));
+        }
+    }
+}
+claim List.All.append levels(u)(implicit A: Type[u], P: A -> Prop, xs: List(A), ys: List(A)):
+    List.All(P, xs) -> List.All(P, ys) -> List.All(P, List.append(xs, ys)) {
+    split xs {
+        case nil { take a, b; recall; }
+        case cons(h, t, ih) { take a, b; conclude And.mk(And.left(a), ih(And.right(a), b)); }
+    }
+}
+
+// Filter.
+claim List.length_filter_le levels(u)(implicit A: Type[u], keep: A -> Bool, xs: List(A)):
+    Nat.Le(List.length(List.filter(keep, xs)), List.length(xs)) {
+    split xs {
+        case nil { conclude Nat.Le.zero(Nat.zero); }
+        case cons(h, t, ih) {
+            conclude (fn(b) => Bool.rec(Nat.le_step(ih), Nat.Le.succ(ih), b)
+                : given(b: Bool) -> Nat.Le(List.length(Bool.ifThenElse(b, List.cons(A, h, List.filter(keep, t)),
+                    List.filter(keep, t))), Nat.succ(List.length(t))))(keep(h));
+        }
+    }
+}
+claim List.filter_append levels(u)(implicit A: Type[u], keep: A -> Bool, xs: List(A), ys: List(A)):
+    List.filter(keep, List.append(xs, ys)) = List.append(List.filter(keep, xs), List.filter(keep, ys)) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) {
+            reshape Bool.ifThenElse(keep(h), List.cons(A, h, List.filter(keep, List.append(t, ys))),
+                    List.filter(keep, List.append(t, ys)))
+                = List.append(Bool.ifThenElse(keep(h), List.cons(A, h, List.filter(keep, t)), List.filter(keep, t)),
+                    List.filter(keep, ys));
+            rewrite ih, ih;
+            conclude (fn(b) => Bool.rec(Eq.refl(List.append(List.filter(keep, t), List.filter(keep, ys))),
+                    Eq.refl(List.cons(A, h, List.append(List.filter(keep, t), List.filter(keep, ys)))), b)
+                : given(b: Bool) -> Bool.ifThenElse(b, List.cons(A, h, List.append(List.filter(keep, t), List.filter(keep, ys))),
+                    List.append(List.filter(keep, t), List.filter(keep, ys)))
+                = List.append(Bool.ifThenElse(b, List.cons(A, h, List.filter(keep, t)), List.filter(keep, t)),
+                    List.filter(keep, ys)))(keep(h));
+        }
+    }
+}
+
+// Take and drop.
+define List.take levels(u)(implicit A: Type[u], n: Nat, xs: List(A)): List(A) =>
+    (Nat.rec(fn(ys) => List.nil(A),
+        fn(k, rest) => fn(ys) => List.rec(List.nil(A), fn(h, t, ih) => List.cons(A, h, rest(t)), ys), n)
+        : List(A) -> List(A))(xs);
+define List.drop levels(u)(implicit A: Type[u], n: Nat, xs: List(A)): List(A) =>
+    (Nat.rec(fn(ys) => ys, fn(k, rest) => fn(ys) => List.rec(List.nil(A), fn(h, t, ih) => rest(t), ys), n)
+        : List(A) -> List(A))(xs);
+
+claim List.take_append_drop levels(u)(implicit A: Type[u], n: Nat, xs: List(A)):
+    List.append(List.take(n, xs), List.drop(n, xs)) = xs =>
+    (Nat.rec(
+        fn(ys) => Eq.refl(ys),
+        fn(k, ih) => fn(ys) => (List.rec(
+            Eq.refl(List.nil(A)),
+            fn(h, t, rest) => congrArg(fn(zs) => List.cons(A, h, zs), ih(t)),
+            ys
+        ) : List.append(List.take(Nat.succ(k), ys), List.drop(Nat.succ(k), ys)) = ys),
+        n
+    ) : given(ys: List(A)) -> List.append(List.take(n, ys), List.drop(n, ys)) = ys)(xs);

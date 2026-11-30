@@ -1,6 +1,13 @@
 import "std:core";
+import "std:bool";
+import "std:order";
+import "std:divisibility";
+import "std:lists";
+import "std:relations";
 import "std:algebra";
+import "std:groups";
 import "std:sets";
 import "std:real";
 import "std:linalg";
 import "std:classical";
+import "std:extensionality";

@@ -1,0 +1,120 @@
+import "std:order";
+
+// Divisibility: `Nat.Dvd(a, b)` says that `a` divides `b`.
+define Nat.Dvd(a: Nat, b: Nat): Prop => Exists(Nat, fn(c) => b = Nat.mul(a, c));
+
+claim Nat.Dvd.intro(implicit a: Nat, implicit b: Nat, c: Nat, h: b = Nat.mul(a, c)): Nat.Dvd(a, b) =>
+    Exists.intro(Nat, fn(x) => b = Nat.mul(a, x), c, h);
+
+claim Nat.dvd_refl(a: Nat): Nat.Dvd(a, a) => Nat.Dvd.intro(Nat.one, Eq.symm(Nat.mul_one(a)));
+claim Nat.dvd_zero(a: Nat): Nat.Dvd(a, Nat.zero) => Nat.Dvd.intro(Nat.zero, Eq.refl(Nat.zero));
+claim Nat.one_dvd(a: Nat): Nat.Dvd(Nat.one, a) => Nat.Dvd.intro(a, Eq.symm(Nat.one_mul(a)));
+claim Nat.dvd_mul_right(a: Nat, b: Nat): Nat.Dvd(a, Nat.mul(a, b)) => Nat.Dvd.intro(b, Eq.refl(Nat.mul(a, b)));
+claim Nat.dvd_mul_left(a: Nat, b: Nat): Nat.Dvd(a, Nat.mul(b, a)) => Nat.Dvd.intro(b, Nat.mul_comm(b, a));
+
+claim Nat.dvd_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, c)): Nat.Dvd(a, c) =>
+    Exists.elim(h1, fn(d, hd) => Exists.elim(h2, fn(e, he) =>
+        Nat.Dvd.intro(Nat.mul(d, e),
+            Eq.trans(he, Eq.trans(congrArg(fn(x) => Nat.mul(x, e), hd), Nat.mul_assoc(a, d, e))))));
+
+claim Nat.dvd_add(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(a, c)):
+    Nat.Dvd(a, add(b, c)) =>
+    Exists.elim(h1, fn(d, hd) => Exists.elim(h2, fn(e, he) =>
+        Nat.Dvd.intro(add(d, e),
+            Eq.trans(congrArg(fn(x) => add(x, c), hd),
+                Eq.trans(congrArg(fn(x) => add(Nat.mul(a, d), x), he), Eq.symm(Nat.left_distrib(a, d, e)))))));
+
+claim Nat.dvd_mul_of_dvd_left(implicit a: Nat, implicit b: Nat, h: Nat.Dvd(a, b), c: Nat): Nat.Dvd(a, Nat.mul(b, c)) =>
+    Nat.dvd_trans(h, Nat.dvd_mul_right(b, c));
+claim Nat.dvd_mul_of_dvd_right(implicit a: Nat, implicit b: Nat, h: Nat.Dvd(a, b), c: Nat): Nat.Dvd(a, Nat.mul(c, b)) =>
+    Nat.dvd_trans(h, Nat.dvd_mul_left(b, c));
+claim Nat.mul_dvd_mul(implicit a: Nat, implicit b: Nat, implicit c: Nat, implicit d: Nat,
+    h1: Nat.Dvd(a, b), h2: Nat.Dvd(c, d)): Nat.Dvd(Nat.mul(a, c), Nat.mul(b, d)) =>
+    Exists.elim(h1, fn(x, hx) => Exists.elim(h2, fn(y, hy) =>
+        Nat.Dvd.intro(Nat.mul(x, y), proof {
+            rewrite hx, hy, Nat.mul_assoc(a, x, Nat.mul(c, y)), Nat.mul_left_comm(x, c, y), Nat.mul_assoc(a, c, Nat.mul(x, y));
+        })));
+
+claim Nat.eq_zero_of_zero_dvd(implicit a: Nat, h: Nat.Dvd(Nat.zero, a)): a = Nat.zero =>
+    Exists.elim(h, fn(c, hc) => Eq.trans(hc, Nat.zero_mul(c)));
+
+claim Nat.le_of_dvd(implicit m: Nat, implicit n: Nat, pos: Nat.Lt(Nat.zero, n), h: Nat.Dvd(m, n)): Nat.Le(m, n) =>
+    Exists.elim(h, fn(c, hc) =>
+        (Nat.rec(
+            fn(e) => False.elim(Nat.lt_irrefl(Nat.zero, (Eq.rec(pos, e) : Nat.Lt(Nat.zero, Nat.mul(m, Nat.zero))))),
+            fn(k, ih) => fn(e) => Eq.rec(Nat.le_add_left(m, Nat.mul(m, k)), Eq.symm(e)),
+            c
+        ) : n = Nat.mul(m, c) -> Nat.Le(m, n))(hc));
+
+claim Nat.dvd_antisymm(implicit m: Nat, implicit n: Nat, h1: Nat.Dvd(m, n), h2: Nat.Dvd(n, m)): m = n =>
+    Or.elim(Nat.eq_or_lt_of_le(Nat.Le.zero(n)),
+        fn(nz) => Eq.trans(Nat.eq_zero_of_zero_dvd((Eq.rec(h2, Eq.symm(nz)) : Nat.Dvd(Nat.zero, m))), nz),
+        fn(npos) => Or.elim(Nat.eq_or_lt_of_le(Nat.Le.zero(m)),
+            fn(mz) => Eq.trans(Eq.symm(mz), Eq.symm(Nat.eq_zero_of_zero_dvd((Eq.rec(h1, Eq.symm(mz)) : Nat.Dvd(Nat.zero, n))))),
+            fn(mpos) => Nat.le_antisymm(Nat.le_of_dvd(npos, h1), Nat.le_of_dvd(mpos, h2))));
+
+claim Nat.dvd_one(implicit n: Nat, h: Nat.Dvd(n, Nat.one)): n = Nat.one =>
+    Nat.dvd_antisymm(h, Nat.one_dvd(n));
+
+// Parity.
+define Nat.Even(n: Nat): Prop => Exists(Nat, fn(k) => n = add(k, k));
+define Nat.Odd(n: Nat): Prop => Exists(Nat, fn(k) => n = Nat.succ(add(k, k)));
+
+claim Nat.even_zero: Nat.Even(Nat.zero) => Exists.intro(Nat, fn(k) => Nat.zero = add(k, k), Nat.zero, Eq.refl(Nat.zero));
+claim Nat.odd_one: Nat.Odd(Nat.one) => Exists.intro(Nat, fn(k) => Nat.one = Nat.succ(add(k, k)), Nat.zero, Eq.refl(Nat.one));
+
+claim Nat.odd_succ_of_even(implicit n: Nat, h: Nat.Even(n)): Nat.Odd(Nat.succ(n)) =>
+    Exists.elim(h, fn(k, hk) => Exists.intro(Nat, fn(j) => Nat.succ(n) = Nat.succ(add(j, j)), k, congr_succ(hk)));
+claim Nat.even_succ_of_odd(implicit n: Nat, h: Nat.Odd(n)): Nat.Even(Nat.succ(n)) =>
+    Exists.elim(h, fn(k, hk) => Exists.intro(Nat, fn(j) => Nat.succ(n) = add(j, j), Nat.succ(k),
+        Eq.trans(congr_succ(hk), congr_succ(Eq.symm(succ_add(k, k))))));
+
+claim Nat.even_or_odd(n: Nat): Or(Nat.Even(n), Nat.Odd(n)) =>
+    Nat.rec(Or.inl(Nat.even_zero),
+        fn(k, ih) => Or.elim(ih, fn(e) => Or.inr(Nat.odd_succ_of_even(e)), fn(o) => Or.inl(Nat.even_succ_of_odd(o))), n);
+
+claim Nat.even_add(implicit m: Nat, implicit n: Nat, hm: Nat.Even(m), hn: Nat.Even(n)): Nat.Even(add(m, n)) =>
+    Exists.elim(hm, fn(a, ha) => Exists.elim(hn, fn(b, hb) =>
+        Exists.intro(Nat, fn(k) => add(m, n) = add(k, k), add(a, b), proof {
+            rewrite ha, hb, Nat.add_assoc(a, a, add(b, b)), Nat.add_assoc(a, b, add(a, b)), Nat.add_left_comm(b, a, b);
+        })));
+
+claim Nat.even_mul_two(n: Nat): Nat.Even(Nat.mul(Nat.succ(Nat.one), n)) =>
+    Exists.intro(Nat, fn(k) => Nat.mul(Nat.succ(Nat.one), n) = add(k, k), n,
+        Eq.trans(Nat.mul_comm(Nat.succ(Nat.one), n), Nat.mul_two(n)));
+
+claim Nat.two_dvd_of_even(implicit n: Nat, h: Nat.Even(n)): Nat.Dvd(Nat.succ(Nat.one), n) =>
+    Exists.elim(h, fn(k, hk) => Nat.Dvd.intro(k,
+        Eq.trans(hk, Eq.symm(Eq.trans(Nat.mul_comm(Nat.succ(Nat.one), k), Nat.mul_two(k))))));
+
+// Primes.
+define Nat.Prime(p: Nat): Prop =>
+    And(Nat.Lt(Nat.one, p), given(d: Nat) -> Nat.Dvd(d, p) -> Or(d = Nat.one, d = p));
+
+claim Nat.Prime.two_le(implicit p: Nat, h: Nat.Prime(p)): Nat.Lt(Nat.one, p) => And.left(h);
+claim Nat.Prime.ne_zero(implicit p: Nat, h: Nat.Prime(p)): Not(p = Nat.zero) =>
+    fn(e) => Nat.not_lt_zero(Nat.one, Nat.lt_of_lt_of_le(And.left(h), Nat.le_of_eq(e)));
+claim Nat.Prime.ne_one(implicit p: Nat, h: Nat.Prime(p)): Not(p = Nat.one) =>
+    fn(e) => Nat.lt_irrefl(Nat.one, Nat.lt_of_lt_of_le(And.left(h), Nat.le_of_eq(e)));
+claim Nat.Prime.eq_one_or_self_of_dvd(implicit p: Nat, h: Nat.Prime(p), d: Nat, hd: Nat.Dvd(d, p)): Or(d = Nat.one, d = p) =>
+    And.right(h)(d, hd);
+
+claim Nat.prime_two: Nat.Prime(Nat.two) =>
+    And.mk(Nat.lt_succ_self(Nat.one), fn(d, hd) =>
+        (Nat.rec(
+            fn(h, le) => False.elim(Nat.succ_ne_zero(Nat.one, Nat.eq_zero_of_zero_dvd(h))),
+            fn(k, ih) => (Nat.rec(
+                fn(h, le) => Or.inl(Eq.refl(Nat.one)),
+                fn(j, ihj) => (Nat.rec(
+                    fn(h, le) => Or.inr(Eq.refl(Nat.two)),
+                    fn(i, ihi) => fn(h, le) =>
+                        False.elim(Nat.not_succ_le_zero(i, Nat.le_of_succ_le_succ(Nat.le_of_succ_le_succ(le)))),
+                    j
+                ) : Nat.Dvd(Nat.succ(Nat.succ(j)), Nat.two) -> Nat.Le(Nat.succ(Nat.succ(j)), Nat.two) ->
+                    Or(Nat.succ(Nat.succ(j)) = Nat.one, Nat.succ(Nat.succ(j)) = Nat.two)),
+                k
+            ) : Nat.Dvd(Nat.succ(k), Nat.two) -> Nat.Le(Nat.succ(k), Nat.two) ->
+                Or(Nat.succ(k) = Nat.one, Nat.succ(k) = Nat.two)),
+            d
+        ) : Nat.Dvd(d, Nat.two) -> Nat.Le(d, Nat.two) -> Or(d = Nat.one, d = Nat.two))
+        (hd, Nat.le_of_dvd(Nat.zero_lt_succ(Nat.one), hd)));

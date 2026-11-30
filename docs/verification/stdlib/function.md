@@ -10,7 +10,7 @@ import "std:function";
 | --- | --- |
 | **Source** | [`stdlib/function.kxp`](../../../crates/klx-proof/stdlib/function.kxp) |
 | **Depends on** | [`std:logic`](logic.md) |
-| **Used by** | [`std:core`](core.md) |
+| **Used by** | [`std:integers`](integers.md), [`std:extensionality`](extensionality.md), [`std:core`](core.md) |
 | **Axioms** | none |
 
 ## Combinators
@@ -52,6 +52,25 @@ define Function.Bijective levels(u, v)(implicit A: Type[u], implicit B: Sort[v],
 | `Function.injective_id(A)` | The identity on `A` is injective. `A` is explicit. |
 | `Function.Injective.comp(hg, hf)` | If `g` and `f` are injective, so is `Function.comp(g, f)`. |
 | `Function.Surjective.comp(hg, hf)` | If `g` and `f` are surjective, so is `Function.comp(g, f)`. The types must be `Type`s. |
+
+## Inverses and involutions
+
+```kxp
+define Function.LeftInverse levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], g: B -> A, f: A -> B): Prop =>
+    given(a: A) -> g(f(a)) = a;
+```
+
+`Function.RightInverse(g, f)` is `Function.LeftInverse(f, g)`, and `Function.Involutive(f)` says `f(f(a)) = a`.
+
+| Lemma | Statement |
+| --- | --- |
+| `Function.LeftInverse.injective(h)` | A function with a left inverse is injective. |
+| `Function.RightInverse.surjective(h)` | A function with a right inverse is surjective. |
+| `Function.Involutive.injective(h)` | An involution is injective. |
+| `Function.Bijective.comp(hg, hf)` | Bijections compose. |
+| `Function.bijective_id(A)` | The identity is a bijection. |
+| `Function.Injective.of_comp(h)` | If `Function.comp(g, f)` is injective, so is `f`. |
+| `Function.Surjective.of_comp(h)` | If `Function.comp(g, f)` is surjective, so is `g`. |
 
 ## Examples
 

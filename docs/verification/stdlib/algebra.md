@@ -10,7 +10,7 @@ import "std:algebra";
 | --- | --- |
 | **Source** | [`stdlib/algebra.kxp`](../../../crates/klx-proof/stdlib/algebra.kxp) |
 | **Depends on** | [`std:logic`](logic.md), [`std:naturals`](naturals.md) |
-| **Used by** | [`std:linalg`](linalg.md), [`std:all`](all.md) |
+| **Used by** | [`std:linalg`](linalg.md), [`std:groups`](groups.md), [`std:all`](all.md) |
 | **Axioms** | none |
 
 ## Design

@@ -10,7 +10,7 @@ import "std:collections";
 | --- | --- |
 | **Source** | [`stdlib/collections.kxp`](../../../crates/klx-proof/stdlib/collections.kxp) |
 | **Depends on** | [`std:naturals`](naturals.md) |
-| **Used by** | [`std:rationals`](rationals.md), [`std:sets`](sets.md), [`std:linalg`](linalg.md) |
+| **Used by** | [`std:rationals`](rationals.md), [`std:sets`](sets.md), [`std:linalg`](linalg.md), [`std:lists`](lists.md) |
 | **Axioms** | none |
 
 The type parameter of `Option` and `List` is explicit in the constructors (`List.cons(Nat, x, xs)`, `Option.some(Rat, q)`) and implicit in every function and lemma (`List.length(xs)`).

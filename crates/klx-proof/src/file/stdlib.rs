@@ -17,6 +17,7 @@ embedded_modules!(
     "function",
     "products",
     "eq",
+    "bool",
     "nat",
     "arith",
     "naturals",
@@ -27,4 +28,10 @@ embedded_modules!(
     "sets",
     "real",
     "linalg",
+    "order",
+    "divisibility",
+    "lists",
+    "relations",
+    "groups",
+    "extensionality",
 );

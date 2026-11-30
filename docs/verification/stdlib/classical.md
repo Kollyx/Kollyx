@@ -11,7 +11,7 @@ import "std:classical";
 | **Source** | [`stdlib/classical.kxp`](../../../crates/klx-proof/stdlib/classical.kxp) |
 | **Depends on** | [`std:logic`](logic.md) |
 | **Used by** | [`std:all`](all.md) |
-| **Axioms** | `Classical.em` |
+| **Axioms** | `Classical.em` and `Classical.choice` |
 
 ## Why it is separate
 
@@ -44,6 +44,28 @@ Every proposition is true or false. `P` is explicit.
 | `Classical.by_cases(yes, no)` | `(P → Q) → (Not(P) → Q) → Q` | Case analysis on whether `P` holds. |
 
 All propositions are implicit. Each of these depends on `Classical.em`, and so does every declaration that uses one of them.
+
+### Quantifiers and implications
+
+| Name | Statement |
+| --- | --- |
+| `Classical.not_forall(h)` | `Not(given(a) -> P(a))` gives `Exists(A, fn(a) => Not(P(a)))`. |
+| `Classical.exists_or_forall_not(A, P)` | `Or(Exists(A, P), given(a) -> Not(P(a)))` |
+| `Classical.not_imp(h)` | `Not(P -> Q)` gives `And(P, Not(Q))`. |
+| `Classical.imp_iff_not_or(P, Q)` | `Iff(P -> Q, Or(Not(P), Q))` |
+| `Classical.peirce(P, Q, h)` | Peirce's law: `((P -> Q) -> P) -> P`. |
+| `Classical.not_and_iff_or_not(P, Q)` | Both directions of the De Morgan law for `And`. |
+| `Classical.not_not_iff(P)` | `Iff(Not(Not(P)), P)` |
+| `Classical.contrapositive(P, Q)` | `Iff(Not(Q) -> Not(P), P -> Q)` |
+| `Classical.or_iff_not_imp_left(P, Q)` | `Iff(Or(P, Q), Not(P) -> Q)` |
+
+### `Classical.choice`
+
+```kxp
+assume Classical.choice levels(u)(implicit A: Sort[u], h: Nonempty(A)): A;
+```
+
+The axiom of choice in Lean's form: from a proof that `A` is inhabited, it produces an element of `A`. It is a second axiom, reported as `Classical.choice` by `kollyx prove`, and only declarations that use it depend on it.
 
 ## Examples
 

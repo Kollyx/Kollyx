@@ -1,0 +1,71 @@
+import "std:logic";
+
+// Properties of a binary relation `r` on `A`.
+define Reflexive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop => given(a: A) -> r(a, a);
+define Irreflexive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop => given(a: A) -> Not(r(a, a));
+define Symmetric levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop => given(a: A, b: A) -> r(a, b) -> r(b, a);
+define Transitive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop =>
+    given(a: A, b: A, c: A) -> r(a, b) -> r(b, c) -> r(a, c);
+define AntiSymmetric levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop =>
+    given(a: A, b: A) -> r(a, b) -> r(b, a) -> a = b;
+define Total levels(u)(implicit A: Type[u], r: A -> A -> Prop): Prop => given(a: A, b: A) -> Or(r(a, b), r(b, a));
+
+data Equivalence levels(u)(A: Type[u], r: A -> A -> Prop): Prop {
+    mk(refl: Reflexive(r), symm: Symmetric(r), trans: Transitive(r)): Equivalence(A, r);
+}
+
+claim Equivalence.refl levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, h: Equivalence(A, r)): Reflexive(r) =>
+    Equivalence.rec(fn(a, b, c) => a, h);
+claim Equivalence.symm levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, h: Equivalence(A, r)): Symmetric(r) =>
+    Equivalence.rec(fn(a, b, c) => b, h);
+claim Equivalence.trans levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, h: Equivalence(A, r)): Transitive(r) =>
+    Equivalence.rec(fn(a, b, c) => c, h);
+
+claim Eq.equivalence levels(u)(A: Type[u]): Equivalence(A, fn(a, b) => a = b) =>
+    Equivalence.mk(A, fn(a, b) => a = b,
+        fn(a) => Eq.refl(a), fn(a, b, h) => Eq.symm(h), fn(a, b, c, h, k) => Eq.trans(h, k));
+claim Iff.equivalence: Equivalence(Prop, fn(p, q) => Iff(p, q)) =>
+    Equivalence.mk(Prop, fn(p, q) => Iff(p, q),
+        fn(p) => Iff.refl(p), fn(p, q, h) => Iff.symm(h), fn(p, q, r, h, k) => Iff.trans(h, k));
+
+claim Irreflexive.of_asymm levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop,
+    asymm: given(a: A, b: A) -> r(a, b) -> Not(r(b, a))): Irreflexive(r) => fn(a, h) => asymm(a, a, h, h);
+
+// The pullback of a relation along a function.
+define InvImage levels(u, v)(implicit A: Type[u], implicit B: Type[v], r: B -> B -> Prop, f: A -> B): A -> A -> Prop =>
+    fn(a, b) => r(f(a), f(b));
+
+claim InvImage.equivalence levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit r: B -> B -> Prop,
+    h: Equivalence(B, r), f: A -> B): Equivalence(A, InvImage(r, f)) =>
+    Equivalence.mk(A, InvImage(r, f),
+        fn(a) => Equivalence.refl(h)(f(a)),
+        fn(a, b, ab) => Equivalence.symm(h)(f(a), f(b), ab),
+        fn(a, b, c, ab, bc) => Equivalence.trans(h)(f(a), f(b), f(c), ab, bc));
+
+// The reflexive-transitive closure, built by appending steps on the right.
+data ReflTransGen levels(u)(A: Type[u], r: A -> A -> Prop, a: A): A -> Prop {
+    refl: ReflTransGen(A, r, a, a);
+    tail(implicit b: A, implicit c: A, rest: ReflTransGen(A, r, a, b), step: r(b, c)): ReflTransGen(A, r, a, c);
+}
+
+claim ReflTransGen.single levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, implicit a: A, implicit b: A,
+    h: r(a, b)): ReflTransGen(A, r, a, b) => ReflTransGen.tail(A, r, a, ReflTransGen.refl(A, r, a), h);
+
+claim ReflTransGen.trans levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, implicit a: A, implicit b: A,
+    implicit c: A, h1: ReflTransGen(A, r, a, b), h2: ReflTransGen(A, r, b, c)): ReflTransGen(A, r, a, c) =>
+    ReflTransGen.rec(h1, fn(x, y, rest, step, ih) => ReflTransGen.tail(A, r, a, ih, step), h2);
+
+claim ReflTransGen.head levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, implicit a: A, implicit b: A,
+    implicit c: A, h: r(a, b), rest: ReflTransGen(A, r, b, c)): ReflTransGen(A, r, a, c) =>
+    ReflTransGen.trans(ReflTransGen.single(h), rest);
+
+claim ReflTransGen.lift levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit r: A -> A -> Prop,
+    implicit s: B -> B -> Prop, f: A -> B, map: given(x: A, y: A) -> r(x, y) -> s(f(x), f(y)),
+    implicit a: A, implicit b: A, h: ReflTransGen(A, r, a, b)): ReflTransGen(B, s, f(a), f(b)) =>
+    ReflTransGen.rec(ReflTransGen.refl(B, s, f(a)),
+        fn(x, y, rest, step, ih) => ReflTransGen.tail(B, s, f(a), ih, map(x, y, step)), h);
+
+claim ReflTransGen.reflexive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Reflexive(ReflTransGen(A, r)) =>
+    fn(a) => ReflTransGen.refl(A, r, a);
+claim ReflTransGen.transitive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Transitive(ReflTransGen(A, r)) =>
+    fn(a, b, c, h1, h2) => ReflTransGen.trans(h1, h2);

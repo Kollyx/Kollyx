@@ -1,0 +1,114 @@
+import "std:naturals";
+
+// Boolean operations and their laws. Every law is proved by cases.
+define Bool.not(b: Bool): Bool => Bool.rec(Bool.true, Bool.false, b);
+define Bool.and(a: Bool, b: Bool): Bool => Bool.rec(Bool.false, b, a);
+define Bool.or(a: Bool, b: Bool): Bool => Bool.rec(b, Bool.true, a);
+define Bool.xor(a: Bool, b: Bool): Bool => Bool.rec(b, Bool.not(b), a);
+define Bool.implies(a: Bool, b: Bool): Bool => Bool.or(Bool.not(a), b);
+define Bool.beq(a: Bool, b: Bool): Bool => Bool.rec(Bool.not(b), b, a);
+
+// `Bool.IsFalse(b)` computes to `True` for `false` and to `False` for `true`.
+define Bool.IsFalse(b: Bool): Prop => Bool.rec(True, False, b);
+
+claim Bool.false_ne_true: Not(Bool.false = Bool.true) =>
+    fn(h) => (Eq.rec(True.intro, h) : Bool.IsFalse(Bool.true));
+claim Bool.true_ne_false: Not(Bool.true = Bool.false) => fn(h) => Bool.false_ne_true(Eq.symm(h));
+
+claim Bool.eq_false_or_eq_true(b: Bool): Or(b = Bool.false, b = Bool.true) {
+    split b {
+        case false { conclude Or.inl(Eq.refl(Bool.false)); }
+        case true { conclude Or.inr(Eq.refl(Bool.true)); }
+    }
+}
+
+claim Bool.eq_true_of_ne_false(implicit b: Bool, h: Not(b = Bool.false)): b = Bool.true =>
+    Or.resolve_left(Bool.eq_false_or_eq_true(b), h);
+claim Bool.eq_false_of_ne_true(implicit b: Bool, h: Not(b = Bool.true)): b = Bool.false =>
+    Or.resolve_right(Bool.eq_false_or_eq_true(b), h);
+
+claim Bool.not_not(b: Bool): Bool.not(Bool.not(b)) = b { split b; reflexive; reflexive; }
+
+claim Bool.and_comm(a: Bool, b: Bool): Bool.and(a, b) = Bool.and(b, a) {
+    split a {
+        case false { split b; reflexive; reflexive; }
+        case true { split b; reflexive; reflexive; }
+    }
+}
+claim Bool.or_comm(a: Bool, b: Bool): Bool.or(a, b) = Bool.or(b, a) {
+    split a {
+        case false { split b; reflexive; reflexive; }
+        case true { split b; reflexive; reflexive; }
+    }
+}
+claim Bool.xor_comm(a: Bool, b: Bool): Bool.xor(a, b) = Bool.xor(b, a) {
+    split a {
+        case false { split b; reflexive; reflexive; }
+        case true { split b; reflexive; reflexive; }
+    }
+}
+
+claim Bool.and_assoc(a: Bool, b: Bool, c: Bool): Bool.and(Bool.and(a, b), c) = Bool.and(a, Bool.and(b, c)) {
+    split a; reflexive; reflexive;
+}
+claim Bool.or_assoc(a: Bool, b: Bool, c: Bool): Bool.or(Bool.or(a, b), c) = Bool.or(a, Bool.or(b, c)) {
+    split a; reflexive; reflexive;
+}
+
+claim Bool.and_true(b: Bool): Bool.and(b, Bool.true) = b { split b; reflexive; reflexive; }
+claim Bool.true_and(b: Bool): Bool.and(Bool.true, b) = b => Eq.refl(b);
+claim Bool.and_false(b: Bool): Bool.and(b, Bool.false) = Bool.false { split b; reflexive; reflexive; }
+claim Bool.false_and(b: Bool): Bool.and(Bool.false, b) = Bool.false => Eq.refl(Bool.false);
+claim Bool.or_false(b: Bool): Bool.or(b, Bool.false) = b { split b; reflexive; reflexive; }
+claim Bool.false_or(b: Bool): Bool.or(Bool.false, b) = b => Eq.refl(b);
+claim Bool.or_true(b: Bool): Bool.or(b, Bool.true) = Bool.true { split b; reflexive; reflexive; }
+claim Bool.true_or(b: Bool): Bool.or(Bool.true, b) = Bool.true => Eq.refl(Bool.true);
+claim Bool.and_self(b: Bool): Bool.and(b, b) = b { split b; reflexive; reflexive; }
+claim Bool.or_self(b: Bool): Bool.or(b, b) = b { split b; reflexive; reflexive; }
+claim Bool.and_not_self(b: Bool): Bool.and(b, Bool.not(b)) = Bool.false { split b; reflexive; reflexive; }
+claim Bool.or_not_self(b: Bool): Bool.or(b, Bool.not(b)) = Bool.true { split b; reflexive; reflexive; }
+claim Bool.xor_self(b: Bool): Bool.xor(b, b) = Bool.false { split b; reflexive; reflexive; }
+
+claim Bool.not_and(a: Bool, b: Bool): Bool.not(Bool.and(a, b)) = Bool.or(Bool.not(a), Bool.not(b)) {
+    split a; reflexive; reflexive;
+}
+claim Bool.not_or(a: Bool, b: Bool): Bool.not(Bool.or(a, b)) = Bool.and(Bool.not(a), Bool.not(b)) {
+    split a; reflexive; reflexive;
+}
+claim Bool.and_or_distrib_left(a: Bool, b: Bool, c: Bool):
+    Bool.and(a, Bool.or(b, c)) = Bool.or(Bool.and(a, b), Bool.and(a, c)) { split a; reflexive; reflexive; }
+claim Bool.or_and_distrib_left(a: Bool, b: Bool, c: Bool):
+    Bool.or(a, Bool.and(b, c)) = Bool.and(Bool.or(a, b), Bool.or(a, c)) { split a; reflexive; reflexive; }
+
+claim Bool.ifThenElse_true levels(u)(implicit A: Type[u], yes: A, no: A): Bool.ifThenElse(Bool.true, yes, no) = yes =>
+    Eq.refl(yes);
+claim Bool.ifThenElse_false levels(u)(implicit A: Type[u], yes: A, no: A): Bool.ifThenElse(Bool.false, yes, no) = no =>
+    Eq.refl(no);
+claim Bool.ifThenElse_same levels(u)(implicit A: Type[u], b: Bool, value: A): Bool.ifThenElse(b, value, value) = value {
+    split b; reflexive; reflexive;
+}
+
+// The bridge between Bool and Prop.
+claim Bool.and_eq_true(a: Bool, b: Bool): Iff(Bool.and(a, b) = Bool.true, And(a = Bool.true, b = Bool.true)) {
+    split a {
+        case false { conclude Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)), fn(h) => And.left(h)); }
+        case true { conclude Iff.intro(fn(h) => And.mk(Eq.refl(Bool.true), h), fn(h) => And.right(h)); }
+    }
+}
+claim Bool.or_eq_true(a: Bool, b: Bool): Iff(Bool.or(a, b) = Bool.true, Or(a = Bool.true, b = Bool.true)) {
+    split a {
+        case false {
+            conclude Iff.intro(fn(h) => Or.inr(h),
+                fn(h) => Or.elim(h, fn(e) => False.elim(Bool.false_ne_true(e)), fn(e) => e));
+        }
+        case true { conclude Iff.intro(fn(h) => Or.inl(Eq.refl(Bool.true)), fn(h) => Eq.refl(Bool.true)); }
+    }
+}
+claim Bool.not_eq_true(b: Bool): Iff(Bool.not(b) = Bool.true, b = Bool.false) {
+    split b {
+        case false { conclude Iff.intro(fn(h) => Eq.refl(Bool.false), fn(h) => Eq.refl(Bool.true)); }
+        case true {
+            conclude Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)), fn(h) => False.elim(Bool.true_ne_false(h)));
+        }
+    }
+}

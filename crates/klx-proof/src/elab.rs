@@ -411,6 +411,12 @@ impl Elab {
         }
         let explicit = matches!(head, Expr::Explicit(..));
         let (mut f, mut fty) = self.infer(ctx, head)?;
+        if let Some(expected) = expected
+            && !explicit
+            && let Some(result) = self.elab_args_after_expected(ctx, &f, &fty, args, expected)
+        {
+            return result;
+        }
         for arg in args {
             loop {
                 let forced = self.whnf(&fty);
@@ -453,6 +459,91 @@ impl Elab {
             return Ok((f, expected.clone()));
         }
         Ok((f, fty))
+    }
+
+    /// Propagates the expected type before the arguments are elaborated, as
+    /// Lean's `elabAppArgs` does: every explicit argument first becomes a
+    /// placeholder metavariable, the result type is unified with `expected`,
+    /// and only then is each argument checked against its (now more precise)
+    /// domain. This solves implicit parameters such as `P` and `Q` in
+    /// `Iff.intro(fn(h) => …, …)` before the lambdas are checked.
+    ///
+    /// Returns `None`, with nothing assigned, when the result type does not
+    /// unify with `expected` or is an applied metavariable (a motive), so the
+    /// caller falls back to elaborating the arguments first.
+    fn elab_args_after_expected(
+        &mut self,
+        ctx: &mut Ctx,
+        f: &Tm,
+        fty: &V,
+        args: &[Expr],
+        expected: &V,
+    ) -> Option<Result<(Tm, V), ElabError>> {
+        let keeps_implicits = matches!(&*self.whnf(expected), Val::Pi(_, Icit::Implicit, ..));
+        let depth = ctx.depth();
+        let names = ctx.names.clone();
+        let types = ctx.types.clone();
+        let env = ctx.env.clone();
+        let spine = self
+            .attempt(|this| {
+                let (mut f, mut fty) = (f.clone(), fty.clone());
+                let mut pending = Vec::new();
+                for _ in args {
+                    loop {
+                        let forced = this.whnf(&fty);
+                        match &*forced {
+                            Val::Pi(_, Icit::Implicit, domain, clo) => {
+                                let meta = this.fresh_meta(&names, &types, domain);
+                                let value = this.eval(&env, &None, &meta);
+                                f = Tm::App(Rc::new(f), Rc::new(meta));
+                                fty = this.inst(clo, value);
+                            }
+                            Val::Pi(_, _, domain, clo) => {
+                                let meta = this.fresh_meta(&names, &types, domain);
+                                let value = this.eval(&env, &None, &meta);
+                                pending.push((domain.clone(), value.clone()));
+                                f = Tm::App(Rc::new(f), Rc::new(meta));
+                                fty = this.inst(clo, value);
+                                break;
+                            }
+                            _ => return Err(()),
+                        }
+                    }
+                }
+                if !keeps_implicits {
+                    loop {
+                        let forced = this.whnf(&fty);
+                        let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
+                            break;
+                        };
+                        let meta = this.fresh_meta(&names, &types, domain);
+                        let value = this.eval(&env, &None, &meta);
+                        f = Tm::App(Rc::new(f), Rc::new(meta));
+                        fty = this.inst(clo, value);
+                    }
+                }
+                // A metavariable applied to more than the context is a motive
+                // (`P(b)` in `Eq.subst`): leave it to the arguments to decide.
+                if let Val::Flex(_, spine) = &*this.whnf(&fty)
+                    && spine.len() > depth
+                {
+                    return Err(());
+                }
+                this.unify(depth, &fty, expected).map_err(|_| ())?;
+                Ok((f, pending))
+            })
+            .ok()?;
+        let (f, pending) = spine;
+        for (arg, (domain, placeholder)) in args.iter().zip(pending) {
+            let checked = self.check(ctx, arg, &domain).and_then(|t| {
+                let value = self.eval_in(ctx, &t);
+                self.unify_at(ctx, arg.span(), &value, &placeholder)
+            });
+            if let Err(e) = checked {
+                return Some(Err(e));
+            }
+        }
+        Some(Ok((f, expected.clone())))
     }
 
     /// `I.rec cases… major` against an expected type: the motive is the

@@ -84,3 +84,114 @@ claim congr levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit f: A
     Eq.trans(congrFun(hf, a), congrArg(g, hab));
 
 claim Eq.mp(implicit P: Prop, implicit Q: Prop, h: P = Q, p: P): Q => Eq.rec(p, h);
+
+// Lean's anonymous-constructor shorthands, with the propositions inferred from the goal.
+claim Or.inl(implicit P: Prop, implicit Q: Prop, h: P): Or(P, Q) => Or.left(P, Q, h);
+claim Or.inr(implicit P: Prop, implicit Q: Prop, h: Q): Or(P, Q) => Or.right(P, Q, h);
+claim And.mk(implicit P: Prop, implicit Q: Prop, p: P, q: Q): And(P, Q) => And.intro(P, Q, p, q);
+
+data Nonempty levels(u)(A: Sort[u]): Prop {
+    intro(value: A): Nonempty(A);
+}
+
+// Connectives: maps, commutativity, associativity and idempotence.
+claim And.imp(implicit P: Prop, implicit Q: Prop, implicit R: Prop, implicit S: Prop,
+    f: P -> R, g: Q -> S, h: And(P, Q)): And(R, S) => And.mk(f(And.left(h)), g(And.right(h)));
+claim Or.imp(implicit P: Prop, implicit Q: Prop, implicit R: Prop, implicit S: Prop,
+    f: P -> R, g: Q -> S, h: Or(P, Q)): Or(R, S) => Or.elim(h, fn(p) => Or.inl(f(p)), fn(q) => Or.inr(g(q)));
+claim Or.resolve_right(implicit P: Prop, implicit Q: Prop, h: Or(P, Q), nq: Not(Q)): P =>
+    Or.rec(fn(p) => p, fn(q) => False.elim(nq(q)), h);
+
+claim and_comm(P: Prop, Q: Prop): Iff(And(P, Q), And(Q, P)) =>
+    Iff.intro(fn(h) => And.symm(h), fn(h) => And.symm(h));
+claim or_comm(P: Prop, Q: Prop): Iff(Or(P, Q), Or(Q, P)) =>
+    Iff.intro(fn(h) => Or.symm(h), fn(h) => Or.symm(h));
+claim and_assoc(P: Prop, Q: Prop, R: Prop): Iff(And(And(P, Q), R), And(P, And(Q, R))) =>
+    Iff.intro(
+        fn(h) => And.mk(And.left(And.left(h)), And.mk(And.right(And.left(h)), And.right(h))),
+        fn(h) => And.mk(And.mk(And.left(h), And.left(And.right(h))), And.right(And.right(h))));
+claim or_assoc(P: Prop, Q: Prop, R: Prop): Iff(Or(Or(P, Q), R), Or(P, Or(Q, R))) =>
+    Iff.intro(
+        fn(h) => Or.elim(h, fn(pq) => Or.elim(pq, fn(p) => Or.inl(p), fn(q) => Or.inr(Or.inl(q))),
+            fn(r) => Or.inr(Or.inr(r))),
+        fn(h) => Or.elim(h, fn(p) => Or.inl(Or.inl(p)),
+            fn(qr) => Or.elim(qr, fn(q) => Or.inl(Or.inr(q)), fn(r) => Or.inr(r))));
+claim and_self(P: Prop): Iff(And(P, P), P) => Iff.intro(fn(h) => And.left(h), fn(p) => And.mk(p, p));
+claim or_self(P: Prop): Iff(Or(P, P), P) => Iff.intro(fn(h) => Or.elim(h, fn(p) => p, fn(p) => p), fn(p) => Or.inl(p));
+claim and_true(P: Prop): Iff(And(P, True), P) => Iff.intro(fn(h) => And.left(h), fn(p) => And.mk(p, True.intro));
+claim or_false(P: Prop): Iff(Or(P, False), P) =>
+    Iff.intro(fn(h) => Or.elim(h, fn(p) => p, fn(f) => False.elim(f)), fn(p) => Or.inl(p));
+claim and_false(P: Prop): Iff(And(P, False), False) => Iff.intro(fn(h) => And.right(h), fn(f) => False.elim(f));
+claim or_true(P: Prop): Iff(Or(P, True), True) => Iff.intro(fn(h) => True.intro, fn(t) => Or.inr(t));
+
+// Distributivity.
+claim and_or_left(P: Prop, Q: Prop, R: Prop): Iff(And(P, Or(Q, R)), Or(And(P, Q), And(P, R))) =>
+    Iff.intro(
+        fn(h) => Or.elim(And.right(h), fn(q) => Or.inl(And.mk(And.left(h), q)), fn(r) => Or.inr(And.mk(And.left(h), r))),
+        fn(h) => Or.elim(h, fn(pq) => And.mk(And.left(pq), Or.inl(And.right(pq))),
+            fn(pr) => And.mk(And.left(pr), Or.inr(And.right(pr)))));
+claim or_and_left(P: Prop, Q: Prop, R: Prop): Iff(Or(P, And(Q, R)), And(Or(P, Q), Or(P, R))) =>
+    Iff.intro(
+        fn(h) => Or.elim(h, fn(p) => And.mk(Or.inl(p), Or.inl(p)),
+            fn(qr) => And.mk(Or.inr(And.left(qr)), Or.inr(And.right(qr)))),
+        fn(h) => Or.elim(And.left(h), fn(p) => Or.inl(p),
+            fn(q) => Or.elim(And.right(h), fn(p) => Or.inl(p), fn(r) => Or.inr(And.mk(q, r)))));
+
+// Negation: the intuitionistic De Morgan laws.
+claim not_false: Not(False) => fn(f) => f;
+claim not_or(P: Prop, Q: Prop): Iff(Not(Or(P, Q)), And(Not(P), Not(Q))) =>
+    Iff.intro(
+        fn(h) => And.mk(fn(p) => h(Or.inl(p)), fn(q) => h(Or.inr(q))),
+        fn(h) => fn(pq) => Or.elim(pq, And.left(h), And.right(h)));
+claim not_and_of_not_or_not(implicit P: Prop, implicit Q: Prop, h: Or(Not(P), Not(Q))): Not(And(P, Q)) =>
+    fn(pq) => Or.elim(h, fn(np) => np(And.left(pq)), fn(nq) => nq(And.right(pq)));
+claim not_not_not(P: Prop): Iff(Not(Not(Not(P))), Not(P)) =>
+    Iff.intro(fn(h) => fn(p) => h(not_not_intro(p)), fn(np) => fn(nnp) => nnp(np));
+claim not_not_em(P: Prop): Not(Not(Or(P, Not(P)))) =>
+    fn(h) => h(Or.inr(fn(p) => h(Or.inl(p))));
+claim imp_not_comm(implicit P: Prop, implicit Q: Prop, h: P -> Not(Q)): Q -> Not(P) => fn(q, p) => h(p, q);
+claim iff_not_self(P: Prop): Not(Iff(P, Not(P))) =>
+    fn(h) => (fn(np: Not(P)) => np(Iff.mpr(h, np)))(fn(p) => Iff.mp(h, p, p));
+
+// Iff as a congruence for the connectives.
+claim Iff.not(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): Iff(Not(P), Not(Q)) =>
+    Iff.intro(fn(np, q) => np(Iff.mpr(h, q)), fn(nq, p) => nq(Iff.mp(h, p)));
+claim Iff.and(implicit P: Prop, implicit Q: Prop, implicit R: Prop, implicit S: Prop, h: Iff(P, R), k: Iff(Q, S)):
+    Iff(And(P, Q), And(R, S)) =>
+    Iff.intro(fn(pq) => And.imp(Iff.mp(h), Iff.mp(k), pq), fn(rs) => And.imp(Iff.mpr(h), Iff.mpr(k), rs));
+claim Iff.or(implicit P: Prop, implicit Q: Prop, implicit R: Prop, implicit S: Prop, h: Iff(P, R), k: Iff(Q, S)):
+    Iff(Or(P, Q), Or(R, S)) =>
+    Iff.intro(fn(pq) => Or.imp(Iff.mp(h), Iff.mp(k), pq), fn(rs) => Or.imp(Iff.mpr(h), Iff.mpr(k), rs));
+claim Iff.of_eq(implicit P: Prop, implicit Q: Prop, h: P = Q): Iff(P, Q) =>
+    Iff.intro(fn(p) => Eq.mp(h, p), fn(q) => Eq.mp(Eq.symm(h), q));
+
+// Quantifiers.
+claim Exists.imp levels(u)(implicit A: Type[u], implicit P: A -> Prop, implicit Q: A -> Prop,
+    f: given(a: A) -> P(a) -> Q(a), h: Exists(A, P)): Exists(A, Q) =>
+    Exists.elim(h, fn(a, pa) => Exists.intro(A, Q, a, f(a, pa)));
+claim not_exists levels(u)(A: Type[u], P: A -> Prop): Iff(Not(Exists(A, P)), given(a: A) -> Not(P(a))) =>
+    Iff.intro(
+        fn(h, a, pa) => h(Exists.intro(A, P, a, pa)),
+        fn(h, e) => Exists.elim(e, fn(a, pa) => h(a, pa)));
+claim exists_not_of_not_forall_not levels(u)(implicit A: Type[u], implicit P: A -> Prop,
+    h: Exists(A, fn(a) => Not(P(a)))): Not(given(a: A) -> P(a)) =>
+    fn(all) => Exists.elim(h, fn(a, npa) => npa(all(a)));
+claim forall_and levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop):
+    Iff(given(a: A) -> And(P(a), Q(a)), And(given(a: A) -> P(a), given(a: A) -> Q(a))) =>
+    Iff.intro(
+        fn(h) => And.mk(fn(a) => And.left(h(a)), fn(a) => And.right(h(a))),
+        fn(h, a) => And.mk(And.left(h)(a), And.right(h)(a)));
+claim exists_or levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop):
+    Iff(Exists(A, fn(a) => Or(P(a), Q(a))), Or(Exists(A, P), Exists(A, Q))) =>
+    Iff.intro(
+        fn(h) => Exists.elim(h, fn(a, pq) =>
+            Or.elim(pq, fn(p) => Or.inl(Exists.intro(A, P, a, p)), fn(q) => Or.inr(Exists.intro(A, Q, a, q)))),
+        fn(h) => Or.elim(h,
+            fn(e) => Exists.elim(e, fn(a, p) => Exists.intro(A, fn(x) => Or(P(x), Q(x)), a, Or.inl(p))),
+            fn(e) => Exists.elim(e, fn(a, q) => Exists.intro(A, fn(x) => Or(P(x), Q(x)), a, Or.inr(q)))));
+
+// Equality.
+claim Eq.congr_left levels(u)(implicit A: Sort[u], implicit a: A, implicit b: A, implicit c: A, h: a = b):
+    Iff(a = c, b = c) => Iff.intro(fn(ac) => Eq.trans(Eq.symm(h), ac), fn(bc) => Eq.trans(h, bc));
+claim ne_comm levels(u)(implicit A: Sort[u], implicit a: A, implicit b: A, h: Not(a = b)): Not(b = a) =>
+    fn(e) => h(Eq.symm(e));

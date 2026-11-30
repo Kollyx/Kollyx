@@ -1,0 +1,164 @@
+import "std:algebra";
+
+// Projections out of the algebraic structures.
+claim Monoid.assoc levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, h: Monoid(A, op, e),
+    a: A, b: A, c: A): op(op(a, b), c) = op(a, op(b, c)) => Monoid.rec(fn(x, y, z) => x(a, b, c), h);
+claim Monoid.one_op levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, h: Monoid(A, op, e),
+    a: A): op(e, a) = a => Monoid.rec(fn(x, y, z) => y(a), h);
+claim Monoid.op_one levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, h: Monoid(A, op, e),
+    a: A): op(a, e) = a => Monoid.rec(fn(x, y, z) => z(a), h);
+
+claim Group.inv_op_self levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), a: A): op(inv(a), a) = e => Group.rec(fn(m, l, r) => l(a), h);
+claim Group.op_inv_self levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), a: A): op(a, inv(a)) = e => Group.rec(fn(m, l, r) => r(a), h);
+
+// The identity of a monoid is unique.
+claim Monoid.unit_unique levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, h: Monoid(A, op, e),
+    e2: A, right: given(a: A) -> op(a, e2) = a): e2 = e =>
+    Eq.trans(Eq.symm(Monoid.one_op(h, e2)), right(e));
+
+// Groups: cancellation, inverses and the identity.
+claim Group.op_left_cancel levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), implicit a: A, implicit b: A, implicit c: A, k: op(a, b) = op(a, c)): b = c =>
+    Eq.trans(Eq.symm(Monoid.one_op(Group.monoid(h), b)),
+    Eq.trans(congrArg(fn(x) => op(x, b), Eq.symm(Group.inv_op_self(h, a))),
+    Eq.trans(Monoid.assoc(Group.monoid(h), inv(a), a, b),
+    Eq.trans(congrArg(fn(x) => op(inv(a), x), k),
+    Eq.trans(Eq.symm(Monoid.assoc(Group.monoid(h), inv(a), a, c)),
+    Eq.trans(congrArg(fn(x) => op(x, c), Group.inv_op_self(h, a)),
+        Monoid.one_op(Group.monoid(h), c)))))));
+
+claim Group.op_right_cancel levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), implicit a: A, implicit b: A, implicit c: A, k: op(b, a) = op(c, a)): b = c =>
+    Eq.trans(Eq.symm(Monoid.op_one(Group.monoid(h), b)),
+    Eq.trans(congrArg(fn(x) => op(b, x), Eq.symm(Group.op_inv_self(h, a))),
+    Eq.trans(Eq.symm(Monoid.assoc(Group.monoid(h), b, a, inv(a))),
+    Eq.trans(congrArg(fn(x) => op(x, inv(a)), k),
+    Eq.trans(Monoid.assoc(Group.monoid(h), c, a, inv(a)),
+    Eq.trans(congrArg(fn(x) => op(c, x), Group.op_inv_self(h, a)),
+        Monoid.op_one(Group.monoid(h), c)))))));
+
+claim Group.inv_eq_of_op_eq_one levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
+    implicit inv: A -> A, h: Group(A, op, e, inv), implicit a: A, implicit b: A, k: op(b, a) = e): b = inv(a) =>
+    Group.op_right_cancel(h, Eq.trans(k, Eq.symm(Group.inv_op_self(h, a))));
+
+claim Group.inv_inv levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), a: A): inv(inv(a)) = a =>
+    Eq.symm(Group.inv_eq_of_op_eq_one(h, Group.op_inv_self(h, a)));
+
+claim Group.inv_one levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv)): inv(e) = e =>
+    Eq.symm(Group.inv_eq_of_op_eq_one(h, Monoid.one_op(Group.monoid(h), e)));
+
+claim Group.inv_op levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), a: A, b: A): inv(op(a, b)) = op(inv(b), inv(a)) =>
+    Eq.symm(Group.inv_eq_of_op_eq_one(h,
+        Eq.trans(Monoid.assoc(Group.monoid(h), inv(b), inv(a), op(a, b)),
+        Eq.trans(congrArg(fn(x) => op(inv(b), x), Eq.symm(Monoid.assoc(Group.monoid(h), inv(a), a, b))),
+        Eq.trans(congrArg(fn(x) => op(inv(b), op(x, b)), Group.inv_op_self(h, a)),
+        Eq.trans(congrArg(fn(x) => op(inv(b), x), Monoid.one_op(Group.monoid(h), b)),
+            Group.inv_op_self(h, b)))))));
+
+claim Group.inv_injective levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A,
+    h: Group(A, op, e, inv), implicit a: A, implicit b: A, k: inv(a) = inv(b)): a = b =>
+    Eq.trans(Eq.symm(Group.inv_inv(h, a)), Eq.trans(congrArg(inv, k), Group.inv_inv(h, b)));
+
+// Rings: the additive identity annihilates.
+claim Ring.additive levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg)):
+    Group(A, plus, zero, neg) => Ring.rec(fn(g, c, m, l, r) => g, h);
+claim Ring.multiplicative levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg)):
+    Monoid(A, times, one) => Ring.rec(fn(g, c, m, l, r) => m, h);
+claim Ring.add_comm levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A):
+    plus(a, b) = plus(b, a) => Ring.rec(fn(g, c, m, l, r) => c(a, b), h);
+claim Ring.left_distrib levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A, c: A):
+    times(a, plus(b, c)) = plus(times(a, b), times(a, c)) => Ring.rec(fn(g, cm, m, l, r) => l(a, b, c), h);
+claim Ring.right_distrib levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A, c: A):
+    times(plus(a, b), c) = plus(times(a, c), times(b, c)) => Ring.rec(fn(g, cm, m, l, r) => r(a, b, c), h);
+
+claim Ring.mul_zero levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A):
+    times(a, zero) = zero =>
+    Group.op_left_cancel(Ring.additive(h),
+        Eq.trans(Eq.symm(Ring.left_distrib(h, a, zero, zero)),
+        Eq.trans(congrArg(fn(x) => times(a, x), Monoid.one_op(Group.monoid(Ring.additive(h)), zero)),
+            Eq.symm(Monoid.op_one(Group.monoid(Ring.additive(h)), times(a, zero))))));
+
+claim Ring.zero_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A):
+    times(zero, a) = zero =>
+    Group.op_left_cancel(Ring.additive(h),
+        Eq.trans(Eq.symm(Ring.right_distrib(h, zero, zero, a)),
+        Eq.trans(congrArg(fn(x) => times(x, a), Monoid.one_op(Group.monoid(Ring.additive(h)), zero)),
+            Eq.symm(Monoid.op_one(Group.monoid(Ring.additive(h)), times(zero, a))))));
+
+claim Ring.neg_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A):
+    times(neg(a), b) = neg(times(a, b)) =>
+    Group.inv_eq_of_op_eq_one(Ring.additive(h),
+        Eq.trans(Eq.symm(Ring.right_distrib(h, neg(a), a, b)),
+        Eq.trans(congrArg(fn(x) => times(x, b), Group.inv_op_self(Ring.additive(h), a)), Ring.zero_mul(h, b))));
+
+claim Ring.mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A):
+    times(a, neg(b)) = neg(times(a, b)) =>
+    Group.inv_eq_of_op_eq_one(Ring.additive(h),
+        Eq.trans(Eq.symm(Ring.left_distrib(h, a, neg(b), b)),
+        Eq.trans(congrArg(fn(x) => times(a, x), Group.inv_op_self(Ring.additive(h), b)), Ring.mul_zero(h, a))));
+
+claim Ring.neg_mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A):
+    times(neg(a), neg(b)) = times(a, b) =>
+    Eq.trans(Ring.neg_mul(h, a, neg(b)),
+    Eq.trans(congrArg(neg, Ring.mul_neg(h, a, b)), Group.inv_inv(Ring.additive(h), times(a, b))));
+
+// Commutative monoids and semirings, the structures that Nat carries.
+data CommMonoid levels(u)(A: Type[u], op: A -> A -> A, unit: A): Prop {
+    laws(monoid: Monoid(A, op, unit), comm: given(a: A, b: A) -> op(a, b) = op(b, a)): CommMonoid(A, op, unit);
+}
+
+data Semiring levels(u)(A: Type[u], plus: A -> A -> A, times: A -> A -> A, zero: A, one: A): Prop {
+    laws(additive: CommMonoid(A, plus, zero), multiplicative: Monoid(A, times, one),
+        leftDistrib: given(a: A, b: A, c: A) -> times(a, plus(b, c)) = plus(times(a, b), times(a, c)),
+        rightDistrib: given(a: A, b: A, c: A) -> times(plus(a, b), c) = plus(times(a, c), times(b, c)),
+        zeroMul: given(a: A) -> times(zero, a) = zero,
+        mulZero: given(a: A) -> times(a, zero) = zero): Semiring(A, plus, times, zero, one);
+}
+
+claim Nat.addCommMonoid: CommMonoid(Nat, add, Nat.zero) =>
+    CommMonoid.laws(Nat, add, Nat.zero, Nat.addMonoid, Nat.add_comm);
+claim Nat.mulMonoid: Monoid(Nat, Nat.mul, Nat.one) =>
+    Monoid.laws(Nat, Nat.mul, Nat.one, Nat.mul_assoc, Nat.one_mul, Nat.mul_one);
+claim Nat.mulCommMonoid: CommMonoid(Nat, Nat.mul, Nat.one) =>
+    CommMonoid.laws(Nat, Nat.mul, Nat.one, Nat.mulMonoid, Nat.mul_comm);
+claim Nat.semiring: Semiring(Nat, add, Nat.mul, Nat.zero, Nat.one) =>
+    Semiring.laws(Nat, add, Nat.mul, Nat.zero, Nat.one, Nat.addCommMonoid, Nat.mulMonoid,
+        Nat.left_distrib, Nat.right_distrib, Nat.zero_mul, Nat.mul_zero);
+
+// Homomorphisms.
+define MonoidHom levels(u, v)(implicit A: Type[u], implicit B: Type[v], opA: A -> A -> A, unitA: A,
+    opB: B -> B -> B, unitB: B, f: A -> B): Prop =>
+    And(f(unitA) = unitB, given(a: A, b: A) -> f(opA(a, b)) = opB(f(a), f(b)));
+
+claim MonoidHom.id levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A):
+    MonoidHom(op, unit, op, unit, fn(a: A) => a) => And.mk(Eq.refl(unit), fn(a, b) => Eq.refl(op(a, b)));
+
+claim MonoidHom.comp levels(u, v, w)(implicit A: Type[u], implicit B: Type[v], implicit C: Type[w],
+    implicit opA: A -> A -> A, implicit uA: A, implicit opB: B -> B -> B, implicit uB: B,
+    implicit opC: C -> C -> C, implicit uC: C, implicit g: B -> C, implicit f: A -> B,
+    hg: MonoidHom(opB, uB, opC, uC, g), hf: MonoidHom(opA, uA, opB, uB, f)):
+    MonoidHom(opA, uA, opC, uC, fn(a) => g(f(a))) =>
+    And.mk(Eq.trans(congrArg(g, And.left(hf)), And.left(hg)),
+        fn(a, b) => Eq.trans(congrArg(g, And.right(hf)(a, b)), And.right(hg)(f(a), f(b))));
+
+claim Group.hom_inv levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit opA: A -> A -> A, implicit eA: A,
+    implicit invA: A -> A, implicit opB: B -> B -> B, implicit eB: B, implicit invB: B -> B,
+    gA: Group(A, opA, eA, invA), gB: Group(B, opB, eB, invB), implicit f: A -> B,
+    hf: MonoidHom(opA, eA, opB, eB, f), a: A): f(invA(a)) = invB(f(a)) =>
+    Group.inv_eq_of_op_eq_one(gB,
+        Eq.trans(Eq.symm(And.right(hf)(invA(a), a)), Eq.trans(congrArg(f, Group.inv_op_self(gA, a)), And.left(hf))));

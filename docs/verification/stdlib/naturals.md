@@ -10,7 +10,7 @@ import "std:naturals";
 | --- | --- |
 | **Source** | [`stdlib/naturals.kxp`](../../../crates/klx-proof/stdlib/naturals.kxp) |
 | **Depends on** | [`std:arith`](arith.md), [`std:logic`](logic.md) |
-| **Used by** | [`std:integers`](integers.md), [`std:collections`](collections.md), [`std:algebra`](algebra.md) |
+| **Used by** | [`std:bool`](bool.md), [`std:integers`](integers.md), [`std:collections`](collections.md), [`std:algebra`](algebra.md) |
 | **Axioms** | none |
 
 ## `Bool`
@@ -110,6 +110,45 @@ define Nat.Lt(m: Nat, n: Nat): Prop => Nat.Le(Nat.succ(m), n);
 | `Nat.succ_inj(h)` | `Nat.succ(a) = Nat.succ(b) → a = b` |
 
 `Nat.succ_ne_zero` uses the helper `Nat.IsSucc(n)`, a proposition that computes to `True` on successors and `False` on zero: rewriting `True.intro: Nat.IsSucc(Nat.succ(n))` along `h` gives a proof of `Nat.IsSucc(Nat.zero)`, which is `False`. This is the usual way to prove that constructors are distinct without a built-in `noConfusion`. `Nat.succ_inj` is `congrArg(Nat.pred, h)`.
+
+## Cancellation
+
+| Lemma | Statement |
+| --- | --- |
+| `Nat.add_right_cancel(k, h)`, `Nat.add_left_cancel(k, h)` | Cancel `k` on either side of an equation of sums. |
+| `Nat.add_left_comm(a, b, c)` | `add(a, add(b, c)) = add(b, add(a, c))` |
+| `Nat.eq_zero_of_add_eq_zero_left(h)`, `Nat.eq_zero_of_add_eq_zero_right(h)` | If a sum is zero, so is each summand. |
+| `Nat.succ_ne_self(n)` | `Not(Nat.succ(n) = n)` |
+| `Nat.add_self_ne(n, k)` | `Not(add(n, Nat.succ(k)) = n)` |
+| `Nat.mul_left_comm(a, b, c)` | `Nat.mul(a, Nat.mul(b, c)) = Nat.mul(b, Nat.mul(a, c))` |
+| `Nat.mul_two(n)` | `Nat.mul(n, Nat.two) = add(n, n)` |
+| `Nat.eq_zero_of_mul_eq_zero(h)` | If a product is zero, one of the factors is. |
+
+## Powers
+
+| Lemma | Statement |
+| --- | --- |
+| `Nat.pow_zero(n)`, `Nat.pow_succ(m, n)` | How `Nat.pow` reduces. |
+| `Nat.pow_one(n)`, `Nat.one_pow(n)`, `Nat.zero_pow_succ(n)` | Powers of and to one, and of zero. |
+| `Nat.pow_add(a, m, n)` | `Nat.pow(a, add(m, n)) = Nat.mul(Nat.pow(a, m), Nat.pow(a, n))` |
+| `Nat.mul_pow(a, b, n)` | `Nat.pow(Nat.mul(a, b), n) = Nat.mul(Nat.pow(a, n), Nat.pow(b, n))` |
+| `Nat.pow_mul(a, m, n)` | `Nat.pow(a, Nat.mul(m, n)) = Nat.pow(Nat.pow(a, m), n)` |
+
+## Subtraction
+
+`Nat.sub` is truncated: `Nat.sub(m, n)` is zero when `n ≥ m`.
+
+| Lemma | Statement |
+| --- | --- |
+| `Nat.pred_le(n)`, `Nat.pred_succ(n)` | `Nat.pred(n) ≤ n` and `Nat.pred(Nat.succ(n)) = n` |
+| `Nat.sub_zero(n)`, `Nat.zero_sub(n)`, `Nat.sub_self(n)` | Subtracting zero, from zero, and from itself. |
+| `Nat.succ_sub_succ(m, n)` | `Nat.sub(Nat.succ(m), Nat.succ(n)) = Nat.sub(m, n)` |
+| `Nat.add_sub_cancel(m, n)`, `Nat.add_sub_cancel_left(m, n)` | `Nat.sub(add(m, n), n) = m` and `Nat.sub(add(m, n), m) = n` |
+| `Nat.sub_eq_zero_of_le(h)` | `Nat.Le(m, n)` gives `Nat.sub(m, n) = Nat.zero`. |
+| `Nat.sub_add_cancel(h)` | `Nat.Le(n, m)` gives `add(Nat.sub(m, n), n) = m`. |
+| `Nat.sub_le(m, n)` | `Nat.Le(Nat.sub(m, n), m)` |
+
+`Nat.two` is `Nat.succ(Nat.one)`. The order theory of `Nat` (antisymmetry, totality, `max`, `min`, strong induction) is in [`std:order`](order.md), and divisibility in [`std:divisibility`](divisibility.md).
 
 ## Examples
 

@@ -1,4 +1,5 @@
 import "std:naturals";
+import "std:function";
 
 // `negSucc(n)` denotes -(n + 1), so zero has a unique representation.
 data Int {
@@ -47,3 +48,67 @@ define Int.leb(a: Int, b: Int): Bool =>
 
 define Int.Le(a: Int, b: Int): Prop => Int.leb(a, b) = Bool.true;
 define Int.Lt(a: Int, b: Int): Prop => Int.leb(b, a) = Bool.false;
+
+// Negation, absolute value and the embedding of Nat.
+claim Int.neg_neg(z: Int): Int.neg(Int.neg(z)) = z {
+    split z {
+        case nonneg(n) { split n { case zero { reflexive; } case succ(k, ih) { reflexive; } } }
+        case negSucc(n) { reflexive; }
+    }
+}
+claim Int.neg_zero: Int.neg(Int.zero) = Int.zero => Eq.refl(Int.zero);
+claim Int.abs_neg(z: Int): Int.abs(Int.neg(z)) = Int.abs(z) {
+    split z {
+        case nonneg(n) { split n { case zero { reflexive; } case succ(k, ih) { reflexive; } } }
+        case negSucc(n) { reflexive; }
+    }
+}
+claim Int.neg_injective: Function.Injective(Int.neg) =>
+    fn(a, b, h) => Eq.trans(Eq.symm(Int.neg_neg(a)), Eq.trans(congrArg(Int.neg, h), Int.neg_neg(b)));
+claim Int.add_zero(z: Int): Int.add(z, Int.zero) = z {
+    split z {
+        case nonneg(n) { reflexive; }
+        case negSucc(n) { reflexive; }
+    }
+}
+claim Int.ofNat_add(m: Nat, n: Nat): Int.ofNat(add(m, n)) = Int.add(Int.ofNat(m), Int.ofNat(n)) => Eq.refl(Int.ofNat(add(m, n)));
+claim Int.ofNat_mul(m: Nat, n: Nat): Int.ofNat(Nat.mul(m, n)) = Int.mul(Int.ofNat(m), Int.ofNat(n)) =>
+    Eq.refl(Int.ofNat(Nat.mul(m, n)));
+claim Int.ofNat_injective: Function.Injective(Int.ofNat) =>
+    fn(a, b, h) => congrArg(Int.abs, h);
+claim Int.mul_zero(z: Int): Int.mul(z, Int.zero) = Int.zero {
+    split z {
+        case nonneg(n) { reflexive; }
+        case negSucc(n) { reflexive; }
+    }
+}
+claim Int.zero_mul(z: Int): Int.mul(Int.zero, z) = Int.zero {
+    split z {
+        case nonneg(n) { reshape Int.ofNat(Nat.mul(Nat.zero, n)) = Int.zero; rewrite Nat.zero_mul(n); }
+        case negSucc(n) { reshape Int.neg(Int.ofNat(Nat.mul(Nat.zero, Nat.succ(n)))) = Int.zero; rewrite Nat.zero_mul(Nat.succ(n)); }
+    }
+}
+claim Int.mul_one(z: Int): Int.mul(z, Int.one) = z {
+    split z {
+        case nonneg(n) { reshape Int.ofNat(Nat.mul(n, Nat.one)) = Int.nonneg(n); rewrite Nat.mul_one(n); }
+        case negSucc(n) { reshape Int.negSucc(add(Nat.zero, n)) = Int.negSucc(n); rewrite zero_add(n); }
+    }
+}
+claim Int.abs_mul(a: Int, b: Int): Int.abs(Int.mul(a, b)) = Nat.mul(Int.abs(a), Int.abs(b)) {
+    split a {
+        case nonneg(m) {
+            split b {
+                case nonneg(n) { reflexive; }
+                case negSucc(n) { conclude Int.abs_neg(Int.ofNat(Nat.mul(m, Nat.succ(n)))); }
+            }
+        }
+        case negSucc(m) {
+            split b {
+                case nonneg(n) { conclude Int.abs_neg(Int.ofNat(Nat.mul(Nat.succ(m), n))); }
+                case negSucc(n) { reflexive; }
+            }
+        }
+    }
+}
+claim Int.neg_ne_zero_of_succ(n: Nat): Not(Int.negSucc(n) = Int.zero) =>
+    fn(h) => Nat.succ_ne_zero(n, congrArg(Int.abs, h));

@@ -18,3 +18,42 @@ claim Classical.not_and_or(implicit P: Prop, implicit Q: Prop, h: Not(And(P, Q))
 claim Classical.by_cases(implicit P: Prop, implicit Q: Prop, yes: P -> Q, no: Not(P) -> Q): Q =>
     Or.elim(Classical.em(P), yes, no);
 
+// Quantifiers and implications, classically.
+claim Classical.not_forall levels(u)(implicit A: Type[u], implicit P: A -> Prop, h: Not(given(a: A) -> P(a))):
+    Exists(A, fn(a) => Not(P(a))) =>
+    Classical.byContradiction(fn(none) =>
+        h(fn(a) => Classical.byContradiction(fn(npa) => none(Exists.intro(A, fn(x) => Not(P(x)), a, npa)))));
+
+claim Classical.not_imp(implicit P: Prop, implicit Q: Prop, h: Not(P -> Q)): And(P, Not(Q)) =>
+    And.mk(Classical.byContradiction(fn(np) => h(fn(p) => False.elim(np(p)))), fn(q) => h(fn(p) => q));
+
+claim Classical.imp_iff_not_or(P: Prop, Q: Prop): Iff(P -> Q, Or(Not(P), Q)) =>
+    Iff.intro(
+        fn(h) => Or.elim(Classical.em(P), fn(p) => Or.inr(h(p)), fn(np) => Or.inl(np)),
+        fn(h, p) => Or.elim(h, fn(np) => False.elim(np(p)), fn(q) => q));
+
+claim Classical.peirce(P: Prop, Q: Prop, h: (P -> Q) -> P): P =>
+    Classical.byContradiction(fn(np) => np(h(fn(p) => False.elim(np(p)))));
+
+claim Classical.not_and_iff_or_not(P: Prop, Q: Prop): Iff(Not(And(P, Q)), Or(Not(P), Not(Q))) =>
+    Iff.intro(fn(h) => Classical.not_and_or(h), fn(h) => not_and_of_not_or_not(h));
+
+claim Classical.not_not_iff(P: Prop): Iff(Not(Not(P)), P) =>
+    Iff.intro(fn(h) => Classical.not_not(h), fn(p) => not_not_intro(p));
+
+claim Classical.contrapositive(P: Prop, Q: Prop): Iff(Not(Q) -> Not(P), P -> Q) =>
+    Iff.intro(
+        fn(h, p) => Classical.byContradiction(fn(nq) => h(nq, p)),
+        fn(h, nq, p) => nq(h(p)));
+
+claim Classical.or_iff_not_imp_left(P: Prop, Q: Prop): Iff(Or(P, Q), Not(P) -> Q) =>
+    Iff.intro(
+        fn(h, np) => Or.resolve_left(h, np),
+        fn(h) => Or.elim(Classical.em(P), fn(p) => Or.inl(p), fn(np) => Or.inr(h(np))));
+
+claim Classical.exists_or_forall_not levels(u)(A: Type[u], P: A -> Prop):
+    Or(Exists(A, P), given(a: A) -> Not(P(a))) =>
+    Or.elim(Classical.em(Exists(A, P)), fn(e) => Or.inl(e), fn(ne) => Or.inr(Iff.mp(not_exists(A, P), ne)));
+
+// Choice: a second axiom, as in Lean. `kollyx prove` lists it where it is used.
+assume Classical.choice levels(u)(implicit A: Sort[u], h: Nonempty(A)): A;

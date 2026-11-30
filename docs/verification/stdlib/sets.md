@@ -10,7 +10,7 @@ import "std:sets";
 | --- | --- |
 | **Source** | [`stdlib/sets.kxp`](../../../crates/klx-proof/stdlib/sets.kxp) |
 | **Depends on** | [`std:logic`](logic.md), [`std:collections`](collections.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Used by** | [`std:order`](order.md), [`std:extensionality`](extensionality.md), [`std:all`](all.md) |
 | **Axioms** | none |
 
 ## `Set` — predicate sets
@@ -70,6 +70,34 @@ Membership unfolds to a chain of `Or`, so a membership proof chooses the positio
 | `TotalOrder(A, le)` | `partial: PartialOrder(A, le)`; `total: Or(le(a, b), le(b, a))` |
 
 Like the structures of [`std:algebra`](algebra.md), these are propositions about an explicit relation, built with the constructor `laws`.
+
+## Set algebra
+
+| Name | Meaning |
+| --- | --- |
+| `Set.compl(s)` | The complement: `fn(x) => Not(s(x))`. |
+| `Set.image(f, s)` | `fn(b) => Exists(A, fn(a) => And(s(a), f(a) = b))` |
+| `Set.preimage(f, t)` | `fn(a) => t(f(a))` |
+| `Set.Disjoint(s, t)` | No element is in both. |
+
+| Lemma | Statement |
+| --- | --- |
+| `Set.equiv_refl`, `Set.equiv_symm`, `Set.equiv_trans` | `Set.Equiv` is an equivalence. |
+| `Set.subset_antisymm(st, ts)` | Mutual inclusion gives `Set.Equiv(s, t)`. |
+| `Set.empty_subset(s)`, `Set.subset_univ(s)` | The empty set is below everything; everything is below the universe. |
+| `Set.subset_union_left`, `Set.subset_union_right` | Each set is a subset of the union. |
+| `Set.inter_subset_left`, `Set.inter_subset_right` | The intersection is a subset of each set. |
+| `Set.union_subset(hs, ht)`, `Set.subset_inter(hs, ht)` | The union is the least upper bound; the intersection the greatest lower bound. |
+| `Set.union_comm`, `Set.inter_comm`, `Set.union_assoc`, `Set.inter_assoc` | Commutativity and associativity, up to `Set.Equiv`. |
+| `Set.inter_union_distrib`, `Set.union_inter_distrib` | Distributivity. |
+| `Set.union_empty`, `Set.inter_univ` | Units. |
+| `Set.compl_union` | De Morgan: the complement of a union is the intersection of the complements. |
+| `Set.inter_compl_self`, `Set.disjoint_compl` | A set and its complement do not meet. |
+| `Set.preimage_union`, `Set.preimage_inter`, `Set.preimage_mono` | Preimages preserve unions, intersections, and inclusion. |
+| `Set.mem_image_of_mem(f, h)`, `Set.image_mono(f, h)` | Images contain the images of members and preserve inclusion. |
+| `Set.image_subset_iff(f, s, t)` | `Iff(Set.Subset(Set.image(f, s), t), Set.Subset(s, Set.preimage(f, t)))` |
+
+These hold up to `Set.Equiv`. [`std:extensionality`](extensionality.md) turns them into equations with `Set.ext`.
 
 ## Examples
 

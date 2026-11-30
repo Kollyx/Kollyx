@@ -1,0 +1,175 @@
+import "std:bool";
+import "std:sets";
+
+// The order on Nat: antisymmetry, totality, strict order and monotonicity.
+claim Nat.le_antisymm(implicit a: Nat, implicit b: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, a)): a = b =>
+    (Nat.Le.rec(
+        fn(k, hk) => Eq.symm(Nat.le_zero_aux(hk, Eq.refl(Nat.zero))),
+        fn(m, k, hmk, ih, hk) => congr_succ(ih(Nat.le_of_succ_le_succ(hk))),
+        h1
+    ) : Nat.Le(b, a) -> a = b)(h2);
+
+claim Nat.le_total(m: Nat, n: Nat): Or(Nat.Le(m, n), Nat.Le(n, m)) =>
+    (Nat.rec(
+        fn(k) => Or.inl(Nat.Le.zero(k)),
+        fn(j, ih) => fn(k) =>
+            (Nat.rec(
+                Or.inr(Nat.Le.zero(Nat.succ(j))),
+                fn(i, rest) => Or.elim(ih(i), fn(h) => Or.inl(Nat.Le.succ(h)), fn(h) => Or.inr(Nat.Le.succ(h))),
+                k
+            ) : Or(Nat.Le(Nat.succ(j), k), Nat.Le(k, Nat.succ(j)))),
+        m
+    ) : given(k: Nat) -> Or(Nat.Le(m, k), Nat.Le(k, m)))(n);
+
+claim Nat.le_zero(implicit n: Nat, h: Nat.Le(n, Nat.zero)): n = Nat.zero => Nat.le_zero_aux(h, Eq.refl(Nat.zero));
+claim Nat.le_of_eq(implicit m: Nat, implicit n: Nat, h: m = n): Nat.Le(m, n) => Eq.rec(Nat.le_refl(m), h);
+claim Nat.le_step(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.Le(m, Nat.succ(n)) =>
+    Nat.le_trans(h, Nat.le_succ(n));
+claim Nat.le_of_lt(implicit m: Nat, implicit n: Nat, h: Nat.Lt(m, n)): Nat.Le(m, n) =>
+    Nat.le_trans(Nat.le_succ(m), h);
+claim Nat.lt_irrefl(n: Nat): Not(Nat.Lt(n, n)) =>
+    Nat.rec(Nat.not_succ_le_zero(Nat.zero), fn(k, ih) => fn(h) => ih(Nat.le_of_succ_le_succ(h)), n);
+claim Nat.zero_lt_succ(n: Nat): Nat.Lt(Nat.zero, Nat.succ(n)) => Nat.Le.succ(Nat.Le.zero(n));
+claim Nat.succ_lt_succ(implicit m: Nat, implicit n: Nat, h: Nat.Lt(m, n)): Nat.Lt(Nat.succ(m), Nat.succ(n)) =>
+    Nat.Le.succ(h);
+claim Nat.lt_of_lt_of_le(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Lt(a, b), h2: Nat.Le(b, c)):
+    Nat.Lt(a, c) => Nat.le_trans(h1, h2);
+claim Nat.lt_of_le_of_lt(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Le(a, b), h2: Nat.Lt(b, c)):
+    Nat.Lt(a, c) => Nat.le_trans(Nat.Le.succ(h1), h2);
+claim Nat.lt_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, c)):
+    Nat.Lt(a, c) => Nat.lt_of_le_of_lt(Nat.le_of_lt(h1), h2);
+claim Nat.not_lt_zero(n: Nat): Not(Nat.Lt(n, Nat.zero)) => Nat.not_succ_le_zero(n);
+claim Nat.lt_asymm(implicit m: Nat, implicit n: Nat, h: Nat.Lt(m, n)): Not(Nat.Lt(n, m)) =>
+    fn(k) => Nat.lt_irrefl(m, Nat.lt_trans(h, k));
+
+claim Nat.eq_or_lt_of_le(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Or(m = n, Nat.Lt(m, n)) =>
+    Nat.Le.rec(
+        fn(k) => (Nat.rec(Or.inl(Eq.refl(Nat.zero)), fn(j, ih) => Or.inr(Nat.zero_lt_succ(j)), k)
+            : Or(Nat.zero = k, Nat.Lt(Nat.zero, k))),
+        fn(a, b, hab, ih) => Or.elim(ih, fn(e) => Or.inl(congr_succ(e)), fn(l) => Or.inr(Nat.Le.succ(l))),
+        h
+    );
+
+claim Nat.lt_or_ge(m: Nat, n: Nat): Or(Nat.Lt(m, n), Nat.Le(n, m)) =>
+    Or.elim(Nat.le_total(m, n),
+        fn(h) => Or.elim(Nat.eq_or_lt_of_le(h), fn(e) => Or.inr(Nat.le_of_eq(Eq.symm(e))), fn(l) => Or.inl(l)),
+        fn(h) => Or.inr(h));
+
+claim Nat.lt_trichotomy(m: Nat, n: Nat): Or(Nat.Lt(m, n), Or(m = n, Nat.Lt(n, m))) =>
+    Or.elim(Nat.lt_or_ge(m, n), fn(l) => Or.inl(l),
+        fn(h) => Or.elim(Nat.eq_or_lt_of_le(h), fn(e) => Or.inr(Or.inl(Eq.symm(e))), fn(l) => Or.inr(Or.inr(l))));
+
+claim Nat.not_le_of_lt(implicit m: Nat, implicit n: Nat, h: Nat.Lt(m, n)): Not(Nat.Le(n, m)) =>
+    fn(k) => Nat.lt_irrefl(m, Nat.lt_of_lt_of_le(h, k));
+claim Nat.lt_of_not_le(implicit m: Nat, implicit n: Nat, h: Not(Nat.Le(n, m))): Nat.Lt(m, n) =>
+    Or.resolve_right(Nat.lt_or_ge(m, n), h);
+
+// Order and arithmetic.
+claim Nat.le_add_right(n: Nat, k: Nat): Nat.Le(n, add(n, k)) =>
+    Nat.rec(Nat.le_refl(n), fn(j, ih) => Nat.le_step(ih), k);
+claim Nat.le_add_left(n: Nat, k: Nat): Nat.Le(n, add(k, n)) {
+    rewrite Nat.add_comm(k, n);
+    conclude Nat.le_add_right(n, k);
+}
+claim Nat.add_le_add_right(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n), k: Nat): Nat.Le(add(m, k), add(n, k)) =>
+    Nat.rec(h, fn(j, ih) => Nat.Le.succ(ih), k);
+claim Nat.add_le_add_left(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n), k: Nat): Nat.Le(add(k, m), add(k, n)) {
+    rewrite Nat.add_comm(k, m), Nat.add_comm(k, n);
+    conclude Nat.add_le_add_right(h, k);
+}
+claim Nat.add_le_add(implicit a: Nat, implicit b: Nat, implicit c: Nat, implicit d: Nat,
+    h1: Nat.Le(a, b), h2: Nat.Le(c, d)): Nat.Le(add(a, c), add(b, d)) =>
+    Nat.le_trans(Nat.add_le_add_right(h1, c), Nat.add_le_add_left(h2, b));
+claim Nat.le_of_add_le_add_right(implicit m: Nat, implicit n: Nat, k: Nat, h: Nat.Le(add(m, k), add(n, k))): Nat.Le(m, n) =>
+    (Nat.rec(fn(e) => e, fn(j, ih) => fn(e) => ih(Nat.le_of_succ_le_succ(e)), k)
+        : Nat.Le(add(m, k), add(n, k)) -> Nat.Le(m, n))(h);
+claim Nat.mul_le_mul_left(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n), k: Nat): Nat.Le(Nat.mul(k, m), Nat.mul(k, n)) =>
+    Nat.Le.rec(
+        fn(j) => (Nat.Le.zero(Nat.mul(k, j)) : Nat.Le(Nat.mul(k, Nat.zero), Nat.mul(k, j))),
+        fn(a, b, hab, ih) => (Nat.add_le_add_right(ih, k) : Nat.Le(Nat.mul(k, Nat.succ(a)), Nat.mul(k, Nat.succ(b)))),
+        h
+    );
+claim Nat.mul_le_mul_right(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n), k: Nat): Nat.Le(Nat.mul(m, k), Nat.mul(n, k)) {
+    rewrite Nat.mul_comm(m, k), Nat.mul_comm(n, k);
+    conclude Nat.mul_le_mul_left(h, k);
+}
+
+// Boolean comparison agrees with the inductive order.
+claim Nat.le_of_leb(m: Nat): given(n: Nat) -> Nat.leb(m, n) = Bool.true -> Nat.Le(m, n) =>
+    Nat.rec(
+        fn(n, h) => Nat.Le.zero(n),
+        fn(k, ih) => fn(n) =>
+            (Nat.rec(
+                fn(h) => False.elim(Bool.false_ne_true(h)),
+                fn(j, rest) => fn(h) => Nat.Le.succ(ih(j, h)),
+                n
+            ) : Nat.leb(Nat.succ(k), n) = Bool.true -> Nat.Le(Nat.succ(k), n)),
+        m
+    );
+claim Nat.leb_of_le(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.leb(m, n) = Bool.true =>
+    Nat.Le.rec(fn(k) => Eq.refl(Bool.true), fn(a, b, hab, ih) => ih, h);
+claim Nat.leb_iff_le(m: Nat, n: Nat): Iff(Nat.leb(m, n) = Bool.true, Nat.Le(m, n)) =>
+    Iff.intro(Nat.le_of_leb(m, n), fn(h) => Nat.leb_of_le(h));
+claim Nat.lt_of_leb_false(implicit m: Nat, implicit n: Nat, h: Nat.leb(m, n) = Bool.false): Nat.Lt(n, m) =>
+    Nat.lt_of_not_le(fn(le) => Bool.false_ne_true(Eq.trans(Eq.symm(h), Nat.leb_of_le(le))));
+
+// max and min.
+define Nat.max(m: Nat, n: Nat): Nat => Bool.ifThenElse(Nat.leb(m, n), n, m);
+define Nat.min(m: Nat, n: Nat): Nat => Bool.ifThenElse(Nat.leb(m, n), m, n);
+
+claim Nat.le_max_left(m: Nat, n: Nat): Nat.Le(m, Nat.max(m, n)) =>
+    (fn(b) => Bool.rec(fn(h) => Nat.le_refl(m), fn(h) => Nat.le_of_leb(m, n, h), b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(m, Bool.ifThenElse(b, n, m)))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.le_max_right(m: Nat, n: Nat): Nat.Le(n, Nat.max(m, n)) =>
+    (fn(b) => Bool.rec(fn(h) => Nat.le_of_lt(Nat.lt_of_leb_false(h)), fn(h) => Nat.le_refl(n), b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(n, Bool.ifThenElse(b, n, m)))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.min_le_left(m: Nat, n: Nat): Nat.Le(Nat.min(m, n), m) =>
+    (fn(b) => Bool.rec(fn(h) => Nat.le_of_lt(Nat.lt_of_leb_false(h)), fn(h) => Nat.le_refl(m), b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(Bool.ifThenElse(b, m, n), m))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.min_le_right(m: Nat, n: Nat): Nat.Le(Nat.min(m, n), n) =>
+    (fn(b) => Bool.rec(fn(h) => Nat.le_refl(n), fn(h) => Nat.le_of_leb(m, n, h), b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(Bool.ifThenElse(b, m, n), n))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.max_le(implicit m: Nat, implicit n: Nat, implicit k: Nat, hm: Nat.Le(m, k), hn: Nat.Le(n, k)):
+    Nat.Le(Nat.max(m, n), k) =>
+    (fn(b) => Bool.rec(fn(h) => hm, fn(h) => hn, b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(Bool.ifThenElse(b, n, m), k))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.le_min(implicit m: Nat, implicit n: Nat, implicit k: Nat, hm: Nat.Le(k, m), hn: Nat.Le(k, n)):
+    Nat.Le(k, Nat.min(m, n)) =>
+    (fn(b) => Bool.rec(fn(h) => hn, fn(h) => hm, b)
+        : given(b: Bool) -> Nat.leb(m, n) = b -> Nat.Le(k, Bool.ifThenElse(b, m, n)))(Nat.leb(m, n), Eq.refl(Nat.leb(m, n)));
+claim Nat.max_comm(m: Nat, n: Nat): Nat.max(m, n) = Nat.max(n, m) =>
+    Nat.le_antisymm(Nat.max_le(Nat.le_max_right(n, m), Nat.le_max_left(n, m)),
+        Nat.max_le(Nat.le_max_right(m, n), Nat.le_max_left(m, n)));
+claim Nat.min_comm(m: Nat, n: Nat): Nat.min(m, n) = Nat.min(n, m) =>
+    Nat.le_antisymm(Nat.le_min(Nat.min_le_right(m, n), Nat.min_le_left(m, n)),
+        Nat.le_min(Nat.min_le_right(n, m), Nat.min_le_left(n, m)));
+claim Nat.max_self(n: Nat): Nat.max(n, n) = n =>
+    Nat.le_antisymm(Nat.max_le(Nat.le_refl(n), Nat.le_refl(n)), Nat.le_max_left(n, n));
+claim Nat.min_self(n: Nat): Nat.min(n, n) = n =>
+    Nat.le_antisymm(Nat.min_le_left(n, n), Nat.le_min(Nat.le_refl(n), Nat.le_refl(n)));
+
+// Strong induction: to prove P(n), assume P for everything below n.
+claim Nat.strong_induction(P: Nat -> Prop, step: given(n: Nat) -> (given(m: Nat) -> Nat.Lt(m, n) -> P(m)) -> P(n), n: Nat):
+    P(n) =>
+    step(n, (Nat.rec(
+        fn(m, h) => False.elim(Nat.not_lt_zero(m, h)),
+        fn(k, below) => fn(m, h) =>
+            Or.elim(Nat.eq_or_lt_of_le(Nat.le_of_succ_le_succ(h)),
+                fn(e) => Eq.rec(step(k, below), Eq.symm(e)),
+                fn(l) => below(m, l)),
+        n
+    ) : given(m: Nat) -> Nat.Lt(m, n) -> P(m)));
+
+// Well-ordering: every inhabited predicate on Nat has no infinite descent.
+claim Nat.no_infinite_descent(P: Nat -> Prop, descend: given(n: Nat) -> P(n) -> Exists(Nat, fn(m) => And(Nat.Lt(m, n), P(m))),
+    n: Nat): Not(P(n)) =>
+    Nat.strong_induction(fn(k) => Not(P(k)),
+        fn(k, below, pk) => Exists.elim(descend(k, pk), fn(m, hm) => below(m, And.left(hm), And.right(hm))), n);
+
+// Nat with Le is a total order.
+claim Nat.le_partialOrder: PartialOrder(Nat, Nat.Le) =>
+    PartialOrder.laws(Nat, fn(a, b) => Nat.Le(a, b),
+        Preorder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_refl, fn(a, b, c, h1, h2) => Nat.le_trans(h1, h2)),
+        fn(a, b, h1, h2) => Nat.le_antisymm(h1, h2));
+claim Nat.le_totalOrder: TotalOrder(Nat, Nat.Le) =>
+    TotalOrder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_partialOrder, Nat.le_total);

@@ -9,7 +9,7 @@ import "std:integers";
 | | |
 | --- | --- |
 | **Source** | [`stdlib/integers.kxp`](../../../crates/klx-proof/stdlib/integers.kxp) |
-| **Depends on** | [`std:naturals`](naturals.md) |
+| **Depends on** | [`std:naturals`](naturals.md), [`std:function`](function.md) |
 | **Used by** | [`std:rationals`](rationals.md) |
 | **Axioms** | none |
 
@@ -58,9 +58,24 @@ This is Lean's representation. Because negative numbers start at `−1`, zero ha
 
 Because `Int.Le` and `Int.Lt` are equations between booleans, a closed comparison is proved by `reflexive`.
 
+## Lemmas
+
+| Lemma | Statement |
+| --- | --- |
+| `Int.neg_neg(z)` | `Int.neg(Int.neg(z)) = z` |
+| `Int.neg_zero` | `Int.neg(Int.zero) = Int.zero` |
+| `Int.neg_injective` | `Function.Injective(Int.neg)` |
+| `Int.abs_neg(z)` | `Int.abs(Int.neg(z)) = Int.abs(z)` |
+| `Int.abs_mul(a, b)` | `Int.abs(Int.mul(a, b)) = Nat.mul(Int.abs(a), Int.abs(b))` |
+| `Int.add_zero(z)` | `Int.add(z, Int.zero) = z` |
+| `Int.mul_zero(z)`, `Int.zero_mul(z)`, `Int.mul_one(z)` | Multiplication by zero and one. |
+| `Int.ofNat_add(m, n)`, `Int.ofNat_mul(m, n)` | `Int.ofNat` preserves addition and multiplication. |
+| `Int.ofNat_injective` | `Function.Injective(Int.ofNat)` |
+| `Int.neg_ne_zero_of_succ(n)` | `Not(Int.negSucc(n) = Int.zero)` |
+
 ## Current scope
 
-This module provides the operations and order. The ring laws for `Int` (commutativity, associativity, distributivity) are not proved yet, so `Int` cannot yet be given an instance of `Ring` from [`std:algebra`](algebra.md).
+This module provides the operations, the order, and the lemmas above. The ring laws for `Int` (commutativity, associativity, distributivity) are not proved yet, so `Int` cannot yet be given an instance of `Ring` from [`std:algebra`](algebra.md).
 
 ## Examples
 

@@ -48,3 +48,81 @@ data TotalOrder levels(u)(A: Type[u], le: A -> A -> Prop): Prop {
 claim Set.subsetPreorder levels(u)(A: Type[u]): Preorder(Set(A), Set.Subset) =>
     Preorder.laws(Set(A), fn(s, t) => Set.Subset(s, t),
         fn(s) => Set.subset_refl(s), fn(s, t, uSet, st, tu) => Set.subset_trans(st, tu));
+
+// Complements, images, preimages and the algebra of sets.
+define Set.compl levels(u)(implicit A: Type[u], s: Set(A)): Set(A) => fn(x) => Not(s(x));
+define Set.image levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, s: Set(A)): Set(B) =>
+    fn(b) => Exists(A, fn(a) => And(s(a), f(a) = b));
+define Set.preimage levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, t: Set(B)): Set(A) =>
+    fn(a) => t(f(a));
+define Set.Disjoint levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Prop => given(x: A) -> s(x) -> t(x) -> False;
+
+claim Set.equiv_refl levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(s, s) => fn(x) => Iff.refl(s(x));
+claim Set.equiv_symm levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), h: Set.Equiv(s, t)):
+    Set.Equiv(t, s) => fn(x) => Iff.symm(h(x));
+claim Set.equiv_trans levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), implicit w: Set(A),
+    h: Set.Equiv(s, t), k: Set.Equiv(t, w)): Set.Equiv(s, w) => fn(x) => Iff.trans(h(x), k(x));
+claim Set.subset_antisymm levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A),
+    st: Set.Subset(s, t), ts: Set.Subset(t, s)): Set.Equiv(s, t) => fn(x) => Iff.intro(st(x), ts(x));
+
+claim Set.empty_subset levels(u)(implicit A: Type[u], s: Set(A)): Set.Subset(Set.empty(A), s) => fn(x, h) => False.elim(h);
+claim Set.subset_univ levels(u)(implicit A: Type[u], s: Set(A)): Set.Subset(s, Set.univ(A)) => fn(x, h) => True.intro;
+claim Set.subset_union_left levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Subset(s, Set.union(s, t)) =>
+    fn(x, h) => Or.inl(h);
+claim Set.subset_union_right levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Subset(t, Set.union(s, t)) =>
+    fn(x, h) => Or.inr(h);
+claim Set.inter_subset_left levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Subset(Set.inter(s, t), s) =>
+    fn(x, h) => And.left(h);
+claim Set.inter_subset_right levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Subset(Set.inter(s, t), t) =>
+    fn(x, h) => And.right(h);
+claim Set.union_subset levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), implicit w: Set(A),
+    hs: Set.Subset(s, w), ht: Set.Subset(t, w)): Set.Subset(Set.union(s, t), w) =>
+    fn(x, h) => Or.elim(h, hs(x), ht(x));
+claim Set.subset_inter levels(u)(implicit A: Type[u], implicit s: Set(A), implicit t: Set(A), implicit w: Set(A),
+    hs: Set.Subset(w, s), ht: Set.Subset(w, t)): Set.Subset(w, Set.inter(s, t)) =>
+    fn(x, h) => And.mk(hs(x, h), ht(x, h));
+
+claim Set.union_comm levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Equiv(Set.union(s, t), Set.union(t, s)) =>
+    fn(x) => or_comm(s(x), t(x));
+claim Set.inter_comm levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)): Set.Equiv(Set.inter(s, t), Set.inter(t, s)) =>
+    fn(x) => and_comm(s(x), t(x));
+claim Set.union_assoc levels(u)(implicit A: Type[u], s: Set(A), t: Set(A), w: Set(A)):
+    Set.Equiv(Set.union(Set.union(s, t), w), Set.union(s, Set.union(t, w))) => fn(x) => or_assoc(s(x), t(x), w(x));
+claim Set.inter_assoc levels(u)(implicit A: Type[u], s: Set(A), t: Set(A), w: Set(A)):
+    Set.Equiv(Set.inter(Set.inter(s, t), w), Set.inter(s, Set.inter(t, w))) => fn(x) => and_assoc(s(x), t(x), w(x));
+claim Set.inter_union_distrib levels(u)(implicit A: Type[u], s: Set(A), t: Set(A), w: Set(A)):
+    Set.Equiv(Set.inter(s, Set.union(t, w)), Set.union(Set.inter(s, t), Set.inter(s, w))) =>
+    fn(x) => and_or_left(s(x), t(x), w(x));
+claim Set.union_inter_distrib levels(u)(implicit A: Type[u], s: Set(A), t: Set(A), w: Set(A)):
+    Set.Equiv(Set.union(s, Set.inter(t, w)), Set.inter(Set.union(s, t), Set.union(s, w))) =>
+    fn(x) => or_and_left(s(x), t(x), w(x));
+claim Set.union_empty levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, Set.empty(A)), s) =>
+    fn(x) => or_false(s(x));
+claim Set.inter_univ levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, Set.univ(A)), s) =>
+    fn(x) => and_true(s(x));
+claim Set.compl_union levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)):
+    Set.Equiv(Set.compl(Set.union(s, t)), Set.inter(Set.compl(s), Set.compl(t))) => fn(x) => not_or(s(x), t(x));
+claim Set.inter_compl_self levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, Set.compl(s)), Set.empty(A)) =>
+    fn(x) => Iff.intro(fn(h) => And.right(h)(And.left(h)), fn(f) => False.elim(f));
+claim Set.disjoint_compl levels(u)(implicit A: Type[u], s: Set(A)): Set.Disjoint(s, Set.compl(s)) => fn(x, h, n) => n(h);
+
+claim Set.preimage_union levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, s: Set(B), t: Set(B)):
+    Set.Equiv(Set.preimage(f, Set.union(s, t)), Set.union(Set.preimage(f, s), Set.preimage(f, t))) =>
+    fn(x) => Iff.refl(Or(s(f(x)), t(f(x))));
+claim Set.preimage_inter levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, s: Set(B), t: Set(B)):
+    Set.Equiv(Set.preimage(f, Set.inter(s, t)), Set.inter(Set.preimage(f, s), Set.preimage(f, t))) =>
+    fn(x) => Iff.refl(And(s(f(x)), t(f(x))));
+claim Set.preimage_mono levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, implicit s: Set(B),
+    implicit t: Set(B), h: Set.Subset(s, t)): Set.Subset(Set.preimage(f, s), Set.preimage(f, t)) => fn(x, hx) => h(f(x), hx);
+claim Set.mem_image_of_mem levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, implicit s: Set(A),
+    implicit a: A, h: s(a)): Set.image(f, s)(f(a)) =>
+    Exists.intro(A, fn(x) => And(s(x), f(x) = f(a)), a, And.mk(h, Eq.refl(f(a))));
+claim Set.image_mono levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, implicit s: Set(A),
+    implicit t: Set(A), h: Set.Subset(s, t)): Set.Subset(Set.image(f, s), Set.image(f, t)) =>
+    fn(b, hb) => Exists.elim(hb, fn(a, ha) =>
+        Exists.intro(A, fn(x) => And(t(x), f(x) = b), a, And.mk(h(a, And.left(ha)), And.right(ha))));
+claim Set.image_subset_iff levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, s: Set(A), t: Set(B)):
+    Iff(Set.Subset(Set.image(f, s), t), Set.Subset(s, Set.preimage(f, t))) =>
+    Iff.intro(
+        fn(h, a, ha) => h(f(a), Set.mem_image_of_mem(f, ha)),
+        fn(h, b, hb) => Exists.elim(hb, fn(a, ha) => Eq.rec(h(a, And.left(ha)), And.right(ha))));
