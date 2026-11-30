@@ -12,6 +12,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
 
    - Variables (`@var`), loops (`for`), conditionals (`if/else`), `import`, and `prelude` (global LaTeX macros).
    - Build constants (`let year = 2026;`) with `${...}` string interpolation in titles, file names (`out_file: "dist/report_${year}.pdf"`), and metadata; built-in `build.*` variables (`build.date`, `build.year`, `build.target`, …, pinned by `SOURCE_DATE_EPOCH` for reproducible builds); and type-checked CLI overrides (`kollyx build -D year=2027`).
+   - Physical quantities with units (`let v = 5 m/s;`, `9.81 m/s^2`, `100 km/h`, `8.314 J/(mol*K)`): SI prefixes, derived units, `*` / `/` / `^` arithmetic with compile-time dimension checks (`3 m + 2 s` is `E0250`), conversions (`to(v, "km/h")`), `siunitx` output (`si(v)`), and dimension-typed parameters (`quantity<m/s>`).
    - Functions (`fn`), macros (`macro`), and typed `template` blocks (e.g. *theorem + proof + reference*) with `string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>`, `map` parameters, optional params (`T?`), defaults, and named arguments — all checked at compile time (`E0220`–`E0234`: wrong types, malformed labels, unknown citation keys, duplicate labels, unbalanced TeX, missing/unknown arguments), even in `if` branches that never run. Expansions become fragments placed in manuscripts with `\klxuse{name}` (see [Typed Templates](#typed-templates)).
    - Unified line comments (`//`, `#`, `%`) and nested block comments (`/* ... /* ... */ ... */`, `<!-- ... -->`).
    - Native scientific providers: `arxiv:`, `doi:`, `isbn:`, `hal:`, `oeis:` with automatic `.bib` generation (`!bib`), retries (`!retry(n)`), fallback mirrors (`||`), pinning (`!pin`), and FIPS 180-4 SHA-256 verification (`!sha256`), plus parallel live HTTP/HTTPS URL verification (`kollyx urls`).
@@ -31,7 +32,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
    - **Extracts & Anthologies**: `extract` (statements without proofs) and `anthology` (multi-paper merge + auto-TOC + unified bibliography/glossary).
 4. **Symbolic Verification & Multi-Prover Formalization**
 
-   - **Mini-CAS (`@verify` / `@check_eq`)**: Compile-time verification of algebraic identities (`sum`, `prod`, `binomial`, `C(n)`, `fib`) with counterexample diagnostics (`E0420`), OEIS series matching (`oeis:A000108`, etc. — `E0421`), matrix dimension typechecking (`E0422`), and 7-dimensional SI physical unit analysis (`siunitx` — `E0423`).
+   - **Mini-CAS (`@verify` / `@check_eq`)**: Compile-time verification of algebraic identities (`sum`, `prod`, `binomial`, `C(n)`, `fib`) with counterexample diagnostics (`E0420`), OEIS series matching (`oeis:A000108`, etc. — `E0421`), matrix dimension typechecking (`E0422`), and 7-dimensional SI dimensional analysis of units and whole equations (`equation: "E = \frac{1}{2} m v^2"` with per-symbol units — `E0423`).
    - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
 5. **Developer Tooling, Bundling & Editor Support**
 
@@ -106,10 +107,36 @@ SOURCE_DATE_EPOCH=1796040000 kollyx build      # pin build.date for reproducible
 
 `let` constants are immutable (`E0240`), `-D` values must match the constant's type (`E0241`) and name a declared constant (`E0242`), and `build.*` names are checked (`E0243`). See [docs/language/syntax-and-types.md](docs/language/syntax-and-types.md#constants-let).
 
+## Quantities and Dimensional Analysis
+
+```klx
+let distance = 100 km;
+let time     = 2 h;
+let g        = 9.81 m/s^2;
+let speed    = distance / time;              // m/s, from the dimensions
+
+paper report {
+    title: "Probe at ${to(speed, "km/h")}";  // "Probe at 50 km/h"
+}
+
+@verify physics {
+    units kinetic  { equation: "E = \\frac{1}{2} m v^2";   vars: { E: "J"; m: "kg"; v: speed; }; }
+    units pendulum { equation: "T = 2 \\pi \\sqrt{L / g}"; vars: { T: "s"; L: "m"; g: g; }; }
+}
+```
+
+```text
+error[E0250]: dimension mismatch: cannot add `3 m` [length (m)] and `2 s` [time (s)]
+error[E0423]: equation `E = m * v` in `physics.wrong` is not dimensionally homogeneous:
+              left side is energy (m^2·kg·s^-2), right side is momentum (m·kg·s^-1)
+```
+
+See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-units) and [Dimensional analysis of equations](docs/verification/symbolic-cas-and-lint.md#dimensional-analysis-of-equations).
+
 ## Workspace Crates
 
-- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
-- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
+- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation, quantity literals), SI units and dimensions table (`units` module), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
+- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (dimension-checked quantities, scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
 - `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
 - `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).

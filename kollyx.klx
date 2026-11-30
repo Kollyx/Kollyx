@@ -5,6 +5,8 @@ import "./shared/macros.klx" as shared;
 
 /// Project year, used in anthology titles.
 let project_year = 2026;
+/// Reference speed of the descent probe (a physical quantity; see `kinetic_energy`).
+let probe_speed = 120 km/h;
 @authors = ["C. Almeida", "E. Noether"];
 @journals = [ams, arxiv, ieee, abnt];
 
@@ -77,6 +79,14 @@ prelude global ```tex
     units adic_action_energy {
         lhs: "\\si{\\kilogram\\meter\\squared\\per\\second\\squared}";
         rhs: "\\si{\\joule}";
+    }
+    units kinetic_energy {
+        equation: "E = \\frac{1}{2} m v^2";
+        vars: {
+            E: "J";
+            m: "kg";
+            v: probe_speed;
+        };
     }
 }
 

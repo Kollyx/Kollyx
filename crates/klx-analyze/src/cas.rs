@@ -94,8 +94,8 @@ fn verify_single_check(
         VerifyCheckKind::Matrix { expr, dims, expect } => {
             verify_matrix_dims(suite_name, &chk.name, expr, dims, *expect, chk.span, file_name)
         }
-        VerifyCheckKind::Units { lhs, rhs } => {
-            verify_physical_units(suite_name, &chk.name, lhs, rhs, chk.span, file_name)
+        VerifyCheckKind::Units { lhs, rhs, vars } => {
+            verify_physical_units(suite_name, &chk.name, lhs, rhs, vars, chk.span, file_name)
         }
     }
 }
@@ -554,194 +554,291 @@ fn eval_matrix_shape(
 // 4. Physical Units & SI Dimensional Analysis Engine (siunitx)
 // ============================================================================
 
-/// 7-dimensional SI base exponent vector: [m, kg, s, A, K, mol, cd]
-type SiDim = [i32; 7];
+use klx_syntax::units::{describe_dim, format_dim, parse_unit, Dim, DIMENSIONLESS};
 
 fn verify_physical_units(
     suite_name: &str,
     check_name: &str,
     lhs_raw: &str,
     rhs_raw: &str,
+    vars: &BTreeMap<String, String>,
     span: Span,
     file_name: &str,
 ) -> (bool, &'static str, String, Option<Diagnostic>) {
-    let lhs_dim = match parse_unit_dimensions(lhs_raw) {
-        Ok(d) => d,
-        Err(e) => {
-            let diag = Diagnostic::error(
-                "E0423",
-                file_name,
-                span,
-                format!("invalid physical unit `{}` in `{}.{}`: {}", lhs_raw, suite_name, check_name, e),
-            );
-            return (false, "units", e, Some(diag));
+    let fail = |msg: String, detail: String, hint: Option<&str>| {
+        let mut d = Diagnostic::error("E0423", file_name, span, msg);
+        if let Some(h) = hint {
+            d = d.with_hint(h.to_string());
         }
-    };
-    let rhs_dim = match parse_unit_dimensions(rhs_raw) {
-        Ok(d) => d,
-        Err(e) => {
-            let diag = Diagnostic::error(
-                "E0423",
-                file_name,
-                span,
-                format!("invalid physical unit `{}` in `{}.{}`: {}", rhs_raw, suite_name, check_name, e),
-            );
-            return (false, "units", e, Some(diag));
-        }
+        (false, "units", detail, Some(d))
     };
 
-    if lhs_dim != rhs_dim {
-        let lhs_str = format_si_dim(&lhs_dim);
-        let rhs_str = format_si_dim(&rhs_dim);
-        let diag = Diagnostic::error(
-            "E0423",
-            file_name,
-            span,
-            format!(
-                "physical unit / dimensional mismatch in `{}.{}`: `{}` ({}) != `{}` ({})",
-                suite_name, check_name, lhs_raw, lhs_str, rhs_raw, rhs_str
-            ),
-        )
-        .with_label(format!("SI basis `{}` != `{}`", lhs_str, rhs_str))
-        .with_hint("both sides of a physical equation must have identical SI base exponents [m, kg, s, A, K, mol, cd]");
+    if vars.is_empty() {
+        // Unit-vs-unit homogeneity: `lhs: "kg * m^2 / s^2"; rhs: "N * m";`
+        let parse = |raw: &str| parse_unit(raw).map(|u| u.dim);
+        let lhs_dim = match parse(lhs_raw) {
+            Ok(d) => d,
+            Err(e) => {
+                return fail(
+                    format!("invalid physical unit `{}` in `{}.{}`: {}", lhs_raw, suite_name, check_name, e),
+                    e,
+                    None,
+                )
+            }
+        };
+        let rhs_dim = match parse(rhs_raw) {
+            Ok(d) => d,
+            Err(e) => {
+                return fail(
+                    format!("invalid physical unit `{}` in `{}.{}`: {}", rhs_raw, suite_name, check_name, e),
+                    e,
+                    None,
+                )
+            }
+        };
+        if lhs_dim != rhs_dim {
+            let (l, r) = (format_dim(&lhs_dim), format_dim(&rhs_dim));
+            let (_, _, detail, mut diag) = fail(
+                format!(
+                    "physical unit / dimensional mismatch in `{}.{}`: `{}` ({}) != `{}` ({})",
+                    suite_name, check_name, lhs_raw, l, rhs_raw, r
+                ),
+                format!("dimension mismatch: {} != {}", l, r),
+                Some("both sides of a physical equation must have identical SI base exponents [m, kg, s, A, K, mol, cd]"),
+            );
+            diag = diag.map(|d| d.with_label(format!("SI basis `{}` != `{}`", l, r)));
+            return (false, "units", detail, diag);
+        }
         return (
-            false,
+            true,
             "units",
-            format!("dimension mismatch: {} != {}", lhs_str, rhs_str),
-            Some(diag),
+            format!("`{}` == `{}` dimensionally homogeneous ({})", lhs_raw, rhs_raw, format_dim(&lhs_dim)),
+            None,
         );
     }
 
-    let dim_str = format_si_dim(&lhs_dim);
+    // Equation mode: infer the dimension of every term from the declared symbol units.
+    let mut env: BTreeMap<String, Dim> = BTreeMap::new();
+    for (sym, unit) in vars {
+        match parse_unit(unit) {
+            Ok(u) => {
+                env.insert(sym.clone(), u.dim);
+            }
+            Err(e) => {
+                return fail(
+                    format!("invalid unit `{}` for symbol `{}` in `{}.{}`: {}", unit, sym, suite_name, check_name, e),
+                    e,
+                    None,
+                )
+            }
+        }
+    }
+    let side = |raw: &str| -> Result<Dim, String> {
+        let norm = insert_implicit_mul(&strip_tex_commands(&normalize_latex_math(raw)));
+        let ast = parse_cas_expr(&norm).map_err(|e| format!("cannot parse `{}`: {}", raw, e))?;
+        infer_dim(&ast, &env)
+    };
+    let lhs_dim = match side(lhs_raw) {
+        Ok(d) => d,
+        Err(e) => {
+            return fail(
+                format!("dimensional error in `{}.{}` (left side `{}`): {}", suite_name, check_name, lhs_raw, e),
+                e,
+                Some("terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless"),
+            )
+        }
+    };
+    let rhs_dim = match side(rhs_raw) {
+        Ok(d) => d,
+        Err(e) => {
+            return fail(
+                format!("dimensional error in `{}.{}` (right side `{}`): {}", suite_name, check_name, rhs_raw, e),
+                e,
+                Some("terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless"),
+            )
+        }
+    };
+    if lhs_dim != rhs_dim {
+        let (l, r) = (describe_dim(&lhs_dim), describe_dim(&rhs_dim));
+        let (_, _, detail, diag) = fail(
+            format!(
+                "equation `{} = {}` in `{}.{}` is not dimensionally homogeneous: left side is {}, right side is {}",
+                lhs_raw, rhs_raw, suite_name, check_name, l, r
+            ),
+            format!("dimension mismatch: {} != {}", l, r),
+            Some("check the units declared in `vars` or a missing factor in the equation"),
+        );
+        let diag = diag.map(|d| d.with_label(format!("{} != {}", format_dim(&lhs_dim), format_dim(&rhs_dim))));
+        return (false, "units", detail, diag);
+    }
     (
         true,
         "units",
-        format!("`{}` == `{}` dimensionally homogeneous ({})", lhs_raw, rhs_raw, dim_str),
+        format!("`{} = {}` dimensionally homogeneous ({})", lhs_raw, rhs_raw, describe_dim(&lhs_dim)),
         None,
     )
 }
 
-fn parse_unit_dimensions(raw: &str) -> Result<SiDim, String> {
-    // Normalize siunitx macros like `\si{\kilogram\meter\squared\per\second\squared}` or `\SI{9.8}{\meter\per\second\squared}`
-    let mut s = raw.trim().to_string();
-    if let Some(pos) = s.find("\\SI{") {
-        let after = &s[pos + 4..];
-        if let Some(close1) = after.find('}') {
-            let rest = &after[close1 + 1..];
-            if let Some(open2) = rest.find('{') {
-                if let Some(close2) = rest[open2 + 1..].rfind('}') {
-                    s = rest[open2 + 1..open2 + 1 + close2].to_string();
+/// Dimension of a CAS expression given the dimensions of its symbols.
+fn infer_dim(expr: &CasExpr, env: &BTreeMap<String, Dim>) -> Result<Dim, String> {
+    let show = |d: &Dim| describe_dim(d);
+    match expr {
+        CasExpr::Num(_) => Ok(DIMENSIONLESS),
+        CasExpr::Var(v) => match env.get(v) {
+            Some(d) => Ok(*d),
+            None if matches!(v.as_str(), "pi" | "PI" | "e") => Ok(DIMENSIONLESS),
+            None => Err(format!("symbol `{}` has no unit in `vars`", v)),
+        },
+        CasExpr::UnaryNeg(inner) => infer_dim(inner, env),
+        CasExpr::Binary { op, lhs, rhs } => {
+            let l = infer_dim(lhs, env)?;
+            match op {
+                '+' | '-' => {
+                    let r = infer_dim(rhs, env)?;
+                    if l != r {
+                        return Err(format!(
+                            "cannot {} `{}` [{}] and `{}` [{}]",
+                            if *op == '+' { "add" } else { "subtract" },
+                            cas_to_string(lhs),
+                            show(&l),
+                            cas_to_string(rhs),
+                            show(&r)
+                        ));
+                    }
+                    Ok(l)
+                }
+                '*' | '/' => {
+                    let r = infer_dim(rhs, env)?;
+                    let sign = if *op == '*' { 1 } else { -1 };
+                    let mut out = l;
+                    for i in 0..7 {
+                        out[i] += sign * r[i];
+                    }
+                    Ok(out)
+                }
+                '^' => {
+                    let r = infer_dim(rhs, env)?;
+                    if r != DIMENSIONLESS {
+                        return Err(format!("exponent `{}` must be dimensionless, found {}", cas_to_string(rhs), show(&r)));
+                    }
+                    if l == DIMENSIONLESS {
+                        return Ok(DIMENSIONLESS);
+                    }
+                    let e = eval_cas_expr(rhs, &BTreeMap::new()).ok_or_else(|| {
+                        format!(
+                            "`{}` [{}] is raised to a symbolic power `{}`; only constant exponents are allowed",
+                            cas_to_string(lhs),
+                            show(&l),
+                            cas_to_string(rhs)
+                        )
+                    })?;
+                    scale_dim(&l, e).ok_or_else(|| {
+                        format!("`{}` [{}] ^ {} gives a fractional dimension", cas_to_string(lhs), show(&l), e)
+                    })
+                }
+                other => Err(format!("unsupported operator `{}`", other)),
+            }
+        }
+        CasExpr::Call { func, args } => {
+            let dims: Vec<Dim> = args.iter().map(|a| infer_dim(a, env)).collect::<Result<_, _>>()?;
+            match func.as_str() {
+                "sqrt" => {
+                    let d = dims.first().copied().unwrap_or(DIMENSIONLESS);
+                    scale_dim(&d, 0.5).ok_or_else(|| format!("sqrt of {} gives a fractional dimension", show(&d)))
+                }
+                "cbrt" => {
+                    let d = dims.first().copied().unwrap_or(DIMENSIONLESS);
+                    scale_dim(&d, 1.0 / 3.0).ok_or_else(|| format!("cbrt of {} gives a fractional dimension", show(&d)))
+                }
+                "abs" | "min" | "max" => {
+                    let first = dims.first().copied().unwrap_or(DIMENSIONLESS);
+                    if let Some(bad) = dims.iter().find(|d| **d != first) {
+                        return Err(format!("`{}` mixes {} and {}", func, show(&first), show(bad)));
+                    }
+                    Ok(first)
+                }
+                _ => {
+                    // exp, log, ln, sin, cos, tan, … and combinatorial functions need pure numbers.
+                    if let Some((a, d)) = args.iter().zip(&dims).find(|(_, d)| **d != DIMENSIONLESS) {
+                        return Err(format!(
+                            "argument `{}` of `{}` must be dimensionless, found {}",
+                            cas_to_string(a),
+                            func,
+                            show(d)
+                        ));
+                    }
+                    Ok(DIMENSIONLESS)
                 }
             }
         }
-    } else if let Some(pos) = s.find("\\si{") {
-        let after = &s[pos + 4..];
-        if let Some(close) = after.rfind('}') {
-            s = after[..close].to_string();
-        }
-    }
-
-    s = s
-        .replace("\\kilogram", " kg ")
-        .replace("\\gram", " g ")
-        .replace("\\meter", " m ")
-        .replace("\\metre", " m ")
-        .replace("\\second", " s ")
-        .replace("\\ampere", " A ")
-        .replace("\\kelvin", " K ")
-        .replace("\\mole", " mol ")
-        .replace("\\candela", " cd ")
-        .replace("\\newton", " N ")
-        .replace("\\joule", " J ")
-        .replace("\\watt", " W ")
-        .replace("\\pascal", " Pa ")
-        .replace("\\hertz", " Hz ")
-        .replace("\\coulomb", " C ")
-        .replace("\\volt", " V ")
-        .replace("\\ohm", " Ohm ")
-        .replace("\\farad", " F ")
-        .replace("\\tesla", " T ")
-        .replace("\\weber", " Wb ")
-        .replace("\\electronvolt", " eV ")
-        .replace("\\squared", "^2 ")
-        .replace("\\cubed", "^3 ")
-        .replace("\\per", " / ")
-        .replace('·', "*");
-    while s.contains(" ^") {
-        s = s.replace(" ^", "^");
-    }
-
-    // Split into numerator and denominator around `/`
-    let mut total = [0i32; 7];
-    let mut sign = 1i32;
-
-    for segment in s.split('/') {
-        for factor in segment.split(|c: char| c == '*' || c.is_ascii_whitespace()) {
-            let f = factor.trim();
-            if f.is_empty() || f == "1" {
-                continue;
-            }
-            let (unit_name, power) = if let Some(caret) = f.find('^') {
-                let u = f[..caret].trim();
-                let p_str = f[caret + 1..].trim().trim_matches(|c| c == '{' || c == '}');
-                let p = p_str
-                    .parse::<i32>()
-                    .map_err(|_| format!("invalid unit exponent `{}` in `{}`", p_str, f))?;
-                (u, p)
-            } else {
-                (f, 1)
-            };
-            let base = lookup_si_unit(unit_name)?;
-            for i in 0..7 {
-                total[i] += sign * power * base[i];
-            }
-        }
-        sign = -1;
-    }
-
-    Ok(total)
-}
-
-fn lookup_si_unit(u: &str) -> Result<SiDim, String> {
-    // [m, kg, s, A, K, mol, cd]
-    match u {
-        "m" | "cm" | "mm" | "km" | "nm" => Ok([1, 0, 0, 0, 0, 0, 0]),
-        "kg" | "g" | "mg" => Ok([0, 1, 0, 0, 0, 0, 0]),
-        "s" | "ms" | "ns" | "min" | "h" => Ok([0, 0, 1, 0, 0, 0, 0]),
-        "A" | "mA" => Ok([0, 0, 0, 1, 0, 0, 0]),
-        "K" => Ok([0, 0, 0, 0, 1, 0, 0]),
-        "mol" => Ok([0, 0, 0, 0, 0, 1, 0]),
-        "cd" => Ok([0, 0, 0, 0, 0, 0, 1]),
-        // Derived SI units
-        "Hz" => Ok([0, 0, -1, 0, 0, 0, 0]),
-        "N" => Ok([1, 1, -2, 0, 0, 0, 0]),
-        "Pa" => Ok([-1, 1, -2, 0, 0, 0, 0]),
-        "J" | "eV" | "keV" | "MeV" | "GeV" => Ok([2, 1, -2, 0, 0, 0, 0]),
-        "W" => Ok([2, 1, -3, 0, 0, 0, 0]),
-        "C" => Ok([0, 0, 1, 1, 0, 0, 0]),
-        "V" => Ok([2, 1, -3, -1, 0, 0, 0]),
-        "F" => Ok([-2, -1, 4, 2, 0, 0, 0]),
-        "Ohm" | "ohm" | "Ω" => Ok([2, 1, -3, -2, 0, 0, 0]),
-        "Wb" => Ok([2, 1, -2, -1, 0, 0, 0]),
-        "T" => Ok([0, 1, -2, -1, 0, 0, 0]),
-        other => Err(format!("unrecognized SI unit `{}`", other)),
     }
 }
 
-fn format_si_dim(dim: &SiDim) -> String {
-    let names = ["m", "kg", "s", "A", "K", "mol", "cd"];
-    let mut parts = Vec::new();
-    for (i, &exp) in dim.iter().enumerate() {
-        if exp == 1 {
-            parts.push(names[i].to_string());
-        } else if exp != 0 {
-            parts.push(format!("{}^{}", names[i], exp));
-        }
+/// `\pi`, `\sqrt(…)`, `\exp`, `\left(` … → `pi`, `sqrt(…)`, `exp`, `(`: drop the backslash of TeX
+/// commands (and the sizing commands entirely) so the CAS parser sees plain names.
+fn strip_tex_commands(s: &str) -> String {
+    let mut out = s.to_string();
+    for sizing in ["\\left", "\\right", "\\,", "\\;", "\\!"] {
+        out = out.replace(sizing, if sizing.len() > 2 { "" } else { " " });
     }
-    if parts.is_empty() {
-        "dimensionless [1]".to_string()
-    } else {
-        parts.join("·")
+    out.replace('\\', "")
+}
+
+/// Physics notation writes products by juxtaposition (`m v^2`, `2 pi r`): turn the whitespace
+/// between two operands into `*`.
+fn insert_implicit_mul(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let operand_end = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ')' || c == '.';
+    let operand_start = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '(';
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            let mut j = i;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            let prev = out.chars().last();
+            if let (Some(p), Some(&n)) = (prev, chars.get(j)) {
+                if operand_end(p) && operand_start(n) {
+                    out.push_str(" * ");
+                    i = j;
+                    continue;
+                }
+            }
+            out.push(' ');
+            i = j;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn scale_dim(d: &Dim, e: f64) -> Option<Dim> {
+    let mut out = [0i32; 7];
+    for i in 0..7 {
+        let v = d[i] as f64 * e;
+        if (v - v.round()).abs() > 1e-9 {
+            return None;
+        }
+        out[i] = v.round() as i32;
+    }
+    Some(out)
+}
+
+fn cas_to_string(e: &CasExpr) -> String {
+    match e {
+        CasExpr::Num(n) => format!("{}", n),
+        CasExpr::Var(v) => v.clone(),
+        CasExpr::UnaryNeg(i) => format!("-{}", cas_to_string(i)),
+        CasExpr::Binary { op, lhs, rhs } => format!("{} {} {}", cas_to_string(lhs), op, cas_to_string(rhs)),
+        CasExpr::Call { func, args } => format!(
+            "{}({})",
+            func,
+            args.iter().map(cas_to_string).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 
@@ -1261,5 +1358,47 @@ mod tests {
         assert_eq!(bad_report.passed_checks(), 0);
         assert_eq!(bad_report.diagnostics.len(), 1);
         assert_eq!(bad_report.diagnostics[0].code, "E0420");
+    }
+
+    fn run_units(src: &str) -> CasVerificationReport {
+        let prog = parse_str(src, "units.klx").unwrap();
+        let plan = Evaluator::new(EvalContext::default(), ".", "units.klx").eval_program(&prog).unwrap();
+        run_symbolic_verifications(&plan, "units.klx")
+    }
+
+    #[test]
+    fn checks_dimensional_homogeneity_of_equations() {
+        let good = run_units(
+            r#"
+            let g = 9.81 m/s^2;
+            @verify physics {
+                units newton { equation: "F = m * a"; vars: { F: "N"; m: "kg"; a: "m/s^2"; }; }
+                units kinetic { equation: "E = \frac{1}{2} m v^2"; vars: { E: "J"; m: "kg"; v: "km/h"; }; }
+                units pendulum { equation: "T = 2 \pi \sqrt{L / g}"; vars: { T: "s"; L: "m"; g: g; }; }
+                units decay { equation: "N = N0 * exp(-t / tau)"; vars: { N: "1"; N0: "1"; t: "s"; tau: "ms"; }; }
+                units siunitx { lhs: "\si{\kilo\watt\hour}"; rhs: "MJ"; }
+            }
+            "#,
+        );
+        assert!(good.diagnostics.is_empty(), "{:?}", good.diagnostics);
+        assert_eq!(good.passed_checks(), 5);
+
+        let bad = run_units(
+            r#"
+            @verify physics {
+                units momentum_as_energy { equation: "E = m * v"; vars: { E: "J"; m: "kg"; v: "m/s"; }; }
+                units mixed_sum { equation: "x = v + a"; vars: { x: "m"; v: "m/s"; a: "m/s^2"; }; }
+                units exp_of_time { equation: "y = exp(t)"; vars: { y: "1"; t: "s"; }; }
+                units missing_symbol { equation: "F = m * a"; vars: { F: "N"; m: "kg"; }; }
+            }
+            "#,
+        );
+        assert_eq!(bad.passed_checks(), 0);
+        let msgs: Vec<&str> = bad.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(bad.diagnostics.iter().all(|d| d.code == "E0423"));
+        assert!(msgs[0].contains("left side is energy") && msgs[0].contains("right side is momentum"), "{}", msgs[0]);
+        assert!(msgs[1].contains("cannot add `v` [velocity"), "{}", msgs[1]);
+        assert!(msgs[2].contains("argument `t` of `exp` must be dimensionless"), "{}", msgs[2]);
+        assert!(msgs[3].contains("symbol `a` has no unit"), "{}", msgs[3]);
     }
 }

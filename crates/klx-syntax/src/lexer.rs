@@ -38,6 +38,13 @@ pub enum TokenKind {
     AtIdent(String),     // @var or @formal
     StringLit(String),
     IntLit(i64),
+    /// `9.81`, `3e8`, `6.022e23` (raw text, parsed during evaluation).
+    FloatLit(String),
+    /// Number followed by a unit: `5 m/s`, `9.81 m/s^2`, `100 km/h`.
+    Quantity {
+        number: String,
+        unit: String,
+    },
     RawTex(String),      // ```tex ... ```
     /// String literal containing `${expr}` interpolations.
     InterpString(Vec<StrPart>),
@@ -70,6 +77,9 @@ pub enum TokenKind {
     PipePipe,
     AmpAmp,
     Question,
+    Star,
+    Slash,
+    Caret,
 
     Eof,
 }
@@ -198,6 +208,18 @@ impl<'a> Lexer<'a> {
                 b'?' => {
                     self.pos += 1;
                     tokens.push(Token { kind: TokenKind::Question, span: Span::new(start, self.pos) });
+                }
+                b'*' => {
+                    self.pos += 1;
+                    tokens.push(Token { kind: TokenKind::Star, span: Span::new(start, self.pos) });
+                }
+                b'/' => {
+                    self.pos += 1;
+                    tokens.push(Token { kind: TokenKind::Slash, span: Span::new(start, self.pos) });
+                }
+                b'^' => {
+                    self.pos += 1;
+                    tokens.push(Token { kind: TokenKind::Caret, span: Span::new(start, self.pos) });
                 }
                 b'|' if self.peek_at(1) == Some(b'|') => {
                     self.pos += 2;
@@ -437,22 +459,111 @@ impl<'a> Lexer<'a> {
 
     fn lex_number(&mut self) -> Result<Token, Diagnostic> {
         let start = self.pos;
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+        let digits = |l: &mut Self| {
+            while l.pos < l.bytes.len() && l.bytes[l.pos].is_ascii_digit() {
+                l.pos += 1;
+            }
+        };
+        digits(self);
+        let mut is_float = false;
+        // Fraction only when a digit follows the dot, so `1..=4` stays a range.
+        if self.peek_at(0) == Some(b'.') && self.peek_at(1).is_some_and(|b| b.is_ascii_digit()) {
             self.pos += 1;
+            digits(self);
+            is_float = true;
         }
-        let slice = &self.src[start..self.pos];
-        let val = slice.parse::<i64>().map_err(|_| {
+        // Exponent `e8`, `e-19` (but not the `e` of a unit such as `eV`).
+        if matches!(self.peek_at(0), Some(b'e' | b'E')) {
+            let sign = matches!(self.peek_at(1), Some(b'+' | b'-')) as usize;
+            if self.peek_at(1 + sign).is_some_and(|b| b.is_ascii_digit()) {
+                self.pos += 1 + sign;
+                digits(self);
+                is_float = true;
+            }
+        }
+        let number = self.src[start..self.pos].to_string();
+        if let Some(unit) = self.lex_unit_suffix() {
+            return Ok(Token {
+                kind: TokenKind::Quantity { number, unit },
+                span: Span::new(start, self.pos),
+            });
+        }
+        if is_float {
+            return Ok(Token {
+                kind: TokenKind::FloatLit(number),
+                span: Span::new(start, self.pos),
+            });
+        }
+        let val = number.parse::<i64>().map_err(|_| {
             Diagnostic::error(
                 "E0006",
                 &self.file,
                 Span::new(start, self.pos),
-                format!("invalid integer literal '{}'", slice),
+                format!("invalid integer literal '{}'", number),
             )
         })?;
         Ok(Token {
             kind: TokenKind::IntLit(val),
             span: Span::new(start, self.pos),
         })
+    }
+
+    /// After a number: optional spaces/tabs, then a unit such as `m/s^2`, `kg*m/s`, `J/(mol*K)`,
+    /// `µm` or `Ω`. A space ends the unit, so `10 km / 2 h` divides two quantities.
+    fn lex_unit_suffix(&mut self) -> Option<String> {
+        let mut p = self.pos;
+        while matches!(self.bytes.get(p), Some(b' ' | b'\t')) {
+            p += 1;
+        }
+        let rest = self.src.get(p..)?;
+        let first = rest.chars().next()?;
+        if !(first.is_ascii_alphabetic() || matches!(first, 'µ' | 'μ' | 'Ω' | '°')) {
+            return None;
+        }
+        let mut end = 0usize; // byte length of the accepted unit text
+        let mut depth = 0i32;
+        let mut prev = ' ';
+        for (i, c) in rest.char_indices() {
+            let ok = match c {
+                c if c.is_ascii_alphabetic() || matches!(c, 'µ' | 'μ' | 'Ω' | '°' | '²' | '³') => true,
+                '/' | '*' | '·' => !matches!(prev, '/' | '*' | '·' | '^'),
+                '^' => !matches!(prev, '/' | '*' | '·' | '^' | '('),
+                '-' => prev == '^',
+                '0'..='9' => prev == '^' || prev == '-' || prev.is_ascii_digit(),
+                '(' => matches!(prev, '/' | '*' | '·'),
+                ')' => depth > 0 && !matches!(prev, '/' | '*' | '·' | '^' | '-' | '('),
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            prev = c;
+            end = i + c.len_utf8();
+        }
+        // Drop a dangling operator or unbalanced `(` so `2 m*3` lexes as `2 m` `*` `3`.
+        let mut unit = &rest[..end];
+        loop {
+            let trimmed = unit.trim_end_matches(['/', '*', '·', '^', '-']);
+            if depth > 0 {
+                if let Some(open) = trimmed.rfind('(') {
+                    unit = &trimmed[..open];
+                    depth -= 1;
+                    continue;
+                }
+            }
+            unit = trimmed;
+            break;
+        }
+        if unit.is_empty() {
+            return None;
+        }
+        self.pos = p + unit.len();
+        Some(unit.to_string())
     }
 
     fn read_ident(&mut self) -> String {

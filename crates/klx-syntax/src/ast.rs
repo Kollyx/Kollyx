@@ -40,12 +40,14 @@ pub enum TypeExpr {
     List(Box<TypeExpr>, Span),
     /// `T?` — the argument may be omitted.
     Optional(Box<TypeExpr>, Span),
+    /// `quantity` (any dimension) or `quantity<m/s>` (dimension of the given unit).
+    Quantity(Option<String>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            Self::Named(_, s) | Self::List(_, s) | Self::Optional(_, s) => *s,
+            Self::Named(_, s) | Self::List(_, s) | Self::Optional(_, s) | Self::Quantity(_, s) => *s,
         }
     }
 }
@@ -56,6 +58,8 @@ impl std::fmt::Display for TypeExpr {
             Self::Named(n, _) => write!(f, "{}", n),
             Self::List(inner, _) => write!(f, "list<{}>", inner),
             Self::Optional(inner, _) => write!(f, "{}?", inner),
+            Self::Quantity(None, _) => write!(f, "quantity"),
+            Self::Quantity(Some(u), _) => write!(f, "quantity<{}>", u),
         }
     }
 }
@@ -298,6 +302,12 @@ pub enum Expr {
     Tex(String, Span),
     /// `"Report ${year} — ${build.date}"`.
     Interp(Vec<InterpPart>, Span),
+    /// `9.81`, `5 m/s`, `3e8 m/s` — number (raw text) with an optional unit (`""` = dimensionless).
+    Quantity {
+        number: String,
+        unit: String,
+        span: Span,
+    },
     /// `name: value` — only valid inside a call argument list.
     NamedArg {
         name: String,
@@ -346,7 +356,8 @@ impl Expr {
             Self::Call { span, .. }
             | Self::Range { span, .. }
             | Self::Binary { span, .. }
-            | Self::NamedArg { span, .. } => *span,
+            | Self::NamedArg { span, .. }
+            | Self::Quantity { span, .. } => *span,
         }
     }
 }
@@ -355,6 +366,9 @@ impl Expr {
 pub enum BinaryOp {
     Add,
     Sub,
+    Mul,
+    Div,
+    Pow,
     Eq,
     Ne,
     Lt,

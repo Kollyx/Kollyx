@@ -232,9 +232,13 @@ pub enum VerifyCheckKind {
         dims: BTreeMap<String, (usize, usize)>,
         expect: Option<(usize, usize)>,
     },
+    /// Without `vars`: `lhs` and `rhs` are units that must share a dimension.
+    /// With `vars` (symbol → unit): `lhs` and `rhs` are equations sides whose dimensions are
+    /// inferred term by term (`F = m * a`).
     Units {
         lhs: String,
         rhs: String,
+        vars: BTreeMap<String, String>,
     },
 }
 

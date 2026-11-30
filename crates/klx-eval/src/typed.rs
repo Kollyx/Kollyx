@@ -10,7 +10,7 @@ use klx_syntax::{suggest_closest, Diagnostic, Expr, Param, Span, TypeExpr};
 
 use crate::Value;
 
-pub const TYPE_NAMES: &[&str] = &["string", "int", "bool", "tex", "label", "cite", "list", "map", "any"];
+pub const TYPE_NAMES: &[&str] = &["string", "int", "bool", "tex", "label", "cite", "quantity", "list", "map", "any"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamType {
@@ -23,6 +23,8 @@ pub enum ParamType {
     Cite,
     Map,
     List(Box<ParamType>),
+    /// `quantity` (any dimension) or `quantity<m/s>`: the dimension and the unit as written.
+    Quantity(Option<(klx_syntax::units::Dim, String)>),
 }
 
 impl std::fmt::Display for ParamType {
@@ -37,6 +39,8 @@ impl std::fmt::Display for ParamType {
             Self::Cite => write!(f, "cite"),
             Self::Map => write!(f, "map"),
             Self::List(inner) => write!(f, "list<{}>", inner),
+            Self::Quantity(None) => write!(f, "quantity"),
+            Self::Quantity(Some((_, u))) => write!(f, "quantity<{}>", u),
         }
     }
 }
@@ -50,6 +54,10 @@ impl ParamType {
             Self::Tex => Value::Tex(String::new()),
             Self::Map => Value::Map(BTreeMap::new()),
             Self::List(_) => Value::List(Vec::new()),
+            Self::Quantity(Some((_, unit))) => crate::Quantity::with_unit(0.0, unit)
+                .map(Value::Quantity)
+                .unwrap_or_else(|_| Value::Quantity(crate::Quantity::dimensionless(0.0))),
+            Self::Quantity(None) => Value::Quantity(crate::Quantity::dimensionless(0.0)),
             _ => Value::String(String::new()),
         }
     }
@@ -87,6 +95,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Int(_) => "int",
         Value::Bool(_) => "bool",
         Value::Tex(_) => "tex",
+        Value::Quantity(_) => "quantity",
         Value::List(_) => "list",
         Value::Map(_) => "map",
     }
@@ -110,6 +119,14 @@ fn resolve_type(te: &TypeExpr, file: &str, nested: bool) -> Result<(ParamType, b
         TypeExpr::List(inner, _) => {
             let (ty, _) = resolve_type(inner, file, true)?;
             Ok((ParamType::List(Box::new(ty)), false))
+        }
+        TypeExpr::Quantity(None, _) => Ok((ParamType::Quantity(None), false)),
+        TypeExpr::Quantity(Some(unit), span) => {
+            let u = klx_syntax::units::parse_unit(unit).map_err(|e| {
+                Diagnostic::error("E0230", file, *span, format!("invalid unit in `quantity<{}>`: {}", unit, e))
+                    .with_hint("write the unit of the expected dimension, e.g. `quantity<m/s>` or `quantity<N>`")
+            })?;
+            Ok((ParamType::Quantity(Some((u.dim, unit.clone()))), false))
         }
         TypeExpr::Named(name, span) => {
             let ty = match name.as_str() {
@@ -189,6 +206,7 @@ pub fn literal_value(e: &Expr) -> Option<Value> {
         Expr::Int(i, _) => Some(Value::Int(*i)),
         Expr::Bool(b, _) => Some(Value::Bool(*b)),
         Expr::Tex(t, _) => Some(Value::Tex(t.clone())),
+        Expr::Quantity { number, unit, .. } => crate::Quantity::parse(number, unit).ok().map(Value::Quantity),
         Expr::List(items, _) => items.iter().map(literal_value).collect::<Option<Vec<_>>>().map(Value::List),
         _ => None,
     }
@@ -213,6 +231,11 @@ fn found(v: &Value) -> String {
         Value::String(s) => format!("found `string` (\"{}\")", s),
         Value::Int(i) => format!("found `int` ({})", i),
         Value::Bool(b) => format!("found `bool` ({})", b),
+        Value::Quantity(q) => format!(
+            "found `{}` [{}]",
+            q,
+            klx_syntax::units::describe_dim(&q.dim)
+        ),
         other => format!("found `{}`", value_type_name(other)),
     }
 }
@@ -226,6 +249,24 @@ pub fn check_value(ty: &ParamType, v: Value) -> Result<Value, String> {
         (ParamType::Int, Value::Int(i)) => Ok(Value::Int(i)),
         (ParamType::Bool, Value::Bool(b)) => Ok(Value::Bool(b)),
         (ParamType::Map, Value::Map(m)) => Ok(Value::Map(m)),
+        (ParamType::Quantity(None), Value::Quantity(q)) => Ok(Value::Quantity(q)),
+        (ParamType::Quantity(None), Value::Int(i)) => Ok(Value::Quantity(crate::Quantity::dimensionless(i as f64))),
+        (ParamType::Quantity(Some((dim, _))), Value::Int(i)) if *dim == klx_syntax::units::DIMENSIONLESS => {
+            Ok(Value::Quantity(crate::Quantity::dimensionless(i as f64)))
+        }
+        (ParamType::Quantity(Some((dim, unit))), Value::Quantity(q)) => {
+            if q.dim == *dim {
+                Ok(Value::Quantity(q))
+            } else {
+                Err(format!(
+                    "expected `quantity<{}>` [{}], found `{}` [{}]",
+                    unit,
+                    klx_syntax::units::describe_dim(dim),
+                    q,
+                    klx_syntax::units::describe_dim(&q.dim)
+                ))
+            }
+        }
         (ParamType::Tex, Value::Tex(t) | Value::String(t)) => {
             check_tex_balance(&t).map_err(|e| format!("TeX block is malformed: {}", e))?;
             Ok(Value::Tex(t))
@@ -566,6 +607,8 @@ pub fn check_static_balance(nodes: &[Node]) -> Result<(), String> {
 fn interpolate(ty: &ParamType, v: &Value) -> Result<String, String> {
     Ok(match (ty, v) {
         (_, Value::Tex(t)) => t.clone(),
+        // Quantities are typeset with siunitx: `SI{5}{m/s}`.
+        (_, Value::Quantity(q)) => q.to_siunitx(),
         (ParamType::String, Value::String(s)) => escape_latex(s),
         (_, Value::String(s)) => s.clone(),
         (_, Value::Int(i)) => i.to_string(),

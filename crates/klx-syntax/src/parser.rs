@@ -742,8 +742,46 @@ impl Parser {
         }
     }
 
+    /// `*` and `/` (left-associative), above `+`/`-`.
+    fn parse_factor(&mut self) -> Result<Expr, Diagnostic> {
+        let mut lhs = self.parse_power()?;
+        loop {
+            let op = match self.current().kind {
+                TokenKind::Star => BinaryOp::Mul,
+                TokenKind::Slash => BinaryOp::Div,
+                _ => break,
+            };
+            self.advance();
+            let rhs = self.parse_power()?;
+            let span = lhs.span().merge(rhs.span());
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Ok(lhs)
+    }
+
+    /// `^` (right-associative), binding tighter than unary minus: `-2^2 == -4`.
+    fn parse_power(&mut self) -> Result<Expr, Diagnostic> {
+        let base = self.parse_primary()?;
+        if self.eat(&TokenKind::Caret) {
+            let exp = self.parse_power()?;
+            let span = base.span().merge(exp.span());
+            return Ok(Expr::Binary {
+                op: BinaryOp::Pow,
+                lhs: Box::new(base),
+                rhs: Box::new(exp),
+                span,
+            });
+        }
+        Ok(base)
+    }
+
     fn parse_term(&mut self) -> Result<Expr, Diagnostic> {
-        let mut lhs = self.parse_primary()?;
+        let mut lhs = self.parse_factor()?;
         loop {
             let op = match self.current().kind {
                 TokenKind::Plus => Some(BinaryOp::Add),
@@ -752,7 +790,7 @@ impl Parser {
             };
             if let Some(op) = op {
                 self.advance();
-                let rhs = self.parse_primary()?;
+                let rhs = self.parse_factor()?;
                 let span = lhs.span().merge(rhs.span());
                 lhs = Expr::Binary {
                     op,
@@ -778,18 +816,41 @@ impl Parser {
             TokenKind::RawTex(tex) => Ok(Expr::Tex(tex, tok.span)),
             TokenKind::InterpString(parts) => self.parse_interp_string(parts, tok.span),
             TokenKind::Minus => {
-                let inner = self.parse_primary()?;
+                let inner = self.parse_power()?;
                 let sp = tok.span.merge(inner.span());
-                if let Expr::Int(v, _) = inner {
-                    Ok(Expr::Int(-v, sp))
-                } else {
-                    Ok(Expr::Binary {
-                        op: BinaryOp::Sub,
-                        lhs: Box::new(Expr::Int(0, tok.span)),
-                        rhs: Box::new(inner),
+                match inner {
+                    Expr::Int(v, _) => Ok(Expr::Int(-v, sp)),
+                    Expr::Quantity { number, unit, .. } => Ok(Expr::Quantity {
+                        number: match number.strip_prefix('-') {
+                            Some(pos) => pos.to_string(),
+                            None => format!("-{}", number),
+                        },
+                        unit,
                         span: sp,
-                    })
+                    }),
+                    // `-x` is `-1 * x`, so it keeps the unit of a quantity.
+                    other => Ok(Expr::Binary {
+                        op: BinaryOp::Mul,
+                        lhs: Box::new(Expr::Int(-1, tok.span)),
+                        rhs: Box::new(other),
+                        span: sp,
+                    }),
                 }
+            }
+            TokenKind::FloatLit(number) => Ok(Expr::Quantity {
+                number,
+                unit: String::new(),
+                span: tok.span,
+            }),
+            TokenKind::Quantity { number, unit } => Ok(Expr::Quantity {
+                number,
+                unit,
+                span: tok.span,
+            }),
+            TokenKind::LParen => {
+                let inner = self.parse_expr()?;
+                self.expect(&TokenKind::RParen, "expected `)` to close parenthesized expression")?;
+                Ok(inner)
             }
             TokenKind::True => Ok(Expr::Bool(true, tok.span)),
             TokenKind::False => Ok(Expr::Bool(false, tok.span)),
@@ -981,8 +1042,43 @@ impl Parser {
     /// `string` | `list<T>` | `T?`
     fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
         let start = self.current().span;
-        let name = self.expect_ident("expected type name (`string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>`, `map`, `any`)")?;
-        let mut ty = if name == "list" && self.eat(&TokenKind::Lt) {
+        let name = self.expect_ident("expected type name (`string`, `int`, `bool`, `tex`, `label`, `cite`, `quantity<unit>`, `list<T>`, `map`, `any`)")?;
+        let mut ty = if name == "quantity" {
+            if self.eat(&TokenKind::Lt) {
+                // Rebuild the unit text from tokens: `m/s^2`, `kg*m^2/s^2`, `J/(mol*K)`, `1/s`.
+                let mut unit = String::new();
+                while !self.check(&TokenKind::Gt) && !self.at_eof() {
+                    let tok = self.advance();
+                    match tok.kind {
+                        TokenKind::Ident(s) => unit.push_str(&s),
+                        TokenKind::IntLit(i) => unit.push_str(&i.to_string()),
+                        TokenKind::Quantity { number, unit: u } => {
+                            unit.push_str(&number);
+                            unit.push_str(&u);
+                        }
+                        TokenKind::Slash => unit.push('/'),
+                        TokenKind::Star => unit.push('*'),
+                        TokenKind::Caret => unit.push('^'),
+                        TokenKind::Minus => unit.push('-'),
+                        TokenKind::LParen => unit.push('('),
+                        TokenKind::RParen => unit.push(')'),
+                        _ => {
+                            return Err(Diagnostic::error(
+                                "E0111",
+                                &self.file,
+                                tok.span,
+                                "unexpected token in `quantity<...>` unit",
+                            )
+                            .with_hint("write a unit such as `quantity<m/s>` or `quantity<kg*m^2/s^2>`"))
+                        }
+                    }
+                }
+                let end = self.expect(&TokenKind::Gt, "expected `>` to close `quantity<...>`")?.span;
+                TypeExpr::Quantity(Some(unit), start.merge(end))
+            } else {
+                TypeExpr::Quantity(None, start)
+            }
+        } else if name == "list" && self.eat(&TokenKind::Lt) {
             let inner = self.parse_type()?;
             let end = self.expect(&TokenKind::Gt, "expected `>` to close `list<...>`")?.span;
             TypeExpr::List(Box::new(inner), start.merge(end))

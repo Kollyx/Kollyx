@@ -56,6 +56,8 @@ make_paper(part: 2, name: "adic_part2", journal: "ieee"); // named, any order
 | `label`      | a `\label` key of the form `prefix:key` (e.g. `"thm:etale-descent"`)    |
 | `cite`       | a citation key declared in some `sources` block (bare `scholze12` or `"scholze12"`) |
 | `list<T>`    | a list whose every element is a `T` (`list<cite>`, `list<tex>`, …)      |
+| `quantity`   | any number or quantity (`9.81`, `5 m/s`)                                |
+| `quantity<U>`| a quantity with the dimension of unit `U`, in any compatible unit: `quantity<m/s>` accepts `36 km/h`; `quantity<1>` is a dimensionless number |
 | `map`        | a map literal `{ key: value; }`                                         |
 | `any`        | anything (same as leaving the type out)                                 |
 

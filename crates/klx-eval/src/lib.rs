@@ -1,5 +1,8 @@
 pub mod hir;
 pub mod typed;
+pub mod quantity;
+
+pub use quantity::Quantity;
 
 pub use hir::*;
 pub use typed::CompiledTemplate;
@@ -20,6 +23,8 @@ pub enum Value {
     Bool(bool),
     /// TeX produced by a ```tex block, a `tex`-typed argument, or a `template` expansion.
     Tex(String),
+    /// `9.81`, `5 m/s`, `100 km/h` — number with a physical dimension.
+    Quantity(Quantity),
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
 }
@@ -28,6 +33,7 @@ impl Value {
     pub fn as_string(&self) -> String {
         match self {
             Self::String(s) | Self::Tex(s) => s.clone(),
+            Self::Quantity(q) => q.to_string(),
             Self::Int(i) => i.to_string(),
             Self::Bool(b) => b.to_string(),
             Self::List(items) => items.iter().map(Self::as_string).collect::<Vec<_>>().join(", "),
@@ -41,6 +47,7 @@ impl Value {
             Self::Int(i) => *i != 0,
             Self::String(s) => !s.is_empty(),
             Self::Tex(t) => !t.trim().is_empty(),
+            Self::Quantity(q) => q.si != 0.0,
             Self::List(l) => !l.is_empty(),
             Self::Map(m) => !m.is_empty(),
         }
@@ -50,6 +57,7 @@ impl Value {
         match self {
             Self::Int(i) => Some(*i),
             Self::String(s) => s.parse().ok(),
+            Self::Quantity(q) if q.is_dimensionless() && q.si.fract() == 0.0 => Some(q.si as i64),
             _ => None,
         }
     }
@@ -201,6 +209,23 @@ impl Evaluator {
             Value::Tex(_) => Value::Tex(raw.to_string()),
             Value::List(_) => return Err(bad("list (lists cannot be overridden from the CLI)")),
             Value::Map(_) => return Err(bad("map (maps cannot be overridden from the CLI)")),
+            // `-D speed=120` keeps the declared unit; `-D "speed=120 km/h"` names one.
+            Value::Quantity(q) => {
+                let raw = raw.trim();
+                // Longest numeric prefix (`120`, `3e8`, `1.5`); the rest is the unit.
+                let split = (1..=raw.len())
+                    .rev()
+                    .find(|&i| raw.is_char_boundary(i) && raw[..i].parse::<f64>().is_ok())
+                    .unwrap_or(0);
+                let (num, rest) = (raw[..split].trim(), raw[split..].trim());
+                let unit = if rest.is_empty() { q.unit.as_str() } else { rest };
+                let expected = format!("quantity<{}>", if q.unit.is_empty() { "1" } else { &q.unit });
+                let parsed = Quantity::parse(num, unit).map_err(|_| bad(&expected))?;
+                if parsed.dim != q.dim {
+                    return Err(bad(&expected));
+                }
+                Value::Quantity(parsed)
+            }
         })
     }
 
@@ -952,21 +977,71 @@ impl Evaluator {
             }));
         }
 
-        if kind_hint == "units" || kind_hint == "siunitx" || props.contains_key("units") {
-            let lhs = props
+        if kind_hint == "units"
+            || kind_hint == "siunitx"
+            || kind_hint == "dimensions"
+            || props.contains_key("units")
+            || props.contains_key("equation")
+        {
+            let mut lhs = props
                 .get("lhs")
                 .or_else(|| props.get("from"))
                 .map(Value::as_string)
                 .unwrap_or_default();
-            let rhs = props
+            let mut rhs = props
                 .get("rhs")
                 .or_else(|| props.get("to"))
                 .or_else(|| props.get("expect"))
                 .map(Value::as_string)
                 .unwrap_or_default();
+            if let Some(eq) = props.get("equation") {
+                let eq = eq.as_string();
+                let parts: Vec<&str> = eq.split('=').filter(|p| !p.trim().is_empty()).collect();
+                if parts.len() != 2 {
+                    return Err(Diagnostic::error(
+                        "E0423",
+                        &self.cur_file,
+                        span,
+                        format!("equation `{}` in `{}` must have exactly one `=`", eq, name),
+                    )
+                    .with_hint("write it as `equation: \"E = m * c^2\";`"));
+                }
+                lhs = parts[0].trim().to_string();
+                rhs = parts[1].trim().to_string();
+            }
+            // `vars: { F: "N"; v: 3 m/s; }` — a unit string or a quantity (its unit is used).
+            let mut vars = BTreeMap::new();
+            if let Some(v) = props.get("vars") {
+                let Value::Map(m) = v else {
+                    return Err(Diagnostic::error(
+                        "E0423",
+                        &self.cur_file,
+                        span,
+                        format!("`vars` of units check `{}` must be a map of symbol → unit", name),
+                    )
+                    .with_hint("e.g. `vars: { F: \"N\"; m: \"kg\"; a: \"m/s^2\"; };`"));
+                };
+                for (sym, val) in m {
+                    let unit = match val {
+                        Value::Quantity(q) if q.unit.is_empty() => "1".to_string(),
+                        Value::Quantity(q) => q.unit.clone(),
+                        Value::Int(_) => "1".to_string(),
+                        other => other.as_string(),
+                    };
+                    vars.insert(sym.clone(), unit);
+                }
+            } else if props.contains_key("equation") {
+                return Err(Diagnostic::error(
+                    "E0423",
+                    &self.cur_file,
+                    span,
+                    format!("units check `{}` has an `equation` but no `vars`", name),
+                )
+                .with_hint("declare the unit of every symbol: `vars: { F: \"N\"; m: \"kg\"; a: \"m/s^2\"; };`"));
+            }
             return Ok(Some(VerifyCheckIr {
                 name: name.to_string(),
-                kind: VerifyCheckKind::Units { lhs, rhs },
+                kind: VerifyCheckKind::Units { lhs, rhs, vars },
                 span,
             }));
         }
@@ -1809,6 +1884,9 @@ impl Evaluator {
             Expr::Int(i, _) => Ok(Value::Int(*i)),
             Expr::Bool(b, _) => Ok(Value::Bool(*b)),
             Expr::Tex(t, _) => Ok(Value::Tex(t.clone())),
+            Expr::Quantity { number, unit, span } => Quantity::parse(number, unit)
+                .map(Value::Quantity)
+                .map_err(|e| self.qty_diag(e, *span)),
             Expr::Interp(parts, _) => {
                 let mut out = String::new();
                 for part in parts {
@@ -1886,6 +1964,11 @@ impl Evaluator {
                 if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
                     return self.eval_template_call(&key, args, *span);
                 }
+                if !self.fns.contains_key(&key) {
+                    if let Some(res) = self.eval_builtin(&key, args, *span) {
+                        return res;
+                    }
+                }
                 self.eval_fn_call(&key, args, *span)
             }
             Expr::List(items, _) => {
@@ -1924,6 +2007,13 @@ impl Evaluator {
             Expr::Binary { op, lhs, rhs, span } => {
                 let l = self.eval_expr(lhs)?;
                 let r = self.eval_expr(rhs)?;
+                if matches!(l, Value::Quantity(_)) || matches!(r, Value::Quantity(_)) {
+                    if let (Some(a), Some(b)) = (to_quantity(&l), to_quantity(&r)) {
+                        if let Some(v) = self.eval_quantity_op(*op, &a, &b, *span)? {
+                            return Ok(v);
+                        }
+                    }
+                }
                 match op {
                     BinaryOp::Add => match (&l, &r) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
@@ -1935,7 +2025,25 @@ impl Evaluator {
                             "E0205",
                             &self.file,
                             *span,
-                            "subtraction requires integer operands",
+                            "subtraction requires numeric operands",
+                        )),
+                    },
+                    BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => match (&l, &r) {
+                        (Value::Int(a), Value::Int(b)) => self.eval_int_op(*op, *a, *b, *span),
+                        _ => Err(Diagnostic::error(
+                            "E0205",
+                            &self.cur_file,
+                            *span,
+                            format!(
+                                "`{}` requires numeric operands (int or quantity), found `{}` and `{}`",
+                                match op {
+                                    BinaryOp::Mul => "*",
+                                    BinaryOp::Div => "/",
+                                    _ => "^",
+                                },
+                                typed::value_type_name(&l),
+                                typed::value_type_name(&r)
+                            ),
                         )),
                     },
                     BinaryOp::Eq => Ok(Value::Bool(l == r)),
@@ -1953,6 +2061,144 @@ impl Evaluator {
                 }
             }
         }
+    }
+}
+
+impl Evaluator {
+    fn qty_diag(&self, (code, msg, hint): quantity::QtyError, span: Span) -> Diagnostic {
+        let mut d = Diagnostic::error(code, &self.cur_file, span, msg);
+        if let Some(h) = hint {
+            d = d.with_hint(h);
+        }
+        d
+    }
+
+    /// `int * int`, `int / int` (exact → int, otherwise a dimensionless quantity), `int ^ int`.
+    fn eval_int_op(&self, op: BinaryOp, a: i64, b: i64, span: Span) -> Result<Value, Diagnostic> {
+        Ok(match op {
+            BinaryOp::Mul => match a.checked_mul(b) {
+                Some(v) => Value::Int(v),
+                None => Value::Quantity(Quantity::dimensionless(a as f64 * b as f64)),
+            },
+            BinaryOp::Div => {
+                if b == 0 {
+                    return Err(Diagnostic::error("E0250", &self.cur_file, span, "division by zero"));
+                }
+                if a % b == 0 {
+                    Value::Int(a / b)
+                } else {
+                    Value::Quantity(Quantity::dimensionless(a as f64 / b as f64))
+                }
+            }
+            _ => match u32::try_from(b).ok().and_then(|e| a.checked_pow(e)) {
+                Some(v) => Value::Int(v),
+                None => Value::Quantity(Quantity::dimensionless((a as f64).powf(b as f64))),
+            },
+        })
+    }
+
+    /// Arithmetic and comparisons on quantities; `None` lets the caller fall back (string `+`).
+    fn eval_quantity_op(
+        &self,
+        op: BinaryOp,
+        a: &Quantity,
+        b: &Quantity,
+        span: Span,
+    ) -> Result<Option<Value>, Diagnostic> {
+        let q = |r: Result<Quantity, quantity::QtyError>| -> Result<Option<Value>, Diagnostic> {
+            r.map(|v| Some(Value::Quantity(v))).map_err(|e| self.qty_diag(e, span))
+        };
+        let cmp = |pred: fn(std::cmp::Ordering) -> bool| -> Result<Option<Value>, Diagnostic> {
+            a.compare(b).map(|o| Some(Value::Bool(pred(o)))).map_err(|e| self.qty_diag(e, span))
+        };
+        match op {
+            BinaryOp::Add => q(a.add(b, false)),
+            BinaryOp::Sub => q(a.add(b, true)),
+            BinaryOp::Mul => q(a.mul(b, false)),
+            BinaryOp::Div => q(a.mul(b, true)),
+            BinaryOp::Pow => {
+                if !b.is_dimensionless() {
+                    return Err(Diagnostic::error(
+                        "E0250",
+                        &self.cur_file,
+                        span,
+                        format!("exponent must be dimensionless, found `{}`", b),
+                    ));
+                }
+                let e = b.si;
+                if e.fract() == 0.0 && e.abs() <= 64.0 {
+                    Ok(Some(Value::Quantity(a.powi(e as i32))))
+                } else if a.is_dimensionless() {
+                    Ok(Some(Value::Quantity(Quantity::dimensionless(a.si.powf(e)))))
+                } else {
+                    Err(Diagnostic::error(
+                        "E0250",
+                        &self.cur_file,
+                        span,
+                        format!("`{}` ^ {}: a dimensional quantity needs an integer exponent", a, e),
+                    ))
+                }
+            }
+            BinaryOp::Eq => cmp(|o| o.is_eq()),
+            BinaryOp::Ne => cmp(|o| o.is_ne()),
+            BinaryOp::Lt => cmp(|o| o.is_lt()),
+            BinaryOp::Gt => cmp(|o| o.is_gt()),
+            BinaryOp::And | BinaryOp::Or => Ok(None),
+        }
+    }
+
+    /// Built-in functions (a user `fn` with the same name takes precedence):
+    /// `to(q, "km/h")`, `value(q)` / `value(q, "unit")`, `unit(q)`, `si(q)`.
+    fn eval_builtin(&mut self, key: &str, args: &[Expr], span: Span) -> Option<Result<Value, Diagnostic>> {
+        if !matches!(key, "to" | "value" | "unit" | "si") {
+            return None;
+        }
+        Some((|| {
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                vals.push(self.eval_expr(a)?);
+            }
+            let usage = || {
+                Diagnostic::error(
+                    "E0252",
+                    &self.cur_file,
+                    span,
+                    format!("invalid arguments to built-in `{}`", key),
+                )
+                .with_hint(match key {
+                    "to" => "usage: `to(quantity, \"km/h\")`",
+                    "value" => "usage: `value(quantity)` or `value(quantity, \"km/h\")`",
+                    "unit" => "usage: `unit(quantity)`",
+                    _ => "usage: `si(quantity)` → `\\SI{5}{m/s}`",
+                })
+            };
+            let qty = vals.first().and_then(to_quantity).ok_or_else(usage)?;
+            let target = match vals.get(1) {
+                Some(Value::String(u)) => Some(u.clone()),
+                Some(_) => return Err(usage()),
+                None => None,
+            };
+            let converted = match &target {
+                Some(u) => qty.to_unit(u).map_err(|e| self.qty_diag(e, span))?,
+                None => qty.clone(),
+            };
+            Ok(match (key, vals.len()) {
+                ("to", 2) => Value::Quantity(converted),
+                ("value", 1 | 2) => Value::Quantity(Quantity::dimensionless(converted.value())),
+                ("unit", 1) => Value::String(converted.unit.clone()),
+                ("si", 1 | 2) => Value::Tex(converted.to_siunitx()),
+                _ => return Err(usage()),
+            })
+        })())
+    }
+}
+
+/// Ints act as dimensionless quantities in quantity arithmetic.
+fn to_quantity(v: &Value) -> Option<Quantity> {
+    match v {
+        Value::Quantity(q) => Some(q.clone()),
+        Value::Int(i) => Some(Quantity::dimensionless(*i as f64)),
+        _ => None,
     }
 }
 
@@ -2521,5 +2767,85 @@ mod tests {
         assert_eq!(civil_from_unix(951_782_400), (2000, 2, 29));
         assert_eq!(civil_from_unix(EPOCH_2026_11_30), (2026, 11, 30));
         assert_eq!(civil_from_unix(-86_400), (1969, 12, 31));
+    }
+
+    fn paper_titles(plan: &BuildPlan) -> Vec<String> {
+        plan.targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetIr::Paper(p) => Some(p.title.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn quantity_literals_arithmetic_and_conversions() {
+        let src = r#"
+            let distance = 100 km;
+            let time = 2 h;
+            let speed = distance / time;
+            let g = 9.81 m/s^2;
+            let force = 2 kg * g;
+            paper p {
+                title: "v = ${to(speed, "km/h")}, F = ${force}, d = ${1 km + 500 m}, a = ${(2 m)^2}, n = ${-g}";
+            }
+            paper q {
+                title: "${value(speed, "km/h")} | ${unit(g)} | ${si(to(speed, "km/h"))} | ${10 km / 4} | ${7 / 2} | ${3e8 m/s}";
+            }
+            if 1 km > 500 m { paper bigger { title: "ok"; } }
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(
+            paper_titles(&plan),
+            [
+                "v = 50 km/h, F = 19.62 N, d = 1.5 km, a = 4 m^2, n = -9.81 m/s^2",
+                "50 | m/s^2 | \\SI{50}{km/h} | 2.5 km | 3.5 | 300000000 m/s",
+                "ok",
+            ]
+        );
+    }
+
+    #[test]
+    fn dimension_mismatches_and_unknown_units_are_compile_errors() {
+        let d = eval_with("let x = 3 m + 2 s;", &[]).unwrap_err();
+        assert_eq!(d.code, "E0250");
+        assert!(d.message.contains("length (m)") && d.message.contains("time (s)"), "{}", d.message);
+
+        let d = eval_with("let x = 5 meters;", &[]).unwrap_err();
+        assert_eq!(d.code, "E0251");
+        assert!(d.message.contains("did you mean"), "{}", d.message);
+
+        let d = eval_with("let ok = 1 km > 3 s;", &[]).unwrap_err();
+        assert_eq!(d.code, "E0250");
+
+        let d = eval_with("let v = to(5 m/s, \"kg\");", &[]).unwrap_err();
+        assert_eq!(d.code, "E0250");
+
+        let d = eval_with("let v = (2 m)^(1 s);", &[]).unwrap_err();
+        assert_eq!(d.code, "E0250");
+    }
+
+    #[test]
+    fn quantity_typed_parameters_and_defines() {
+        let src = r#"
+            macro race(name: string, v: quantity<m/s>, dist: quantity = 1 km) {
+                paper name { title: "${to(v, "km/h")} over ${dist}"; }
+            }
+            race("a", 36 km/h);
+            race(name: "b", v: 10 m/s, dist: 5 km);
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(paper_titles(&plan), ["36 km/h over 1 km", "36 km/h over 5 km"]);
+
+        // Literal arguments are checked before evaluation, even in branches that never run.
+        let d = eval_with(&format!("{}\nif false {{ race(\"c\", 3 kg); }}", src), &[]).unwrap_err();
+        assert_eq!(d.code, "E0220");
+        assert!(d.label.as_deref().unwrap().contains("velocity"), "{:?}", d.label);
+
+        let limit = "let limit = 100 km/h;\npaper p { title: \"${limit}\"; }";
+        assert_eq!(paper_titles(&eval_with(limit, &[("limit", "120")]).unwrap()), ["120 km/h"]);
+        assert_eq!(paper_titles(&eval_with(limit, &[("limit", "30 m/s")]).unwrap()), ["30 m/s"]);
+        assert_eq!(eval_with(limit, &[("limit", "120 s")]).unwrap_err().code, "E0241");
     }
 }
