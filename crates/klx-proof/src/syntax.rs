@@ -90,6 +90,8 @@ pub enum Tactic {
     Focus(Vec<Tactic>, Span),
     /// `rewrite h, reverse h';`: rewrite with equations, then try reflexivity.
     Rw(Vec<RwRule>, Span),
+    /// `simplify h, j;`: repeatedly apply the listed equations.
+    Simplify(Vec<RwRule>, Span),
     /// `split x { case c(args) { ... } }`.
     Induction {
         var: String,
@@ -128,6 +130,7 @@ impl Tactic {
             | Tactic::Focus(_, s)
             | Tactic::Derive { span: s, .. }
             | Tactic::Rw(_, s)
+            | Tactic::Simplify(_, s)
             | Tactic::Induction { span: s, .. } => *s,
         }
     }
@@ -898,7 +901,7 @@ impl Parser {
                 let steps = self.proof_block()?;
                 Tactic::Focus(steps, start.to(self.prev_span()))
             }
-            "rewrite" => {
+            "rewrite" | "simplify" => {
                 let rules = self.list(Tok::Semicolon, "`,` or `;` after a rewrite rule", |p| {
                     let reverse = p.keyword("reverse");
                     Ok(RwRule {
@@ -909,10 +912,15 @@ impl Parser {
                 if rules.is_empty() {
                     return Err(ElabError::new(
                         start,
-                        "`rewrite` needs at least one equation",
+                        format!("`{name}` needs at least one equation"),
                     ));
                 }
-                Tactic::Rw(rules, start.to(self.prev_span()))
+                let span = start.to(self.prev_span());
+                if name == "rewrite" {
+                    Tactic::Rw(rules, span)
+                } else {
+                    Tactic::Simplify(rules, span)
+                }
             }
             "split" => {
                 let (var, var_span) = self.ident("a variable after `split`")?;

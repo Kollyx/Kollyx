@@ -1,5 +1,7 @@
 //! Tactics build proof terms by assigning metavariables in their local contexts.
 
+mod simplify;
+
 use alloc::{
     collections::VecDeque,
     format,
@@ -95,6 +97,9 @@ impl Elab {
                     .and_then(|term| self.assign_goal(&ctx, id, &term, span)),
                 Tactic::Focus(steps, _) => self.finish_tactics(id, steps, span),
                 Tactic::Rw(rules, _) => self.rewrite_goal(&mut ctx, id, &target, rules, span),
+                Tactic::Simplify(rules, _) => self
+                    .simplify_goal(&mut ctx, id, target, rules, span)
+                    .map(|remaining| ordered_goals.extend(remaining)),
                 Tactic::Induction {
                     var,
                     var_span,
@@ -442,24 +447,26 @@ impl Elab {
         rule: &RwRule,
     ) -> Result<(usize, V), ElabError> {
         let span = rule.rule.span();
-        let (mut proof, mut ty) = self.infer(ctx, &rule.rule)?;
-        while let Val::Pi(_, _, domain, body) = &*self.whnf(&ty) {
-            let arg = self.fresh_meta(&ctx.names, &ctx.types, domain);
-            ty = self.inst(body, self.eval_in(ctx, &arg));
-            proof = app(proof, arg);
-        }
-        let ty = self.whnf(&ty);
+        let (proof, ty) = self.instantiate_rewrite_rule(ctx, rule)?;
         let eq = Equality::from_value(&ty)
             .ok_or_else(|| ElabError::new(span, "`rewrite` expected a proof of equality"))?;
-        let (pattern, replacement) = if rule.reverse {
-            (eq.right, eq.left)
-        } else {
-            (eq.left, eq.right)
-        };
+        let source = RewriteProof { eq, proof, rule };
+        let pattern = source.pattern();
         let depth = ctx.depth();
         let motive_body = self
-            .rewrite_at(target, pattern, depth, depth, false)
-            .or_else(|| self.rewrite_at(target, pattern, depth, depth, true))
+            .rewrite_at(target, pattern, depth, depth, RewriteSearch::default())
+            .or_else(|| {
+                self.rewrite_at(
+                    target,
+                    pattern,
+                    depth,
+                    depth,
+                    RewriteSearch {
+                        reduce: true,
+                        replacement: None,
+                    },
+                )
+            })
             .ok_or_else(|| {
                 ElabError::new(
                     span,
@@ -469,16 +476,46 @@ impl Elab {
                     ),
                 )
             })?;
+        let rewritten = self.rewritten_target(ctx, &motive_body, &source);
+        let next = self.continue_rewrite(ctx, id, target, motive_body, &rewritten, source)?;
+        Ok((next, rewritten))
+    }
 
+    fn instantiate_rewrite_rule(
+        &mut self,
+        ctx: &mut Ctx,
+        rule: &RwRule,
+    ) -> Result<(Tm, V), ElabError> {
+        let (mut proof, mut ty) = self.infer(ctx, &rule.rule)?;
+        while let Val::Pi(_, _, domain, body) = &*self.whnf(&ty) {
+            let arg = self.fresh_meta(&ctx.names, &ctx.types, domain);
+            ty = self.inst(body, self.eval_in(ctx, &arg));
+            proof = app(proof, arg);
+        }
+        Ok((proof, self.whnf(&ty)))
+    }
+
+    fn rewritten_target(&self, ctx: &Ctx, motive_body: &Tm, source: &RewriteProof<'_>) -> V {
         let mut env = ctx.env.clone();
-        env.push(replacement.clone());
-        let rewritten = self.eval(&env, &None, &motive_body);
+        env.push(source.replacement().clone());
+        self.eval(&env, &None, motive_body)
+    }
+
+    fn continue_rewrite(
+        &mut self,
+        ctx: &mut Ctx,
+        id: usize,
+        target: &V,
+        motive_body: Tm,
+        rewritten: &V,
+        source: RewriteProof<'_>,
+    ) -> Result<usize, ElabError> {
+        let span = source.rule.rule.span();
         let next = self.metas.len();
-        let hole = self.fresh_meta(&ctx.names, &ctx.types, &rewritten);
-        let source = RewriteProof { eq, proof, rule };
+        let hole = self.fresh_meta(&ctx.names, &ctx.types, rewritten);
         let transport = self.rewrite_transport(ctx, target, motive_body, hole, source)?;
         self.assign_goal(ctx, id, &transport, span)?;
-        Ok((next, rewritten))
+        Ok(next)
     }
 
     /// Find the first occurrence with the same head and unify its arguments.
@@ -489,10 +526,10 @@ impl Elab {
         pattern: &V,
         base: usize,
         depth: usize,
-        reduce: bool,
+        search: RewriteSearch<'_>,
     ) -> Option<Tm> {
         let forced = self.force(value);
-        let pattern = if reduce {
+        let pattern = if search.reduce {
             self.whnf(pattern)
         } else {
             self.force(pattern)
@@ -500,7 +537,22 @@ impl Elab {
         let offset = depth - base;
         if same_head(&forced, &pattern)
             && self
-                .attempt(|this| this.unify(depth, &forced, &pattern))
+                .attempt(|this| {
+                    if let Some(replacement) = search.replacement {
+                        // Unfolding the matched head can erase patterns such
+                        // as `add(n, Nat.zero)` before matching their arguments.
+                        this.unify_shallow(depth, &forced, &pattern)
+                            .map_err(|_| ())?;
+                        if this
+                            .alpha_eq(&this.quote(depth, &forced), &this.quote(depth, replacement))
+                        {
+                            return Err(());
+                        }
+                    } else {
+                        this.unify(depth, &forced, &pattern).map_err(|_| ())?;
+                    }
+                    Ok(())
+                })
                 .is_ok()
         {
             return Some(Tm::Var(offset));
@@ -510,7 +562,7 @@ impl Elab {
             Val::Rigid(head, args) => {
                 let mut result = None;
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(rewritten) = self.rewrite_at(arg, &pattern, base, depth, reduce) {
+                    if let Some(rewritten) = self.rewrite_at(arg, &pattern, base, depth, search) {
                         let head = match head {
                             Head::Var(level) => lift(&Tm::Var(depth - 1 - level), 1, offset),
                             Head::Const(name, levels) => Tm::Const(name.clone(), levels.clone()),
@@ -532,10 +584,10 @@ impl Elab {
             Val::Pi(name, icit, domain, clo) | Val::Lam(name, icit, domain, clo) => {
                 let body = self.inst(clo, var(depth));
                 let children =
-                    if let Some(a) = self.rewrite_at(domain, &pattern, base, depth, reduce) {
+                    if let Some(a) = self.rewrite_at(domain, &pattern, base, depth, search) {
                         Some((a, lift(&self.quote(depth + 1, &body), 1, offset + 1)))
                     } else {
-                        self.rewrite_at(&body, &pattern, base, depth + 1, reduce)
+                        self.rewrite_at(&body, &pattern, base, depth + 1, search)
                             .map(|b| (lift(&self.quote(depth, domain), 1, offset), b))
                     };
                 children.map(|(a, b)| {
@@ -548,10 +600,10 @@ impl Elab {
             }
             _ => None,
         };
-        if result.is_none() && reduce {
+        if result.is_none() && search.reduce {
             let unfolded = self.whnf(&forced);
             if !Rc::ptr_eq(&unfolded, &forced) {
-                return self.rewrite_at(&unfolded, &pattern, base, depth, true);
+                return self.rewrite_at(&unfolded, &pattern, base, depth, search);
             }
         }
         result
@@ -681,6 +733,31 @@ struct RewriteProof<'a> {
     eq: Equality<'a>,
     proof: Tm,
     rule: &'a RwRule,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RewriteSearch<'a> {
+    reduce: bool,
+    // For simplification, skip instances that would reproduce the same node.
+    replacement: Option<&'a V>,
+}
+
+impl RewriteProof<'_> {
+    fn pattern(&self) -> &V {
+        if self.rule.reverse {
+            self.eq.right
+        } else {
+            self.eq.left
+        }
+    }
+
+    fn replacement(&self) -> &V {
+        if self.rule.reverse {
+            self.eq.left
+        } else {
+            self.eq.right
+        }
+    }
 }
 
 impl<'a> Equality<'a> {

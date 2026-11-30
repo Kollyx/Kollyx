@@ -55,9 +55,22 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `derive h: P { ... }` | Prove an intermediate statement and bind the checked proof as `h` in the following steps. Use `derive h: P => term;` to supply a proof term. Its unresolved holes are queued before the continuation. |
 | `focus { ... }` | Solve the current goal and its subgoals inside the block, then resume the remaining goals. |
 | `rewrite h, reverse j;` | Rewrite the first matching occurrence for each rule, in order. `reverse` uses the equality from right to left. The step then tries reflexivity. |
+| `simplify h, j;` | Reapply the listed equations until no rule changes the goal, then try reflexivity. |
 | `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
 
 Each step works on the first pending goal and places its new goals before the others. `rewrite` can unfold definitions to expose a match. It builds a proof using `Eq.rec` and leaves any goal that remains after reflexivity for the next step.
+
+`simplify` tries rules in the listed order and restarts after each change. It indexes rules by the outer symbol of their pattern and searches the goal with those symbols left folded. A rule needs a fixed outer symbol in the chosen direction. Use `reverse` to swap the direction or supply arguments and proofs explicitly, as in `simplify lemma(n, h);`. Candidates with unresolved premises are skipped. Introduce binders with `take` when a rule needs their variables as arguments.
+
+If the simplified goal still needs a proof, the next step receives it. A repeated goal reports a rewrite cycle. A sequence that keeps changing the goal stops with a diagnostic after 64 rewrites if another rewrite applies. [simplify.kxp](../../crates/klx-proof/examples/simplify.kxp)
+
+```kxp
+import "../stdlib/arith.kxp";
+
+claim nested_zero(n: Nat): add(Nat.zero, add(n, Nat.zero)) = n {
+    simplify add_zero, zero_add;
+}
+```
 
 ```kxp
 claim step(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {

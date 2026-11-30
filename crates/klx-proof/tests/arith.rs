@@ -120,6 +120,83 @@ fn error_of(extra: &str) -> String {
 }
 
 #[test]
+fn simplifies_until_no_rule_applies() {
+    let mut session = Session::new();
+    session.check(&arithmetic_source()).unwrap();
+    let source = r#"
+claim nested_zero(n: Nat): add(Nat.zero, add(Nat.zero, add(n, Nat.zero))) = n {
+    simplify add_zero, zero_add;
+}
+claim under_binder(n: Nat): given(k: Nat) -> add(Nat.zero, n) = n {
+    simplify zero_add(n);
+    take k;
+    reflexive;
+}
+claim after_simplifying(n: Nat, P: Prop, h: given(k: Nat) -> add(Nat.zero, k) = k -> P): P {
+    simplify zero_add;
+    conclude h(n, zero_add(n));
+}
+"#;
+    let checked = session
+        .check(source)
+        .unwrap_or_else(|error| panic!("{}", error.render(source, "simplify.kxp")));
+    assert!(checked.iter().all(|claim| claim.axioms.is_empty()));
+}
+
+#[test]
+fn skips_unchanged_matches_and_rules_with_unresolved_premises() {
+    let mut session = Session::new();
+    session.check(&arithmetic_source()).unwrap();
+    let source = r#"
+assume choose(a: Nat, b: Nat): Nat;
+assume collapse(a: Nat, b: Nat): choose(a, b) = choose(a, a);
+assume P: Prop;
+assume guarded(n: Nat, witness: P): add(Nat.zero, n) = n;
+claim stutter(a: Nat, b: Nat):
+    add(choose(a, a), choose(a, b)) = add(choose(a, a), choose(a, a)) {
+    simplify collapse;
+}
+claim no_premise(n: Nat): add(Nat.zero, n) = n {
+    simplify guarded, zero_add;
+}
+claim supplied(n: Nat, witness: P): add(Nat.zero, n) = n {
+    simplify guarded(n, witness);
+}
+"#;
+    let checked = session
+        .check(source)
+        .unwrap_or_else(|error| panic!("{}", error.render(source, "simplify.kxp")));
+    assert!(checked[5].axioms.is_empty());
+    assert!(checked[6].axioms.iter().any(|name| name == "guarded"));
+}
+
+#[test]
+fn reports_cycles_bounded_growth_and_invalid_rules() {
+    for (source, expected) in [
+        (
+            "claim cycle(a: Nat, b: Nat, h: a = b): a = Nat.zero { simplify h, reverse h; }",
+            "`simplify` found a rewrite cycle",
+        ),
+        (
+            "assume grow(n: Nat): Nat.succ(n) = Nat.succ(Nat.succ(n));\n\
+             claim unbounded(n: Nat): Nat.succ(n) = n { simplify grow; }",
+            "`simplify` exceeded its limit",
+        ),
+        (
+            "claim invalid(n: Nat): n = n { simplify Nat.zero; }",
+            "expected a proof of equality",
+        ),
+        (
+            "claim invalid(n: Nat): n = n { simplify reverse zero_add; }",
+            "needs a fixed outer symbol",
+        ),
+    ] {
+        let message = error_of(source);
+        assert!(message.contains(expected), "{message}");
+    }
+}
+
+#[test]
 fn tactics_solve_holes_and_premises_in_order() {
     let mut session = Session::new();
     session.check(&arithmetic_source()).unwrap();

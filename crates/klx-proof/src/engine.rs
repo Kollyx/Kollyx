@@ -214,6 +214,12 @@ impl Elab {
         result
     }
 
+    /// Inspect a speculative result without keeping its assignments or new
+    /// metavariables. The returned value must not reference those metavariables.
+    pub(crate) fn probe<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.attempt(|this| Err::<(), _>(run(this))).unwrap_err()
+    }
+
     // --- Evaluation ------------------------------------------------------------
 
     pub fn eval(&self, env: &[V], univ: &Univ, t: &Tm) -> V {
@@ -556,7 +562,7 @@ impl Elab {
     }
 
     /// One structural step of unification (recursive calls go through `unify`).
-    fn unify_shallow(&mut self, depth: usize, a: &V, b: &V) -> Result<(), String> {
+    pub(crate) fn unify_shallow(&mut self, depth: usize, a: &V, b: &V) -> Result<(), String> {
         let (a, b) = (a.clone(), b.clone());
         match (&*a, &*b) {
             (Val::Sort(x), Val::Sort(y)) => self.unify_level(x, y),

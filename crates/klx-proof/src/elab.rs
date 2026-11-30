@@ -569,7 +569,7 @@ impl Elab {
         }
     }
 
-    fn alpha_eq(&self, a: &Tm, b: &Tm) -> bool {
+    pub(crate) fn alpha_eq(&self, a: &Tm, b: &Tm) -> bool {
         match (a, b) {
             (Tm::Var(x), Tm::Var(y)) => x == y,
             (Tm::Meta(x), Tm::Meta(y)) => x == y,
