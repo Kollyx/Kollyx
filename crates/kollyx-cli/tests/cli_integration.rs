@@ -434,3 +434,79 @@ paper lemma_helper {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_typed_templates_expand_into_manuscript_and_reject_bad_arguments() {
+    let tmp = fresh_tmp("klx_cli_typed_templates");
+    fs::create_dir_all(tmp.join("src")).unwrap();
+    let klx = r#"
+sources refs {
+    scholze12 = arxiv:1111.4914v1 !pin;
+}
+
+template theorem_block(label: label, title: string, statement: tex, proof: tex, refs: list<cite> = []) ```tex
+\begin{theorem}[{{title}}]\label{{{label}}}
+{{statement}}
+\end{theorem}
+\begin{proof}
+{{proof}}{{#if refs}} See~\cite{{{refs}}}.{{/if}}
+\end{proof}
+```
+
+@main_thm = theorem_block(
+    label: "thm:main",
+    title: "Main result",
+    statement: ```tex
+        Every adic space admits étale descent.
+    ```,
+    proof: "Glue along the cover.",
+    refs: [scholze12],
+);
+
+paper main {
+    title: "Templates";
+    inputs: ["src/main.tex"];
+    outputs: [pdf];
+}
+"#;
+    fs::write(tmp.join("kollyx.klx"), klx).unwrap();
+    fs::write(
+        tmp.join("src/main.tex"),
+        "\\section{Intro}\nAs shown in Theorem~\\ref{thm:main}.\n\\klxuse{main_thm}\n",
+    )
+    .unwrap();
+
+    let build_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["build", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        build_out.status.success(),
+        "kollyx build failed: {}",
+        String::from_utf8_lossy(&build_out.stderr)
+    );
+    let tex = fs::read_to_string(tmp.join("dist/main/main.tex")).unwrap();
+    assert!(tex.contains(r"\begin{theorem}[Main result]\label{thm:main}"), "{}", tex);
+    assert!(tex.contains(r"Glue along the cover. See~\cite{scholze12}."), "{}", tex);
+    assert!(!tex.contains(r"\klxuse"), "every \\klxuse must be expanded");
+
+    // A mistyped argument is a compile-time error pointing at the argument.
+    fs::write(tmp.join("kollyx.klx"), klx.replace("title: \"Main result\"", "title: 42")).unwrap();
+    let check_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!check_out.status.success());
+    let stderr = String::from_utf8_lossy(&check_out.stderr);
+    let stdout = String::from_utf8_lossy(&check_out.stdout);
+    assert!(
+        stderr.contains("E0220") || stdout.contains("E0220"),
+        "stderr: {}\nstdout: {}",
+        stderr,
+        stdout
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}

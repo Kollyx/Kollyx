@@ -226,6 +226,21 @@ pub fn format_klx_source(src: &str) -> String {
 
         // Handle raw ```tex ... ``` prelude blocks without mangling inner lines
         if trimmed.contains("```") {
+            // Brackets outside the raw TeX (`) ```tex` of a template, `statement: ```tex`,
+            // a closing "```);") still drive indentation; the TeX itself never does.
+            let head = trimmed.split("```").next().unwrap_or("");
+            let (mut opens, mut closes) = count_braces_outside_strings(head);
+            if head.starts_with('}') || head.starts_with(')') {
+                indent_level = indent_level.saturating_sub(1);
+                closes = closes.saturating_sub(1);
+            }
+            let ticks_count = trimmed.matches("```").count();
+            if ticks_count >= 2 {
+                let tail = trimmed.rsplit("```").next().unwrap_or("");
+                let (o, c) = count_braces_outside_strings(tail);
+                opens += o;
+                closes += c;
+            }
             let pad = "    ".repeat(indent_level);
             out.push_str(&pad);
             out.push_str(trimmed);
@@ -233,7 +248,6 @@ pub fn format_klx_source(src: &str) -> String {
             prev_blank = false;
 
             // Count ``` occurrences on this line; if odd, we entered a raw block
-            let ticks_count = trimmed.matches("```").count();
             i += 1;
             if ticks_count == 1 {
                 let mut raw_block_lines = Vec::new();
@@ -252,12 +266,17 @@ pub fn format_klx_source(src: &str) -> String {
                     out.push('\n');
                 }
                 if i < lines.len() {
+                    let closing = lines[i].trim();
+                    let (o, c) = count_braces_outside_strings(closing.trim_start_matches('`'));
+                    opens += o;
+                    closes += c;
                     out.push_str(&pad);
-                    out.push_str(lines[i].trim());
+                    out.push_str(closing);
                     out.push('\n');
                     i += 1;
                 }
             }
+            indent_level = (indent_level + opens).saturating_sub(closes);
             continue;
         }
 
@@ -300,7 +319,7 @@ pub fn format_klx_source(src: &str) -> String {
         }
 
         // Decrease indent before a line starting with `}`
-        let starts_with_close = trimmed.starts_with('}');
+        let starts_with_close = trimmed.starts_with('}') || trimmed.starts_with(')');
         if starts_with_close {
             indent_level = indent_level.saturating_sub(1);
         }
@@ -491,9 +510,9 @@ fn count_braces_outside_strings(line: &str) -> (usize, usize) {
         if b == b'"' && !prev_bs {
             in_str = !in_str;
         } else if !in_str {
-            if b == b'{' {
+            if b == b'{' || b == b'(' {
                 opens += 1;
-            } else if b == b'}' {
+            } else if b == b'}' || b == b')' {
                 closes += 1;
             }
         }
@@ -887,6 +906,15 @@ fn parse_bibtex_fields(s: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_typed_params_templates_and_inline_tex_arguments() {
+        let messy = "template t(\nlabel: label,\nrefs: list<cite> = []\n) ```tex\n\\label{{{label}}}\n```\n\n@x = t(\nlabel: \"thm:a\",\nbody: ```tex\nA\n```,\n);\n";
+        let formatted = format_klx_source(messy);
+        let expected = "template t(\n    label: label,\n    refs: list<cite> = []\n) ```tex\n\\label{{{label}}}\n```\n\n@x = t(\n    label: \"thm:a\",\n    body: ```tex\n    A\n    ```,\n);\n";
+        assert_eq!(formatted, expected);
+        assert_eq!(format_klx_source(&formatted), formatted, "formatter must be idempotent");
+    }
 
     #[test]
     fn formats_klx_aligns_sources_aligns_tex_tables_and_sorts_bib() {

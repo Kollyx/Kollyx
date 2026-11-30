@@ -297,6 +297,46 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
         }
     }
 
+    // 2b. Template fragments: `\klxuse{name}` must name a fragment, and each fragment is scanned
+    //     like an input file so its labels, theorems and proofs join the dependency graph.
+    let input_files: Vec<(String, String)> = index
+        .file_sources
+        .iter()
+        .filter(|(f, _)| !f.starts_with("prelude:"))
+        .map(|(f, s)| (f.clone(), s.clone()))
+        .collect();
+    for (file, src) in &input_files {
+        let mut from = 0;
+        while let Some(rel) = src[from..].find("\\klxuse{") {
+            let start = from + rel;
+            let name_start = start + "\\klxuse{".len();
+            let Some(close) = src[name_start..].find('}') else { break };
+            let name = src[name_start..name_start + close].trim();
+            if !plan.fragments.contains_key(name) {
+                let mut diag = Diagnostic::error(
+                    "E0402",
+                    file,
+                    Span::new(start, name_start + close + 1),
+                    format!("`\\klxuse{{{}}}` names an undefined fragment", name),
+                )
+                .with_label("no `@name = template(...)` with this name")
+                .with_source(src.clone());
+                diag = match suggest_closest(name, plan.fragments.keys().map(String::as_str)) {
+                    Some(c) => diag.with_hint(format!("did you mean `\\klxuse{{{}}}`?", c)),
+                    None => diag.with_hint("declare it in the `.klx` file: `@name = my_template(...);`"),
+                };
+                diagnostics.push(diag);
+            }
+            from = name_start + close + 1;
+        }
+    }
+    for frag in plan.fragments.values() {
+        let virt = format!("fragment:{}", frag.name);
+        index.file_sources.insert(virt.clone(), frag.tex.clone());
+        diagnostics.extend(check_latex_syntax(&frag.tex, &virt));
+        scan_document(&frag.tex, &virt, &formal_bindings, &mut index);
+    }
+
     // 3. Build theorem dependency edges from `proof_refs`
     let item_count = index.items.len();
     for i in 0..item_count {

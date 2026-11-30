@@ -1409,7 +1409,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
             file_str,
             plan.preludes.len(),
-            index.file_sources.keys().filter(|k| !k.starts_with("prelude:")).count()
+            index.file_sources.keys().filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:")).count()
         );
         if index.cas_report.total_checks() > 0 || index.formal_coverage.formalized_items > 0 {
             println!("✓ [2/3] Symbolic CAS (@verify) & Multi-Prover Formalization (@formal):");
@@ -1626,7 +1626,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 program.statements.len(),
                 plan.targets.len(),
                 plan.preludes.len(),
-                index.file_sources.keys().filter(|k| !k.starts_with("prelude:")).count(),
+                index.file_sources.keys().filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:")).count(),
                 index.items.len(),
                 error_count
             );

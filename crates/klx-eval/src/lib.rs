@@ -1,6 +1,8 @@
 pub mod hir;
+pub mod typed;
 
 pub use hir::*;
+pub use typed::CompiledTemplate;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,7 +10,7 @@ use std::path::{Path, PathBuf};
 use klx_syntax::{
     parse_str, suggest_closest, BinaryOp, BodyItem, CallStmt, Diagnostic, Expr, FnDecl, ForStmt,
     FormalDecl, IfStmt, KvPair, MacroDecl, Modifier, PackageDecl, PreludeBlock, Program,
-    ScopedItem, SourceBlock, Span, Stmt, TargetBlock, TargetKind, VerifyDecl,
+    ScopedItem, SourceBlock, Span, Stmt, TargetBlock, TargetKind, TemplateDecl, VerifyDecl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum Value {
     String(String),
     Int(i64),
     Bool(bool),
+    /// TeX produced by a ```tex block, a `tex`-typed argument, or a `template` expansion.
+    Tex(String),
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
 }
@@ -23,7 +27,7 @@ pub enum Value {
 impl Value {
     pub fn as_string(&self) -> String {
         match self {
-            Self::String(s) => s.clone(),
+            Self::String(s) | Self::Tex(s) => s.clone(),
             Self::Int(i) => i.to_string(),
             Self::Bool(b) => b.to_string(),
             Self::List(items) => items.iter().map(Self::as_string).collect::<Vec<_>>().join(", "),
@@ -36,6 +40,7 @@ impl Value {
             Self::Bool(b) => *b,
             Self::Int(i) => *i != 0,
             Self::String(s) => !s.is_empty(),
+            Self::Tex(t) => !t.trim().is_empty(),
             Self::List(l) => !l.is_empty(),
             Self::Map(m) => !m.is_empty(),
         }
@@ -64,6 +69,11 @@ pub struct Evaluator {
     pub vars: BTreeMap<String, Value>,
     pub fns: BTreeMap<String, FnDecl>,
     pub macros: BTreeMap<String, MacroDecl>,
+    pub templates: BTreeMap<String, CompiledTemplate>,
+    /// `label` arguments already emitted by template expansions (duplicate `\label` detection).
+    pub labels_seen: BTreeMap<String, String>,
+    /// `cite` arguments awaiting lookup in the declared `sources` blocks: (key, file, span).
+    pub pending_cites: Vec<(String, String, Span)>,
     pub call_depth: usize,
     pub plan: BuildPlan,
     pub docs: BTreeMap<usize, String>,
@@ -86,6 +96,9 @@ impl Evaluator {
             vars: BTreeMap::new(),
             fns: BTreeMap::new(),
             macros: BTreeMap::new(),
+            templates: BTreeMap::new(),
+            labels_seen: BTreeMap::new(),
+            pending_cites: Vec::new(),
             call_depth: 0,
             plan: BuildPlan::default(),
             docs: BTreeMap::new(),
@@ -97,10 +110,144 @@ impl Evaluator {
         self.docs = program.docs.clone();
         self.cur_file = self.file.clone();
         self.plan.module_doc = program.module_doc.clone();
+        typed::static_check_program(program, &self.file)?;
         for stmt in &program.statements {
             self.eval_stmt(stmt, None)?;
         }
+        self.check_pending_cites()?;
         Ok(self.plan)
+    }
+
+    /// `cite`-typed arguments must name a key declared in some `sources` block (in any order).
+    fn check_pending_cites(&self) -> Result<(), Diagnostic> {
+        let known: Vec<&str> = self
+            .plan
+            .source_blocks
+            .values()
+            .flatten()
+            .map(|s| s.id.as_str())
+            .collect();
+        for (key, file, span) in &self.pending_cites {
+            if known.contains(&key.as_str()) {
+                continue;
+            }
+            let mut d = Diagnostic::error(
+                "E0225",
+                file,
+                *span,
+                format!("unknown citation key `{}`", key),
+            )
+            .with_label("not declared in any `sources` block");
+            d = match suggest_closest(key, known.iter().copied()) {
+                Some(c) => d.with_hint(format!("did you mean `{}`?", c)),
+                None => d.with_hint(format!("declare it: `sources refs {{ {} = doi:...; }}`", key)),
+            };
+            return Err(d);
+        }
+        Ok(())
+    }
+
+    fn compile_template(&self, t: &TemplateDecl) -> Result<CompiledTemplate, Diagnostic> {
+        let file = self.cur_file.clone();
+        let params = typed::resolve_params(&t.params, &file)?;
+        let nodes = typed::parse_template_body(&t.body).map_err(|e| {
+            Diagnostic::error("E0232", &file, t.body_span, format!("invalid template `{}`: {}", t.name, e))
+        })?;
+        let scope: BTreeMap<String, typed::ParamType> =
+            params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+        if let Err((msg, hint)) = typed::check_template_scope(&nodes, &scope) {
+            let mut d = Diagnostic::error("E0233", &file, t.body_span, format!("template `{}`: {}", t.name, msg));
+            if let Some(h) = hint {
+                d = d.with_hint(h);
+            }
+            return Err(d);
+        }
+        typed::check_static_balance(&nodes).map_err(|e| {
+            Diagnostic::error(
+                "E0234",
+                &file,
+                t.body_span,
+                format!("template `{}` has malformed TeX: {}", t.name, e),
+            )
+        })?;
+        Ok(CompiledTemplate {
+            name: t.name.clone(),
+            params,
+            nodes,
+            file,
+        })
+    }
+
+    /// Matches, evaluates and type-checks the arguments of a typed call.
+    fn bind_args(
+        &mut self,
+        kind: &str,
+        callee: &str,
+        params: &[typed::ResolvedParam],
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Vec<(String, Value, typed::ParamType)>, Diagnostic> {
+        let file = self.cur_file.clone();
+        let slots = typed::match_args(kind, callee, params, args, span, &file)?;
+        let mut out = Vec::with_capacity(params.len());
+        for (p, slot) in params.iter().zip(slots) {
+            let (raw, arg_span) = match (slot, &p.default) {
+                (Some(e), _) => (self.eval_expr(e)?, e.span()),
+                (None, Some(def)) => (self.eval_expr(def)?, def.span()),
+                (None, None) => (p.ty.empty_value(), span),
+            };
+            let v = typed::check_value(&p.ty, raw)
+                .map_err(|reason| typed::type_error(kind, callee, p, arg_span, &file, reason))?;
+            let mut cites = Vec::new();
+            typed::collect_cites(&p.ty, &v, &mut cites);
+            for c in cites {
+                self.pending_cites.push((c, file.clone(), arg_span));
+            }
+            out.push((p.name.clone(), v, p.ty.clone()));
+        }
+        Ok(out)
+    }
+
+    fn eval_template_call(&mut self, key: &str, args: &[Expr], span: Span) -> Result<Value, Diagnostic> {
+        let tpl = self.templates.get(key).cloned().ok_or_else(|| {
+            Diagnostic::error("E0211", &self.cur_file, span, format!("undefined template `{}`", key))
+        })?;
+        let bound = self.bind_args("template", key, &tpl.params, args, span)?;
+        for (name, v, ty) in &bound {
+            if *ty != typed::ParamType::Label {
+                continue;
+            }
+            let label = v.as_string();
+            if label.is_empty() {
+                continue;
+            }
+            if let Some(prev) = self.labels_seen.get(&label) {
+                return Err(Diagnostic::error(
+                    "E0226",
+                    &self.cur_file,
+                    span,
+                    format!("duplicate label `{}` (argument `{}` of template `{}`)", label, name, key),
+                )
+                .with_note(format!("first defined by an expansion of template `{}`", prev))
+                .with_hint("every `label` passed to a template must be unique in the project"));
+            }
+            self.labels_seen.insert(label, key.to_string());
+        }
+        let ctx: BTreeMap<String, (Value, typed::ParamType)> =
+            bound.into_iter().map(|(n, v, t)| (n, (v, t))).collect();
+        let out = typed::render_nodes(&tpl.nodes, &ctx).map_err(|e| {
+            Diagnostic::error("E0228", &self.cur_file, span, format!("cannot expand template `{}`: {}", key, e))
+        })?;
+        typed::check_tex_balance(&out).map_err(|e| {
+            Diagnostic::error(
+                "E0229",
+                &self.cur_file,
+                span,
+                format!("expansion of template `{}` produces malformed TeX: {}", key, e),
+            )
+            .with_note(format!("template declared in `{}`", tpl.file))
+        })?;
+        Ok(Value::Tex(out))
     }
 
     fn resolve_import(&self, imp: &klx_syntax::ImportStmt) -> Result<PathBuf, Diagnostic> {
@@ -175,6 +322,7 @@ impl Evaluator {
                     .with_hint("check the relative path in `import \"...\"`")
                 })?;
                 let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
+                typed::static_check_program(&imported_prog, &resolved_path.to_string_lossy())?;
                 let saved_docs = std::mem::replace(&mut self.docs, imported_prog.docs.clone());
                 let saved_file = std::mem::replace(
                     &mut self.cur_file,
@@ -209,6 +357,17 @@ impl Evaluator {
                     Some(prefix) => format!("{}.{}", prefix, v.name),
                     None => v.name.clone(),
                 };
+                if let Value::Tex(tex) = &val {
+                    self.plan.fragments.insert(
+                        key.clone(),
+                        FragmentIr {
+                            name: key.clone(),
+                            tex: tex.clone(),
+                            file: self.cur_file.clone(),
+                            span: v.span,
+                        },
+                    );
+                }
                 self.vars.insert(key, val);
             }
             Stmt::Formal(f) => self.eval_formal(f)?,
@@ -219,7 +378,16 @@ impl Evaluator {
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
             Stmt::If(i) => self.eval_top_if(i, ns)?,
+            Stmt::TemplateDef(t) => {
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, t.name),
+                    None => t.name.clone(),
+                };
+                let compiled = self.compile_template(t)?;
+                self.templates.insert(key, compiled);
+            }
             Stmt::FnDef(f) => {
+                typed::resolve_params(&f.params, &self.cur_file)?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, f.name),
                     None => f.name.clone(),
@@ -227,6 +395,7 @@ impl Evaluator {
                 self.fns.insert(key, f.clone());
             }
             Stmt::MacroDef(m) => {
+                typed::resolve_params(&m.params, &self.cur_file)?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, m.name),
                     None => m.name.clone(),
@@ -272,6 +441,9 @@ impl Evaluator {
             Stmt::Package(p) => ("package", p.name.clone(), p.span.start),
             Stmt::Sources(s) => ("sources", s.name.clone(), s.span.start),
             Stmt::Target(t) => (t.kind.as_str(), t.name.clone(), t.span.start),
+            Stmt::FnDef(f) => ("fn", signature(&f.name, &f.params), f.span.start),
+            Stmt::MacroDef(m) => ("macro", signature(&m.name, &m.params), m.span.start),
+            Stmt::TemplateDef(t) => ("template", signature(&t.name, &t.params), t.span.start),
             _ => return,
         };
         let qualified = match ns {
@@ -764,6 +936,18 @@ impl Evaluator {
             let _ = self.eval_fn_call(&key, &c.args, c.span)?;
             return Ok(());
         }
+        if self.templates.contains_key(&key) {
+            return Err(Diagnostic::error(
+                "E0227",
+                &self.cur_file,
+                c.span,
+                format!("template `{}` expands to TeX, but its result is discarded", key),
+            )
+            .with_hint(format!(
+                "bind it to a fragment: `@my_block = {}(...);` and place it with `\\klxuse{{my_block}}`",
+                key
+            )));
+        }
         Err(Diagnostic::error(
             "E0211",
             &self.file,
@@ -787,26 +971,11 @@ impl Evaluator {
                 format!("maximum macro/fn recursion depth exceeded in `{}`", m.name),
             ));
         }
-        if args.len() != m.params.len() {
-            return Err(Diagnostic::error(
-                "E0213",
-                &self.file,
-                span,
-                format!(
-                    "macro `{}` expects {} argument(s), got {}",
-                    m.name,
-                    m.params.len(),
-                    args.len()
-                ),
-            ));
-        }
-        let mut evaled_args = Vec::with_capacity(args.len());
-        for a in args {
-            evaled_args.push(self.eval_expr(a)?);
-        }
-        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(m.params.len());
-        for (param, val) in m.params.iter().zip(evaled_args) {
-            saved.push((param.clone(), self.vars.insert(param.clone(), val)));
+        let params = typed::resolve_params(&m.params, &self.cur_file)?;
+        let bound = self.bind_args("macro", &m.name, &params, args, span)?;
+        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
+        for (param, val, _) in bound {
+            saved.push((param.clone(), self.vars.insert(param, val)));
         }
         self.call_depth += 1;
         let mut res = Ok(());
@@ -854,26 +1023,11 @@ impl Evaluator {
                 format!("undefined function `{}`", key),
             )
         })?;
-        if args.len() != f.params.len() {
-            return Err(Diagnostic::error(
-                "E0213",
-                &self.file,
-                span,
-                format!(
-                    "function `{}` expects {} argument(s), got {}",
-                    f.name,
-                    f.params.len(),
-                    args.len()
-                ),
-            ));
-        }
-        let mut evaled_args = Vec::with_capacity(args.len());
-        for a in args {
-            evaled_args.push(self.eval_expr(a)?);
-        }
-        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(f.params.len());
-        for (param, val) in f.params.iter().zip(evaled_args) {
-            saved.push((param.clone(), self.vars.insert(param.clone(), val)));
+        let params = typed::resolve_params(&f.params, &self.cur_file)?;
+        let bound = self.bind_args("function", &f.name, &params, args, span)?;
+        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
+        for (param, val, _) in bound {
+            saved.push((param.clone(), self.vars.insert(param, val)));
         }
         self.call_depth += 1;
         let ret = self.eval_fn_body(&f.body);
@@ -1495,6 +1649,13 @@ impl Evaluator {
             Expr::String(s, _) => Ok(Value::String(s.clone())),
             Expr::Int(i, _) => Ok(Value::Int(*i)),
             Expr::Bool(b, _) => Ok(Value::Bool(*b)),
+            Expr::Tex(t, _) => Ok(Value::Tex(t.clone())),
+            Expr::NamedArg { name, span, .. } => Err(Diagnostic::error(
+                "E0221",
+                &self.cur_file,
+                *span,
+                format!("named argument `{}:` is only allowed inside a call", name),
+            )),
             Expr::Ident(name, _) => {
                 if let Some(v) = self.vars.get(name) {
                     Ok(v.clone())
@@ -1540,6 +1701,9 @@ impl Evaluator {
             }
             Expr::Call { name, args, span } => {
                 let key = name.join(".");
+                if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
+                    return self.eval_template_call(&key, args, *span);
+                }
                 self.eval_fn_call(&key, args, *span)
             }
             Expr::List(items, _) => {
@@ -1608,6 +1772,18 @@ impl Evaluator {
             }
         }
     }
+}
+
+/// `name(a: int, b: list<cite>?, c = 1)` — signature shown in generated docs.
+fn signature(name: &str, params: &[klx_syntax::Param]) -> String {
+    let ps: Vec<String> = params
+        .iter()
+        .map(|p| match &p.ty {
+            Some(t) => format!("{}: {}", p.name, t),
+            None => p.name.clone(),
+        })
+        .collect();
+    format!("{}({})", name, ps.join(", "))
 }
 
 pub fn evaluate_file(path: &Path, ctx: EvalContext) -> Result<BuildPlan, Diagnostic> {
@@ -1840,5 +2016,146 @@ mod tests {
             }
             _ => panic!("expected two Paper targets"),
         }
+    }
+
+    const THM_TEMPLATE: &str = r#"
+        sources refs {
+            scholze12 = arxiv:1111.4914v1 !pin;
+            hartshorne77 = isbn:978-0387902449 !pin;
+        }
+
+        /// Theorem + proof + references, checked at compile time.
+        template theorem_block(
+            label: label,
+            title: string,
+            statement: tex,
+            proof: tex,
+            refs: list<cite> = [],
+            remark: tex?
+        ) ```tex
+        \begin{theorem}[{{title}}]\label{{{label}}}
+        {{statement}}
+        \end{theorem}
+        \begin{proof}
+        {{proof}}{{#if refs}} See \cite{{{refs}}}.{{/if}}
+        \end{proof}
+        {{#if remark}}\begin{remark}{{remark}}\end{remark}{{/if}}
+        ```
+    "#;
+
+    fn eval_src(src: &str) -> Result<BuildPlan, Diagnostic> {
+        let prog = parse_str(src, "typed.klx")?;
+        Evaluator::new(EvalContext::default(), ".", "typed.klx").eval_program(&prog)
+    }
+
+    fn eval_err(extra: &str) -> Diagnostic {
+        eval_src(&format!("{}\n{}", THM_TEMPLATE, extra)).expect_err("expected a compile-time error")
+    }
+
+    #[test]
+    fn expands_typed_template_into_fragment() {
+        let src = format!(
+            "{}\n{}",
+            THM_TEMPLATE,
+            r#"
+            @main_thm = theorem_block(
+                label: "thm:etale-descent",
+                title: "Étale descent & gluing",
+                statement: ```tex
+                    $H^i_{\mathrm{et}}(X, \mathcal{F}) \cong H^i(\mathcal{C}, \mathcal{F})$
+                ```,
+                proof: "Use the spectral sequence.",
+                refs: [scholze12, hartshorne77],
+            );
+            "#
+        );
+        let plan = eval_src(&src).unwrap();
+        let frag = &plan.fragments["main_thm"].tex;
+        assert!(frag.contains(r"\begin{theorem}[Étale descent \& gluing]\label{thm:etale-descent}"));
+        assert!(frag.contains(r"\cite{scholze12,hartshorne77}"));
+        assert!(frag.contains(r"\mathcal{F})$"));
+        assert!(!frag.contains("remark"), "optional `remark` omitted → `#if` branch skipped");
+    }
+
+    #[test]
+    fn rejects_mistyped_and_malformed_arguments() {
+        let d = eval_err(r#"@t = theorem_block(label: "Main theorem", title: "T", statement: "x", proof: "y");"#);
+        assert_eq!(d.code, "E0220");
+        assert!(d.label.unwrap().contains("not a valid label"));
+
+        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: 3, statement: "x", proof: "y");"#);
+        assert_eq!(d.code, "E0220");
+        assert!(d.message.contains("expected `string`"));
+
+        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: "T", statement: "\frac{a}{b", proof: "y");"#);
+        assert_eq!(d.code, "E0220");
+        assert!(d.label.unwrap().contains("unclosed"));
+    }
+
+    #[test]
+    fn reports_bad_names_missing_args_and_unknown_citations() {
+        let d = eval_err(r#"@t = theorem_block(label: "thm:a", titel: "T", statement: "x", proof: "y");"#);
+        assert_eq!(d.code, "E0222");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `title`?"));
+
+        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: "T");"#);
+        assert_eq!(d.code, "E0224");
+        assert!(d.message.contains("`statement: tex`") && d.message.contains("`proof: tex`"));
+
+        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: "T", statement: "x", proof: "y", refs: [scholz12]);"#);
+        assert_eq!(d.code, "E0225");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `scholze12`?"));
+
+        let d = eval_err(
+            r#"@a = theorem_block(label: "thm:a", title: "T", statement: "x", proof: "y");
+               @b = theorem_block(label: "thm:a", title: "U", statement: "x", proof: "y");"#,
+        );
+        assert_eq!(d.code, "E0226");
+    }
+
+    #[test]
+    fn checks_calls_in_branches_that_never_run() {
+        let d = eval_err(r#"if false { @t = theorem_block("thm:a", "T", "x", 42); }"#);
+        assert_eq!(d.code, "E0220", "static pass must catch the literal `42` passed as `proof: tex`");
+    }
+
+    #[test]
+    fn validates_template_declarations() {
+        let d = eval_src("template t(label: label) ```tex\n\\label{{{lable}}}\n```").unwrap_err();
+        assert_eq!(d.code, "E0233");
+        assert_eq!(d.hint.as_deref(), Some("did you mean `label`?"));
+
+        let d = eval_src("template t(x: strng) ```tex\n{{x}}\n```").unwrap_err();
+        assert_eq!(d.code, "E0230");
+
+        let d = eval_src("template t(x: tex) ```tex\n\\begin{proof}{{x}}\n```").unwrap_err();
+        assert_eq!(d.code, "E0234");
+
+        let d = eval_src("template t(x: string) ```tex\n{{#each x as y}}{{y}}{{/each}}\n```").unwrap_err();
+        assert_eq!(d.code, "E0233");
+
+        let d = eval_src("template t(x: tex) ```tex\n{{x}}\n```\nt(\"a\");").unwrap_err();
+        assert_eq!(d.code, "E0227");
+    }
+
+    #[test]
+    fn typed_macro_params_with_defaults_and_named_args() {
+        let src = r#"
+            macro make_paper(name: string, part: int, journal: string = "ams", draft: bool?) {
+                paper name {
+                    title: "Part " + part;
+                    journal: journal;
+                }
+            }
+            make_paper("p1", 1);
+            make_paper(part: 2, name: "p2", journal: "ieee");
+        "#;
+        let plan = eval_src(src).unwrap();
+        assert_eq!(plan.targets.len(), 2);
+
+        let d = eval_src(&format!("{}\nmake_paper(\"p3\", \"two\");", src)).unwrap_err();
+        assert_eq!(d.code, "E0220");
+        let d = eval_src(&format!("{}\nmake_paper(name: \"p3\", 3);", src)).unwrap_err();
+        assert_eq!(d.code, "E0221");
     }
 }

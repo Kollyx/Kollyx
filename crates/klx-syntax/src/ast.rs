@@ -26,14 +26,53 @@ pub enum Stmt {
     If(IfStmt),
     FnDef(FnDecl),
     MacroDef(MacroDecl),
+    TemplateDef(TemplateDecl),
     Call(CallStmt),
     Return(Option<Expr>, Span),
+}
+
+/// Static type annotation of a `fn` / `macro` / `template` parameter (`name: list<cite>?`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeExpr {
+    /// `string`, `int`, `bool`, `tex`, `label`, `cite`, `map`, `any`.
+    Named(String, Span),
+    /// `list<T>`.
+    List(Box<TypeExpr>, Span),
+    /// `T?` — the argument may be omitted.
+    Optional(Box<TypeExpr>, Span),
+}
+
+impl TypeExpr {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Named(_, s) | Self::List(_, s) | Self::Optional(_, s) => *s,
+        }
+    }
+}
+
+impl std::fmt::Display for TypeExpr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Named(n, _) => write!(f, "{}", n),
+            Self::List(inner, _) => write!(f, "list<{}>", inner),
+            Self::Optional(inner, _) => write!(f, "{}?", inner),
+        }
+    }
+}
+
+/// A declared parameter: `name`, `name: type`, or `name: type = default`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub default: Option<Expr>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FnDecl {
     pub name: String,
-    pub params: Vec<String>,
+    pub params: Vec<Param>,
     pub body: Vec<ScopedItem>,
     pub span: Span,
 }
@@ -41,8 +80,18 @@ pub struct FnDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacroDecl {
     pub name: String,
-    pub params: Vec<String>,
+    pub params: Vec<Param>,
     pub body: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+/// `template name(params) ```tex ... ``` ` — a typed TeX block with `{{placeholders}}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: String,
+    pub body_span: Span,
     pub span: Span,
 }
 
@@ -236,6 +285,14 @@ pub enum Expr {
     String(String, Span),
     Int(i64, Span),
     Bool(bool, Span),
+    /// Inline ```tex ... ``` block used as a value.
+    Tex(String, Span),
+    /// `name: value` — only valid inside a call argument list.
+    NamedArg {
+        name: String,
+        value: Box<Expr>,
+        span: Span,
+    },
     Ident(String, Span),
     VarRef(Vec<String>, Span),
     CliFlag(String, Span),
@@ -267,13 +324,17 @@ impl Expr {
             Self::String(_, s)
             | Self::Int(_, s)
             | Self::Bool(_, s)
+            | Self::Tex(_, s)
             | Self::Ident(_, s)
             | Self::VarRef(_, s)
             | Self::CliFlag(_, s)
             | Self::MemberAccess(_, s)
             | Self::List(_, s)
             | Self::Map(_, s) => *s,
-            Self::Call { span, .. } | Self::Range { span, .. } | Self::Binary { span, .. } => *span,
+            Self::Call { span, .. }
+            | Self::Range { span, .. }
+            | Self::Binary { span, .. }
+            | Self::NamedArg { span, .. } => *span,
         }
     }
 }

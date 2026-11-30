@@ -10,6 +10,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
 
 1. **Declarative DSL (`.klx`)**
    - Variables (`@var`), loops (`for`), conditionals (`if/else`), `import`, and `prelude` (global LaTeX macros).
+   - Typed `fn` / `macro` parameters and `template` blocks (e.g. *theorem + proof + reference*) with `string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>` parameters, named arguments and defaults — all checked at compile time (wrong types, unknown citation keys, duplicate labels, unbalanced TeX) and placed in manuscripts with `\klxuse{name}`.
    - Unified line comments (`//`, `#`, `%`) and nested block comments (`/* ... /* ... */ ... */`, `<!-- ... -->`).
    - Native scientific providers: `arxiv:`, `doi:`, `isbn:`, `hal:`, `oeis:` with automatic `.bib` generation (`!bib`), retries (`!retry(n)`), fallback mirrors (`||`), pinning (`!pin`), and FIPS 180-4 SHA-256 verification (`!sha256`), plus parallel live HTTP/HTTPS URL verification (`kollyx urls`).
    - Journal presets: `ams`, `arxiv`, `ieee`, `abnt`, `llncs`, and `institutional`, plus double-blind `--anonymize` mode.
@@ -35,7 +36,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
    - **`kollyx watch --serve`**: SHA-256 incremental watcher + HTTP/SSE hot-reload server (`/__kollyx_events`) for sub-15ms rebuilds and DOM hot-swap without losing scroll position.
    - **`kollyx bundle --arxiv`**: Flattens `\input`/`\include` into `ms.tex` (`\pdfoutput=1`), strips private `% TODO`/`FIXME` comments, injects static `.bbl`, audits forbidden ArXiv packages (`minted`, `\write18`, absolute paths), checks `--anonymize` leaks, and emits a `.tar.gz` archive.
    - **`kollyx fmt` / `kollyx fmt --check`**: Canonical formatter for `.klx` (with `sources` alignment), `.tex` (`align`/`tabular`/`tikzcd` column alignment), and `.bib` (alphabetical sorting).
-   - **`kollyx lint` (`--fix`, `--rules`, `--explain`)**: 16-rule academic, LaTeX typography, and mathematical rigor linter.
+   - **`kollyx lint` (`--fix`, `--rules`, `--explain`)**: 24-rule academic, LaTeX typography, and mathematical rigor linter.
    - **`kollyx init <template>`**: Project scaffolding for `paper`, `thesis`, `exam`, and `slides` (`--journal ams|arxiv|ieee|abnt|llncs|institutional`).
    - **Editor Extensions (`editors/`)**: Syntax highlighting, embedded LaTeX injection, snippets, and custom `.klx` icons for **VS Code / Antigravity / Cursor** (`.vsix`), **Zed** (Tree-sitter), and **JetBrains** (TextMate bundle & FileType XML).
 
@@ -44,7 +45,7 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
 - `crates/klx-syntax`: Zero-copy lexer (line & nested block comments), span diagnostics engine, AST, and recursive-descent/Pratt parser.
 - `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator, and HIR (`BuildPlan`) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
-- `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 16-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
+- `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
 - `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).
 - `crates/klx-backend`: Multi-target compiler (`paper`, `extract`, `anthology`, `slides`, `exam`), project scaffolding (`init`), ArXiv `.tar.gz` bundler (`bundle`), and SSE hot-reload watcher (`watch`).
 - `crates/kollyx-cli`: `kollyx` CLI binary (`build`, `init`, `watch`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`).

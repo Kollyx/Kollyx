@@ -54,7 +54,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{
-    AnthologyTarget, BuildPlan, ExamTarget, ExtractTarget, JournalPreset, OutputFormat,
+    AnthologyTarget, BuildPlan, ExamTarget, ExtractTarget, FragmentIr, JournalPreset, OutputFormat,
     PaperTarget, SlidesTarget, TargetIr,
 };
 use klx_pdf::{
@@ -179,7 +179,7 @@ fn compile_paper(
     // 2. Collect combined preludes and inputs
     let mut combined_prelude = collect_preludes(&paper.preludes, plan);
     combined_prelude.push_str(&render_formal_directives_tex(index));
-    let combined_body = load_and_normalize_inputs(&paper.inputs, paper.anonymize, base_dir)?;
+    let combined_body = load_and_normalize_inputs(&paper.inputs, paper.anonymize, base_dir, &plan.fragments)?;
 
     let variants = if paper.variants.is_empty() {
         vec![(paper.journal, format!("dist/{}", paper.name))]
@@ -405,7 +405,7 @@ fn compile_anthology(
                     all_preludes.push(pr.clone());
                 }
             }
-            let body = load_and_normalize_inputs(&p.inputs, p.anonymize, base_dir)?;
+            let body = load_and_normalize_inputs(&p.inputs, p.anonymize, base_dir, &plan.fragments)?;
             merged_body.push_str(&format!("\\part{{{}}}\n{}\n\n", p.title, body));
         } else {
             merged_body.push_str(&format!("\\part{{External Module: {}}}\n\n", member));
@@ -1105,10 +1105,64 @@ pub(crate) fn collect_preludes(names: &[String], plan: &BuildPlan) -> String {
     out
 }
 
+/// Replaces every `\klxuse{name}` with the TeX of the fragment `name` (a template expansion bound
+/// with `@name = template(...);`). Unknown names are reported against the original input file.
+pub fn expand_fragment_uses(
+    raw: &str,
+    normalized: &str,
+    file: &str,
+    fragments: &BTreeMap<String, FragmentIr>,
+) -> Result<String, Diagnostic> {
+    const NEEDLE: &str = "\\klxuse{";
+    let mut from = 0;
+    while let Some(rel) = raw[from..].find(NEEDLE) {
+        let start = from + rel;
+        let name_start = start + NEEDLE.len();
+        let Some(close) = raw[name_start..].find('}') else { break };
+        let name = raw[name_start..name_start + close].trim();
+        if !fragments.contains_key(name) {
+            let mut d = Diagnostic::error(
+                "E0502",
+                file,
+                Span::new(start, name_start + close + 1),
+                format!("`\\klxuse{{{}}}` names an undefined fragment", name),
+            )
+            .with_source(raw.to_string());
+            if let Some(c) = klx_syntax::suggest_closest(name, fragments.keys().map(String::as_str)) {
+                d = d.with_hint(format!("did you mean `\\klxuse{{{}}}`?", c));
+            }
+            return Err(d);
+        }
+        from = name_start + close + 1;
+    }
+    let mut out = String::with_capacity(normalized.len());
+    let mut rest = normalized;
+    while let Some(pos) = rest.find(NEEDLE) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + NEEDLE.len()..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[pos..]);
+            rest = "";
+            break;
+        };
+        let name = after[..close].trim();
+        match fragments.get(name) {
+            Some(f) => {
+                out.push_str(&format!("% --- Fragment: {} ---\n{}\n% --- End fragment: {} ---", name, f.tex, name));
+            }
+            None => out.push_str(&rest[pos..pos + NEEDLE.len() + close + 1]),
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn load_and_normalize_inputs(
     inputs: &[String],
     anonymize: bool,
     base_dir: &Path,
+    fragments: &BTreeMap<String, FragmentIr>,
 ) -> Result<String, Diagnostic> {
     let mut out = String::new();
     for input_rel in inputs {
@@ -1126,8 +1180,9 @@ fn load_and_normalize_inputs(
         let normalized = if input_rel.ends_with(".md") {
             scientific_markdown_to_latex(&raw)
         } else {
-            raw
+            raw.clone()
         };
+        let normalized = expand_fragment_uses(&raw, &normalized, input_rel, fragments)?;
         let filtered = if anonymize {
             strip_acknowledgments(&normalized)
         } else {

@@ -27,6 +27,13 @@ Variables at top-level or inside scopes use the `@` prefix:
 - **List**: `["a", "b", "c"]` or `[pdf, web-paper]`
 - **Map**: `{ key: "value", count: 2 }`
 - **Range**: `1..=5` (inclusive) or `1..5` (exclusive)
+- **TeX block**: ```` ```tex \begin{lemma} ... \end{lemma} ``` ```` — raw TeX as a value. Bound to a
+  variable (`@intro_note = ```tex ... ```;`) or produced by a `template`, it becomes a fragment you can
+  place in any input with `\klxuse{intro_note}`.
+
+Parameters of `fn`, `macro`, and `template` can be annotated with the static types `string`, `int`,
+`bool`, `tex`, `label`, `cite`, `list<T>`, `map`, and `any` (optional with `T?` or `= default`); see
+[Typed Parameters](functions-and-macros.md#typed-parameters).
 
 ## Operators
 

@@ -65,10 +65,21 @@ pub struct BuildPlan {
     pub verify_suites: Vec<VerifySuiteIr>,
     pub source_blocks: BTreeMap<String, Vec<SourceSpec>>,
     pub targets: Vec<TargetIr>,
+    /// Named TeX fragments (`@name = some_template(...);` or `@name = ```tex ...```;`),
+    /// spliced into inputs wherever `\klxuse{name}` appears.
+    pub fragments: BTreeMap<String, FragmentIr>,
     /// Every declared top-level item with its docstring (`///`, `/** */`), if any.
     pub item_docs: Vec<ItemDoc>,
     /// File-level docstring from `//!` lines in the main `.klx` file.
     pub module_doc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FragmentIr {
+    pub name: String,
+    pub tex: String,
+    pub file: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

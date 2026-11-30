@@ -98,6 +98,9 @@ impl Parser {
             }
             TokenKind::Ident(name) if name == "fn" => self.parse_fn_decl().map(Stmt::FnDef),
             TokenKind::Ident(name) if name == "macro" => self.parse_macro_decl().map(Stmt::MacroDef),
+            TokenKind::Ident(name) if name == "template" && !self.is_call_stmt_ahead() => {
+                self.parse_template_decl().map(Stmt::TemplateDef)
+            }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
             TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
                 self.parse_call_stmt().map(Stmt::Call)
@@ -114,6 +117,7 @@ impl Parser {
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
                     "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
+                    "fn", "macro", "template",
                 ];
                 let mut diag = self.error_here(format!(
                     "unexpected identifier `{}` at top level",
@@ -572,6 +576,11 @@ impl Parser {
             TokenKind::Ident(name) if matches!(name.as_str(), "fn" | "macro" | "return") => {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }
+            TokenKind::Ident(name)
+                if name == "template" && matches!(self.peek_kind(1), Some(TokenKind::Ident(_))) =>
+            {
+                self.parse_stmt().map(ScopedItem::Stmt)
+            }
             TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }
@@ -695,6 +704,7 @@ impl Parser {
                 Ok(Expr::String(format!("{}:{}", scheme, reference), tok.span))
             }
             TokenKind::IntLit(i) => Ok(Expr::Int(i, tok.span)),
+            TokenKind::RawTex(tex) => Ok(Expr::Tex(tex, tok.span)),
             TokenKind::Minus => {
                 let inner = self.parse_primary()?;
                 let sp = tok.span.merge(inner.span());
@@ -735,13 +745,7 @@ impl Parser {
                     parts.push(seg);
                 }
                 if self.eat(&TokenKind::LParen) {
-                    let mut args = Vec::new();
-                    while !self.check(&TokenKind::RParen) && !self.at_eof() {
-                        args.push(self.parse_expr()?);
-                        if !self.eat(&TokenKind::Comma) {
-                            break;
-                        }
-                    }
+                    let args = self.parse_call_args()?;
                     let rparen = self.expect(&TokenKind::RParen, "expected `)` after call arguments")?.span;
                     Ok(Expr::Call {
                         name: parts,
@@ -777,7 +781,7 @@ impl Parser {
                 "E0105",
                 &self.file,
                 tok.span,
-                "expected expression (literal, `@var`, `cli.<flag>`, identifier, list `[...]`, or map `{...}`)",
+                "expected expression (literal, `@var`, `cli.<flag>`, identifier, list `[...]`, map `{...}`, or ```tex block)",
             )),
         }
     }
@@ -870,17 +874,112 @@ impl Parser {
         matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::LParen))
     }
 
-    fn parse_param_list(&mut self) -> Result<Vec<String>, Diagnostic> {
+    /// `(a, b: int, refs: list<cite> = [], note: tex?)`
+    fn parse_param_list(&mut self) -> Result<Vec<Param>, Diagnostic> {
         self.expect(&TokenKind::LParen, "expected `(` before parameter list")?;
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) && !self.at_eof() {
-            params.push(self.expect_ident("expected parameter name")?);
+            let start = self.current().span;
+            let name = self.expect_ident("expected parameter name")?;
+            let ty = if self.eat(&TokenKind::Colon) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            let default = if self.eat(&TokenKind::Assign) {
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            let end = self.previous().span;
+            params.push(Param {
+                name,
+                ty,
+                default,
+                span: start.merge(end),
+            });
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
         }
         self.expect(&TokenKind::RParen, "expected `)` after parameter list")?;
         Ok(params)
+    }
+
+    /// `string` | `list<T>` | `T?`
+    fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
+        let start = self.current().span;
+        let name = self.expect_ident("expected type name (`string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>`, `map`, `any`)")?;
+        let mut ty = if name == "list" && self.eat(&TokenKind::Lt) {
+            let inner = self.parse_type()?;
+            let end = self.expect(&TokenKind::Gt, "expected `>` to close `list<...>`")?.span;
+            TypeExpr::List(Box::new(inner), start.merge(end))
+        } else {
+            TypeExpr::Named(name, start)
+        };
+        if self.check(&TokenKind::Question) {
+            let end = self.advance().span;
+            ty = TypeExpr::Optional(Box::new(ty), start.merge(end));
+        }
+        Ok(ty)
+    }
+
+    /// Comma-separated call arguments; `name: expr` produces a named argument.
+    /// Leaves the closing `)` for the caller.
+    fn parse_call_args(&mut self) -> Result<Vec<Expr>, Diagnostic> {
+        let mut args = Vec::new();
+        while !self.check(&TokenKind::RParen) && !self.at_eof() {
+            let named = matches!(self.current().kind, TokenKind::Ident(_))
+                && self.peek_kind(1) == Some(&TokenKind::Colon);
+            if named {
+                let start = self.current().span;
+                let name = self.expect_ident("expected argument name")?;
+                self.advance(); // `:`
+                let value = self.parse_expr()?;
+                let span = start.merge(value.span());
+                args.push(Expr::NamedArg {
+                    name,
+                    value: Box::new(value),
+                    span,
+                });
+            } else {
+                args.push(self.parse_expr()?);
+            }
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        Ok(args)
+    }
+
+    fn parse_template_decl(&mut self) -> Result<TemplateDecl, Diagnostic> {
+        let start = self.advance().span; // template
+        let name = self.expect_ident("expected template name after `template`")?;
+        let params = self.parse_param_list()?;
+        let tok = self.advance();
+        let body = match tok.kind {
+            TokenKind::RawTex(tex) => tex,
+            _ => {
+                return Err(Diagnostic::error(
+                    "E0109",
+                    &self.file,
+                    tok.span,
+                    "expected ```tex ... ``` body after template parameter list",
+                )
+                .with_hint("templates are written as `template name(param: type, ...) ```tex ... ``` `"))
+            }
+        };
+        let mut end = tok.span;
+        if self.check(&TokenKind::Semi) {
+            end = self.advance().span;
+        }
+        Ok(TemplateDecl {
+            name,
+            params,
+            body,
+            body_span: tok.span,
+            span: start.merge(end),
+        })
     }
 
     fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
@@ -937,13 +1036,7 @@ impl Parser {
             name.push(self.expect_ident("expected member name after `.`")?);
         }
         self.expect(&TokenKind::LParen, "expected `(` in call")?;
-        let mut args = Vec::new();
-        while !self.check(&TokenKind::RParen) && !self.at_eof() {
-            args.push(self.parse_expr()?);
-            if !self.eat(&TokenKind::Comma) {
-                break;
-            }
-        }
+        let args = self.parse_call_args()?;
         self.expect(&TokenKind::RParen, "expected `)` after arguments")?;
         let end = self.expect(&TokenKind::Semi, "expected `;` after call statement")?.span;
         Ok(CallStmt {

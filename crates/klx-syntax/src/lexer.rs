@@ -59,6 +59,7 @@ pub enum TokenKind {
     Minus,
     PipePipe,
     AmpAmp,
+    Question,
 
     Eof,
 }
@@ -183,6 +184,10 @@ impl<'a> Lexer<'a> {
                         self.pos += 1;
                         tokens.push(Token { kind: TokenKind::Bang, span: Span::new(start, self.pos) });
                     }
+                }
+                b'?' => {
+                    self.pos += 1;
+                    tokens.push(Token { kind: TokenKind::Question, span: Span::new(start, self.pos) });
                 }
                 b'|' if self.peek_at(1) == Some(b'|') => {
                     self.pos += 2;

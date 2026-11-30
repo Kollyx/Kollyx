@@ -65,6 +65,15 @@ pub const LINT_RULES: &[LintRuleInfo] = &[
         summary: "Two different citation keys in `sources` point to the exact same primary URI",
         explanation: "Duplicate bibliography sources inflate the `.bib` file and cause inconsistent citation numbers in the manuscript.",
     },
+    LintRuleInfo {
+        code: "L106",
+        name: "unplaced-fragment",
+        category: "DSL (.klx)",
+        default_severity: Severity::Warning,
+        auto_fixable: false,
+        summary: "TeX fragment (`@name = template(...)`) is never placed with `\\klxuse{name}`",
+        explanation: "A fragment produced by a `template` (or a ```tex block bound to `@name`) only reaches the manuscript where an input file writes `\\klxuse{name}`.\n\nBad:\n  @main_thm = theorem_block(label: \"thm:main\", ...);   // never used\n\nGood:\n  % src/02_descent.tex\n  \\klxuse{main_thm}",
+    },
 
     // --- L2xx: LaTeX & Mathematical Typography Lints (Auto-Fixable!) ---
     LintRuleInfo {
@@ -223,6 +232,25 @@ pub fn run_linter(
     // 1. Run .klx DSL lints (L101..L105)
     lint_klx_dsl(program, plan, klx_file, klx_source, &mut report);
 
+    // L106: fragments that no input places with `\klxuse{name}`
+    for frag in plan.fragments.values() {
+        let needle = format!("\\klxuse{{{}}}", frag.name);
+        let placed = index.file_sources.values().any(|src| src.contains(&needle))
+            || plan.fragments.values().any(|f| f.name != frag.name && f.tex.contains(&needle));
+        if !placed {
+            report.diagnostics.push(
+                Diagnostic::warning(
+                    "L106",
+                    &frag.file,
+                    frag.span,
+                    format!("fragment `{}` is never placed in a manuscript", frag.name),
+                )
+                .with_label("unplaced TeX fragment")
+                .with_hint(format!("write `\\klxuse{{{}}}` in one of the paper's input files", frag.name)),
+            );
+        }
+    }
+
     // 2. Run LaTeX/Markdown typography & math rigor lints (L201..L206)
     for (file, content) in &index.file_sources {
         if file.starts_with("prelude:") {
@@ -233,6 +261,9 @@ pub fn run_linter(
 
     // 3. Run mathematical proof structure & DAG lints (L301..L305)
     lint_proof_structure(plan, index, &mut report);
+
+    // Fragments are virtual files (`fragment:<name>`): fix the template in the `.klx`, not on disk.
+    report.fixes.retain(|f| !f.file.starts_with("fragment:"));
 
     // Filter out any `--allow <CODE>` rules
     if !allowed_codes.is_empty() {
@@ -306,7 +337,8 @@ fn lint_klx_dsl(
     }
 
     for (var_name, span) in declared_vars {
-        if !referenced_vars.contains(&var_name) {
+        // Fragments are consumed by `\klxuse{...}` in input files (checked by L106).
+        if !referenced_vars.contains(&var_name) && !plan.fragments.contains_key(&var_name) {
             report.diagnostics.push(
                 Diagnostic::warning(
                     "L101",
@@ -476,7 +508,29 @@ fn collect_vars_in_stmt(
                 }
             }
         }
+        Stmt::Call(c) => {
+            for a in &c.args {
+                collect_vars_in_expr(a, referenced);
+            }
+        }
+        // Bodies only contribute references; their local declarations are not project-level vars.
+        Stmt::FnDef(f) => collect_vars_in_scoped(&f.body, &mut BTreeMap::new(), referenced),
+        Stmt::MacroDef(m) => collect_vars_in_scoped(&m.body, &mut BTreeMap::new(), referenced),
+        Stmt::Return(Some(e), _) => collect_vars_in_expr(e, referenced),
         _ => {}
+    }
+}
+
+fn collect_vars_in_scoped(
+    items: &[ScopedItem],
+    declared: &mut BTreeMap<String, Span>,
+    referenced: &mut BTreeSet<String>,
+) {
+    for s in items {
+        match s {
+            ScopedItem::Stmt(st) => collect_vars_in_stmt(st, declared, referenced),
+            ScopedItem::Body(b) => collect_vars_in_body_item(b, declared, referenced),
+        }
     }
 }
 
@@ -542,6 +596,7 @@ fn collect_vars_in_expr(expr: &Expr, referenced: &mut BTreeSet<String>) {
                 collect_vars_in_expr(a, referenced);
             }
         }
+        Expr::NamedArg { value, .. } => collect_vars_in_expr(value, referenced),
         Expr::Binary { lhs, rhs, .. } => {
             collect_vars_in_expr(lhs, referenced);
             collect_vars_in_expr(rhs, referenced);

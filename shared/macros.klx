@@ -3,3 +3,21 @@ prelude comm_alg ```tex
 \newcommand{\Ext}{\operatorname{Ext}} % Derived Ext functor
 \newcommand{\Tor}{\operatorname{Tor}} % Derived Tor functor
 ```
+
+/// Theorem + proof + references block, with arguments checked at compile time.
+/// Use: `@main_thm = shared.theorem_block(label: "thm:x", title: "...", statement: ```tex ...```, proof: "...");`
+/// and place it in a manuscript with `\klxuse{main_thm}`.
+template theorem_block(
+    label: label,
+    title: string,
+    statement: tex,
+    proof: tex,
+    refs: list<cite> = []
+) ```tex
+\begin{theorem}[{{title}}]\label{{{label}}}
+{{statement}}
+\end{theorem}
+\begin{proof}
+{{proof}}{{#if refs}} See~\cite{{{refs}}}.{{/if}}
+\end{proof}
+```
