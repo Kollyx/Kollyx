@@ -9,56 +9,100 @@ Pure-Rust declarative academic build system, static theorem DAG analyzer, symbol
 ## Features
 
 1. **Declarative DSL (`.klx`)**
+
    - Variables (`@var`), loops (`for`), conditionals (`if/else`), `import`, and `prelude` (global LaTeX macros).
-   - Typed `fn` / `macro` parameters and `template` blocks (e.g. *theorem + proof + reference*) with `string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>` parameters, named arguments and defaults — all checked at compile time (wrong types, unknown citation keys, duplicate labels, unbalanced TeX) and placed in manuscripts with `\klxuse{name}`.
+   - Functions (`fn`), macros (`macro`), and typed `template` blocks (e.g. *theorem + proof + reference*) with `string`, `int`, `bool`, `tex`, `label`, `cite`, `list<T>`, `map` parameters, optional params (`T?`), defaults, and named arguments — all checked at compile time (`E0220`–`E0234`: wrong types, malformed labels, unknown citation keys, duplicate labels, unbalanced TeX, missing/unknown arguments), even in `if` branches that never run. Expansions become fragments placed in manuscripts with `\klxuse{name}` (see [Typed Templates](#typed-templates)).
    - Unified line comments (`//`, `#`, `%`) and nested block comments (`/* ... /* ... */ ... */`, `<!-- ... -->`).
    - Native scientific providers: `arxiv:`, `doi:`, `isbn:`, `hal:`, `oeis:` with automatic `.bib` generation (`!bib`), retries (`!retry(n)`), fallback mirrors (`||`), pinning (`!pin`), and FIPS 180-4 SHA-256 verification (`!sha256`), plus parallel live HTTP/HTTPS URL verification (`kollyx urls`).
    - Journal presets: `ams`, `arxiv`, `ieee`, `abnt`, `llncs`, and `institutional`, plus double-blind `--anonymize` mode.
-
 2. **Native 2D LaTeX-to-PDF & Interactive HTML Engine (`klx-pdf` & `klx-backend`)**
+
    - **Native PDF-1.4 Typesetting**: 3-pass layout engine with clickable `/Subtype /Link` annotations (`\ref`, `\eqref`, `\cref`, `\cite`, `\url`, `\href`, `\printindex`, TOC) and native `/Type /Outlines` bookmark tree.
    - **Advanced Math & Deductive Structure**: `amsthm` / `thmtools` (`\theoremstyle{plain|definition|remark}`, `\declaretheorem`), `amsmath` / `mathtools` (`align`, `aligned`, `cases`, `dcases`, `\DeclareMathOperator`, `\DeclarePairedDelimiter` including starred `\norm*{x}`), `cleveref` (`\cref` / `\Cref` with singular & plural formatting), and native vector commutative diagrams (`\begin{tikzcd}`).
    - **Graphics, Plotting & Typography**: Native vector `TikZ`, `pgfplots` (`\begin{axis}` with analytic functions, `coordinates`, `ybar` histograms, `ymode=log`, `xlabel`/`ylabel`, `legend entries`), `microtype` paragraph justification, and direct UTF-8 `unicode-math` input (`∀, ∈, ℝ, ℤ, ℚ, ≅, ∂, ∇, ∞, ‖`).
    - **Bibliography, Glossaries & Index**: `biblatex` (`\textcite`, `\parencite`, `\autocite`, `\citeauthor`, `\citeyear`), `glossaries` / `acro` (`\newglossaryentry`, `\newacronym`, `\gls`, `\ac`, `\printglossary`, `\printacronyms`), and `imakeidx` (`\index`, `\printindex`).
    - **Macros & Conditional Compilation**: `xparse` (`\NewDocumentCommand` with `m`, `o`, `O{default}`, `s`, `\IfBooleanTF`, `\IfValueTF`), `\begin{comment}...\end{comment}`, `\includeonly`, and `\ifthenelse`.
    - **Publication-Grade Interactive `web-paper` HTML**: Sticky TOC sidebar, Symbolic CAS summary card, in-place theorem/proof cards, 2D HTML/CSS math, SVG `tikz-cd` diagrams, hover popovers, and Light/Dark theme toggle.
-
 3. **Teaching, Presentations & Assessments**
+
    - **Automated Slides (`slides`)**: Extracts definitions, lemmas, theorems, corollaries, equations, and `tikz-cd` diagrams into a 16:9 Beamer PDF and keyboard-navigable interactive HTML deck.
    - **Deterministic Exams (`exam`)**: SplitMix64 seeded question & choice shuffling (`--solutions` toggle), vector OMR bubble answer sheet with QR/seed matrix, and automated `answer_key.json` / `.csv` generation.
    - **Extracts & Anthologies**: `extract` (statements without proofs) and `anthology` (multi-paper merge + auto-TOC + unified bibliography/glossary).
-
 4. **Symbolic Verification & Multi-Prover Formalization**
+
    - **Mini-CAS (`@verify` / `@check_eq`)**: Compile-time verification of algebraic identities (`sum`, `prod`, `binomial`, `C(n)`, `fib`) with counterexample diagnostics (`E0420`), OEIS series matching (`oeis:A000108`, etc. — `E0421`), matrix dimension typechecking (`E0422`), and 7-dimensional SI physical unit analysis (`siunitx` — `E0423`).
    - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
-
 5. **Developer Tooling, Bundling & Editor Support**
+
    - **`kollyx watch --serve`**: SHA-256 incremental watcher + HTTP/SSE hot-reload server (`/__kollyx_events`) for sub-15ms rebuilds and DOM hot-swap without losing scroll position.
    - **`kollyx bundle --arxiv`**: Flattens `\input`/`\include` into `ms.tex` (`\pdfoutput=1`), strips private `% TODO`/`FIXME` comments, injects static `.bbl`, audits forbidden ArXiv packages (`minted`, `\write18`, absolute paths), checks `--anonymize` leaks, and emits a `.tar.gz` archive.
-   - **`kollyx fmt` / `kollyx fmt --check`**: Canonical formatter for `.klx` (with `sources` alignment), `.tex` (`align`/`tabular`/`tikzcd` column alignment), and `.bib` (alphabetical sorting).
-   - **`kollyx lint` (`--fix`, `--rules`, `--explain`)**: 24-rule academic, LaTeX typography, and mathematical rigor linter.
+   - **`kollyx fmt` / `kollyx fmt --check`**: Canonical formatter for `.klx` (with `sources` alignment and multi-line parameter/argument indentation), `.tex` (`align`/`tabular`/`tikzcd` column alignment), and `.bib` (alphabetical sorting).
+   - **`kollyx lint` (`--fix`, `--rules`, `--explain`)**: 24-rule academic, LaTeX typography, and mathematical rigor linter (including `L106` for template fragments never placed with `\klxuse`).
    - **`kollyx init <template>`**: Project scaffolding for `paper`, `thesis`, `exam`, and `slides` (`--journal ams|arxiv|ieee|abnt|llncs|institutional`).
    - **Editor Extensions (`editors/`)**: Syntax highlighting, embedded LaTeX injection, snippets, and custom `.klx` icons for **VS Code / Antigravity / Cursor** (`.vsix`), **Zed** (Tree-sitter), and **JetBrains** (TextMate bundle & FileType XML).
 
+## Typed Templates
+
+Declare a reusable block once, with typed parameters:
+
+````klx
+template theorem_block(
+    label: label,
+    title: string,
+    statement: tex,
+    proof: tex,
+    refs: list<cite> = []
+) ```tex
+\begin{theorem}[{{title}}]\label{{{label}}}
+{{statement}}
+\end{theorem}
+\begin{proof}
+{{proof}}{{#if refs}} See~\cite{{{refs}}}.{{/if}}
+\end{proof}
+```
+
+@main_thm = theorem_block(
+    label: "thm:etale-descent",
+    title: "Étale descent",
+    statement: ```tex
+        $H^i_{\mathrm{et}}(X, \mathcal{F}) \cong H^i(\mathcal{C}, \mathcal{F})$
+    ```,
+    proof: "Use the Čech-to-derived spectral sequence.",
+    refs: [scholze12, hartshorne77],
+);
+````
+
+Then place it in any `.tex` / `.md` input with `\klxuse{main_thm}`. Mistakes are reported before anything is typeset:
+
+```text
+error[E0220]: mismatched type for argument `title` of template `theorem_block`: expected `string`
+  ╭─▸ kollyx.klx:17:12
+17 │     title: 42,
+   │            ^^ expected `string`, found `int` (42)
+```
+
+See [docs/language/functions-and-macros.md](docs/language/functions-and-macros.md) for the full type list, placeholder syntax (`{{x}}`, `{{#if}}`, `{{#each}}`), and error codes.
+
 ## Workspace Crates
 
-- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments), span diagnostics engine, AST, and recursive-descent/Pratt parser.
-- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator, and HIR (`BuildPlan`) lowering.
+- `crates/klx-syntax`: Zero-copy lexer (line & nested block comments), span diagnostics engine, AST (including typed parameters and `template` declarations), and recursive-descent/Pratt parser.
+- `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator, static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
 - `crates/klx-analyze`: Static analyzer (`kollyx check`), theorem DAG builder (`kollyx graph`), LaTeX/Math syntax checker, 24-rule linter (`kollyx lint`), symbolic mini-CAS (`@verify`), and canonical formatter (`kollyx fmt`).
 - `crates/klx-pdf`: Native pure-Rust 3-pass LaTeX & 2D math typesetter (PDF-1.4, `/Outlines`, clickable links, `tikz-cd`, `pgfplots`, 16:9 slides, OMR sheets, and 2D HTML/SVG math).
 - `crates/klx-backend`: Multi-target compiler (`paper`, `extract`, `anthology`, `slides`, `exam`), project scaffolding (`init`), ArXiv `.tar.gz` bundler (`bundle`), and SSE hot-reload watcher (`watch`).
 - `crates/kollyx-cli`: `kollyx` CLI binary (`build`, `init`, `watch`, `bundle`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`).
 
-## Quick Start
+## Kollyx CLI Quick Reference
 
-```bash
-cargo test
-cargo run -- check
-cargo run -- lint
-cargo run -- fmt --check
-cargo run -- graph --format mermaid
-cargo run -- build --offline
-cargo run -- bundle --arxiv
-cargo run -- watch --serve
-```
+| Command | Description |
+| :--- | :--- |
+| `kollyx init <template>` | Scaffold a project (`paper`, `thesis`, `exam`, `slides`) with `--journal ams\|abnt` |
+| `kollyx build` | Compile `.klx` targets to native PDF, LaTeX, Beamer 16:9 slides, OMR exams, and HTML |
+| `kollyx watch --serve` | Watch `.klx`, `.tex`, and `.md` for sub-15ms incremental rebuilds with SSE Hot-Reload |
+| `kollyx bundle --arxiv` | Package a flattened, comment-stripped, static-`.bbl` `.tar.gz` for ArXiv upload |
+| `kollyx fmt` | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` |
+| `kollyx lint --fix` | Run academic, mathematical rigor, and LaTeX typography linter with auto-fix |
+| `kollyx check` | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs |
+| `kollyx graph` | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON |
+| `kollyx lsp` | Start the Language Server for `import "pkg:..."` macro autocomplete, diagnostics, and hover |
