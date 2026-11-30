@@ -29,10 +29,7 @@ rustc-ice-*.txt
 !docs/**/*.md
 
 *.tex
-*.lean
 *.html
-
-examples/
 
 /dist/
 /generated/

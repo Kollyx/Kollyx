@@ -271,6 +271,18 @@ impl<'a> Checker<'a> {
         self.with_local(annotation, ty, value, body)
     }
 
+    /// Opens a binder of type `ty` (a fresh variable), for walking telescopes.
+    pub(crate) fn push_local(&mut self, annotation: TermId, ty: Value) {
+        let var = fresh(self.locals.len());
+        self.local_types.push(ty.clone());
+        self.locals.push(Local { annotation, ty });
+        self.env = self.env.push(var);
+    }
+
+    pub(crate) fn kernel(&self) -> &Kernel {
+        self.kernel
+    }
+
     fn with_local<T>(
         &mut self,
         annotation: TermId,
@@ -322,7 +334,7 @@ impl<'a> Checker<'a> {
             .map_err(|TooDeep| self.too_deep(term))
     }
 
-    fn eval(&self, term: TermId) -> Result<Value, Error> {
+    pub(crate) fn eval(&self, term: TermId) -> Result<Value, Error> {
         // A closed term evaluates to the same value in every environment.
         let closed = self.kernel.is_closed(term);
         if closed && let Some(Some(value)) = self.closed_values.borrow().get(term.index) {
@@ -355,7 +367,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn convert(&self, term: TermId, left: &Value, right: &Value) -> Result<bool, Error> {
+    pub(crate) fn convert(&self, term: TermId, left: &Value, right: &Value) -> Result<bool, Error> {
         self.kernel
             .convert(&mut Types::new(&self.local_types), left, right)
             .map_err(|TooDeep| self.too_deep(term))

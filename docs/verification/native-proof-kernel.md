@@ -32,6 +32,39 @@ Every declaration is checked before its name enters the environment, may refer o
 
 `declaration(name)` returns a `DeclInfo` (kind, universe parameters, type, and body). `axioms_of(name)` returns the axioms the declaration depends on, transitively through its type, its body, and the declarations they mention; an axiom depends on itself, and a theorem proved from no assumptions depends on none beyond those in its statement. This is the information `@formal` reports as *axiom-dependent*.
 
+## Inductive types
+
+`declare_inductive(InductiveDecl { name, universe_params, num_params, ty, constructors })` declares an inductive family `I : Π (params) (indices), Sort u` with constructors `c : Π (params) (fields), I params indices`. Constructor types are closed terms that mention the family as `I.{u0, u1, …}`. The kernel checks, before anything enters the environment:
+
+- **Shape.** The family's type is a telescope ending in a sort; each constructor starts with the family's parameters (definitionally equal domains) and returns `I` applied to those parameters as bound variables, in order, and to indices that do not mention `I`.
+- **Strict positivity.** A field may mention `I` only as a direct argument `I params indices` (a recursive field).
+- **Universes.** Every field's type lives in a sort no larger than `Sort u`, unless the family is a proposition (`Prop` is impredicative).
+- **Fresh names.** The family, its constructors, and its recursor `I.rec`.
+
+The kernel then generates the recursor, as in Lean:
+
+```text
+I.rec : Π params (motive : Π indices (x : I params indices), Sort v)
+          (minor_c : Π fields (ih : motive idx field)…, motive idx' (c params fields))…
+          indices (major : I params indices), motive indices major
+```
+
+with one induction hypothesis per recursive field. The generated type is **checked by the kernel itself** before the recursor is trusted. A family that may be a proposition eliminates only into `Prop` (the recursor has no extra universe `v`), unless it is a syntactic subsingleton: no constructor (`False`), or one constructor whose fields are all proofs or appear in its result indices (`True`, `And`, `Eq`). So `Eq.rec` can rewrite in any universe, while `Or.rec` and `Exists.rec` eliminate only into propositions. `recursor_of(name)` and `large_elimination(name)` report both.
+
+**ι-reduction.** `I.rec params motive minors indices (c params fields)` reduces to `minor_c fields ihs`. Each induction hypothesis is the recursor applied to a recursive field, built **lazily**: it is reduced only if the case uses it (so `pred` on a large numeral does no recursion). Recursors applied to anything other than a constructor stay stuck.
+
+Not supported yet, and rejected with `ErrorKind::InvalidInductive`: functional recursive fields (`(Nat → T) → T`, W-types), nested inductives (`List T` inside `T`), and mutual inductives. Natural numbers are unary (`succ (succ …)`), so arithmetic on large numerals is bounded by the depth limits.
+
+### Example: `0 + n = n` by induction
+
+The kernel tests declare `Nat`, define `add` with `Nat.rec`, declare `Eq` (parameters `α a`, one index), and prove, with no axioms:
+
+- `add_zero : Π n, n + 0 = n` by `Eq.refl` alone, because `n + 0` computes to `n`;
+- `congr_succ : Π a b, a = b → succ a = succ b` with `Eq.rec`;
+- `zero_add : Π n, 0 + n = n` with `Nat.rec`: the base case is `Eq.refl 0` (`0 + 0` computes to `0`), and the step turns the hypothesis `0 + k = k` into `succ (0 + k) = succ k` with `congr_succ`, which is the goal because `0 + succ k` computes to `succ (0 + k)`.
+
+A wrong step (using the hypothesis as is) is rejected with a type mismatch.
+
 ## Universes and conversion
 
 | Rule | Meaning |
@@ -102,8 +135,10 @@ The depth tests build five shapes of deep terms (nested applications, lambdas, p
 
 Conversion tests cover η (one- and two-argument expansions, in both directions, and distinct functions staying distinct) and proof irrelevance (equal proofs of one proposition, inside a dependent family, under η for proofs of implications, while elements of a `Type` and proofs of different propositions stay distinct). Declaration tests cover opaque theorems (not unfolded by `normalize`, still equal to other proofs, rejected when the statement is not a proposition or the proof is wrong) and transitive axiom tracking through types, bodies, and other declarations.
 
+Inductive tests (`tests/inductive.rs`) check the exact type of `Nat.rec`; compute `2 + 3 = 5`, `n + 0 ≡ n`, and a predecessor by ι-reduction; prove `n + 0 = n`, `0 + n = n` (with no axioms), and reject a wrong induction step; compute the length of a `Vec Nat 3` (an indexed family with a recursive field) and reject it as a `Vec Nat 2`; check elimination for `False`, `And`, `Or`, and `Exists`, including that `Or.rec` rejects a motive into `Type`; and reject non-positive, functional, wrongly returning, parameter-swapping, universe-violating, and duplicate declarations, leaving the environment unchanged.
+
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-Phase 2 introduces proof syntax and an elaborator that produces explicit kernel terms. Families of inductive types with generated recursors are planned for Phase 3. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.
+Phase 2 introduces proof syntax and an elaborator that produces explicit kernel terms. Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.

@@ -18,19 +18,48 @@ pub(crate) enum ValueKind {
 }
 
 pub(crate) struct Lazy {
-    term: TermId,
-    env: Env,
+    thunk: Thunk,
     value: OnceCell<Value>,
+}
+
+enum Thunk {
+    /// `eval(term, env)` of an already checked term.
+    Eval { term: TermId, env: Env },
+    /// A recursor applied to all its arguments: an induction hypothesis built
+    /// by ι-reduction, reduced only if the case actually uses it.
+    Recursor {
+        name: String,
+        levels: Rc<[Level]>,
+        args: Vec<Value>,
+    },
 }
 
 /// A deferred evaluation of an already checked `term` in `env`. Forcing it is
 /// exactly `eval(term, env)`, so laziness changes cost, never results.
 pub(crate) fn lazy(term: TermId, env: &Env) -> Value {
     Rc::new(ValueKind::Lazy(Lazy {
-        term,
-        env: env.clone(),
+        thunk: Thunk::Eval {
+            term,
+            env: env.clone(),
+        },
         value: OnceCell::new(),
     }))
+}
+
+/// A deferred `name.{levels} args…` (a recursor application).
+pub(crate) fn lazy_recursor(name: &str, levels: &Rc<[Level]>, args: Vec<Value>) -> Value {
+    Rc::new(ValueKind::Lazy(Lazy {
+        thunk: Thunk::Recursor {
+            name: name.into(),
+            levels: levels.clone(),
+            args,
+        },
+        value: OnceCell::new(),
+    }))
+}
+
+pub(crate) fn neutral(neutral: Rc<Neutral>) -> Value {
+    Rc::new(ValueKind::Neutral(neutral))
 }
 
 pub(crate) enum Neutral {
@@ -156,10 +185,41 @@ impl Kernel {
         if let Some(done) = lazy.value.get() {
             return Ok(done.clone());
         }
-        // Checked lazies are only created with no universe instantiation.
-        let evaluated = self.eval(lazy.term, &lazy.env, &None)?;
+        let evaluated = match &lazy.thunk {
+            // Checked lazies are only created with no universe instantiation.
+            Thunk::Eval { term, env } => self.eval(*term, env, &None)?,
+            Thunk::Recursor { name, levels, args } => {
+                let mut value = neutral(Rc::new(Neutral::Const {
+                    name: name.clone(),
+                    levels: levels.clone(),
+                }));
+                for arg in args {
+                    value = self.apply_value(&value, arg.clone())?;
+                }
+                value
+            }
+        };
         let forced = self.force(&evaluated)?;
         Ok(lazy.value.get_or_init(|| forced).clone())
+    }
+
+    /// Applies a function value to an argument (β for λ, otherwise a stuck
+    /// application that ι-reduces when it completes a recursor call).
+    pub(crate) fn apply_value(&self, function: &Value, argument: Value) -> Result<Value, TooDeep> {
+        let function = self.force(function)?;
+        match function.as_ref() {
+            ValueKind::Lam(_, closure) => closure.apply(self, argument),
+            ValueKind::Neutral(head) => self.apply_neutral(head.clone(), argument),
+            _ => unreachable!("checked application has a function at its head"),
+        }
+    }
+
+    fn apply_neutral(&self, head: Rc<Neutral>, argument: Value) -> Result<Value, TooDeep> {
+        let spine = Rc::new(Neutral::App(head, argument));
+        match self.iota(&spine)? {
+            Some(reduced) => Ok(reduced),
+            None => Ok(neutral(spine)),
+        }
     }
 
     /// The caller has already checked the term and supplied its lexical environment.
@@ -189,16 +249,8 @@ impl Kernel {
             )),
             Term::App { function, argument } => {
                 let function = self.eval(*function, env, universes)?;
-                let function = self.force(&function)?;
                 let argument = self.eval(*argument, env, universes)?;
-                match function.as_ref() {
-                    ValueKind::Lam(_, closure) => closure.apply(self, argument)?,
-                    ValueKind::Neutral(head) => Rc::new(ValueKind::Neutral(Rc::new(Neutral::App(
-                        head.clone(),
-                        argument,
-                    )))),
-                    _ => unreachable!("checked application has a function at its head"),
-                }
+                self.apply_value(&function, argument)?
             }
             Term::Let { value, body, .. } => {
                 let value = self.eval(*value, env, universes)?;

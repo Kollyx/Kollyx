@@ -6,11 +6,13 @@
 //! In particular, the product lives in `Prop` whenever the codomain does.
 //!
 //! Universes compare by equality, without cumulativity. Conversion compares
-//! values after beta, delta (definitions only) and zeta reduction, with eta
-//! for functions and definitional proof irrelevance (two proofs of the same
-//! proposition are equal). Declarations are axioms, transparent definitions,
-//! or opaque theorems, and may refer to previously checked declarations; the
-//! kernel records which axioms each one depends on.
+//! values after beta, delta (definitions only), zeta and iota (recursors on
+//! constructors) reduction, with eta for functions and definitional proof
+//! irrelevance (two proofs of the same proposition are equal). Declarations
+//! are axioms, transparent definitions, opaque theorems, or inductive families
+//! with their constructors and generated recursors, and may refer to
+//! previously checked declarations; the kernel records which axioms each one
+//! depends on.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -18,9 +20,11 @@
 extern crate alloc;
 
 mod check;
+mod inductive;
 mod level;
 mod nbe;
 
+pub use inductive::{ConstructorDecl, InductiveDecl};
 pub use level::Level;
 
 use alloc::{
@@ -94,6 +98,11 @@ pub struct Kernel {
     /// Per term: one more than its largest free de Bruijn index (0 = closed).
     loose: Vec<usize>,
     globals: BTreeMap<String, Declaration>,
+    inductives: BTreeMap<String, inductive::InductiveInfo>,
+    constructors: BTreeMap<String, inductive::ConstructorInfo>,
+    recursors: BTreeMap<String, inductive::RecursorInfo>,
+    /// Longest recursor application (bounds the ι-reduction test per application).
+    max_recursor_arity: usize,
     max_depth: usize,
     stack_budget: usize,
     /// Nested kernel steps currently on the stack.
@@ -119,6 +128,12 @@ pub enum DeclKind {
     /// A proof of a proposition. Its body is checked but never unfolded:
     /// by proof irrelevance, which proof was given cannot matter.
     Theorem,
+    /// An inductive family (see [`Kernel::declare_inductive`]).
+    Inductive,
+    /// A constructor of an inductive family.
+    Constructor,
+    /// The recursor `I.rec` of an inductive family, computing by ι-reduction.
+    Recursor,
 }
 
 /// Public view of a checked declaration.
@@ -144,7 +159,11 @@ impl Declaration {
     fn transparent_body(&self) -> Option<TermId> {
         match self.kind {
             DeclKind::Definition => self.body,
-            DeclKind::Axiom | DeclKind::Theorem => None,
+            DeclKind::Axiom
+            | DeclKind::Theorem
+            | DeclKind::Inductive
+            | DeclKind::Constructor
+            | DeclKind::Recursor => None,
         }
     }
 }
@@ -171,6 +190,10 @@ impl Kernel {
             terms: Vec::new(),
             loose: Vec::new(),
             globals: BTreeMap::new(),
+            inductives: BTreeMap::new(),
+            constructors: BTreeMap::new(),
+            recursors: BTreeMap::new(),
+            max_recursor_arity: 0,
             max_depth: DEFAULT_MAX_DEPTH,
             stack_budget: DEFAULT_STACK_BUDGET,
             depth: Cell::new(0),
@@ -475,6 +498,11 @@ pub enum ErrorKind {
         name: String,
         level: String,
     },
+    /// An inductive declaration is malformed (shape, positivity, universes).
+    InvalidInductive {
+        name: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -518,6 +546,9 @@ impl fmt::Display for Error {
                 "theorem `{name}` must state a proposition, but its type lives in Sort({level}); \
                  declare it with `define` instead"
             )?,
+            ErrorKind::InvalidInductive { name, reason } => {
+                write!(f, "invalid inductive `{name}`: {reason}")?
+            }
         }
         if !self.context.is_empty() {
             f.write_str("\nLocal context (types in declaration scope):")?;

@@ -34,6 +34,17 @@ impl Level {
         }
     }
 
+    /// `self ≤ other` for every assignment of natural numbers to the parameters.
+    pub fn leq(&self, other: &Self) -> bool {
+        other.clone().max(self.clone()).equivalent(other)
+    }
+
+    /// Whether the level is positive for every assignment (so a `Sort` at this
+    /// level can never be `Prop`).
+    pub fn is_never_zero(&self) -> bool {
+        matches!(self.positivity(&Assumptions::new()), Positivity::Positive)
+    }
+
     /// Equality for every assignment of natural numbers to the parameters.
     pub fn equivalent(&self, other: &Self) -> bool {
         self == other || self.equivalent_under(other, &mut Assumptions::new())
