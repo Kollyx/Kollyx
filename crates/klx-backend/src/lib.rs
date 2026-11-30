@@ -1,5 +1,6 @@
 pub mod bundle;
 pub mod capsule;
+pub mod credentials;
 pub mod depman;
 pub mod docgen;
 pub mod init;

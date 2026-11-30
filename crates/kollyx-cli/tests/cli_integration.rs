@@ -773,6 +773,109 @@ fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+/// Accepts `count` HTTP requests on a free local port, answers `200 OK`, and
+/// returns the port and a handle yielding each request's header block.
+fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 8192];
+            while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let text = String::from_utf8_lossy(&raw).to_string();
+            seen.push(text.split("\r\n\r\n").next().unwrap_or("").to_string());
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+        seen
+    });
+    (port, handle)
+}
+
+fn bearer(headers: &str) -> Option<&str> {
+    headers
+        .lines()
+        .find_map(|l| l.strip_prefix("Authorization: Bearer "))
+}
+
+#[test]
+fn registry_tokens_come_from_the_flag_the_environment_or_kollyx_login() {
+    let tmp = fresh_tmp("klx_cli_login");
+    let home = tmp.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let kollyx = |args: &[&str], env_token: Option<&str>, stdin: Option<&str>| {
+        use std::io::Write;
+        let mut cmd = Command::new(kollyx_bin());
+        cmd.current_dir(&tmp)
+            .args(args)
+            // No signing key and no project: only the token matters here.
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("KOLLYX_REGISTRY")
+            .env_remove("KOLLYX_TOKEN")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if let Some(t) = env_token {
+            cmd.env("KOLLYX_TOKEN", t);
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(text) = stdin {
+            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        }
+        drop(child.stdin.take());
+        child.wait_with_output().unwrap()
+    };
+
+    // Errors that need no credential store.
+    let out = kollyx(&["login", "--registry", "./local-registry", "--token", "x"], None, None);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("E0996"));
+    let out = kollyx(&["login", "--registry", "http://127.0.0.1:9"], None, Some(""));
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no token was given"));
+
+    // `--token` beats `KOLLYX_TOKEN`, which beats nothing.
+    let (port, server) = capture_http_headers(2);
+    let registry = format!("http://127.0.0.1:{port}");
+    let yank = ["yank", "demo@1.0.0", "--registry", registry.as_str(), "--reason", "test"];
+    assert!(kollyx(&yank, Some("from-env"), None).status.success());
+    let mut with_flag = yank.to_vec();
+    with_flag.extend(["--token", "from-flag"]);
+    assert!(kollyx(&with_flag, Some("from-env"), None).status.success());
+    let seen = server.join().unwrap();
+    assert_eq!(bearer(&seen[0]), Some("from-env"), "{seen:?}");
+    assert_eq!(bearer(&seen[1]), Some("from-flag"), "{seen:?}");
+
+    // `kollyx login` stores the token in the system store; `yank` then sends it
+    // with no flag. Windows always has Credential Manager; elsewhere the
+    // keychain or Secret Service may be missing on CI, so it is opt-in.
+    if cfg!(windows) || std::env::var("KOLLYX_TEST_CREDENTIAL_STORE").as_deref() == Ok("1") {
+        let (port, server) = capture_http_headers(1);
+        let registry = format!("http://127.0.0.1:{port}");
+        let login = kollyx(&["login", "--registry", registry.as_str()], None, Some("stored-token\n"));
+        assert!(login.status.success(), "{}", String::from_utf8_lossy(&login.stderr));
+        let yank = ["yank", "demo@1.0.0", "--registry", registry.as_str(), "--reason", "test"];
+        let out = kollyx(&yank, None, None);
+        let logout = kollyx(&["logout", "--registry", registry.as_str()], None, None);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(bearer(&server.join().unwrap()[0]), Some("stored-token"));
+        assert!(String::from_utf8_lossy(&logout.stdout).contains("Removed the token"));
+        let again = kollyx(&["logout", "--registry", registry.as_str()], None, None);
+        assert!(String::from_utf8_lossy(&again.stdout).contains("No token was stored"));
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn stdlib_reference_examples_are_checked_by_the_kernel() {
     // Every ```kxp block that starts with an `import` in docs/verification/stdlib/
@@ -784,10 +887,10 @@ fn stdlib_reference_examples_are_checked_by_the_kernel() {
     pages.sort();
     for page in pages.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
         let text = fs::read_to_string(page).unwrap().replace("\r\n", "\n");
-        let mut blocks = text.split("```kxp\n").skip(1);
+        let blocks = text.split("```kxp\n").skip(1);
         let page_name = page.file_stem().unwrap().to_string_lossy().to_string();
         let mut index = 0;
-        while let Some(rest) = blocks.next() {
+        for rest in blocks {
             let block = rest.split("\n```").next().unwrap();
             index += 1;
             if !block.starts_with("import ") {

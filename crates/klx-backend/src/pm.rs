@@ -1509,6 +1509,9 @@ fn yank_over_http(
     yank_sig: Option<&str>,
     token: Option<&str>,
 ) -> Result<(), Diagnostic> {
+    // `--token`, then `KOLLYX_TOKEN`, then the token `kollyx login` saved for this registry.
+    let resolved = crate::credentials::resolve_token(token, base_url).map(|(t, _)| t);
+    let token = resolved.as_deref();
     let url = format!("{}/api/yank", base_url);
     let body = format!(
         "{{\"name\":\"{}\",\"version\":\"{}\",\"yanked\":{},\"reason\":\"{}\",\"pqc_pubkey\":{},\"yank_pqc_sig\":{}}}",
@@ -2215,6 +2218,9 @@ fn publish_over_http(
     pkg_bytes: &[u8],
     token: Option<&str>,
 ) -> Result<(), Diagnostic> {
+    // `--token`, then `KOLLYX_TOKEN`, then the token `kollyx login` saved for this registry.
+    let resolved = crate::credentials::resolve_token(token, base_url).map(|(t, _)| t);
+    let token = resolved.as_deref();
     let publish_url = format!("{}/publish", base_url.trim_end_matches('/'));
     if publish_url.starts_with("https://") {
         return curl_post_bytes(&publish_url, entry, pkg_bytes, token);

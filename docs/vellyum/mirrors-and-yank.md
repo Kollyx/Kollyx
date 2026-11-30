@@ -11,6 +11,8 @@ kollyx publish --hash sha256    # BLAKE3 is default; includes optional SHA-256
 kollyx publish --dry-run
 ```
 
+HTTP registries that require authentication take a bearer token. Save it once with `kollyx login`, which stores it in the system credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service); `publish` and `yank` then send it to that registry automatically. In CI, set `KOLLYX_TOKEN` instead. See [`kollyx login`](../cli/commands/login.md).
+
 ## Mirror Failover Chain
 
 During `kollyx install` and `kollyx search`, the failover chain is ordered as:

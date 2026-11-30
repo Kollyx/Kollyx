@@ -1,3 +1,5 @@
+mod login;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -55,6 +57,8 @@ enum Command {
     Lock,
     Pdf,
     Prove,
+    Login,
+    Logout,
     Help,
 }
 
@@ -295,6 +299,14 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.command = Command::Prove;
                 cfg.online = false;
             }
+            "login" => {
+                cfg.command = Command::Login;
+                cfg.online = false;
+            }
+            "logout" => {
+                cfg.command = Command::Logout;
+                cfg.online = false;
+            }
             "help" | "--help" | "-h" => {
                 cfg.command = Command::Help;
                 return Ok(cfg);
@@ -317,7 +329,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "doc", "bundle", "capsule", "publish", "install", "search", "yank", "registry", "keygen", "trust", "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "help"];
+                let cmds = ["build", "init", "doc", "bundle", "capsule", "publish", "install", "search", "yank", "registry", "keygen", "trust", "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "login", "logout", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -327,7 +339,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
                 }
                 return Err(diag);
             }
@@ -673,6 +685,8 @@ COMMANDS:\n  \
   doc      Generate Markdown from docstrings and run doctests (-o DIR|FILE, --no-test)\n  \
   bundle   Package a flattened, comment-stripped, static-.bbl .tar.gz for ArXiv/journal upload (--arxiv)\n  \
   publish  Publish a `.klx` package or compiled paper (PDF/HTML/.vlypkg) to Vellyum\n  \
+  login    Save a registry token in the system credential store, so `publish` needs no --token\n  \
+  logout   Remove the saved registry token\n  \
   install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
@@ -703,6 +717,8 @@ OPTIONS:\n  \
       --rev <REF>         `install --git`: branch, tag or commit to check out\n  \
       --external <SRC>    `install`: fetch a .vlypkg package from a URL or local path\n  \
       --no-save           `install`: do not record the dependency in vellyum.toml\n  \
+      --registry <URL>    Registry for `publish`, `install`, `login`, `logout`, ... [default: KOLLYX_REGISTRY or Vellyum]\n  \
+      --token <TOKEN>     Registry token; default: KOLLYX_TOKEN, then the token saved by `kollyx login`\n  \
       --locked            Verify existing kollyx.lock without modifying it\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
@@ -790,6 +806,8 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Lock => "lock",
             Command::Pdf => "pdf",
             Command::Prove => "prove",
+            Command::Login => "login",
+            Command::Logout => "logout",
             Command::Help => "help",
         };
         let list_formatted: Vec<String> = nearby_klx.iter().map(|s| format!("`{}`", s)).collect();
@@ -857,6 +875,21 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Init {
         return run_init_command(args);
+    }
+
+    if matches!(args.command, Command::Login | Command::Logout) {
+        let registry = token_registry(args).map_err(|d| (d, String::new()))?;
+        let result = if args.command == Command::Login {
+            let input = match args.token.as_deref() {
+                Some(t) => login::TokenInput::Flag(t),
+                None => login::TokenInput::Stdin,
+            };
+            login::login(&registry, input)
+        } else {
+            login::logout(&registry)
+        };
+        result.map_err(|d| (d, String::new()))?;
+        return Ok(false);
     }
 
     if args.command == Command::Search {
@@ -1963,6 +1996,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Registry
         | Command::Keygen
         | Command::Trust
+        | Command::Login
+        | Command::Logout
         | Command::Cite => unreachable!(),
     }
 
@@ -1999,6 +2034,42 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
             eprintln!("{error}");
             Ok(true)
         }
+    }
+}
+
+/// The registry `kollyx login`/`logout` act on, resolved like `kollyx publish`:
+/// `--registry`, then `package.registry` in `kollyx.klx`, then `KOLLYX_REGISTRY`,
+/// then the public Vellyum registry. Tokens only apply to HTTP registries.
+fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let from_project = || -> Option<String> {
+        let path = locate_klx_file(args).ok()?;
+        let source = fs::read_to_string(&path).ok()?;
+        let file = path.to_string_lossy().to_string();
+        let program = parse_str(&source, &file).ok()?;
+        let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let ctx = EvalContext {
+            anonymize: false,
+            solutions: false,
+            target_filter: None,
+            locked: false,
+            offline: true,
+            defines: args.defines.clone(),
+            build_epoch: None,
+        };
+        let plan = Evaluator::new(ctx, base, &file).eval_program(&program).ok()?;
+        plan.package.and_then(|p| p.registry)
+    };
+    let raw = args.registry.clone().or_else(from_project);
+    match KpmRegistry::parse(raw.as_deref(), &cwd) {
+        KpmRegistry::RemoteHttp(url) => Ok(url),
+        KpmRegistry::LocalDir(dir) => Err(Diagnostic::error(
+            "E0996",
+            "kollyx login",
+            Span::NONE,
+            format!("`{}` is a local registry directory; tokens are only sent to HTTP registries", dir.display()),
+        )
+        .with_hint("pass the registry URL, e.g. `kollyx login --registry https://registry.example.org`")),
     }
 }
 

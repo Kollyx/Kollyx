@@ -167,6 +167,7 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 | `kollyx graph`                 | Export the static theorem dependency DAG in Mermaid, Graphviz DOT, or JSON                                              |
 | `kollyx lock`                  | Resolve scientific providers and refresh `kollyx.lock` (`--locked` to verify)                                       |
 | `kollyx keygen`                | Generate `SLH-DSA-128s` signing and `ML-KEM-768` encryption post-quantum keypairs                                   |
+| `kollyx login` / `logout`      | Save or remove a registry token in the system credential store (Windows, macOS, Linux), so `publish` needs no `--token` |
 | `kollyx publish`               | Publish a `.vlypkg` package or compiled paper to Vellyum (`--private`, `--encrypt-for`, `--dry-run`)            |
 | `kollyx install [<pkg>[@ver]]` | Install from Vellyum (default), `--git`, `--external`, or `vellyum.toml` (`--locked` verifies `vellyum.lock`) |
 | `kollyx search [<query>]`      | Search published packages and papers in Vellyum                                                                         |

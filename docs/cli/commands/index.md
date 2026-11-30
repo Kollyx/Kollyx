@@ -44,6 +44,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | Command | Aliases | Purpose |
 | --- | --- | --- |
 | [`keygen`](keygen.md) | | Generate post-quantum signing and encryption keys. |
+| [`login`, `logout`](login.md) | | Save or remove a registry token in the system credential store. |
 | [`publish`](publish.md) | | Publish a package or paper to a registry. |
 | [`install`](install.md) | `add` | Install packages from a registry, Git, or a `.vlypkg` file. |
 | [`search`](search.md) | | Search a registry. |
@@ -85,6 +86,7 @@ Share a package:
 
 ```bash
 kollyx keygen
+kollyx login
 kollyx publish --dry-run
 kollyx publish
 kollyx install core-math@^0.2

@@ -21,7 +21,7 @@ kollyx publish [--registry <url|dir>] [--mirror <url|dir>]... [--kind package|pa
 | `--private`            | off                                                                                       | Encrypt the payload for your own ML-KEM key (`~/.kollyx/keys/ml-kem-768.pub`).                |
 | `--encrypt-for <path>` |                                                                                           | Encrypt the payload for this ML-KEM-768 public key. Repeatable: each recipient gets a key slot. |
 | `--hash <alg>`         | `blake3`                                                                                | Container digest: `blake3`, or `sha256` to also record a SHA-256 digest.                    |
-| `--token <token>`      |                                                                                           | Sent as `Authorization: Bearer <token>` to HTTP registries.                                   |
+| `--token <token>`      | `KOLLYX_TOKEN`, then the token saved by [`kollyx login`](login.md) for each registry    | Sent as `Authorization: Bearer <token>` to HTTP registries. Not needed after `kollyx login`.  |
 | `--dry-run`            | off                                                                                       | Build and sign the package and write it to `dist/kpm/`, without publishing.                   |
 
 ## What it does
@@ -53,6 +53,7 @@ With `--dry-run`, the first line reads `Packaged (dry-run)`. Encrypted packages 
 
 ```bash
 kollyx keygen                                   # once
+kollyx login                                    # once: saves the registry token
 kollyx publish --dry-run
 kollyx publish
 kollyx publish --registry ./registry --mirror https://mirror.example.org
@@ -62,4 +63,4 @@ kollyx publish --encrypt-for alice.pub --encrypt-for bob.pub
 
 ## See also
 
-[`install`](install.md) · [`yank`](yank.md) · [`registry`](registry.md) · [Packages and papers](../../vellyum/packages-and-papers.md) · [Mirrors and publishing](../../vellyum/mirrors-and-yank.md)
+[`login`](login.md) · [`install`](install.md) · [`yank`](yank.md) · [`registry`](registry.md) · [Packages and papers](../../vellyum/packages-and-papers.md) · [Mirrors and publishing](../../vellyum/mirrors-and-yank.md)

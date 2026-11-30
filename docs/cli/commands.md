@@ -29,6 +29,8 @@ One line per command. Each command has a full page in the [Command Reference](co
 ## Vellyum (Packages, Papers, and Post-Quantum Security)
 
 - [`kollyx keygen`](commands/keygen.md) `[--dir <dir>]` — Generate `SLH-DSA-128s` and `ML-KEM-768` post-quantum keypairs.
+- [`kollyx login`](commands/login.md) `[--registry <url>] [--token <token>]` — Save a registry token in the system credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service), so `publish` and `yank` need no `--token`.
+- [`kollyx logout`](commands/login.md) `[--registry <url>]` — Remove the saved token.
 - [`kollyx publish`](commands/publish.md) `[--registry <url|dir>] [--mirror <url|dir>]... [--kind package|paper] [--key <slh.key>] [--private] [--encrypt-for <ml-kem.pub>]... [--hash blake3|sha256] [--token <token>] [--dry-run]` — Publish a package or paper as a signed `.vlypkg`.
 - [`kollyx install`](commands/install.md) `[<pkg>[@semver]] | --git <url> [--rev <ref>] | --external <url|path>` `[--registry <url|dir>] [--mirror <url|dir>]... [--no-save] [--require-pqc] [--kem-key <ml-kem.key>] [--trust-store <toml>] [--locked]` — Install into `.kollyx/packages/` and record in `vellyum.toml`. Alias: `add`.
 - [`kollyx search`](commands/search.md) `[<query>] [--registry <url|dir>] [--mirror <url|dir>]...` — Search packages and papers.

@@ -19,7 +19,7 @@ kollyx yank <name>@<version> [--reason "<text>"] [--undo] [--registry <url|dir>]
 | `--registry <url\|dir>` | `KOLLYX_REGISTRY`, then `https://api.vellyum.com/packages` | Registry holding the version. |
 | `--mirror <url\|dir>` | | Apply the same change to this registry too. Repeatable. |
 | `--key <path>` | `~/.kollyx/keys/slh-dsa-128s.key` when it exists | Sign the retraction. For a signed package, it must be the key that signed the published version (`E0983` otherwise). |
-| `--token <token>` | | Bearer token for HTTP registries (`POST /api/yank`). |
+| `--token <token>` | `KOLLYX_TOKEN`, then the token saved by [`kollyx login`](login.md) | Bearer token for HTTP registries (`POST /api/yank`). |
 
 ## Output
 
