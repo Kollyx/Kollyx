@@ -721,6 +721,59 @@ fn cli_prove_loads_the_embedded_math_stdlib_from_an_independent_project() {
 }
 
 #[test]
+fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
+    let tmp = fresh_tmp("klx_cli_lean_stdlib");
+    let entry = tmp.join("lean.kxp");
+    fs::write(
+        &entry,
+        "import \"std:core\";\n\
+        claim mul_swap(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(a, b), c) = Nat.mul(Nat.mul(b, a), c) {\n\
+            rewrite Nat.mul_comm(a, b);\n\
+        }\n\
+        claim pair_back(p: Prod(Nat, Bool)): Prod.swap(Prod.swap(p)) = p => Prod.swap_swap(p);\n\
+        claim lengths(xs: List(Nat), ys: List(Nat)):\n\
+            List.length(List.append(xs, ys)) = List.length(List.append(ys, xs)) {\n\
+            rewrite List.length_append(xs, ys), List.length_append(ys, xs), Nat.add_comm(List.length(xs), List.length(ys));\n\
+        }\n\
+        claim one_le_three: Nat.Le(Nat.one, Nat.succ(Nat.succ(Nat.one))) =>\n\
+            Nat.le_trans(Nat.le_succ(Nat.one), Nat.le_succ(Nat.succ(Nat.one)));\n\
+        claim id_injective: Function.Injective(fn(n: Nat) => n) => Function.injective_id(Nat);\n",
+    )
+    .unwrap();
+    let prove = || {
+        Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .args(["prove", "lean.kxp"])
+            .output()
+            .unwrap()
+    };
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // `std:core` and everything proved from it are axiom-free.
+    assert!(!stdout.contains("axioms: "), "{stdout}");
+    for name in ["mul_swap", "pair_back", "lengths", "one_le_three", "id_injective", "Nat.mul_assoc", "congrArg"] {
+        assert!(stdout.lines().any(|line| line.contains(name)), "{name}: {stdout}");
+    }
+
+    // Classical reasoning is opt-in, and the kernel reports the axiom it uses.
+    fs::write(
+        &entry,
+        "import \"std:classical\";\n\
+        claim dne(P: Prop, h: Not(Not(P))): P => Classical.not_not(h);\n\
+        claim intuitionistic(P: Prop, h: P): Not(Not(P)) => not_not_intro(h);\n",
+    )
+    .unwrap();
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
+    assert!(line(" dne ").contains("axioms: Classical.em"), "{stdout}");
+    assert!(line("intuitionistic").contains("(no axioms)"), "{stdout}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();

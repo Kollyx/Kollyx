@@ -32,3 +32,55 @@ claim Eq.symm levels(u)(implicit A: Sort[u], implicit x: A, implicit y: A, h: x 
 
 claim Eq.trans levels(u)(implicit A: Sort[u], implicit x: A, implicit y: A, implicit z: A, h: x = y, k: y = z):
     x = z => Eq.rec(h, k);
+
+// Lean-style basics: absurdity, connectives, Iff, Exists and congruence.
+claim trivial: True => True.intro;
+
+define absurd levels(u)(implicit P: Prop, implicit B: Sort[u], h: P, n: Not(P)): B => False.rec(n(h));
+
+claim Not.intro(implicit P: Prop, h: P -> False): Not(P) => h;
+
+claim mt(implicit P: Prop, implicit Q: Prop, f: P -> Q, nq: Not(Q)): Not(P) => fn(p) => nq(f(p));
+
+claim not_not_intro(implicit P: Prop, h: P): Not(Not(P)) => fn(n) => n(h);
+
+
+claim And.symm(implicit P: Prop, implicit Q: Prop, h: And(P, Q)): And(Q, P) =>
+    And.intro(Q, P, And.right(h), And.left(h));
+
+claim Or.elim(implicit P: Prop, implicit Q: Prop, implicit R: Prop, h: Or(P, Q), left: P -> R, right: Q -> R): R =>
+    Or.rec(left, right, h);
+
+claim Or.symm(implicit P: Prop, implicit Q: Prop, h: Or(P, Q)): Or(Q, P) =>
+    Or.rec(fn(p) => Or.right(Q, P, p), fn(q) => Or.left(Q, P, q), h);
+
+claim Or.resolve_left(implicit P: Prop, implicit Q: Prop, h: Or(P, Q), np: Not(P)): Q =>
+    Or.rec(fn(p) => False.elim(np(p)), fn(q) => q, h);
+
+claim Iff.intro(implicit P: Prop, implicit Q: Prop, mp: P -> Q, mpr: Q -> P): Iff(P, Q) =>
+    And.intro(P -> Q, Q -> P, mp, mpr);
+
+claim Iff.mp(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q), p: P): Q => And.left(h)(p);
+claim Iff.mpr(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q), q: Q): P => And.right(h)(q);
+claim Iff.refl(P: Prop): Iff(P, P) => Iff.intro(fn(p) => p, fn(p) => p);
+claim Iff.symm(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): Iff(Q, P) => Iff.intro(Iff.mpr(h), Iff.mp(h));
+claim Iff.trans(implicit P: Prop, implicit Q: Prop, implicit R: Prop, h: Iff(P, Q), k: Iff(Q, R)): Iff(P, R) =>
+    Iff.intro(fn(p) => Iff.mp(k, Iff.mp(h, p)), fn(r) => Iff.mpr(h, Iff.mpr(k, r)));
+
+claim Exists.elim levels(u)(implicit A: Type[u], implicit P: A -> Prop, implicit B: Prop,
+    h: Exists(A, P), f: given(a: A) -> P(a) -> B): B => Exists.rec(f, h);
+
+claim Eq.subst levels(u)(implicit A: Sort[u], implicit P: A -> Prop, implicit a: A, implicit b: A,
+    h: a = b, pa: P(a)): P(b) => Eq.rec(pa, h);
+
+claim congrArg levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit a: A, implicit b: A,
+    f: A -> B, h: a = b): f(a) = f(b) => Eq.rec(Eq.refl(f(a)), h);
+
+claim congrFun levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit f: A -> B, implicit g: A -> B,
+    h: f = g, a: A): f(a) = g(a) => Eq.rec(Eq.refl(f(a)), h);
+
+claim congr levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit f: A -> B, implicit g: A -> B,
+    implicit a: A, implicit b: A, hf: f = g, hab: a = b): f(a) = g(b) =>
+    Eq.trans(congrFun(hf, a), congrArg(g, hab));
+
+claim Eq.mp(implicit P: Prop, implicit Q: Prop, h: P = Q, p: P): Q => Eq.rec(p, h);

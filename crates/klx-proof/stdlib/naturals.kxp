@@ -1,4 +1,5 @@
 import "std:arith";
+import "std:logic";
 
 data Bool { false: Bool; true: Bool; }
 
@@ -40,3 +41,127 @@ claim Nat.add_assoc(a: Nat, b: Nat, c: Nat): add(add(a, b), c) = add(a, add(b, c
         case succ(k, ih) { conclude congr_succ(ih); }
     }
 }
+
+// Nat: addition
+claim Nat.add_succ(m: Nat, n: Nat): add(m, Nat.succ(n)) = Nat.succ(add(m, n)) => Eq.refl(Nat.succ(add(m, n)));
+claim Nat.add_one(n: Nat): add(n, Nat.one) = Nat.succ(n) => Eq.refl(Nat.succ(n));
+
+claim Nat.add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
+    split n {
+        case zero { rewrite zero_add(m); }
+        case succ(k, ih) { rewrite ih, succ_add(k, m); }
+    }
+}
+
+claim Nat.add_right_comm(a: Nat, b: Nat, c: Nat): add(add(a, b), c) = add(add(a, c), b) {
+    rewrite Nat.add_assoc(a, b, c), Nat.add_comm(b, c), reverse Nat.add_assoc(a, c, b);
+}
+
+define Nat.IsSucc(n: Nat): Prop => Nat.rec(False, fn(k, ih) => True, n);
+
+claim Nat.succ_ne_zero(n: Nat): Not(Nat.succ(n) = Nat.zero) =>
+    fn(h) => (Eq.rec(True.intro, h) : Nat.IsSucc(Nat.zero));
+
+claim Nat.succ_inj(implicit a: Nat, implicit b: Nat, h: Nat.succ(a) = Nat.succ(b)): a = b =>
+    congrArg(Nat.pred, h);
+
+// Nat: multiplication
+claim Nat.mul_zero(n: Nat): Nat.mul(n, Nat.zero) = Nat.zero => Eq.refl(Nat.zero);
+claim Nat.mul_succ(m: Nat, n: Nat): Nat.mul(m, Nat.succ(n)) = add(Nat.mul(m, n), m) =>
+    Eq.refl(add(Nat.mul(m, n), m));
+
+claim Nat.zero_mul(n: Nat): Nat.mul(Nat.zero, n) = Nat.zero {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
+
+claim Nat.mul_one(n: Nat): Nat.mul(n, Nat.one) = n => zero_add(n);
+
+claim Nat.one_mul(n: Nat): Nat.mul(Nat.one, n) = n {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) { rewrite ih; }
+    }
+}
+
+claim Nat.succ_mul(m: Nat, n: Nat): Nat.mul(Nat.succ(m), n) = add(Nat.mul(m, n), n) {
+    split n {
+        case zero { reflexive; }
+        case succ(k, ih) {
+            reshape add(Nat.mul(Nat.succ(m), k), Nat.succ(m)) = Nat.succ(add(add(Nat.mul(m, k), m), k));
+            rewrite ih;
+            reshape Nat.succ(add(add(Nat.mul(m, k), k), m)) = Nat.succ(add(add(Nat.mul(m, k), m), k));
+            rewrite Nat.add_right_comm(Nat.mul(m, k), k, m);
+        }
+    }
+}
+
+claim Nat.mul_comm(m: Nat, n: Nat): Nat.mul(m, n) = Nat.mul(n, m) {
+    split n {
+        case zero { rewrite Nat.zero_mul(m); }
+        case succ(k, ih) {
+            reshape add(Nat.mul(m, k), m) = Nat.mul(Nat.succ(k), m);
+            rewrite Nat.succ_mul(k, m), ih;
+        }
+    }
+}
+
+claim Nat.left_distrib(a: Nat, b: Nat, c: Nat): Nat.mul(a, add(b, c)) = add(Nat.mul(a, b), Nat.mul(a, c)) {
+    split c {
+        case zero { reflexive; }
+        case succ(k, ih) {
+            reshape add(Nat.mul(a, add(b, k)), a) = add(Nat.mul(a, b), add(Nat.mul(a, k), a));
+            rewrite ih, Nat.add_assoc(Nat.mul(a, b), Nat.mul(a, k), a);
+        }
+    }
+}
+
+claim Nat.right_distrib(a: Nat, b: Nat, c: Nat): Nat.mul(add(a, b), c) = add(Nat.mul(a, c), Nat.mul(b, c)) {
+    rewrite Nat.mul_comm(add(a, b), c), Nat.left_distrib(c, a, b), Nat.mul_comm(c, a), Nat.mul_comm(c, b);
+}
+
+claim Nat.mul_assoc(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(a, b), c) = Nat.mul(a, Nat.mul(b, c)) {
+    split c {
+        case zero { reflexive; }
+        case succ(k, ih) {
+            reshape add(Nat.mul(Nat.mul(a, b), k), Nat.mul(a, b)) = Nat.mul(a, add(Nat.mul(b, k), b));
+            rewrite ih, Nat.left_distrib(a, Nat.mul(b, k), b);
+        }
+    }
+}
+
+// Nat: order
+claim Nat.zero_le(n: Nat): Nat.Le(Nat.zero, n) => Nat.Le.zero(n);
+claim Nat.succ_le_succ(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.Le(Nat.succ(m), Nat.succ(n)) =>
+    Nat.Le.succ(h);
+
+claim Nat.le_succ(n: Nat): Nat.Le(n, Nat.succ(n)) =>
+    Nat.rec(Nat.Le.zero(Nat.succ(Nat.zero)), fn(k, ih) => Nat.Le.succ(ih), n);
+
+claim Nat.le_of_succ_le_succ(implicit m: Nat, implicit n: Nat, h: Nat.Le(Nat.succ(m), Nat.succ(n))): Nat.Le(m, n) =>
+    (Nat.Le.rec(fn(k) => Nat.Le.zero(Nat.pred(k)), fn(a, b, hab, ih) => hab, h)
+        : Nat.Le(Nat.pred(Nat.succ(m)), Nat.pred(Nat.succ(n))));
+
+claim Nat.le_zero_aux(implicit a: Nat, implicit b: Nat, h: Nat.Le(a, b)): b = Nat.zero -> a = Nat.zero =>
+    Nat.Le.rec(fn(k, e) => Eq.refl(Nat.zero), fn(m, k, hmk, ih, e) => False.elim(Nat.succ_ne_zero(k, e)), h);
+
+claim Nat.not_succ_le_zero(n: Nat): Not(Nat.Le(Nat.succ(n), Nat.zero)) =>
+    fn(h) => Nat.succ_ne_zero(n, Nat.le_zero_aux(h, Eq.refl(Nat.zero)));
+
+claim Nat.le_trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, c)): Nat.Le(a, c) =>
+    (Nat.Le.rec(
+        fn(k, d, hd) => Nat.Le.zero(d),
+        fn(m, k, hmk, ih, d, hd) =>
+            (Nat.rec(
+                fn(hz) => False.elim(Nat.not_succ_le_zero(k, hz)),
+                fn(e, rest, hs) => Nat.Le.succ(ih(e, Nat.le_of_succ_le_succ(hs))),
+                d
+            ) : Nat.Le(Nat.succ(k), d) -> Nat.Le(Nat.succ(m), d))(hd),
+        h1
+    ) : given(d: Nat) -> Nat.Le(b, d) -> Nat.Le(a, d))(c, h2);
+
+claim Nat.lt_succ_self(n: Nat): Nat.Lt(n, Nat.succ(n)) => Nat.le_refl(Nat.succ(n));
+claim Nat.lt_irrefl_zero: Not(Nat.Lt(Nat.zero, Nat.zero)) => Nat.not_succ_le_zero(Nat.zero);
+

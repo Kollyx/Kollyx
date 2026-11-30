@@ -55,3 +55,80 @@ define Array.set levels(u)(implicit A: Type[u], implicit n: Nat, xs: Array(A, n)
 define Fin.fold levels(u, v)(implicit A: Type[u], implicit B: Type[v], initial: B, combine: A -> B -> B,
     n: Nat): Array(A, n) -> B =>
     Nat.rec(fn(xs) => initial, fn(k, rest) => fn(xs) => combine(xs(Fin.first(k)), rest(fn(i) => xs(Fin.next(i)))), n);
+
+// List
+define List.reverse levels(u)(implicit A: Type[u], items: List(A)): List(A) =>
+    List.rec(List.nil(A), fn(head, tail, rest) => List.append(rest, List.cons(A, head, List.nil(A))), items);
+
+claim List.nil_append levels(u)(implicit A: Type[u], xs: List(A)): List.append(List.nil(A), xs) = xs => Eq.refl(xs);
+
+claim List.append_nil levels(u)(implicit A: Type[u], xs: List(A)): List.append(xs, List.nil(A)) = xs {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+claim List.append_assoc levels(u)(implicit A: Type[u], xs: List(A), ys: List(A), zs: List(A)):
+    List.append(List.append(xs, ys), zs) = List.append(xs, List.append(ys, zs)) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+claim List.length_append levels(u)(implicit A: Type[u], xs: List(A), ys: List(A)):
+    List.length(List.append(xs, ys)) = add(List.length(xs), List.length(ys)) {
+    split xs {
+        case nil { rewrite zero_add(List.length(ys)); }
+        case cons(h, t, ih) { rewrite ih, succ_add(List.length(t), List.length(ys)); }
+    }
+}
+
+claim List.length_map levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, xs: List(A)):
+    List.length(List.map(f, xs)) = List.length(xs) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+claim List.map_append levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, xs: List(A), ys: List(A)):
+    List.map(f, List.append(xs, ys)) = List.append(List.map(f, xs), List.map(f, ys)) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+claim List.map_id levels(u)(implicit A: Type[u], xs: List(A)): List.map(fn(x: A) => x, xs) = xs {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+claim List.length_reverse levels(u)(implicit A: Type[u], xs: List(A)): List.length(List.reverse(xs)) = List.length(xs) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) {
+            reshape List.length(List.append(List.reverse(t), List.cons(A, h, List.nil(A)))) = Nat.succ(List.length(t));
+            rewrite List.length_append(List.reverse(t), List.cons(A, h, List.nil(A))), ih;
+        }
+    }
+}
+
+// Option
+define Option.map levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B, o: Option(A)): Option(B) =>
+    Option.rec(Option.none(B), fn(a) => Option.some(B, f(a)), o);
+define Option.bind levels(u, v)(implicit A: Type[u], implicit B: Type[v], o: Option(A), f: A -> Option(B)): Option(B) =>
+    Option.rec(Option.none(B), f, o);
+define Option.getD levels(u)(implicit A: Type[u], o: Option(A), fallback: A): A => Option.rec(fallback, fn(a) => a, o);
+define Option.isSome levels(u)(implicit A: Type[u], o: Option(A)): Bool => Option.rec(Bool.false, fn(a) => Bool.true, o);
+
+claim Option.map_id levels(u)(implicit A: Type[u], o: Option(A)): Option.map(fn(a: A) => a, o) = o {
+    split o {
+        case none { reflexive; }
+        case some(a) { reflexive; }
+    }
+}

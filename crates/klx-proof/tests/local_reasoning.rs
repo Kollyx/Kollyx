@@ -99,3 +99,24 @@ fn rejects_incorrect_local_proofs_and_unfinished_focus() {
         assert!(session.kernel().declaration("bad").is_none());
     }
 }
+
+#[test]
+fn infers_universe_levels_hidden_inside_max_and_imax() {
+    // `f = g` for functions lives in `Sort[imax(u, v)]`: passing it to a lemma
+    // with fresh universe levels needs `imax(?a, ?b) =?= imax(u, v)`.
+    let source = r#"
+data Eq levels(u)(implicit A: Sort[u], a: A): given(b: A) -> Prop { refl: Eq(a, a); }
+claim Eq.trans levels(u)(implicit A: Sort[u], implicit x: A, implicit y: A, implicit z: A, h: x = y, k: y = z):
+    x = z => Eq.rec(h, k);
+claim congrArg levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit a: A, implicit b: A,
+    f: A -> B, h: a = b): f(a) = f(b) => Eq.rec(Eq.refl(f(a)), h);
+claim congrFun levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit f: A -> B, implicit g: A -> B,
+    h: f = g, a: A): f(a) = g(a) => Eq.rec(Eq.refl(f(a)), h);
+claim congr levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit f: A -> B, implicit g: A -> B,
+    implicit a: A, implicit b: A, hf: f = g, hab: a = b): f(a) = g(b) =>
+    Eq.trans(congrFun(hf, a), congrArg(g, hab));
+"#;
+    let checked =
+        check_source(source).unwrap_or_else(|e| panic!("{}", e.render(source, "congr.kxp")));
+    assert_eq!(checked.last().unwrap().name, "congr");
+}

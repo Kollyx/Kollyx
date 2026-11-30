@@ -1,0 +1,20 @@
+import "std:logic";
+
+// Classical reasoning. `Classical.em` is an axiom: `kollyx prove` lists it for every
+// declaration that depends on it. Only `std:all` imports this module; `std:core` stays axiom-free.
+assume Classical.em(P: Prop): Or(P, Not(P));
+
+claim Classical.byContradiction(implicit P: Prop, h: Not(P) -> False): P =>
+    Or.elim(Classical.em(P), fn(p) => p, fn(np) => False.elim(h(np)));
+
+claim Classical.not_not(implicit P: Prop, h: Not(Not(P))): P =>
+    Classical.byContradiction(fn(np) => h(np));
+
+claim Classical.not_and_or(implicit P: Prop, implicit Q: Prop, h: Not(And(P, Q))): Or(Not(P), Not(Q)) =>
+    Or.elim(Classical.em(P),
+        fn(p) => Or.right(Not(P), Not(Q), fn(q) => h(And.intro(P, Q, p, q))),
+        fn(np) => Or.left(Not(P), Not(Q), np));
+
+claim Classical.by_cases(implicit P: Prop, implicit Q: Prop, yes: P -> Q, no: Not(P) -> Q): Q =>
+    Or.elim(Classical.em(P), yes, no);
+

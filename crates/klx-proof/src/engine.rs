@@ -510,6 +510,26 @@ impl Elab {
                 Ok(())
             }
             (Lv::Succ(x), Lv::Succ(y)) => self.unify_level(&(**x).clone(), &(**y).clone()),
+            // `max a b =?= max c d` (or `imax`) with metavariables: try `a = c, b = d`
+            // first (a sufficient condition, as in Lean), undoing it if it fails.
+            (Lv::Max(x1, y1), Lv::Max(x2, y2)) | (Lv::IMax(x1, y1), Lv::IMax(x2, y2))
+                if level_has_meta(&a) || level_has_meta(&b) =>
+            {
+                let saved = self.level_metas.clone();
+                let (x1, y1, x2, y2) = ((**x1).clone(), (**y1).clone(), (**x2).clone(), (**y2).clone());
+                let result = self
+                    .unify_level(&x1, &x2)
+                    .and_then(|()| self.unify_level(&y1, &y2));
+                if result.is_err() {
+                    self.level_metas = saved;
+                    return Err(format!(
+                        "cannot solve universe constraint {} = {}",
+                        show_level(&a),
+                        show_level(&b)
+                    ));
+                }
+                Ok(())
+            }
             _ => match (to_kernel_level(&a), to_kernel_level(&b)) {
                 (Some(x), Some(y)) if x.equivalent(&y) => Ok(()),
                 (Some(_), Some(_)) => Err(format!(

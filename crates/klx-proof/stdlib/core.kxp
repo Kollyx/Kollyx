@@ -1,2 +1,4 @@
 import "std:logic";
+import "std:function";
+import "std:products";
 import "std:rationals";

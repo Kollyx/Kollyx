@@ -1,0 +1,69 @@
+import "std:logic";
+
+// Unit, Empty, pairs, tagged unions, dependent pairs and subtypes.
+data Unit { unit: Unit; }
+data Empty {}
+
+data Prod levels(u, v)(A: Type[u], B: Type[v]): Type[max(u, v)] {
+    mk(fst: A, snd: B): Prod(A, B);
+}
+
+define Prod.fst levels(u, v)(implicit A: Type[u], implicit B: Type[v], p: Prod(A, B)): A => Prod.rec(fn(a, b) => a, p);
+define Prod.snd levels(u, v)(implicit A: Type[u], implicit B: Type[v], p: Prod(A, B)): B => Prod.rec(fn(a, b) => b, p);
+define Prod.swap levels(u, v)(implicit A: Type[u], implicit B: Type[v], p: Prod(A, B)): Prod(B, A) =>
+    Prod.mk(B, A, Prod.snd(p), Prod.fst(p));
+define Prod.map levels(u, v, w, x)(implicit A: Type[u], implicit B: Type[v], implicit C: Type[w], implicit D: Type[x],
+    f: A -> C, g: B -> D, p: Prod(A, B)): Prod(C, D) => Prod.mk(C, D, f(Prod.fst(p)), g(Prod.snd(p)));
+
+claim Prod.eta levels(u, v)(implicit A: Type[u], implicit B: Type[v], p: Prod(A, B)):
+    Prod.mk(A, B, Prod.fst(p), Prod.snd(p)) = p {
+    split p;
+    take a, b;
+    reflexive;
+}
+
+claim Prod.swap_swap levels(u, v)(implicit A: Type[u], implicit B: Type[v], p: Prod(A, B)):
+    Prod.swap(Prod.swap(p)) = p {
+    split p;
+    take a, b;
+    reflexive;
+}
+
+data Sum levels(u, v)(A: Type[u], B: Type[v]): Type[max(u, v)] {
+    inl(value: A): Sum(A, B);
+    inr(value: B): Sum(A, B);
+}
+
+define Sum.elim levels(u, v, w)(implicit A: Type[u], implicit B: Type[v], implicit C: Type[w],
+    f: A -> C, g: B -> C, s: Sum(A, B)): C => Sum.rec(f, g, s);
+define Sum.swap levels(u, v)(implicit A: Type[u], implicit B: Type[v], s: Sum(A, B)): Sum(B, A) =>
+    Sum.rec(fn(a) => Sum.inr(B, A, a), fn(b) => Sum.inl(B, A, b), s);
+
+claim Sum.swap_swap levels(u, v)(implicit A: Type[u], implicit B: Type[v], s: Sum(A, B)):
+    Sum.swap(Sum.swap(s)) = s {
+    split s;
+    focus { take a; reflexive; }
+    focus { take b; reflexive; }
+}
+
+data Sigma levels(u, v)(A: Type[u], B: A -> Type[v]): Type[max(u, v)] {
+    mk(fst: A, snd: B(fst)): Sigma(A, B);
+}
+
+define Sigma.fst levels(u, v)(implicit A: Type[u], implicit B: A -> Type[v], p: Sigma(A, B)): A =>
+    Sigma.rec(fn(a, b) => a, p);
+
+data Subtype levels(u)(A: Type[u], P: A -> Prop): Type[u] {
+    mk(val: A, property: P(val)): Subtype(A, P);
+}
+
+define Subtype.val levels(u)(implicit A: Type[u], implicit P: A -> Prop, s: Subtype(A, P)): A =>
+    Subtype.rec(fn(a, h) => a, s);
+claim Subtype.property levels(u)(implicit A: Type[u], implicit P: A -> Prop, s: Subtype(A, P)):
+    P(Subtype.val(s)) => Subtype.rec(fn(a, h) => h, s);
+
+define Empty.elim levels(u)(implicit C: Sort[u], e: Empty): C => Empty.rec(e);
+claim Unit.eta(u: Unit): u = Unit.unit {
+    split u;
+    reflexive;
+}
