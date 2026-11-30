@@ -27,11 +27,11 @@ kollyx install secret-exam@1.0.0 --kem-key ~/.kollyx/keys/ml-kem-768.key
 ## Trust Store, TOFU, and `--require-pqc`
 
 - Trusted `SLH-DSA` public keys are pinned in `~/.kollyx/trusted_keys.toml` (automatic **TOFU** pinning on first install, or manual pinning via `kollyx trust`):
-  ```bash
-  kollyx trust comm-alg ~/.kollyx/keys/slh-dsa-128s.pub
-  kollyx trust --list
-  kollyx trust comm-alg --remove
-  ```
+```bash
+kollyx trust comm-alg ~/.kollyx/keys/slh-dsa-128s.pub
+kollyx trust --list
+kollyx trust comm-alg --remove
+```
 - `--require-pqc` on `kollyx install` rejects any package without a valid `SLH-DSA` signature.
 
 ## Reproducibility Capsule (`kollyx capsule`)
