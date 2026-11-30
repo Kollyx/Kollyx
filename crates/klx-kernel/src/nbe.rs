@@ -1,4 +1,5 @@
 use alloc::{rc::Rc, string::String};
+use core::cell::OnceCell;
 
 use crate::{Kernel, Level, Term, TermId};
 
@@ -10,6 +11,26 @@ pub(crate) enum ValueKind {
     Pi(Value, Closure),
     Lam(Value, Closure),
     Neutral(Rc<Neutral>),
+    /// The value of `term` in `env`, computed on first use and then cached.
+    /// Only ever produced by [`lazy`] and consumed through [`Kernel::force`],
+    /// which never returns this variant.
+    Lazy(Lazy),
+}
+
+pub(crate) struct Lazy {
+    term: TermId,
+    env: Env,
+    value: OnceCell<Value>,
+}
+
+/// A deferred evaluation of an already checked `term` in `env`. Forcing it is
+/// exactly `eval(term, env)`, so laziness changes cost, never results.
+pub(crate) fn lazy(term: TermId, env: &Env) -> Value {
+    Rc::new(ValueKind::Lazy(Lazy {
+        term,
+        env: env.clone(),
+        value: OnceCell::new(),
+    }))
 }
 
 pub(crate) enum Neutral {
@@ -126,6 +147,21 @@ impl Kernel {
         self.depth.set(self.depth.get() - 1);
     }
 
+    /// The value behind deferred evaluations; never returns a `Lazy` value.
+    /// Every inspection of a value's shape goes through here.
+    pub(crate) fn force(&self, value: &Value) -> Result<Value, TooDeep> {
+        let ValueKind::Lazy(lazy) = value.as_ref() else {
+            return Ok(value.clone());
+        };
+        if let Some(done) = lazy.value.get() {
+            return Ok(done.clone());
+        }
+        // Checked lazies are only created with no universe instantiation.
+        let evaluated = self.eval(lazy.term, &lazy.env, &None)?;
+        let forced = self.force(&evaluated)?;
+        Ok(lazy.value.get_or_init(|| forced).clone())
+    }
+
     /// The caller has already checked the term and supplied its lexical environment.
     pub(crate) fn eval(
         &self,
@@ -153,6 +189,7 @@ impl Kernel {
             )),
             Term::App { function, argument } => {
                 let function = self.eval(*function, env, universes)?;
+                let function = self.force(&function)?;
                 let argument = self.eval(*argument, env, universes)?;
                 match function.as_ref() {
                     ValueKind::Lam(_, closure) => closure.apply(self, argument)?,
@@ -190,6 +227,7 @@ impl Kernel {
     }
 
     fn quote_step(&mut self, value: &Value, binders: usize) -> Result<TermId, TooDeep> {
+        let value = self.force(value)?;
         let term = match value.as_ref() {
             ValueKind::Sort(level) => Term::Sort(level.clone()),
             ValueKind::Pi(domain, codomain) => {
@@ -207,6 +245,7 @@ impl Kernel {
                 }
             }
             ValueKind::Neutral(neutral) => return self.quote_neutral(neutral, binders),
+            ValueKind::Lazy(_) => unreachable!("forced values are never lazy"),
         };
         Ok(self.alloc(term))
     }
@@ -249,6 +288,10 @@ impl Kernel {
     }
 
     fn convert_step(&self, left: &Value, right: &Value, binders: usize) -> Result<bool, TooDeep> {
+        let (left, right) = (self.force(left)?, self.force(right)?);
+        if Rc::ptr_eq(&left, &right) {
+            return Ok(true);
+        }
         match (left.as_ref(), right.as_ref()) {
             (ValueKind::Sort(left), ValueKind::Sort(right)) => Ok(left.equivalent(right)),
             (ValueKind::Pi(left_domain, left_body), ValueKind::Pi(right_domain, right_body))

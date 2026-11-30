@@ -6,7 +6,7 @@ use alloc::{
 
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
-    nbe::{Closure, Env, TooDeep, Value, ValueKind, fresh},
+    nbe::{Closure, Env, TooDeep, Value, ValueKind, fresh, lazy},
 };
 
 pub(crate) struct Checker<'a> {
@@ -70,6 +70,7 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn infer_sort(&mut self, term: TermId) -> Result<Level, Error> {
         let ty = self.infer(term)?;
+        let ty = self.force(term, &ty)?;
         match ty.as_ref() {
             ValueKind::Sort(level) => Ok(level.clone()),
             _ => {
@@ -139,12 +140,17 @@ impl<'a> Checker<'a> {
             }
             Term::App { function, argument } => {
                 let function_ty = self.infer(function)?;
+                let function_ty = self.force(function, &function_ty)?;
                 let ValueKind::Pi(domain, codomain) = function_ty.as_ref() else {
                     let found = self.describe(&function_ty);
                     return Err(self.error(function, ErrorKind::ExpectedFunction { found }));
                 };
                 self.check(argument, domain)?;
-                let argument_value = self.eval(argument)?;
+                // The result type is instantiated with a deferred argument: it is
+                // evaluated only if the type actually mentions it, at most once.
+                // Evaluating it eagerly re-evaluated the whole argument at every
+                // level of nested applications, making them quadratic.
+                let argument_value = lazy(argument, &self.env);
                 self.apply(argument, codomain, argument_value)
             }
             Term::Let { ty, value, body } => {
@@ -183,6 +189,7 @@ impl<'a> Checker<'a> {
     fn check_step(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
         match self.kernel.term(term).cloned() {
             Some(Term::Lam { domain, body }) => {
+                let expected = self.force(term, expected)?;
                 if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
                     self.infer_sort(domain)?;
                     let domain_value = self.eval(domain)?;
@@ -243,6 +250,7 @@ impl<'a> Checker<'a> {
     /// only ever evaluated in `self.env` again — never quoted on its own — so
     /// let-bound variables it may mention stay bound.
     fn type_in_scope(&mut self, term: TermId, ty: &Value) -> Result<TermId, Error> {
+        let ty = &self.force(term, ty)?;
         if let ValueKind::Pi(domain, codomain) = ty.as_ref()
             && let Some(body) = codomain.body_in(&self.env)
         {
@@ -258,6 +266,12 @@ impl<'a> Checker<'a> {
     }
 
     // NbE wrappers: a depth failure becomes an error that points at `term`.
+
+    fn force(&self, term: TermId, value: &Value) -> Result<Value, Error> {
+        self.kernel
+            .force(value)
+            .map_err(|TooDeep| self.too_deep(term))
+    }
 
     fn eval(&self, term: TermId) -> Result<Value, Error> {
         self.kernel

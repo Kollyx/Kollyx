@@ -588,22 +588,67 @@ fn raising_the_budget_admits_deeper_terms_on_a_larger_stack() {
     }
 }
 
-/// Inferring nested lambdas must stay linear in the nesting depth. Reading the
-/// inferred type back at every binder made it quadratic in the size of the
-/// type (and cubic with copied environments): 800 levels took about 2 s in
-/// release, 3 000 would take minutes in debug. Now 3 000 levels take
+/// Checking must stay linear in the nesting depth for every shape. Before,
+/// nested lambdas re-read their type at every binder and nested applications
+/// re-evaluated their argument at every level (800 levels: ~2 s and ~0.3 s
+/// in release; 3 000 would take minutes in debug). Now 3 000 levels take
 /// milliseconds; the bound only catches a return to super-linear behaviour.
 #[test]
-fn inferring_nested_lambdas_scales_linearly() {
-    let elapsed = on_stack(256 << 20, || {
-        let mut kernel = Kernel::new();
-        kernel.set_stack_budget(200 << 20);
-        let start = std::time::Instant::now();
-        check_shape(&mut kernel, Shape::Lambdas, 3_000).unwrap();
-        start.elapsed()
-    });
-    assert!(
-        elapsed < std::time::Duration::from_secs(20),
-        "3 000 nested lambdas took {elapsed:?}"
-    );
+fn checking_scales_linearly_with_nesting() {
+    for shape in SHAPES {
+        let elapsed = on_stack(256 << 20, move || {
+            let mut kernel = Kernel::new();
+            kernel.set_stack_budget(200 << 20);
+            let start = std::time::Instant::now();
+            check_shape(&mut kernel, shape, 3_000).unwrap();
+            start.elapsed()
+        });
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "{shape:?}: 3 000 levels took {elapsed:?}"
+        );
+    }
+}
+
+/// Result types are instantiated with deferred arguments. When the type does
+/// depend on the argument, it is evaluated on demand and compared as usual.
+#[test]
+fn dependent_result_types_use_the_deferred_argument() {
+    let mut kernel = Kernel::new();
+    let prop = sort(&mut kernel, Level::Zero);
+    let sort_u = sort(&mut kernel, Level::Param(0));
+    let [v0, v1] = vars(&mut kernel);
+    let id_ty = bind(&mut kernel, &[sort_u, v0], v1, pi);
+    let id_body = bind(&mut kernel, &[sort_u, v0], v0, lam);
+    kernel.define("id", 1, id_ty, id_body).unwrap();
+
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p_ty = constant(&mut kernel, "P", vec![]);
+    kernel.declare_axiom("p", 0, p_ty).unwrap();
+    kernel.declare_axiom("q", 0, p_ty).unwrap();
+    let family_ty = pi(&mut kernel, p_ty, prop);
+    kernel.declare_axiom("B", 0, family_ty).unwrap();
+    let family = constant(&mut kernel, "B", vec![]);
+    // f : Π (x : P), B x
+    let b_x = app(&mut kernel, family, v0);
+    let f_ty = pi(&mut kernel, p_ty, b_x);
+    kernel.declare_axiom("f", 0, f_ty).unwrap();
+
+    let p = constant(&mut kernel, "p", vec![]);
+    let q = constant(&mut kernel, "q", vec![]);
+    let id = constant(&mut kernel, "id", vec![Level::Zero]);
+    let id_p = app(&mut kernel, id, p_ty);
+    let id_p_p = app(&mut kernel, id_p, p);
+    let f = constant(&mut kernel, "f", vec![]);
+    // f (id P p) : B (id P p), which reduces to B p.
+    let applied = app(&mut kernel, f, id_p_p);
+    let b_p = app(&mut kernel, family, p);
+    let b_q = app(&mut kernel, family, q);
+    kernel.check(applied, b_p, 0).unwrap();
+    let inferred = kernel.infer(applied, 0).unwrap();
+    assert!(kernel.definitionally_equal(inferred, b_p, 0).unwrap());
+
+    let error = kernel.check(applied, b_q, 0).unwrap_err();
+    assert!(matches!(error.kind, ErrorKind::TypeMismatch { .. }));
+    assert!(error.to_string().contains("(B p)"), "{error}");
 }
