@@ -23,6 +23,7 @@ extern crate alloc;
 mod elab;
 mod engine;
 pub mod syntax;
+mod tactic;
 
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;

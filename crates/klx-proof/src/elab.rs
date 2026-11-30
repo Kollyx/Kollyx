@@ -17,14 +17,14 @@ use crate::{
 };
 
 /// Names, types and values of the variables in scope (by de Bruijn level).
-pub struct Ctx {
-    names: Vec<String>,
-    types: Vec<V>,
-    env: Vec<V>,
+pub(crate) struct Ctx {
+    pub(crate) names: Vec<String>,
+    pub(crate) types: Vec<V>,
+    pub(crate) env: Vec<V>,
 }
 
 impl Ctx {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             names: Vec::new(),
             types: Vec::new(),
@@ -32,29 +32,29 @@ impl Ctx {
         }
     }
 
-    fn depth(&self) -> usize {
+    pub(crate) fn depth(&self) -> usize {
         self.env.len()
     }
 
-    fn bind(&mut self, name: &str, ty: V) {
+    pub(crate) fn bind(&mut self, name: &str, ty: V) {
         let level = self.depth();
         self.names.push(name.into());
         self.types.push(ty);
         self.env.push(var(level));
     }
 
-    fn pop(&mut self) {
+    pub(crate) fn pop(&mut self) {
         self.names.pop();
         self.types.pop();
         self.env.pop();
     }
 
-    fn lookup(&self, name: &str) -> Option<usize> {
+    pub(crate) fn lookup(&self, name: &str) -> Option<usize> {
         self.names.iter().rposition(|n| n == name)
     }
 }
 
-type Telescope = Vec<(String, Icit, Tm)>;
+pub(crate) type Telescope = Vec<(String, Icit, Tm)>;
 
 fn pis(binders: &Telescope, body: Tm) -> Tm {
     binders.iter().rev().fold(body, |body, (n, icit, ty)| {
@@ -62,14 +62,14 @@ fn pis(binders: &Telescope, body: Tm) -> Tm {
     })
 }
 
-fn lams(binders: &Telescope, body: Tm) -> Tm {
+pub(crate) fn lams(binders: &Telescope, body: Tm) -> Tm {
     binders.iter().rev().fold(body, |body, (n, icit, ty)| {
         Tm::Lam(n.clone(), *icit, Rc::new(ty.clone()), Rc::new(body))
     })
 }
 
 /// Shifts de Bruijn indices `≥ cutoff` by `amount`.
-fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
+pub(crate) fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
     match t {
         Tm::Var(i) if *i >= cutoff => Tm::Var(i + amount),
         Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => t.clone(),
@@ -93,11 +93,11 @@ fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
 }
 
 impl Elab {
-    fn show_value(&self, ctx: &Ctx, v: &V) -> String {
+    pub(crate) fn show_value(&self, ctx: &Ctx, v: &V) -> String {
         show(&ctx.names, &self.quote(ctx.depth(), v))
     }
 
-    fn unify_at(
+    pub(crate) fn unify_at(
         &mut self,
         ctx: &Ctx,
         span: Span,
@@ -142,13 +142,16 @@ impl Elab {
         })
     }
 
-    fn eval_in(&self, ctx: &Ctx, t: &Tm) -> V {
+    pub(crate) fn eval_in(&self, ctx: &Ctx, t: &Tm) -> V {
         self.eval(&ctx.env, &None, t)
     }
 
     // --- Checking and inference -------------------------------------------------------
 
     pub fn check(&mut self, ctx: &mut Ctx, e: &Expr, expected: &V) -> Result<Tm, ElabError> {
+        if let Expr::By(tactics, span) = e {
+            return self.elab_tactics(ctx, expected, tactics, *span);
+        }
         let forced = self.whnf(expected);
         match (e, &*forced) {
             (Expr::Lam(binders, body, span), Val::Pi(pi_name, icit, domain, clo)) => {
@@ -182,7 +185,7 @@ impl Elab {
                 let body_ty = clo_inst(self, clo, ctx);
                 self.implicit_lambda(ctx, e, pi_name, domain, body_ty)
             }
-            (Expr::Hole(_), _) => Ok(self.fresh_meta(&ctx.types, expected)),
+            (Expr::Hole(_), _) => Ok(self.fresh_meta(&ctx.names, &ctx.types, expected)),
             (Expr::App(head, args, span), _) => self
                 .elab_app(ctx, head, args, *span, Some(expected))
                 .map(|(t, _)| t),
@@ -222,13 +225,13 @@ impl Elab {
         ))
     }
 
-    fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V) -> (Tm, V) {
+    pub(crate) fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V) -> (Tm, V) {
         loop {
             let forced = self.whnf(&ty);
             let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
                 return (t, ty);
             };
-            let meta = self.fresh_meta(&ctx.types, domain);
+            let meta = self.fresh_meta(&ctx.names, &ctx.types, domain);
             let value = self.eval_in(ctx, &meta);
             t = Tm::App(Rc::new(t), Rc::new(meta));
             ty = self.inst(clo, value);
@@ -259,10 +262,11 @@ impl Elab {
             Expr::Hole(_) => {
                 let level = self.fresh_level();
                 let sort = Rc::new(Val::Sort(level));
-                let ty_tm = self.fresh_meta(&ctx.types, &sort);
+                let ty_tm = self.fresh_meta(&ctx.names, &ctx.types, &sort);
                 let ty = self.eval_in(ctx, &ty_tm);
-                Ok((self.fresh_meta(&ctx.types, &ty), ty))
+                Ok((self.fresh_meta(&ctx.names, &ctx.types, &ty), ty))
             }
+            Expr::By(_, span) => Err(ElabError::new(*span, "`by` needs an expected type")),
             Expr::App(head, args, span) => self.elab_app(ctx, head, args, *span, None),
             Expr::Eq(a, b, span) => {
                 let head = Expr::Var("Eq".into(), *span);
@@ -338,12 +342,17 @@ impl Elab {
             None => {
                 let level = self.fresh_level();
                 let sort = Rc::new(Val::Sort(level.clone()));
-                Ok((self.fresh_meta(&ctx.types, &sort), level))
+                Ok((self.fresh_meta(&ctx.names, &ctx.types, &sort), level))
             }
         }
     }
 
-    fn infer_name(&mut self, ctx: &Ctx, name: &str, span: Span) -> Result<(Tm, V), ElabError> {
+    pub(crate) fn infer_name(
+        &mut self,
+        ctx: &Ctx,
+        name: &str,
+        span: Span,
+    ) -> Result<(Tm, V), ElabError> {
         if let Some(level) = ctx.lookup(name) {
             return Ok((Tm::Var(ctx.depth() - 1 - level), ctx.types[level].clone()));
         }
@@ -368,7 +377,25 @@ impl Elab {
             && ctx.lookup(name).is_none()
             && self.sigs.get(name).is_some_and(|s| s.recursor.is_some())
         {
-            let t = self.elab_eliminator(ctx, name, args, span, expected)?;
+            let m = self.sigs[name].recursor.as_ref().unwrap().num_minors;
+            if args.len() != m + 1 {
+                return Err(ElabError::new(
+                    span,
+                    format!(
+                        "`{name}` takes {m} case(s) and the value to eliminate ({} given)",
+                        args.len()
+                    ),
+                ));
+            }
+            let t =
+                self.elab_eliminator(ctx, name, &args[m], span, expected, |this, ctx, minors| {
+                    for ((meta, ty), arg) in minors.iter().zip(args) {
+                        let t = this.check(ctx, arg, ty)?;
+                        let (mv, tv) = (this.eval_in(ctx, meta), this.eval_in(ctx, &t));
+                        this.unify_at(ctx, arg.span(), &tv, &mv)?;
+                    }
+                    Ok(())
+                })?;
             return Ok((t, expected.clone()));
         }
         let explicit = matches!(head, Expr::Explicit(..));
@@ -378,7 +405,7 @@ impl Elab {
                 let forced = self.whnf(&fty);
                 match &*forced {
                     Val::Pi(_, Icit::Implicit, domain, clo) if !explicit => {
-                        let meta = self.fresh_meta(&ctx.types, domain);
+                        let meta = self.fresh_meta(&ctx.names, &ctx.types, domain);
                         let value = self.eval_in(ctx, &meta);
                         f = Tm::App(Rc::new(f), Rc::new(meta));
                         fty = self.inst(clo, value);
@@ -420,27 +447,19 @@ impl Elab {
     /// `I.rec cases… major` against an expected type: the motive is the
     /// expected type abstracted over the indices and the major premise (as
     /// Lean's `elabAsElim`), so it never has to be written.
-    fn elab_eliminator(
+    pub(crate) fn elab_eliminator(
         &mut self,
         ctx: &mut Ctx,
         name: &str,
-        args: &[Expr],
+        major: &Expr,
         span: Span,
         expected: &V,
+        check_minors: impl FnOnce(&mut Self, &mut Ctx, &[(Tm, V)]) -> Result<(), ElabError>,
     ) -> Result<Tm, ElabError> {
         let sig = &self.sigs[name];
         let rec = sig.recursor.as_ref().unwrap();
         let (p, k, m) = (rec.num_params, rec.num_indices, rec.num_minors);
         let (count, rec_ty) = (sig.universe_params, sig.ty.clone());
-        if args.len() != m + 1 {
-            return Err(ElabError::new(
-                span,
-                format!(
-                    "`{name}` takes {m} case(s) and the value to eliminate ({} given)",
-                    args.len()
-                ),
-            ));
-        }
         let levels: Vec<Lv> = (0..count).map(|_| self.fresh_level()).collect();
         let mut f = Tm::Const(name.into(), levels.clone());
         let mut fty = self.eval(&[], &Some(levels.into()), &rec_ty);
@@ -450,7 +469,7 @@ impl Elab {
             let Val::Pi(_, _, domain, clo) = &*forced else {
                 unreachable!("recursor type is a telescope")
             };
-            let meta = this.fresh_meta(&ctx.types, domain);
+            let meta = this.fresh_meta(&ctx.names, &ctx.types, domain);
             let value = this.eval_in(ctx, &meta);
             *f = Tm::App(Rc::new(f.clone()), Rc::new(meta.clone()));
             *fty = this.inst(clo, value);
@@ -469,7 +488,7 @@ impl Elab {
             unreachable!("recursor type is a telescope")
         };
         let (major_ty, clo) = (major_ty.clone(), clo.clone());
-        let major = self.check(ctx, &args[m], &major_ty)?;
+        let major = self.check(ctx, major, &major_ty)?;
         let major_v = self.eval_in(ctx, &major);
         f = Tm::App(Rc::new(f), Rc::new(major));
         fty = self.inst(&clo, major_v.clone());
@@ -508,11 +527,7 @@ impl Elab {
             )
         })?;
 
-        for ((meta, ty), arg) in minors.iter().zip(args) {
-            let t = self.check(ctx, arg, ty)?;
-            let (mv, tv) = (self.eval_in(ctx, meta), self.eval_in(ctx, &t));
-            self.unify_at(ctx, arg.span(), &tv, &mv)?;
-        }
+        check_minors(self, ctx, &minors)?;
         self.unify_at(ctx, span, &fty, expected)?;
         Ok(f)
     }

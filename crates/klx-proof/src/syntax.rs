@@ -66,7 +66,62 @@ pub enum Expr {
     Ascribe(Box<Expr>, Box<Expr>, Span),
     /// `a = b`, sugar for `Eq a b`.
     Eq(Box<Expr>, Box<Expr>, Span),
+    /// `by tactic…`: a proof built by tactics.
+    By(Vec<Tactic>, Span),
 }
+
+/// One step of a tactic proof.
+#[derive(Clone, Debug)]
+pub enum Tactic {
+    /// `intro x y`: move binders of the goal into the context.
+    Intro(Vec<(String, Span)>, Span),
+    /// `exact e`: close the goal with `e`; holes `_` become new goals.
+    Exact(Expr, Span),
+    /// `apply e`: close the goal with `e` applied to new goals for its premises.
+    Apply(Expr, Span),
+    /// `rfl`: close `a = a`.
+    Rfl(Span),
+    /// `rw [h, ← h']`: rewrite with equations, then try `rfl`.
+    Rw(Vec<RwRule>, Span),
+    /// `induction x with | c args => tactic…`.
+    Induction {
+        var: String,
+        var_span: Span,
+        cases: Vec<Case>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct RwRule {
+    /// `← h`: rewrite right to left.
+    pub reverse: bool,
+    pub rule: Expr,
+}
+
+/// `| succ k ih => tactic…`
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub constructor: String,
+    pub names: Vec<(String, Span)>,
+    pub tactics: Vec<Tactic>,
+    pub span: Span,
+}
+
+impl Tactic {
+    pub fn span(&self) -> Span {
+        match self {
+            Tactic::Intro(_, s)
+            | Tactic::Exact(_, s)
+            | Tactic::Apply(_, s)
+            | Tactic::Rfl(s)
+            | Tactic::Rw(_, s)
+            | Tactic::Induction { span: s, .. } => *s,
+        }
+    }
+}
+
+const TACTICS: &[&str] = &["intro", "exact", "apply", "rfl", "rw", "induction"];
 
 impl Expr {
     pub fn span(&self) -> Span {
@@ -79,7 +134,8 @@ impl Expr {
             | Expr::Lam(_, _, s)
             | Expr::Pi(_, _, s)
             | Expr::Ascribe(_, _, s)
-            | Expr::Eq(_, _, s) => *s,
+            | Expr::Eq(_, _, s)
+            | Expr::By(_, s) => *s,
         }
     }
 }
@@ -135,12 +191,20 @@ enum Tok {
     Underscore,
     Eq,
     Plus,
+    LBracket,
+    RBracket,
+    Semicolon,
+    /// `←` or `<-` (rewrite right to left).
+    LeftArrow,
     Eof,
 }
 
 struct Lexed {
     tok: Tok,
     span: Span,
+    /// 0-based line and column (in characters), for tactic-block layout.
+    line: usize,
+    col: usize,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -157,6 +221,19 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
     let mut i = 0;
     let at = |i: usize| chars.get(i).map(|&(_, c)| c);
     let pos = |i: usize| chars.get(i).map(|&(p, _)| p).unwrap_or(src.len());
+    // 0-based (line, column) of every character, and one past the end.
+    let mut places = Vec::with_capacity(chars.len() + 1);
+    let (mut line, mut col) = (0, 0);
+    for &(_, c) in &chars {
+        places.push((line, col));
+        if c == '\n' {
+            line += 1;
+            col = 0;
+        } else {
+            col += 1;
+        }
+    }
+    places.push((line, col));
     while i < chars.len() {
         let c = chars[i].1;
         let start = pos(i);
@@ -208,6 +285,11 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             '@' => (Tok::At, 1),
             '|' => (Tok::Bar, 1),
             '+' => (Tok::Plus, 1),
+            '[' => (Tok::LBracket, 1),
+            ']' => (Tok::RBracket, 1),
+            ';' => (Tok::Semicolon, 1),
+            '←' => (Tok::LeftArrow, 1),
+            '<' if at(i + 1) == Some('-') => (Tok::LeftArrow, 2),
             '→' => (Tok::Arrow, 1),
             '∀' => (Tok::Forall, 1),
             'λ' => (Tok::Fun, 1),
@@ -261,35 +343,54 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
                 ));
             }
         };
+        let (line, col) = places[i];
         i += len;
         out.push(Lexed {
             tok,
             span: Span { start, end: pos(i) },
+            line,
+            col,
         });
     }
+    let (line, _) = places[chars.len()];
     out.push(Lexed {
         tok: Tok::Eof,
         span: Span {
             start: src.len(),
             end: src.len(),
         },
+        // Below every block, so layout always ends at end of file.
+        line: line + 1,
+        col: 0,
     });
     Ok(out)
 }
 
 // --- Parser ------------------------------------------------------------------
 
-const KEYWORDS: &[&str] = &["def", "theorem", "axiom", "inductive", "where"];
+const KEYWORDS: &[&str] = &[
+    "def",
+    "theorem",
+    "axiom",
+    "inductive",
+    "where",
+    "by",
+    "with",
+];
 
 struct Parser {
     toks: Vec<Lexed>,
     pos: usize,
+    /// Column of the enclosing tactic block: a token starting a line at or
+    /// before it ends the expression being parsed.
+    layout: Option<usize>,
 }
 
 pub fn parse(src: &str) -> Result<Vec<Decl>, ElabError> {
     let mut p = Parser {
         toks: lex(src)?,
         pos: 0,
+        layout: None,
     };
     let mut decls = Vec::new();
     while p.peek() != &Tok::Eof {
@@ -489,8 +590,167 @@ impl Parser {
                 let span = start.to(body.span());
                 Ok(Expr::Pi(binders, Box::new(body), span))
             }
+            Tok::Ident(w) if w == "by" => {
+                self.bump();
+                if self.peek() == &Tok::Eof {
+                    return Err(ElabError::new(self.span(), "expected tactics after `by`"));
+                }
+                let tactics = self.tactic_block()?;
+                Ok(Expr::By(tactics, start.to(self.prev_span())))
+            }
             _ => self.arrow(),
         }
+    }
+
+    fn first_on_line(&self) -> bool {
+        self.pos == 0 || self.toks[self.pos].line != self.toks[self.pos - 1].line
+    }
+
+    /// A token that starts a line at or left of the current tactic block ends
+    /// whatever is being parsed inside that block.
+    fn ends_block(&self) -> bool {
+        self.layout
+            .is_some_and(|col| self.first_on_line() && self.toks[self.pos].col <= col)
+    }
+
+    /// Tactics separated by `;` or written one per line at the same column.
+    fn tactic_block(&mut self) -> Result<Vec<Tactic>, ElabError> {
+        let saved = self.layout;
+        let col = self.toks[self.pos].col;
+        let mut tactics = Vec::new();
+        loop {
+            self.layout = Some(col);
+            let tactic = self.tactic();
+            let tactic = match tactic {
+                Ok(t) => t,
+                Err(e) => {
+                    self.layout = saved;
+                    return Err(e);
+                }
+            };
+            tactics.push(tactic);
+            if self.eat(&Tok::Semicolon) {
+                continue;
+            }
+            let next = &self.toks[self.pos];
+            let continues = !matches!(
+                next.tok,
+                Tok::Eof | Tok::Bar | Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace
+            ) && self.first_on_line()
+                && next.col == col
+                && !matches!(&next.tok, Tok::Ident(w) if KEYWORDS.contains(&w.as_str()));
+            if !continues {
+                break;
+            }
+        }
+        self.layout = saved;
+        Ok(tactics)
+    }
+
+    fn tactic(&mut self) -> Result<Tactic, ElabError> {
+        let start = self.span();
+        let column = self.toks[self.pos].col;
+        let name = match self.peek().clone() {
+            Tok::Ident(name) => name,
+            _ => return Err(ElabError::new(start, "expected a tactic")),
+        };
+        if !TACTICS.contains(&name.as_str()) {
+            return Err(ElabError::new(
+                start,
+                format!(
+                    "unknown tactic `{name}` (available: {})",
+                    TACTICS.join(", ")
+                ),
+            ));
+        }
+        self.bump();
+        Ok(match name.as_str() {
+            "intro" => {
+                let names = self.names_until(|_| false);
+                Tactic::Intro(names, start.to(self.prev_span()))
+            }
+            "exact" => {
+                if self.ends_block() {
+                    return Err(ElabError::new(self.span(), "expected a term after `exact`"));
+                }
+                let e = self.expr()?;
+                Tactic::Exact(e, start.to(self.prev_span()))
+            }
+            "apply" => {
+                if self.ends_block() {
+                    return Err(ElabError::new(self.span(), "expected a term after `apply`"));
+                }
+                let e = self.expr()?;
+                Tactic::Apply(e, start.to(self.prev_span()))
+            }
+            "rfl" => Tactic::Rfl(start),
+            "rw" => {
+                self.expect(Tok::LBracket, "`[` and the equations to rewrite with")?;
+                let mut rules = Vec::new();
+                loop {
+                    let reverse = self.eat(&Tok::LeftArrow);
+                    rules.push(RwRule {
+                        reverse,
+                        rule: self.expr()?,
+                    });
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RBracket, "`]`")?;
+                Tactic::Rw(rules, start.to(self.prev_span()))
+            }
+            _ => {
+                let (var, var_span) = self.ident("the variable to do induction on")?;
+                let mut cases = Vec::new();
+                if self.is_keyword("with") {
+                    self.bump();
+                    let case_column = self.toks[self.pos].col;
+                    if self.peek() != &Tok::Bar || (self.first_on_line() && case_column < column) {
+                        return Err(ElabError::new(
+                            self.span(),
+                            "expected an induction case after `with`",
+                        ));
+                    }
+                    while self.peek() == &Tok::Bar
+                        && (!self.first_on_line() || self.toks[self.pos].col == case_column)
+                    {
+                        self.bump();
+                        let case_start = self.prev_span();
+                        let (constructor, _) = self.ident("a constructor name")?;
+                        let names = self.names_until(|t| t == &Tok::FatArrow);
+                        self.expect(Tok::FatArrow, "`=>` and the tactics for this case")?;
+                        let tactics = self.tactic_block()?;
+                        cases.push(Case {
+                            constructor,
+                            names,
+                            tactics,
+                            span: case_start.to(self.prev_span()),
+                        });
+                    }
+                }
+                Tactic::Induction {
+                    var,
+                    var_span,
+                    cases,
+                    span: start.to(self.prev_span()),
+                }
+            }
+        })
+    }
+
+    /// Names (or `_`) on the current tactic line, stopping at `stop`.
+    fn names_until(&mut self, stop: impl Fn(&Tok) -> bool) -> Vec<(String, Span)> {
+        let mut names = Vec::new();
+        while !self.ends_block() && !stop(self.peek()) {
+            let name = match self.peek().clone() {
+                Tok::Ident(n) if !KEYWORDS.contains(&n.as_str()) => n,
+                Tok::Underscore => "_".into(),
+                _ => break,
+            };
+            names.push((name, self.bump()));
+        }
+        names
     }
 
     /// The type in `∀ x y : A, B` stops before the comma.
@@ -609,6 +869,9 @@ impl Parser {
     }
 
     fn starts_atom(&self) -> bool {
+        if self.ends_block() {
+            return false;
+        }
         match self.peek() {
             Tok::Ident(w) => !KEYWORDS.contains(&w.as_str()),
             Tok::LParen | Tok::Underscore | Tok::At | Tok::Fun => true,

@@ -17,7 +17,7 @@ kollyx prove crates/klx-proof/examples/arith.kxp
 
 The elaborator (`klx-proof`) is **not trusted**: a bug in it can only reject a valid proof, never make the kernel accept an invalid one (the de Bruijn criterion). Like the kernel, it is `no_std` with no dependencies and builds for WebAssembly.
 
-## Example: commutativity of addition
+## Commutativity of addition
 
 ```text
 inductive Nat : Type where
@@ -32,6 +32,9 @@ inductive Eq.{u} {α : Sort u} (a : α) : α → Prop where
 def add (m n : Nat) : Nat :=
   Nat.rec m (fun k ih => Nat.succ ih) n
 
+theorem add_zero (n : Nat) : add n Nat.zero = n :=
+  Eq.refl n
+
 theorem congr_succ {a b : Nat} (h : a = b) : Nat.succ a = Nat.succ b :=
   Eq.rec (Eq.refl (Nat.succ a)) h
 
@@ -41,19 +44,44 @@ theorem eq_symm {a b : Nat} (h : a = b) : b = a :=
 theorem eq_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) : a = c :=
   Eq.rec h₁ h₂
 
-theorem zero_add (n : Nat) : add Nat.zero n = n :=
-  Nat.rec (Eq.refl Nat.zero) (fun k ih => congr_succ ih) n
+theorem zero_add (n : Nat) : add Nat.zero n = n := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    rw [ih]
 
 theorem succ_add (m n : Nat) : add (Nat.succ m) n = Nat.succ (add m n) :=
   Nat.rec (Eq.refl (Nat.succ m)) (fun k ih => congr_succ ih) n
 
-theorem add_comm (m n : Nat) : add m n = add n m :=
-  Nat.rec (eq_symm (zero_add m))
-          (fun k ih => eq_trans (congr_succ ih) (eq_symm (succ_add k m)))
-          n
+theorem add_comm (m n : Nat) : add m n = add n m := by
+  induction n with
+  | zero => rw [zero_add m]
+  | succ k ih =>
+    rw [ih, succ_add k m]
 ```
 
 The same proof written directly as kernel terms needs every implicit argument, every `Eq.rec` motive and every universe level spelled out ([`tests/inductive.rs`](../../crates/klx-kernel/tests/inductive.rs)); here the elaborator infers them.
+
+## Tactic blocks
+
+Use `by` where the expected type is known, such as the body of a theorem. Put tactics on equally indented lines or separate them with `;`. Each tactic works on the first pending goal. Its new goals go before the remaining goals.
+
+| Tactic | Effect |
+| --- | --- |
+| `intro x y` | Move binders from the goal into the local context. `intro` introduces one binder and chooses its name. |
+| `exact e` | Check `e` against the goal. Unresolved `_` holes become subgoals. |
+| `apply e` | Match the conclusion of `e` against the goal. Unresolved premises and arguments become subgoals. |
+| `rfl` | Prove an equality when both sides are definitionally equal. |
+| `rw [h₁, ← h₂]` | Rewrite the first matching occurrence per rule, in order, and then try `rfl`. Use `←` or `<-` for the reverse direction. |
+| `induction n with` | Use the recursor for `n`'s type. A branch such as `\| succ k ih => …` names the constructor fields and induction hypotheses. Omitted cases remain as goals in constructor order. |
+
+`rw` searches the target for a matching head symbol and unifies the arguments. It can unfold definitions to expose a match and uses `Eq.rec` to transport the proof. If reflexivity leaves the rewritten target open, the following tactics work on that target.
+
+```text
+theorem step (a b : Nat) (h : a = b) : Nat.succ a = Nat.succ b := by
+  apply congr_succ
+  exact h
+```
 
 ## Syntax
 
@@ -69,6 +97,7 @@ The same proof written directly as kernel terms needs every implicit argument, e
 | `a = b`                                                                      | `Eq a b`                                                                                                                                   |
 | `Prop`, `Type`, `Type u`, `Sort u`, `Sort (max u v)`, `Type (u+1)` | Universes; universe parameters are declared after the name: `def f.{u}`                                                                    |
 | `_`                                                                          | A hole the elaborator must fill                                                                                                              |
+| `by ...`                                                                     | A tactic proof checked against an expected type |
 | `@f`                                                                         | `f` with no implicit arguments inserted                                                                                                    |
 | `(e : T)`                                                                    | Type ascription                                                                                                                              |
 | `-- …`, `/- … -/`                                                        | Comments (block comments nest)                                                                                                               |
@@ -92,10 +121,12 @@ arith.kxp:3:20: error: unknown identifier `missing`
 
 Declarations the kernel rejects (for example a non-positive inductive) are reported as `kernel rejected `name`: …` with the kernel's reason.
 
+An incomplete `by` block reports `unsolved goals` with each remaining local context and target. For example, omitting `exact h` from `step` leaves `⊢ a = b`.
+
 ## Current limits
 
 - Unification solves higher-order *patterns* only (a metavariable applied to distinct bound variables); other problems are not postponed, so an argument that needs one may have to be written explicitly.
-- No tactics yet (`intro`, `rw`, `induction`, `simp`): proofs are terms. Tactics are Phase 4.
+- `rw` rewrites the target. `induction` keeps the surrounding context in scope and does not generalize hypotheses that depend on the variable being eliminated.
 - No notation declarations, `match`, `let`, structures or type classes; `=` is the only built-in notation.
 - Only the inductive families the kernel supports (no functional, nested or mutual inductives).
 - Explicit universe arguments at use sites (`f.{0}`) are not supported; they are always inferred.

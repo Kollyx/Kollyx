@@ -46,6 +46,176 @@ fn error_of(extra: &str) -> String {
 }
 
 #[test]
+fn tactics_solve_holes_and_premises_in_order() {
+    let mut session = Session::new();
+    session.check(ARITH).unwrap();
+    let source = r#"
+theorem step (a b : Nat) (h : a = b) : Nat.succ a = Nat.succ b := by
+  apply congr_succ
+  exact h
+
+theorem reverse (a b : Nat) : a = b -> b = a := by intro h; exact eq_symm _; exact h
+
+theorem compose (a b c : Nat) (h : a = b) (j : b = c) : a = c := by
+  exact @eq_trans a b c _ _
+  exact h
+  exact j
+
+theorem implicit_intro : {a : Nat} -> a = a := by intro; rfl
+
+theorem positional (n : Nat) : add Nat.zero n = n := by
+  induction n
+  rfl
+  intro k ih
+  rw [ih]
+"#;
+    let checked = session
+        .check(source)
+        .unwrap_or_else(|e| panic!("{}", e.render(source, "tactics.kxp")));
+    assert_eq!(checked.len(), 5);
+    assert!(checked.iter().all(|c| c.axioms.is_empty()));
+}
+
+#[test]
+fn rewrites_in_either_direction_and_under_binders() {
+    let mut session = Session::new();
+    session.check(ARITH).unwrap();
+    let source = r#"
+theorem backwards (a b : Nat) (h : a = b) : Nat.succ a = Nat.succ b := by
+  rw [<- h]
+
+theorem infer_rewrite_argument (n : Nat) : Nat.succ (add n Nat.zero) = Nat.succ n := by
+  rw [add_zero]
+
+theorem select_rewrite_occurrence (m n : Nat) :
+    add m (Nat.succ n) = add (add m (Nat.succ n)) Nat.zero := by
+  rw [add_zero]
+
+theorem under_binder (a b : Nat) (h : a = b) : (k : Nat) -> add a k = add b k := by
+  rw [h]
+  intro k
+  rfl
+
+def transport (A B : Type) (h : A = B) (b : B) : A := by
+  rw [h]
+  exact b
+
+theorem nested (m n : Nat) : add m n = add m n := by
+  induction m with
+  | zero =>
+    induction n with
+    | zero => rfl
+    | succ k ih => rfl
+  | succ k ih => rfl
+
+theorem indexed_induction (a b : Nat) (h : a = b) : b = a := by
+  induction h with
+  | refl => rfl
+"#;
+    let checked = session
+        .check(source)
+        .unwrap_or_else(|e| panic!("{}", e.render(source, "tactics.kxp")));
+    assert_eq!(checked.len(), 7);
+    assert!(checked.iter().all(|c| c.axioms.is_empty()));
+}
+
+#[test]
+fn tactics_report_failures_and_pending_goal_contexts() {
+    let mut session = Session::new();
+    session.check(ARITH).unwrap();
+    let errors = [
+        (
+            "theorem bad (n : Nat) : add Nat.zero n = n := by rfl",
+            "type mismatch",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by exact n",
+            "type mismatch",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by apply Nat.succ",
+            "type mismatch",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by rw [n]",
+            "expected a proof of equality",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by rw [succ_add n n]",
+            "found no occurrence",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by induction Nat.zero",
+            "requires a local variable",
+        ),
+        (
+            "theorem bad (A : Type) (a : A) : a = a := by induction a",
+            "requires an inductive type",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by\n  induction n with\n  | missing => rfl",
+            "unknown induction case",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by\n  induction n with\n  | zero => rfl\n  | Nat.zero => rfl",
+            "duplicate induction case",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by\n  induction n with\n  | zero k => rfl",
+            "too many binders",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by rfl; rfl",
+            "no goals to solve",
+        ),
+        (
+            "theorem bad (n : Nat) : n = n := by\n  exact\n  rfl",
+            "expected a term after `exact`",
+        ),
+    ];
+    for (source, expected) in errors {
+        let error = session.check(source).expect_err(source);
+        assert!(
+            error.message.contains(expected),
+            "{}",
+            error.render(source, "tactics.kxp")
+        );
+        assert!(session.kernel().declaration("bad").is_none());
+    }
+
+    let source = "theorem bad (a b c : Nat) : a = c := by exact @eq_trans a b c _ _";
+    let error = session.check(source).unwrap_err();
+    assert!(
+        error.message.contains("unsolved goals (2)"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("b : Nat"), "{}", error.message);
+    assert!(
+        error
+            .message
+            .contains("goal 1\n  a : Nat\n  b : Nat\n  c : Nat\n  ⊢ a = b"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("⊢ b = c"), "{}", error.message);
+
+    let source = "theorem bad (n : Nat) : n = n := by\n  induction n with\n  | zero => exact _\n  | succ k ih => exact _";
+    let error = session.check(source).unwrap_err();
+    assert!(
+        error.message.contains("unsolved goals (2)"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("ih : k = k"), "{}", error.message);
+    assert!(
+        error.message.contains("⊢ Nat.succ k = Nat.succ k"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
 fn reports_wrong_proofs_with_location_and_types() {
     // The step forgets the final symmetry: `succ k + m` ends up on the wrong side.
     let message = error_of(

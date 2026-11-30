@@ -69,6 +69,8 @@ The kernel tests declare `Nat`, define `add` with `Nat.rec` (recursion on the se
 
 `axioms_of` is empty for every one of them, and `add_comm 2 3` checks against `2 + 3 = 3 + 2`. Wrong proofs are rejected with a type mismatch: a step of `zero_add` that uses the hypothesis as is, and a step of `add_comm` that forgets the final symmetry.
 
+The [`.kxp` arithmetic example](../../crates/klx-proof/examples/arith.kxp) also proves `zero_add` and `add_comm` with `by` blocks. The elaborator translates `induction` into the generated `Nat.rec` and `rw` into applications of `Eq.rec`. It reports any remaining goals with their local contexts before submitting the completed proof term to the kernel. See [tactic blocks](proof-language.md#tactic-blocks).
+
 ## Universes and conversion
 
 | Rule | Meaning |
@@ -95,7 +97,7 @@ Checking, evaluation, readback, and conversion recurse on the structure of terms
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `Kernel::set_stack_budget(bytes)` | `DEFAULT_STACK_BUDGET` = 512 KiB | Stack one kernel call may use below its entry point: half of a 1 MiB stack, Rust's default on WebAssembly. |
+| `Kernel::set_stack_budget(bytes)` | `DEFAULT_STACK_BUDGET` = 512 KiB | Maximum stack a single kernel call may use below its entry point. |
 | `Kernel::set_max_depth(steps)` | `DEFAULT_MAX_DEPTH` = 100 000 | Backstop on nested steps, for engines whose call stack is separate from linear memory. |
 
 With the default budget, the tests measured how deeply terms can nest before the error:
@@ -145,4 +147,4 @@ CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-Phase 2 has started with the [proof language](proof-language.md) and its elaborator (implicit arguments, pattern unification, recursor motives, lazy unfolding). Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.
+The [proof language](proof-language.md) supports implicit arguments, pattern unification, inferred recursor motives, lazy unfolding, and tactic blocks. The kernel supports inductive families with generated recursors. Functional, nested and mutual inductives, structure η, and native numerals remain planned. Phase 4 also includes integration with `@formal`. Verified terms can then use a new section of the existing `.vlypkg` container.

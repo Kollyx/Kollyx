@@ -143,6 +143,10 @@ pub struct MetaEntry {
     /// Closed type (a Π over the context the metavariable was created in).
     pub ty: V,
     pub solution: Option<V>,
+    /// The context it was created in (names and types, by level): a goal of a
+    /// tactic proof is an unsolved metavariable in its context.
+    pub names: Vec<String>,
+    pub ctx: Vec<V>,
 }
 
 pub struct Elab {
@@ -398,7 +402,7 @@ impl Elab {
 
     /// A metavariable of type `ty` in a context with variable types `ctx`
     /// (by level), returned applied to every context variable.
-    pub fn fresh_meta(&mut self, ctx: &[V], ty: &V) -> Tm {
+    pub fn fresh_meta(&mut self, names: &[String], ctx: &[V], ty: &V) -> Tm {
         let n = ctx.len();
         let mut closed = self.quote(n, ty);
         for i in (0..n).rev() {
@@ -410,7 +414,12 @@ impl Elab {
             );
         }
         let ty = self.eval(&[], &None, &closed);
-        self.metas.push(MetaEntry { ty, solution: None });
+        self.metas.push(MetaEntry {
+            ty,
+            solution: None,
+            names: names.to_vec(),
+            ctx: ctx.to_vec(),
+        });
         let id = self.metas.len() - 1;
         (0..n).fold(Tm::Meta(id), |t, i| {
             Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - i)))
@@ -900,7 +909,7 @@ pub fn show(names: &[String], t: &Tm) -> String {
     show_prec(&mut names, t, 0)
 }
 
-fn fresh_name(names: &[String], base: &str) -> String {
+pub(crate) fn fresh_name(names: &[String], base: &str) -> String {
     let base = if base == "_" || base.is_empty() {
         "x"
     } else {

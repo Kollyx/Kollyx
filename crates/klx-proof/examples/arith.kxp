@@ -26,13 +26,17 @@ theorem eq_symm {a b : Nat} (h : a = b) : b = a :=
 theorem eq_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) : a = c :=
   Eq.rec h₁ h₂
 
-theorem zero_add (n : Nat) : add Nat.zero n = n :=
-  Nat.rec (Eq.refl Nat.zero) (fun k ih => congr_succ ih) n
+theorem zero_add (n : Nat) : add Nat.zero n = n := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    rw [ih]
 
 theorem succ_add (m n : Nat) : add (Nat.succ m) n = Nat.succ (add m n) :=
   Nat.rec (Eq.refl (Nat.succ m)) (fun k ih => congr_succ ih) n
 
-theorem add_comm (m n : Nat) : add m n = add n m :=
-  Nat.rec (eq_symm (zero_add m))
-          (fun k ih => eq_trans (congr_succ ih) (eq_symm (succ_add k m)))
-          n
+theorem add_comm (m n : Nat) : add m n = add n m := by
+  induction n with
+  | zero => rw [zero_add m]
+  | succ k ih =>
+    rw [ih, succ_add k m]

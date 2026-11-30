@@ -34,7 +34,7 @@ Declarative academic build system with static theorem dependency analysis, symbo
 
    - **Mini-CAS (`@verify` / `@check_eq`)**: Compile-time verification of algebraic identities (`sum`, `prod`, `binomial`, `C(n)`, `fib`) with counterexample diagnostics (`E0420`), OEIS series matching (`oeis:A000108`, etc. — `E0421`), matrix dimension typechecking (`E0422`), and 7-dimensional SI dimensional analysis of units and whole equations (`equation: "E = \frac{1}{2} m v^2"` with per-symbol units — `E0423`).
    - **Multi-Prover `@formal` (`Lean 4`, `Coq/Rocq`, `Isabelle/HOL`)**: Tracks proof status (`verified`, `axiom-dependent`, `contains sorry/Admitted`) and renders a **Formalization Coverage** progress bar in the CLI, PDFs, 16:9 slides, and HTML.
-   - **Native proofs (`.kxp`, `kollyx prove`)**: A proof language with inductive types, implicit arguments and inferred recursor motives, elaborated into explicit terms and re-checked by Kollyx's own dependent-type kernel (`no_std`, WebAssembly-ready). Commutativity of addition, proved from scratch with no axioms, is the bundled example: [proof language guide](docs/verification/proof-language.md).
+   - **Native proofs (`.kxp`, `kollyx prove`)** support inductive types, implicit arguments, inferred recursor motives, and `by` blocks with `intro`, `exact`, `apply`, `rfl`, `rw`, and `induction`. The bundled example proves commutativity of addition with tactics and no axioms. Kollyx's kernel re-checks the resulting proof terms. [Proof language guide](docs/verification/proof-language.md)
 5. **Developer Tooling, Bundling & Editor Support**
 
    - **`kollyx doc` (`-o <dir|file.md>`, `--no-test`)** generates Markdown documentation (`docs/index.md`, `docs/api.md`, `docs/<file>.md`) from `//!`, `///`, and `/** */` docstrings. It compiles and runs doctests with `assert`, `assert_eq`, hidden `# ` setup lines, and the `ignore`, `no_run`, and `should_fail` modifiers.
@@ -137,7 +137,7 @@ See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-unit
 ## Workspace Crates
 
 - `crates/klx-kernel` provides dependent type checking, normalization, definitional equality (with η and proof irrelevance), inductive families with generated recursors, and axiom tracking for explicit proof terms. See the [native proof kernel guide](docs/verification/native-proof-kernel.md).
-- `crates/klx-proof` parses the `.kxp` proof language and elaborates it (implicit arguments, pattern unification, recursor motives, lazy unfolding) into terms re-checked by `klx-kernel`. See the [proof language guide](docs/verification/proof-language.md).
+- `crates/klx-proof` parses `.kxp` and elaborates proof terms and tactic blocks into terms re-checked by `klx-kernel`. See the [proof language guide](docs/verification/proof-language.md).
 - `crates/klx-syntax`: Zero-copy lexer (line & nested block comments, `${...}` string interpolation, quantity literals), SI units and dimensions table (`units` module), span diagnostics engine, AST (including `let` constants, typed parameters, and `template` declarations), and recursive-descent/Pratt parser.
 - `crates/klx-eval`: Module loader (`import`), expression/control-flow evaluator (dimension-checked quantities, scoped `let` constants, `build.*` variables, `-D` overrides), static type checker and template engine for `fn` / `macro` / `template` (`typed` module), and HIR (`BuildPlan`, including TeX fragments) lowering.
 - `crates/klx-resolve`: Scientific provider resolver, live HTTP/HTTPS prober, SHA-256 verifier, `.bib` synthesizer, and `kollyx.lock` manager.
