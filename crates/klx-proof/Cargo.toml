@@ -1,0 +1,11 @@
+[package]
+name = "klx-proof"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Proof language (.kxp) and elaborator for the Kollyx kernel"
+
+[dependencies]
+klx-kernel = { path = "../klx-kernel" }

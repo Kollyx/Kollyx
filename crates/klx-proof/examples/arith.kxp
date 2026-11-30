@@ -1,0 +1,38 @@
+-- Natural numbers and equality, from scratch, checked by the Kollyx kernel.
+-- `kollyx prove crates/klx-proof/examples/arith.kxp`
+
+inductive Nat : Type where
+  | zero : Nat
+  | succ : Nat → Nat
+
+/- Equality: `a = b` is notation for `Eq a b`. Its recursor rewrites along an
+   equation; the elaborator computes the rewriting motive from the goal. -/
+inductive Eq.{u} {α : Sort u} (a : α) : α → Prop where
+  | refl : Eq a a
+
+-- Recursion on the second argument: m + 0 = m, m + succ k = succ (m + k).
+def add (m n : Nat) : Nat :=
+  Nat.rec m (fun k ih => Nat.succ ih) n
+
+theorem add_zero (n : Nat) : add n Nat.zero = n :=
+  Eq.refl n
+
+theorem congr_succ {a b : Nat} (h : a = b) : Nat.succ a = Nat.succ b :=
+  Eq.rec (Eq.refl (Nat.succ a)) h
+
+theorem eq_symm {a b : Nat} (h : a = b) : b = a :=
+  Eq.rec (Eq.refl a) h
+
+theorem eq_trans {a b c : Nat} (h₁ : a = b) (h₂ : b = c) : a = c :=
+  Eq.rec h₁ h₂
+
+theorem zero_add (n : Nat) : add Nat.zero n = n :=
+  Nat.rec (Eq.refl Nat.zero) (fun k ih => congr_succ ih) n
+
+theorem succ_add (m n : Nat) : add (Nat.succ m) n = Nat.succ (add m n) :=
+  Nat.rec (Eq.refl (Nat.succ m)) (fun k ih => congr_succ ih) n
+
+theorem add_comm (m n : Nat) : add m n = add n m :=
+  Nat.rec (eq_symm (zero_add m))
+          (fun k ih => eq_trans (congr_succ ih) (eq_symm (succ_add k m)))
+          n

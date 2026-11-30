@@ -54,6 +54,7 @@ enum Command {
     Graph,
     Lock,
     Pdf,
+    Prove,
     Help,
 }
 
@@ -290,6 +291,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "graph" => cfg.command = Command::Graph,
             "lock" => cfg.command = Command::Lock,
             "pdf" => cfg.command = Command::Pdf,
+            "prove" => {
+                cfg.command = Command::Prove;
+                cfg.online = false;
+            }
             "help" | "--help" | "-h" => {
                 cfg.command = Command::Help;
                 return Ok(cfg);
@@ -301,13 +306,18 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.file = PathBuf::from(path);
                 cfg.explicit_file = true;
             }
+            path if path.ends_with(".kxp") => {
+                cfg.command = Command::Prove;
+                cfg.file = PathBuf::from(path);
+                cfg.explicit_file = true;
+            }
             path if path.ends_with(".tex") => {
                 cfg.command = Command::Pdf;
                 cfg.file = PathBuf::from(path);
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "doc", "bundle", "publish", "install", "search", "registry", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "help"];
+                let cmds = ["build", "init", "doc", "bundle", "publish", "install", "search", "registry", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "help"];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -654,7 +664,8 @@ COMMANDS:\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
   pdf      Render a standalone .tex file directly to PDF using Kollyx's 2D math engine\n  \
-  syntax   Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
+  prove    Check a .kxp proof file with the native kernel (kollyx prove file.kxp)\n  \
+  syntax  Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
   check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
   lint     Run academic, LaTeX typography, mathematical rigor, and .klx DSL linter (--fix, --explain)\n  \
   urls     Check live online connectivity (HTTP/HTTPS) of all providers, mirrors, and URLs in .klx\n  \
@@ -764,6 +775,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Graph => "graph",
             Command::Lock => "lock",
             Command::Pdf => "pdf",
+            Command::Prove => "prove",
             Command::Help => "help",
         };
         let list_formatted: Vec<String> = nearby_klx.iter().map(|s| format!("`{}`", s)).collect();
@@ -1231,6 +1243,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             );
         }
         return Ok(false);
+    }
+
+    if args.command == Command::Prove {
+        return run_prove_command(args);
     }
 
     if args.command == Command::Pdf {
@@ -1911,6 +1927,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
         Command::Help
         | Command::Pdf
+        | Command::Prove
         | Command::Lint
         | Command::Fmt
         | Command::Watch
@@ -1926,6 +1943,41 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
 
     Ok(error_count > 0)
+}
+
+/// `kollyx prove file.kxp`: elaborates every declaration and re-checks it in
+/// the native kernel; prints what was checked and the axioms each one uses.
+fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
+    let src = fs::read_to_string(&args.file)
+        .map_err(|e| (Diagnostic::file_error("E0000", &args.file, &e), String::new()))?;
+    let file = args.file.display().to_string();
+    match klx_proof::check_source(&src) {
+        Ok(checked) => {
+            for decl in &checked {
+                let kind = match decl.kind {
+                    klx_proof::DeclKind::Inductive => "inductive",
+                    klx_proof::DeclKind::Def => "def",
+                    klx_proof::DeclKind::Theorem => "theorem",
+                    klx_proof::DeclKind::Axiom => "axiom",
+                };
+                let axioms = if decl.axioms.is_empty() {
+                    "no axioms".to_string()
+                } else {
+                    format!("axioms: {}", decl.axioms.join(", "))
+                };
+                println!("  ✓ {kind:<9} {:<24} ({axioms})", decl.name);
+            }
+            println!(
+                "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel",
+                checked.len()
+            );
+            Ok(false)
+        }
+        Err(error) => {
+            eprintln!("{}", error.render(&src, &file));
+            Ok(true)
+        }
+    }
 }
 
 fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {

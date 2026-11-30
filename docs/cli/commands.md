@@ -16,6 +16,7 @@
 
 ## Verification, Citations, and Quality
 
+- `kollyx prove <file.kxp>` — Elaborate a proof file and re-check every declaration in the native kernel; lists each declaration and the axioms it uses. A `.kxp` path alone also runs it. See [Proof Language](../verification/proof-language.md).
 - `kollyx check [--offline]` — Check syntax, CAS (`@verify`), `@formal` (`lake build` / `coqc` -> `olean_blake3` in `kollyx.lock`), and URLs.
 - `kollyx syntax [file.tex]` — Fast compile-time LaTeX/DSL syntax check.
 - `kollyx lint [--rules] [--explain <CODE>] [--fix] [--strict]` — Linter for DSL, typography, and proofs.

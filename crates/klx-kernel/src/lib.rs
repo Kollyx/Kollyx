@@ -24,7 +24,7 @@ mod inductive;
 mod level;
 mod nbe;
 
-pub use inductive::{ConstructorDecl, InductiveDecl};
+pub use inductive::{ConstructorDecl, ConstructorView, InductiveDecl, InductiveView};
 pub use level::Level;
 
 use alloc::{

@@ -90,7 +90,51 @@ struct Family<'d> {
     sort: Level,
 }
 
+/// Public description of a checked inductive family, for elaborators.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InductiveView {
+    pub num_params: usize,
+    pub num_indices: usize,
+    pub recursor: String,
+    pub large_elimination: bool,
+    pub constructors: Vec<ConstructorView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstructorView {
+    pub name: String,
+    pub num_fields: usize,
+    /// Fields of the family's own type (each gets an induction hypothesis).
+    pub recursive_fields: Vec<usize>,
+}
+
 impl Kernel {
+    /// Shape of a checked inductive family: parameters, indices, recursor and
+    /// constructors in declaration order.
+    pub fn inductive_view(&self, inductive: &str) -> Option<InductiveView> {
+        let info = self.inductives.get(inductive)?;
+        let rec = self.recursors.get(&info.recursor)?;
+        let constructors = rec
+            .constructors
+            .iter()
+            .map(|name| {
+                let ctor = &self.constructors[name];
+                ConstructorView {
+                    name: name.clone(),
+                    num_fields: ctor.num_fields,
+                    recursive_fields: ctor.recursive.clone(),
+                }
+            })
+            .collect();
+        Some(InductiveView {
+            num_params: rec.num_params,
+            num_indices: rec.num_indices,
+            recursor: info.recursor.clone(),
+            large_elimination: info.large_elimination,
+            constructors,
+        })
+    }
+
     /// The recursor (`{name}.rec`) of an inductive family.
     pub fn recursor_of(&self, inductive: &str) -> Option<&str> {
         self.inductives

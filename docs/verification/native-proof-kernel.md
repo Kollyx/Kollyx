@@ -1,18 +1,16 @@
 # Native Proof Kernel
 
-Phase 1 of `klx-kernel` checks explicitly typed proof terms and supports WebAssembly. Manuscript proof bindings use the external provers supported by [`@formal`](formal-proofs.md).
+`klx-kernel` checks explicitly typed proof terms and supports WebAssembly. Proofs are written in the [proof language (`.kxp`)](proof-language.md), whose elaborator produces the explicit terms this kernel re-checks; `kollyx prove file.kxp` runs both. Manuscript proof bindings use the external provers supported by [`@formal`](formal-proofs.md).
 
-## Identity in `.klx`
+## Identity
 
-This sketch illustrates how a native proof could be written in `.klx`. Phase 2 will define the concrete syntax and provide the elaborator that turns it into a kernel term.
+In the proof language:
 
-```klx
-fn id(A: Type, x: A) -> A {
-    return x;
-}
+```text
+def id.{u} {A : Sort u} (x : A) : A := x
 ```
 
-Here `Type` denotes `Type 0`. The function returns `x` at its original type `A`. Its dependent signature corresponds to `(A : Type 0) → A → A` in the kernel.
+The kernel receives the explicit term `λ (A : Sort u) (x : A). x` with type `(A : Sort u) → A → A`.
 
 ## Core language
 
@@ -147,4 +145,4 @@ CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-Phase 2 introduces proof syntax and an elaborator that produces explicit kernel terms. Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.
+Phase 2 has started with the [proof language](proof-language.md) and its elaborator (implicit arguments, pattern unification, recursor motives); lazy unfolding during unification remains. Phase 3 has started with inductive families and their recursors; functional, nested and mutual inductives, structure η, and native numerals remain. Integration with `@formal` is planned for Phase 4. Verified terms can then use a new section of the existing `.vlypkg` container.

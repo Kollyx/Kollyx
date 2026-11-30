@@ -19,6 +19,7 @@ klx-resolve = { path = "../klx-resolve", version = "0.1.0" }
 klx-analyze = { path = "../klx-analyze", version = "0.1.0" }
 klx-pdf = { path = "../klx-pdf", version = "0.1.0" }
 klx-backend = { path = "../klx-backend", version = "0.1.0" }
+klx-proof = { path = "../klx-proof", version = "0.1.0" }
 
 [build-dependencies]
 klx-syntax = { path = "../klx-syntax", version = "0.1.0" }

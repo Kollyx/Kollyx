@@ -51,6 +51,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # `klx-kernel` is `no_std` + `alloc` so proofs can be checked in the browser.
-      - name: Build klx-kernel for WebAssembly
-        run: cargo build -p klx-kernel --target wasm32-unknown-unknown --locked --release
+      # `klx-kernel` and `klx-proof` are `no_std` + `alloc` so proofs can be checked in the browser.
+      - name: Build the proof kernel and elaborator for WebAssembly
+        run: cargo build -p klx-kernel -p klx-proof --target wasm32-unknown-unknown --locked --release

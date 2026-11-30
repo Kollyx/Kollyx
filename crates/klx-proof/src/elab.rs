@@ -1,0 +1,817 @@
+//! Surface elaboration: bidirectional checking with implicit arguments,
+//! eliminator elaboration for recursors, and declarations sent to the kernel.
+
+use alloc::{
+    format,
+    rc::Rc,
+    string::{String, ToString},
+    vec::Vec,
+};
+
+use klx_kernel::{ConstructorDecl, InductiveDecl};
+
+use crate::{
+    Checked, ElabError,
+    engine::{CtorMeta, Elab, Lv, RecMeta, Sig, Tm, V, Val, show, var},
+    syntax::{Binder, Decl, DeclKind, Expr, Icit, LevelExpr, Span},
+};
+
+/// Names, types and values of the variables in scope (by de Bruijn level).
+pub struct Ctx {
+    names: Vec<String>,
+    types: Vec<V>,
+    env: Vec<V>,
+}
+
+impl Ctx {
+    fn new() -> Self {
+        Self {
+            names: Vec::new(),
+            types: Vec::new(),
+            env: Vec::new(),
+        }
+    }
+
+    fn depth(&self) -> usize {
+        self.env.len()
+    }
+
+    fn bind(&mut self, name: &str, ty: V) {
+        let level = self.depth();
+        self.names.push(name.into());
+        self.types.push(ty);
+        self.env.push(var(level));
+    }
+
+    fn pop(&mut self) {
+        self.names.pop();
+        self.types.pop();
+        self.env.pop();
+    }
+
+    fn lookup(&self, name: &str) -> Option<usize> {
+        self.names.iter().rposition(|n| n == name)
+    }
+}
+
+type Telescope = Vec<(String, Icit, Tm)>;
+
+fn pis(binders: &Telescope, body: Tm) -> Tm {
+    binders.iter().rev().fold(body, |body, (n, icit, ty)| {
+        Tm::Pi(n.clone(), *icit, Rc::new(ty.clone()), Rc::new(body))
+    })
+}
+
+fn lams(binders: &Telescope, body: Tm) -> Tm {
+    binders.iter().rev().fold(body, |body, (n, icit, ty)| {
+        Tm::Lam(n.clone(), *icit, Rc::new(ty.clone()), Rc::new(body))
+    })
+}
+
+/// Shifts de Bruijn indices `≥ cutoff` by `amount`.
+fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= cutoff => Tm::Var(i + amount),
+        Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => t.clone(),
+        Tm::Pi(n, icit, a, b) => Tm::Pi(
+            n.clone(),
+            *icit,
+            Rc::new(lift(a, amount, cutoff)),
+            Rc::new(lift(b, amount, cutoff + 1)),
+        ),
+        Tm::Lam(n, icit, a, b) => Tm::Lam(
+            n.clone(),
+            *icit,
+            Rc::new(lift(a, amount, cutoff)),
+            Rc::new(lift(b, amount, cutoff + 1)),
+        ),
+        Tm::App(f, a) => Tm::App(
+            Rc::new(lift(f, amount, cutoff)),
+            Rc::new(lift(a, amount, cutoff)),
+        ),
+    }
+}
+
+impl Elab {
+    fn show_value(&self, ctx: &Ctx, v: &V) -> String {
+        show(&ctx.names, &self.quote(ctx.depth(), v))
+    }
+
+    fn unify_at(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        found: &V,
+        expected: &V,
+    ) -> Result<(), ElabError> {
+        self.unify(ctx.depth(), found, expected).map_err(|why| {
+            ElabError::new(
+                span,
+                format!(
+                    "type mismatch\n  expected: {}\n  found:    {}\n  ({why})",
+                    self.show_value(ctx, expected),
+                    self.show_value(ctx, found)
+                ),
+            )
+        })
+    }
+
+    fn level_expr(&self, l: &LevelExpr) -> Result<Lv, ElabError> {
+        Ok(match l {
+            LevelExpr::Num(n) => (0..*n).fold(Lv::Zero, |l, _| l.succ()),
+            LevelExpr::Param(name, span) => {
+                match self.universe_names.iter().position(|u| u == name) {
+                    Some(i) => Lv::Param(i),
+                    None => {
+                        return Err(ElabError::new(
+                            *span,
+                            format!(
+                                "unknown universe `{name}` (declare it after the name: `def name.{{{name}}}`)"
+                            ),
+                        ));
+                    }
+                }
+            }
+            LevelExpr::Succ(base, n) => (0..*n).fold(self.level_expr(base)?, |l, _| l.succ()),
+            LevelExpr::Max(a, b) => {
+                Lv::Max(Rc::new(self.level_expr(a)?), Rc::new(self.level_expr(b)?))
+            }
+            LevelExpr::IMax(a, b) => {
+                Lv::IMax(Rc::new(self.level_expr(a)?), Rc::new(self.level_expr(b)?))
+            }
+        })
+    }
+
+    fn eval_in(&self, ctx: &Ctx, t: &Tm) -> V {
+        self.eval(&ctx.env, &None, t)
+    }
+
+    // --- Checking and inference -------------------------------------------------------
+
+    pub fn check(&mut self, ctx: &mut Ctx, e: &Expr, expected: &V) -> Result<Tm, ElabError> {
+        let forced = self.force(expected);
+        match (e, &*forced) {
+            (Expr::Lam(binders, body, span), Val::Pi(pi_name, icit, domain, clo)) => {
+                let binder = &binders[0];
+                if binder.icit == Icit::Explicit && *icit == Icit::Implicit {
+                    return self.implicit_lambda(ctx, e, pi_name, domain, clo_inst(self, clo, ctx));
+                }
+                if let Some(ty) = &binder.ty {
+                    let (ty_tm, _) = self.check_type(ctx, ty)?;
+                    let ty_v = self.eval_in(ctx, &ty_tm);
+                    self.unify_at(ctx, ty.span(), &ty_v, domain)?;
+                }
+                let domain_tm = self.quote(ctx.depth(), domain);
+                let body_ty = self.inst(clo, var(ctx.depth()));
+                let rest = if binders.len() > 1 {
+                    Expr::Lam(binders[1..].to_vec(), body.clone(), *span)
+                } else {
+                    (**body).clone()
+                };
+                ctx.bind(&binder.name, domain.clone());
+                let body_tm = self.check(ctx, &rest, &body_ty);
+                ctx.pop();
+                Ok(Tm::Lam(
+                    binder.name.clone(),
+                    *icit,
+                    Rc::new(domain_tm),
+                    Rc::new(body_tm?),
+                ))
+            }
+            (_, Val::Pi(pi_name, Icit::Implicit, domain, clo)) if !matches!(e, Expr::Hole(_)) => {
+                let body_ty = clo_inst(self, clo, ctx);
+                self.implicit_lambda(ctx, e, pi_name, domain, body_ty)
+            }
+            (Expr::Hole(_), _) => Ok(self.fresh_meta(&ctx.types, expected)),
+            (Expr::App(head, args, span), _) => self
+                .elab_app(ctx, head, args, *span, Some(expected))
+                .map(|(t, _)| t),
+            (Expr::Eq(a, b, span), _) => {
+                let head = Expr::Var("Eq".into(), *span);
+                let args = [(**a).clone(), (**b).clone()];
+                self.elab_app(ctx, &head, &args, *span, Some(expected))
+                    .map(|(t, _)| t)
+            }
+            _ => {
+                let (t, ty) = self.infer(ctx, e)?;
+                let (t, ty) = self.insert_implicits(ctx, t, ty);
+                self.unify_at(ctx, e.span(), &ty, expected)?;
+                Ok(t)
+            }
+        }
+    }
+
+    /// `e` against `{x : A} → B`: bind `x` implicitly and check `e : B`.
+    fn implicit_lambda(
+        &mut self,
+        ctx: &mut Ctx,
+        e: &Expr,
+        name: &str,
+        domain: &V,
+        body_ty: V,
+    ) -> Result<Tm, ElabError> {
+        let domain_tm = self.quote(ctx.depth(), domain);
+        ctx.bind(name, domain.clone());
+        let body = self.check(ctx, e, &body_ty);
+        ctx.pop();
+        Ok(Tm::Lam(
+            name.into(),
+            Icit::Implicit,
+            Rc::new(domain_tm),
+            Rc::new(body?),
+        ))
+    }
+
+    fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V) -> (Tm, V) {
+        loop {
+            let forced = self.force(&ty);
+            let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
+                return (t, ty);
+            };
+            let meta = self.fresh_meta(&ctx.types, domain);
+            let value = self.eval_in(ctx, &meta);
+            t = Tm::App(Rc::new(t), Rc::new(meta));
+            ty = self.inst(clo, value);
+        }
+    }
+
+    pub fn check_type(&mut self, ctx: &mut Ctx, e: &Expr) -> Result<(Tm, Lv), ElabError> {
+        let (t, ty) = self.infer(ctx, e)?;
+        let level = self.sort_level(&ty).map_err(|_| {
+            ElabError::new(
+                e.span(),
+                format!(
+                    "expected a type, found a term of type {}",
+                    self.show_value(ctx, &ty)
+                ),
+            )
+        })?;
+        Ok((t, level))
+    }
+
+    pub fn infer(&mut self, ctx: &mut Ctx, e: &Expr) -> Result<(Tm, V), ElabError> {
+        match e {
+            Expr::Var(name, span) | Expr::Explicit(name, span) => self.infer_name(ctx, name, *span),
+            Expr::Sort(l, _) => {
+                let level = self.level_expr(l)?;
+                Ok((Tm::Sort(level.clone()), Rc::new(Val::Sort(level.succ()))))
+            }
+            Expr::Hole(_) => {
+                let level = self.fresh_level();
+                let sort = Rc::new(Val::Sort(level));
+                let ty_tm = self.fresh_meta(&ctx.types, &sort);
+                let ty = self.eval_in(ctx, &ty_tm);
+                Ok((self.fresh_meta(&ctx.types, &ty), ty))
+            }
+            Expr::App(head, args, span) => self.elab_app(ctx, head, args, *span, None),
+            Expr::Eq(a, b, span) => {
+                let head = Expr::Var("Eq".into(), *span);
+                self.elab_app(ctx, &head, &[(**a).clone(), (**b).clone()], *span, None)
+            }
+            Expr::Ascribe(inner, ty, _) => {
+                let (ty_tm, _) = self.check_type(ctx, ty)?;
+                let ty_v = self.eval_in(ctx, &ty_tm);
+                let t = self.check(ctx, inner, &ty_v)?;
+                Ok((t, ty_v))
+            }
+            Expr::Pi(binders, body, _) => {
+                let mut telescope = Vec::new();
+                let mut levels = Vec::new();
+                let mut result = Ok(());
+                for b in binders {
+                    match self.binder_type(ctx, b) {
+                        Ok((ty_tm, level)) => {
+                            let v = self.eval_in(ctx, &ty_tm);
+                            ctx.bind(&b.name, v);
+                            telescope.push((b.name.clone(), b.icit, ty_tm));
+                            levels.push(level);
+                        }
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    }
+                }
+                let body = result.and_then(|()| self.check_type(ctx, body));
+                for _ in &telescope {
+                    ctx.pop();
+                }
+                let (body_tm, body_level) = body?;
+                let level = levels
+                    .into_iter()
+                    .rev()
+                    .fold(body_level, |acc, l| Lv::IMax(Rc::new(l), Rc::new(acc)));
+                Ok((pis(&telescope, body_tm), Rc::new(Val::Sort(level))))
+            }
+            Expr::Lam(binders, body, _) => {
+                let mut telescope = Vec::new();
+                let mut result = Ok(());
+                for b in binders {
+                    match self.binder_type(ctx, b) {
+                        Ok((ty_tm, _)) => {
+                            let v = self.eval_in(ctx, &ty_tm);
+                            ctx.bind(&b.name, v);
+                            telescope.push((b.name.clone(), b.icit, ty_tm));
+                        }
+                        Err(e) => {
+                            result = Err(e);
+                            break;
+                        }
+                    }
+                }
+                let body = result.and_then(|()| self.infer(ctx, body));
+                let body = body.map(|(t, ty)| (t, self.quote(ctx.depth(), &ty)));
+                for _ in &telescope {
+                    ctx.pop();
+                }
+                let (body_tm, body_ty) = body?;
+                let ty = self.eval_in(ctx, &pis(&telescope, body_ty));
+                Ok((lams(&telescope, body_tm), ty))
+            }
+        }
+    }
+
+    /// A binder's annotation, or a fresh type metavariable when it has none.
+    fn binder_type(&mut self, ctx: &mut Ctx, b: &Binder) -> Result<(Tm, Lv), ElabError> {
+        match &b.ty {
+            Some(ty) => self.check_type(ctx, ty),
+            None => {
+                let level = self.fresh_level();
+                let sort = Rc::new(Val::Sort(level.clone()));
+                Ok((self.fresh_meta(&ctx.types, &sort), level))
+            }
+        }
+    }
+
+    fn infer_name(&mut self, ctx: &Ctx, name: &str, span: Span) -> Result<(Tm, V), ElabError> {
+        if let Some(level) = ctx.lookup(name) {
+            return Ok((Tm::Var(ctx.depth() - 1 - level), ctx.types[level].clone()));
+        }
+        let Some(sig) = self.sigs.get(name) else {
+            return Err(ElabError::new(span, format!("unknown identifier `{name}`")));
+        };
+        let (count, ty) = (sig.universe_params, sig.ty.clone());
+        let levels: Vec<Lv> = (0..count).map(|_| self.fresh_level()).collect();
+        let value = self.eval(&[], &Some(levels.clone().into()), &ty);
+        Ok((Tm::Const(name.into(), levels), value))
+    }
+
+    fn elab_app(
+        &mut self,
+        ctx: &mut Ctx,
+        head: &Expr,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&V>,
+    ) -> Result<(Tm, V), ElabError> {
+        if let (Expr::Var(name, _), Some(expected)) = (head, expected)
+            && ctx.lookup(name).is_none()
+            && self.sigs.get(name).is_some_and(|s| s.recursor.is_some())
+        {
+            let t = self.elab_eliminator(ctx, name, args, span, expected)?;
+            return Ok((t, expected.clone()));
+        }
+        let explicit = matches!(head, Expr::Explicit(..));
+        let (mut f, mut fty) = self.infer(ctx, head)?;
+        for arg in args {
+            loop {
+                let forced = self.force(&fty);
+                match &*forced {
+                    Val::Pi(_, Icit::Implicit, domain, clo) if !explicit => {
+                        let meta = self.fresh_meta(&ctx.types, domain);
+                        let value = self.eval_in(ctx, &meta);
+                        f = Tm::App(Rc::new(f), Rc::new(meta));
+                        fty = self.inst(clo, value);
+                    }
+                    Val::Pi(_, _, domain, clo) => {
+                        let t = self.check(ctx, arg, domain)?;
+                        let value = self.eval_in(ctx, &t);
+                        f = Tm::App(Rc::new(f), Rc::new(t));
+                        fty = self.inst(clo, value);
+                        break;
+                    }
+                    _ => {
+                        return Err(ElabError::new(
+                            arg.span(),
+                            format!(
+                                "too many arguments: `{}` has type {}, which is not a function type",
+                                show(&ctx.names, &f),
+                                self.show_value(ctx, &fty)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        let keeps_implicits =
+            expected.is_some_and(|e| matches!(&*self.force(e), Val::Pi(_, Icit::Implicit, ..)));
+        let (f, fty) = if keeps_implicits {
+            (f, fty)
+        } else {
+            self.insert_implicits(ctx, f, fty)
+        };
+        if let Some(expected) = expected {
+            self.unify_at(ctx, span, &fty, expected)?;
+            return Ok((f, expected.clone()));
+        }
+        Ok((f, fty))
+    }
+
+    /// `I.rec cases… major` against an expected type: the motive is the
+    /// expected type abstracted over the indices and the major premise (as
+    /// Lean's `elabAsElim`), so it never has to be written.
+    fn elab_eliminator(
+        &mut self,
+        ctx: &mut Ctx,
+        name: &str,
+        args: &[Expr],
+        span: Span,
+        expected: &V,
+    ) -> Result<Tm, ElabError> {
+        let sig = &self.sigs[name];
+        let rec = sig.recursor.as_ref().unwrap();
+        let (p, k, m) = (rec.num_params, rec.num_indices, rec.num_minors);
+        let (count, rec_ty) = (sig.universe_params, sig.ty.clone());
+        if args.len() != m + 1 {
+            return Err(ElabError::new(
+                span,
+                format!(
+                    "`{name}` takes {m} case(s) and the value to eliminate ({} given)",
+                    args.len()
+                ),
+            ));
+        }
+        let levels: Vec<Lv> = (0..count).map(|_| self.fresh_level()).collect();
+        let mut f = Tm::Const(name.into(), levels.clone());
+        let mut fty = self.eval(&[], &Some(levels.into()), &rec_ty);
+
+        let next = |this: &mut Self, f: &mut Tm, fty: &mut V| -> (Tm, V) {
+            let forced = this.force(fty);
+            let Val::Pi(_, _, domain, clo) = &*forced else {
+                unreachable!("recursor type is a telescope")
+            };
+            let meta = this.fresh_meta(&ctx.types, domain);
+            let value = this.eval_in(ctx, &meta);
+            *f = Tm::App(Rc::new(f.clone()), Rc::new(meta.clone()));
+            *fty = this.inst(clo, value);
+            (meta, domain.clone())
+        };
+        for _ in 0..p {
+            next(self, &mut f, &mut fty);
+        }
+        let (motive, motive_ty) = next(self, &mut f, &mut fty);
+        let minors: Vec<(Tm, V)> = (0..m).map(|_| next(self, &mut f, &mut fty)).collect();
+        let indices: Vec<Tm> = (0..k).map(|_| next(self, &mut f, &mut fty).0).collect();
+
+        // The major premise first: it determines the parameters and indices.
+        let forced = self.force(&fty);
+        let Val::Pi(_, _, major_ty, clo) = &*forced else {
+            unreachable!("recursor type is a telescope")
+        };
+        let (major_ty, clo) = (major_ty.clone(), clo.clone());
+        let major = self.check(ctx, &args[m], &major_ty)?;
+        let major_v = self.eval_in(ctx, &major);
+        f = Tm::App(Rc::new(f), Rc::new(major));
+        fty = self.inst(&clo, major_v.clone());
+
+        // motive := λ indices x, expected[indices := …, x := major]
+        let depth = ctx.depth();
+        let mut body = lift(&self.quote(depth, expected), k + 1, 0);
+        let major_q = lift(&self.quote(depth, &major_v), k + 1, 0);
+        body = self.abstract_tm(&body, &major_q, 0, 0);
+        for (j, index) in indices.iter().enumerate() {
+            let value = self.eval_in(ctx, index);
+            let index_q = lift(&self.quote(depth, &value), k + 1, 0);
+            body = self.abstract_tm(&body, &index_q, k - j, 0);
+        }
+        let mut domains = Vec::new();
+        let mut telescope = self.quote(depth, &motive_ty);
+        for _ in 0..=k {
+            match telescope {
+                Tm::Pi(n, _, a, b) => {
+                    domains.push((n, Icit::Explicit, (*a).clone()));
+                    telescope = (*b).clone();
+                }
+                _ => unreachable!("motive type is a telescope"),
+            }
+        }
+        let motive_tm = lams(&domains, body);
+        let motive_v = self.eval_in(ctx, &motive_tm);
+        let motive_meta = self.eval_in(ctx, &motive);
+        self.unify(depth, &motive_meta, &motive_v).map_err(|why| {
+            ElabError::new(
+                span,
+                format!(
+                    "cannot eliminate into {} with `{name}`: {why}",
+                    self.show_value(ctx, expected)
+                ),
+            )
+        })?;
+
+        for ((meta, ty), arg) in minors.iter().zip(args) {
+            let t = self.check(ctx, arg, ty)?;
+            let (mv, tv) = (self.eval_in(ctx, meta), self.eval_in(ctx, &t));
+            self.unify_at(ctx, arg.span(), &tv, &mv)?;
+        }
+        self.unify_at(ctx, span, &fty, expected)?;
+        Ok(f)
+    }
+
+    /// Replaces occurrences of `pattern` (at binder offset 0) with `Var(index)`.
+    fn abstract_tm(&self, t: &Tm, pattern: &Tm, index: usize, offset: usize) -> Tm {
+        if self.alpha_eq(t, &lift(pattern, offset, 0)) {
+            return Tm::Var(index + offset);
+        }
+        match t {
+            Tm::Pi(n, icit, a, b) => Tm::Pi(
+                n.clone(),
+                *icit,
+                Rc::new(self.abstract_tm(a, pattern, index, offset)),
+                Rc::new(self.abstract_tm(b, pattern, index, offset + 1)),
+            ),
+            Tm::Lam(n, icit, a, b) => Tm::Lam(
+                n.clone(),
+                *icit,
+                Rc::new(self.abstract_tm(a, pattern, index, offset)),
+                Rc::new(self.abstract_tm(b, pattern, index, offset + 1)),
+            ),
+            Tm::App(f, a) => Tm::App(
+                Rc::new(self.abstract_tm(f, pattern, index, offset)),
+                Rc::new(self.abstract_tm(a, pattern, index, offset)),
+            ),
+            _ => t.clone(),
+        }
+    }
+
+    fn alpha_eq(&self, a: &Tm, b: &Tm) -> bool {
+        match (a, b) {
+            (Tm::Var(x), Tm::Var(y)) => x == y,
+            (Tm::Meta(x), Tm::Meta(y)) => x == y,
+            (Tm::Sort(x), Tm::Sort(y)) => self.zonk_level(x) == self.zonk_level(y),
+            (Tm::Const(n, ls), Tm::Const(m, ks)) => {
+                n == m
+                    && ls.len() == ks.len()
+                    && ls
+                        .iter()
+                        .zip(ks)
+                        .all(|(x, y)| self.zonk_level(x) == self.zonk_level(y))
+            }
+            (Tm::Pi(_, _, a1, b1), Tm::Pi(_, _, a2, b2))
+            | (Tm::Lam(_, _, a1, b1), Tm::Lam(_, _, a2, b2)) => {
+                self.alpha_eq(a1, a2) && self.alpha_eq(b1, b2)
+            }
+            (Tm::App(f1, x1), Tm::App(f2, x2)) => self.alpha_eq(f1, f2) && self.alpha_eq(x1, x2),
+            _ => false,
+        }
+    }
+
+    // --- Declarations ----------------------------------------------------------------
+
+    fn binders(&mut self, ctx: &mut Ctx, binders: &[Binder]) -> Result<Telescope, ElabError> {
+        let mut out = Vec::new();
+        for b in binders {
+            let (ty, _) = self.binder_type(ctx, b)?;
+            let value = self.eval_in(ctx, &ty);
+            ctx.bind(&b.name, value);
+            out.push((b.name.clone(), b.icit, ty));
+        }
+        Ok(out)
+    }
+
+    fn zonked(&self, t: &Tm, span: Span, what: &str) -> Result<Tm, ElabError> {
+        self.zonk(0, t).map_err(|why| {
+            let message = if why == "universe" {
+                format!("could not infer a universe level in {what}")
+            } else {
+                format!("could not infer an implicit argument or `_` in {what}")
+            };
+            ElabError::new(span, message)
+        })
+    }
+
+    pub fn declare(&mut self, d: &Decl) -> Result<Checked, ElabError> {
+        self.universe_names = d.universe_params.clone();
+        self.metas.clear();
+        self.level_metas.clear();
+        if self.sigs.contains_key(&d.name) {
+            return Err(ElabError::new(
+                d.span,
+                format!("`{}` is already declared", d.name),
+            ));
+        }
+        if d.kind == DeclKind::Inductive {
+            return self.declare_inductive(d);
+        }
+
+        let mut ctx = Ctx::new();
+        let telescope = self.binders(&mut ctx, &d.binders)?;
+        let (ret, _) = self.check_type(&mut ctx, &d.ty)?;
+        let body = match &d.body {
+            Some(body) => {
+                let ret_v = self.eval_in(&ctx, &ret);
+                Some((self.check(&mut ctx, body, &ret_v)?, body.span()))
+            }
+            None => None,
+        };
+        let ty = self.zonked(&pis(&telescope, ret), d.ty.span(), "the statement")?;
+        let body = match body {
+            Some((b, span)) => Some(self.zonked(&lams(&telescope, b), span, "the proof")?),
+            None => None,
+        };
+
+        let universe_params = d.universe_params.len();
+        let ty_k = self.kernel_term(&ty);
+        let body_k = body.as_ref().map(|b| self.kernel_term(b));
+        let result = match (d.kind, body_k) {
+            (DeclKind::Def, Some(b)) => {
+                self.kernel
+                    .define(d.name.as_str(), universe_params, ty_k, b)
+            }
+            (DeclKind::Theorem, Some(b)) => {
+                self.kernel
+                    .declare_theorem(d.name.as_str(), universe_params, ty_k, b)
+            }
+            _ => self
+                .kernel
+                .declare_axiom(d.name.as_str(), universe_params, ty_k),
+        };
+        result.map_err(|e| ElabError::new(d.span, format!("kernel rejected `{}`: {e}", d.name)))?;
+
+        self.sigs.insert(
+            d.name.clone(),
+            Sig {
+                universe_params,
+                ty: Rc::new(ty),
+                body: if d.kind == DeclKind::Def {
+                    body.map(Rc::new)
+                } else {
+                    None
+                },
+                recursor: None,
+                constructor: None,
+            },
+        );
+        Ok(self.checked(d, alloc::vec![d.name.clone()]))
+    }
+
+    fn checked(&self, d: &Decl, declared: Vec<String>) -> Checked {
+        let axioms = self
+            .kernel
+            .axioms_of(&d.name)
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default();
+        Checked {
+            name: d.name.clone(),
+            kind: d.kind,
+            declared,
+            axioms,
+        }
+    }
+
+    fn declare_inductive(&mut self, d: &Decl) -> Result<Checked, ElabError> {
+        let universe_params = d.universe_params.len();
+        let mut ctx = Ctx::new();
+        let params = self.binders(&mut ctx, &d.binders)?;
+        let (indices_ty, _) = self.check_type(&mut ctx, &d.ty)?;
+        let family_ty = self.zonked(&pis(&params, indices_ty), d.ty.span(), "the type")?;
+        self.sigs.insert(
+            d.name.clone(),
+            Sig {
+                universe_params,
+                ty: Rc::new(family_ty.clone()),
+                body: None,
+                recursor: None,
+                constructor: None,
+            },
+        );
+        let result = self.declare_inductive_body(d, &mut ctx, &params, &family_ty);
+        if result.is_err() {
+            self.sigs.remove(&d.name);
+        }
+        result
+    }
+
+    fn declare_inductive_body(
+        &mut self,
+        d: &Decl,
+        ctx: &mut Ctx,
+        params: &Telescope,
+        family_ty: &Tm,
+    ) -> Result<Checked, ElabError> {
+        let universe_params = d.universe_params.len();
+        // Constructors take the parameters with the binder kind written in the
+        // header: `inductive Eq {α : Sort u} (a : α)` gives `Eq.refl {α} (a : α)`.
+        let mut ctor_tys = Vec::new();
+        for c in &d.constructors {
+            let (ty, _) = self.check_type(ctx, &c.ty)?;
+            let full = self.zonked(&pis(params, ty), c.span, "the constructor's type")?;
+            ctor_tys.push(full);
+        }
+
+        let ty_k = self.kernel_term(family_ty);
+        let constructors = d
+            .constructors
+            .iter()
+            .zip(&ctor_tys)
+            .map(|(c, ty)| ConstructorDecl {
+                name: c.name.clone(),
+                ty: self.kernel_term(ty),
+            })
+            .collect();
+        self.kernel
+            .declare_inductive(InductiveDecl {
+                name: d.name.clone(),
+                universe_params,
+                num_params: params.len(),
+                ty: ty_k,
+                constructors,
+            })
+            .map_err(|e| ElabError::new(d.span, format!("kernel rejected `{}`: {e}", d.name)))?;
+
+        let view = self
+            .kernel
+            .inductive_view(&d.name)
+            .expect("declared inductive");
+        let mut declared = alloc::vec![d.name.clone()];
+        for (index, (c, ty)) in d.constructors.iter().zip(ctor_tys).enumerate() {
+            self.sigs.insert(
+                c.name.clone(),
+                Sig {
+                    universe_params,
+                    ty: Rc::new(ty),
+                    body: None,
+                    recursor: None,
+                    constructor: Some(CtorMeta {
+                        index,
+                        num_fields: view.constructors[index].num_fields,
+                        recursive: view.constructors[index].recursive_fields.clone(),
+                    }),
+                },
+            );
+            declared.push(c.name.clone());
+        }
+
+        // The recursor's type comes from the kernel; mark which binders are implicit.
+        let rec = self
+            .kernel
+            .declaration(&view.recursor)
+            .expect("declared recursor");
+        let (p, k, m) = (view.num_params, view.num_indices, view.constructors.len());
+        let names: Vec<String> = params
+            .iter()
+            .map(|(n, _, _)| n.clone())
+            .chain(core::iter::once("motive".to_string()))
+            .chain(
+                d.constructors
+                    .iter()
+                    .map(|c| c.name.rsplit('.').next().unwrap_or("case").to_string()),
+            )
+            .chain((0..k).map(|i| format!("i{i}")))
+            .chain(core::iter::once("t".to_string()))
+            .collect();
+        let rec_ty = mark_binders(&self.elab_term(rec.ty), &names, &|position| {
+            if position < p + 1 || (position >= p + 1 + m && position < p + 1 + m + k) {
+                Icit::Implicit
+            } else {
+                Icit::Explicit
+            }
+        });
+        self.sigs.insert(
+            view.recursor.clone(),
+            Sig {
+                universe_params: rec.universe_params,
+                ty: Rc::new(rec_ty),
+                body: None,
+                recursor: Some(RecMeta {
+                    num_params: p,
+                    num_indices: k,
+                    num_minors: m,
+                    constructors: view.constructors.iter().map(|c| c.name.clone()).collect(),
+                }),
+                constructor: None,
+            },
+        );
+        declared.push(view.recursor);
+        Ok(self.checked(d, declared))
+    }
+}
+
+fn clo_inst(this: &Elab, clo: &crate::engine::Clo, ctx: &Ctx) -> V {
+    this.inst(clo, var(ctx.depth()))
+}
+
+/// Names and implicitness for the leading binders of a Π telescope.
+fn mark_binders(t: &Tm, names: &[String], icit: &dyn Fn(usize) -> Icit) -> Tm {
+    fn go(t: &Tm, names: &[String], icit: &dyn Fn(usize) -> Icit, position: usize) -> Tm {
+        match t {
+            Tm::Pi(_, _, a, b) if position < names.len() => Tm::Pi(
+                names[position].clone(),
+                icit(position),
+                a.clone(),
+                Rc::new(go(b, names, icit, position + 1)),
+            ),
+            _ => t.clone(),
+        }
+    }
+    go(t, names, icit, 0)
+}

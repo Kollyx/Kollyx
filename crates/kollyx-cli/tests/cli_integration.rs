@@ -645,3 +645,23 @@ paper report {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_prove_checks_kxp_files_with_the_native_kernel() {
+    let arith = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../klx-proof/examples/arith.kxp");
+    let out = Command::new(kollyx_bin()).arg("prove").arg(&arith).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("add_comm"), "{stdout}");
+    assert!(stdout.contains("10 declaration(s)"), "{stdout}");
+
+    let tmp = fresh_tmp("klx_cli_prove");
+    let bad = tmp.join("bad.kxp");
+    fs::write(&bad, "inductive Nat : Type where\n  | zero : Nat\ntheorem t : Nat := missing\n").unwrap();
+    // A `.kxp` path alone selects `prove`.
+    let out = Command::new(kollyx_bin()).arg(&bad).output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(":3:20: error: unknown identifier `missing`"), "{stderr}");
+    let _ = fs::remove_dir_all(&tmp);
+}

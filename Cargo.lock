@@ -29,6 +29,7 @@ dependencies = [
  "klx-backend",
  "klx-eval",
  "klx-pdf",
+ "klx-proof",
  "klx-resolve",
  "klx-syntax",
 ]
@@ -47,6 +48,13 @@ version = "0.1.0"
 [[package]]
 name = "klx-pdf"
 version = "0.1.0"
+
+[[package]]
+name = "klx-proof"
+version = "0.1.0"
+dependencies = [
+ "klx-kernel",
+]
 
 [[package]]
 name = "klx-resolve"
