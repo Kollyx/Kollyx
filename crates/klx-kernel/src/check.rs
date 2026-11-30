@@ -8,13 +8,15 @@ use core::cell::RefCell;
 
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
-    nbe::{Closure, Env, TooDeep, Value, ValueKind, fresh, lazy},
+    nbe::{Closure, Env, TooDeep, Types, Value, ValueKind, fresh, lazy},
 };
 
 pub(crate) struct Checker<'a> {
     kernel: &'a mut Kernel,
     universe_params: usize,
     locals: Vec<Local>,
+    /// Types of `locals`, by de Bruijn level (for typed conversion).
+    local_types: Vec<Value>,
     env: Env,
     /// Inferred types of closed terms, by arena index. A closed term mentions
     /// no local, so its type is the same in every context of this call (whose
@@ -40,6 +42,7 @@ impl<'a> Checker<'a> {
             kernel,
             universe_params,
             locals: Vec::new(),
+            local_types: Vec::new(),
             env: Env::default(),
             closed_types: Vec::new(),
             closed_values: RefCell::new(Vec::new()),
@@ -275,12 +278,14 @@ impl<'a> Checker<'a> {
         value: Value,
         body: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.local_types.push(ty.clone());
         self.locals.push(Local { annotation, ty });
         let outer = core::mem::take(&mut self.env);
         self.env = outer.push(value);
         let result = body(self);
         self.env = outer;
         self.locals.pop();
+        self.local_types.pop();
         result
     }
 
@@ -352,7 +357,7 @@ impl<'a> Checker<'a> {
 
     fn convert(&self, term: TermId, left: &Value, right: &Value) -> Result<bool, Error> {
         self.kernel
-            .convert(left, right, self.locals.len())
+            .convert(&mut Types::new(&self.local_types), left, right)
             .map_err(|TooDeep| self.too_deep(term))
     }
 

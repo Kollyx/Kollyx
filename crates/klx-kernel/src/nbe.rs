@@ -1,4 +1,4 @@
-use alloc::{rc::Rc, string::String};
+use alloc::{rc::Rc, string::String, vec::Vec};
 use core::cell::OnceCell;
 
 use crate::{Kernel, Level, Term, TermId};
@@ -207,7 +207,7 @@ impl Kernel {
             }
             Term::Const { name, levels } => {
                 let levels = instantiate(levels, universes);
-                match self.globals[name].body {
+                match self.globals[name].transparent_body() {
                     Some(body) => self.eval(body, &Env::default(), &Some(levels))?,
                     None => Rc::new(ValueKind::Neutral(Rc::new(Neutral::Const {
                         name: name.clone(),
@@ -272,22 +272,34 @@ impl Kernel {
         Ok(self.alloc(term))
     }
 
+    /// Definitional equality of two values of the same type, in a context
+    /// whose variable types are `types` (by de Bruijn level).
+    ///
+    /// Besides β/δ/ζ (already done by evaluation) it applies η for functions
+    /// (`f ≡ λ x. f x`) and definitional proof irrelevance (two proofs of the
+    /// same proposition are equal). Both only ever add equalities between
+    /// well-typed values of the same type.
     pub(crate) fn convert(
         &self,
+        types: &mut Types<'_>,
         left: &Value,
         right: &Value,
-        binders: usize,
     ) -> Result<bool, TooDeep> {
         if Rc::ptr_eq(left, right) {
             return Ok(true);
         }
         self.enter()?;
-        let result = self.convert_step(left, right, binders);
+        let result = self.convert_step(types, left, right);
         self.leave();
         result
     }
 
-    fn convert_step(&self, left: &Value, right: &Value, binders: usize) -> Result<bool, TooDeep> {
+    fn convert_step(
+        &self,
+        types: &mut Types<'_>,
+        left: &Value,
+        right: &Value,
+    ) -> Result<bool, TooDeep> {
         let (left, right) = (self.force(left)?, self.force(right)?);
         if Rc::ptr_eq(&left, &right) {
             return Ok(true);
@@ -296,38 +308,53 @@ impl Kernel {
             (ValueKind::Sort(left), ValueKind::Sort(right)) => Ok(left.equivalent(right)),
             (ValueKind::Pi(left_domain, left_body), ValueKind::Pi(right_domain, right_body))
             | (ValueKind::Lam(left_domain, left_body), ValueKind::Lam(right_domain, right_body)) => {
-                if !self.convert(left_domain, right_domain, binders)? {
+                if !self.convert(types, left_domain, right_domain)? {
                     return Ok(false);
                 }
-                let var = fresh(binders);
+                let var = fresh(types.len());
                 let left = left_body.apply(self, var.clone())?;
                 let right = right_body.apply(self, var)?;
-                self.convert(&left, &right, binders + 1)
+                types.under(left_domain.clone(), |types| {
+                    self.convert(types, &left, &right)
+                })
             }
-            (ValueKind::Neutral(left), ValueKind::Neutral(right)) => {
-                self.convert_neutral(left, right, binders)
+            // η: a function equals the λ that applies it to its argument.
+            (ValueKind::Lam(domain, body), ValueKind::Neutral(function))
+            | (ValueKind::Neutral(function), ValueKind::Lam(domain, body)) => {
+                let var = fresh(types.len());
+                let applied_lam = body.apply(self, var.clone())?;
+                let applied_function = Rc::new(ValueKind::Neutral(Rc::new(Neutral::App(
+                    function.clone(),
+                    var,
+                ))));
+                types.under(domain.clone(), |types| {
+                    self.convert(types, &applied_lam, &applied_function)
+                })
             }
+            (ValueKind::Neutral(left), ValueKind::Neutral(right)) => Ok(self
+                .convert_neutral(types, left, right)?
+                || self.proofs_of_same_proposition(types, left, right)?),
             _ => Ok(false),
         }
     }
 
     fn convert_neutral(
         &self,
+        types: &mut Types<'_>,
         left: &Neutral,
         right: &Neutral,
-        binders: usize,
     ) -> Result<bool, TooDeep> {
         self.enter()?;
-        let result = self.convert_neutral_step(left, right, binders);
+        let result = self.convert_neutral_step(types, left, right);
         self.leave();
         result
     }
 
     fn convert_neutral_step(
         &self,
+        types: &mut Types<'_>,
         left: &Neutral,
         right: &Neutral,
-        binders: usize,
     ) -> Result<bool, TooDeep> {
         Ok(match (left, right) {
             (Neutral::Var(left), Neutral::Var(right)) => left == right,
@@ -349,11 +376,131 @@ impl Kernel {
                         .all(|(left, right)| left.equivalent(right))
             }
             (Neutral::App(left_head, left_arg), Neutral::App(right_head, right_arg)) => {
-                self.convert_neutral(left_head, right_head, binders)?
-                    && self.convert(left_arg, right_arg, binders)?
+                self.convert_neutral(types, left_head, right_head)?
+                    && self.convert(types, left_arg, right_arg)?
             }
             _ => false,
         })
+    }
+
+    /// Proof irrelevance: two neutral values are equal when their type is a
+    /// proposition and their types are equal. Tried only after structural
+    /// comparison failed, so the common path pays nothing.
+    fn proofs_of_same_proposition(
+        &self,
+        types: &mut Types<'_>,
+        left: &Neutral,
+        right: &Neutral,
+    ) -> Result<bool, TooDeep> {
+        let Some(left_ty) = self.neutral_type(types, left)? else {
+            return Ok(false);
+        };
+        if !self.is_proposition(types, &left_ty)? {
+            return Ok(false);
+        }
+        let Some(right_ty) = self.neutral_type(types, right)? else {
+            return Ok(false);
+        };
+        self.convert(types, &left_ty, &right_ty)
+    }
+
+    /// The type of a neutral value, or `None` if it cannot be determined
+    /// (which only disables proof irrelevance, never adds an equality).
+    fn neutral_type(&self, types: &Types<'_>, neutral: &Neutral) -> Result<Option<Value>, TooDeep> {
+        self.enter()?;
+        let result = self.neutral_type_step(types, neutral);
+        self.leave();
+        result
+    }
+
+    fn neutral_type_step(
+        &self,
+        types: &Types<'_>,
+        neutral: &Neutral,
+    ) -> Result<Option<Value>, TooDeep> {
+        Ok(match neutral {
+            Neutral::Var(level) => types.get(*level).cloned(),
+            Neutral::Const { name, levels } => match self.globals.get(name) {
+                Some(decl) => {
+                    let universes = (!levels.is_empty()).then(|| levels.clone());
+                    Some(self.eval(decl.ty, &Env::default(), &universes)?)
+                }
+                None => None,
+            },
+            Neutral::App(head, argument) => {
+                let Some(head_ty) = self.neutral_type(types, head)? else {
+                    return Ok(None);
+                };
+                match self.force(&head_ty)?.as_ref() {
+                    ValueKind::Pi(_, codomain) => Some(codomain.apply(self, argument.clone())?),
+                    _ => None,
+                }
+            }
+        })
+    }
+
+    /// Whether a type value is a proposition, i.e. its own type is `Prop`.
+    fn is_proposition(&self, types: &mut Types<'_>, ty: &Value) -> Result<bool, TooDeep> {
+        self.enter()?;
+        let result = self.is_proposition_step(types, ty);
+        self.leave();
+        result
+    }
+
+    fn is_proposition_step(&self, types: &mut Types<'_>, ty: &Value) -> Result<bool, TooDeep> {
+        let ty = self.force(ty)?;
+        match ty.as_ref() {
+            // `Sort u : Sort (u + 1)`, never `Prop`; a λ is not a type.
+            ValueKind::Sort(_) | ValueKind::Lam(..) => Ok(false),
+            // `Π x : A, B` is a proposition exactly when `B` is (impredicativity).
+            ValueKind::Pi(domain, codomain) => {
+                let body = codomain.apply(self, fresh(types.len()))?;
+                types.under(domain.clone(), |types| self.is_proposition(types, &body))
+            }
+            ValueKind::Neutral(neutral) => match self.neutral_type(types, neutral)? {
+                Some(sort) => Ok(matches!(
+                    self.force(&sort)?.as_ref(),
+                    ValueKind::Sort(level) if level.equivalent(&Level::Zero)
+                )),
+                None => Ok(false),
+            },
+            ValueKind::Lazy(_) => unreachable!("forced values are never lazy"),
+        }
+    }
+}
+
+/// Types of the variables in scope by de Bruijn level: the checker's locals,
+/// followed by the binders opened during one conversion.
+pub(crate) struct Types<'a> {
+    base: &'a [Value],
+    extra: Vec<Value>,
+}
+
+impl<'a> Types<'a> {
+    pub(crate) fn new(base: &'a [Value]) -> Self {
+        Self {
+            base,
+            extra: Vec::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.base.len() + self.extra.len()
+    }
+
+    fn get(&self, level: usize) -> Option<&Value> {
+        match level.checked_sub(self.base.len()) {
+            None => self.base.get(level),
+            Some(extra) => self.extra.get(extra),
+        }
+    }
+
+    /// Runs `body` with one more variable of type `ty` in scope.
+    fn under<T>(&mut self, ty: Value, body: impl FnOnce(&mut Self) -> T) -> T {
+        self.extra.push(ty);
+        let result = body(self);
+        self.extra.pop();
+        result
     }
 }
 

@@ -6,8 +6,11 @@
 //! In particular, the product lives in `Prop` whenever the codomain does.
 //!
 //! Universes compare by equality, without cumulativity. Conversion compares
-//! normal forms after beta, delta and zeta reduction, with proofs treated
-//! structurally. Definitions may refer to previously checked declarations.
+//! values after beta, delta (definitions only) and zeta reduction, with eta
+//! for functions and definitional proof irrelevance (two proofs of the same
+//! proposition are equal). Declarations are axioms, transparent definitions,
+//! or opaque theorems, and may refer to previously checked declarations; the
+//! kernel records which axioms each one depends on.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -20,7 +23,11 @@ mod nbe;
 
 pub use level::Level;
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
 use core::{
     cell::Cell,
     fmt,
@@ -102,10 +109,44 @@ pub(crate) fn stack_position() -> usize {
     core::hint::black_box(&marker) as *const u8 as usize
 }
 
+/// How a declaration takes part in definitional equality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclKind {
+    /// An assumption without a body.
+    Axiom,
+    /// A transparent definition, unfolded by δ-reduction.
+    Definition,
+    /// A proof of a proposition. Its body is checked but never unfolded:
+    /// by proof irrelevance, which proof was given cannot matter.
+    Theorem,
+}
+
+/// Public view of a checked declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeclInfo {
+    pub kind: DeclKind,
+    pub universe_params: usize,
+    pub ty: TermId,
+    pub body: Option<TermId>,
+}
+
 struct Declaration {
+    kind: DeclKind,
     universe_params: usize,
     ty: TermId,
     body: Option<TermId>,
+    /// Axioms this declaration depends on, transitively (an axiom lists itself).
+    axioms: BTreeSet<String>,
+}
+
+impl Declaration {
+    /// The body δ-reduction may unfold: only definitions are transparent.
+    fn transparent_body(&self) -> Option<TermId> {
+        match self.kind {
+            DeclKind::Definition => self.body,
+            DeclKind::Axiom | DeclKind::Theorem => None,
+        }
+    }
 }
 
 impl Kernel {
@@ -247,7 +288,7 @@ impl Kernel {
         universe_params: usize,
         ty: TermId,
     ) -> Result<(), Error> {
-        self.declare(name.into(), universe_params, ty, None)
+        self.declare(name.into(), DeclKind::Axiom, universe_params, ty, None)
     }
 
     /// Checks a transparent definition before adding its name to the environment.
@@ -258,12 +299,54 @@ impl Kernel {
         ty: TermId,
         body: TermId,
     ) -> Result<(), Error> {
-        self.declare(name.into(), universe_params, ty, Some(body))
+        self.declare(
+            name.into(),
+            DeclKind::Definition,
+            universe_params,
+            ty,
+            Some(body),
+        )
+    }
+
+    /// Checks a proof of a proposition (`ty : Prop`) and records it as an
+    /// opaque theorem: its proof is never unfolded during conversion.
+    pub fn declare_theorem(
+        &mut self,
+        name: impl Into<String>,
+        universe_params: usize,
+        ty: TermId,
+        proof: TermId,
+    ) -> Result<(), Error> {
+        self.declare(
+            name.into(),
+            DeclKind::Theorem,
+            universe_params,
+            ty,
+            Some(proof),
+        )
+    }
+
+    /// A checked declaration, if `name` is in the environment.
+    pub fn declaration(&self, name: &str) -> Option<DeclInfo> {
+        self.globals.get(name).map(|decl| DeclInfo {
+            kind: decl.kind,
+            universe_params: decl.universe_params,
+            ty: decl.ty,
+            body: decl.body,
+        })
+    }
+
+    /// The axioms `name` depends on, transitively through its type and body
+    /// (an axiom depends on itself). Empty for declarations proved from no
+    /// assumptions.
+    pub fn axioms_of(&self, name: &str) -> Option<&BTreeSet<String>> {
+        self.globals.get(name).map(|decl| &decl.axioms)
     }
 
     fn declare(
         &mut self,
         name: String,
+        kind: DeclKind,
         universe_params: usize,
         ty: TermId,
         body: Option<TermId>,
@@ -277,19 +360,65 @@ impl Kernel {
         }
 
         let mut checker = check::Checker::new(self, universe_params);
-        match body {
-            Some(body) => checker.check_closed(body, ty)?,
-            None => checker.infer_sort(ty).map(|_| ())?,
+        let level = checker.infer_sort(ty)?;
+        if let Some(body) = body {
+            checker.check_closed(body, ty)?;
+        }
+        if kind == DeclKind::Theorem && !level.equivalent(&Level::Zero) {
+            return Err(Error {
+                term: ty,
+                kind: ErrorKind::TheoremNotProp {
+                    name,
+                    level: alloc::format!("{level}"),
+                },
+                context: Vec::new(),
+            });
+        }
+
+        let mut axioms = self.axioms_mentioned(ty);
+        if let Some(body) = body {
+            axioms.extend(self.axioms_mentioned(body));
+        }
+        if kind == DeclKind::Axiom {
+            axioms.insert(name.clone());
         }
         self.globals.insert(
             name,
             Declaration {
+                kind,
                 universe_params,
                 ty,
                 body,
+                axioms,
             },
         );
         Ok(())
+    }
+
+    /// Axioms behind every constant mentioned in a checked `term`. Walks the
+    /// arena iteratively (terms may be deep) and visits shared subterms once.
+    fn axioms_mentioned(&self, term: TermId) -> BTreeSet<String> {
+        let mut axioms = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = alloc::vec![term];
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id.index) {
+                continue;
+            }
+            match self.checked_term(id) {
+                Term::Var(_) | Term::Sort(_) => {}
+                Term::Const { name, .. } => {
+                    if let Some(decl) = self.globals.get(name) {
+                        axioms.extend(decl.axioms.iter().cloned());
+                    }
+                }
+                Term::Pi { domain, codomain } => pending.extend([*domain, *codomain]),
+                Term::Lam { domain, body } => pending.extend([*domain, *body]),
+                Term::App { function, argument } => pending.extend([*function, *argument]),
+                Term::Let { ty, value, body } => pending.extend([*ty, *value, *body]),
+            }
+        }
+        axioms
     }
 
     fn checked_term(&self, id: TermId) -> &Term {
@@ -341,6 +470,11 @@ pub enum ErrorKind {
         stack_budget: usize,
         max_depth: usize,
     },
+    /// A theorem must state a proposition (its type lives in `Prop`).
+    TheoremNotProp {
+        name: String,
+        level: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -379,6 +513,11 @@ impl fmt::Display for Error {
             ErrorKind::TypeMismatch { expected, found } => {
                 write!(f, "type mismatch: expected {expected}, found {found}")?;
             }
+            ErrorKind::TheoremNotProp { name, level } => write!(
+                f,
+                "theorem `{name}` must state a proposition, but its type lives in Sort({level}); \
+                 declare it with `define` instead"
+            )?,
         }
         if !self.context.is_empty() {
             f.write_str("\nLocal context (types in declaration scope):")?;

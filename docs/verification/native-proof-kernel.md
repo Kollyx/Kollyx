@@ -18,7 +18,19 @@ Here `Type` denotes `Type 0`. The function returns `x` at its original type `A`.
 
 The kernel stores `Var`, `Sort`, `Pi`, `Lam`, `App`, `Let`, and `Const` in an arena. Each `TermId` belongs to the `Kernel` that allocated it. Variables use de Bruijn indices in syntax, so `Var(0)` refers to the innermost binder. Evaluation uses de Bruijn levels, and readback converts them to indices.
 
-`Pi` represents dependent function types. Lambdas carry domain annotations, `Let` carries a type annotation, and `Const` supplies its universe arguments explicitly. The environment checks the type of each axiom and the type and body of each transparent definition before adding it. Axioms are assumptions. Definitions may refer to earlier declarations.
+`Pi` represents dependent function types. Lambdas carry domain annotations, `Let` carries a type annotation, and `Const` supplies its universe arguments explicitly.
+
+## Declarations
+
+| Method | Kind | Unfolded by δ | Requirement |
+| --- | --- | --- | --- |
+| `declare_axiom(name, params, ty)` | `DeclKind::Axiom` | — (no body) | `ty` is a type |
+| `define(name, params, ty, body)` | `DeclKind::Definition` | yes | `body : ty` |
+| `declare_theorem(name, params, ty, proof)` | `DeclKind::Theorem` | never | `proof : ty` and `ty : Prop` (`TheoremNotProp` otherwise) |
+
+Every declaration is checked before its name enters the environment, may refer only to earlier declarations, and a rejected declaration leaves the environment unchanged. Theorems are opaque: their proofs are never unfolded during conversion, which keeps checking fast, and by proof irrelevance which proof was given cannot matter.
+
+`declaration(name)` returns a `DeclInfo` (kind, universe parameters, type, and body). `axioms_of(name)` returns the axioms the declaration depends on, transitively through its type, its body, and the declarations they mention; an axiom depends on itself, and a theorem proved from no assumptions depends on none beyond those in its statement. This is the information `@formal` reports as *axiom-dependent*.
 
 ## Universes and conversion
 
@@ -31,7 +43,10 @@ The kernel stores `Var`, `Sort`, `Pi`, `Lam`, `App`, `Let`, and `Const` in an ar
 
 `imax(u, v)` is zero when `v` is zero and `max(u, v)` otherwise. A proposition can therefore quantify over any universe and remain in `Prop`, including when the codomain's level becomes zero after instantiation. Universe levels support parameters, successor, maximum, and `imax`. Equality compares the levels under every assignment of natural numbers to their parameters. Conversion has no cumulativity.
 
-Normalization by evaluation (NbE) computes normal forms using β-reduction for function application, δ-reduction for transparent definitions, and ζ-reduction for `let` bindings. Conversion compares proofs structurally after reduction.
+Normalization by evaluation (NbE) computes normal forms using β-reduction for function application, δ-reduction for transparent definitions, and ζ-reduction for `let` bindings. Conversion (definitional equality) compares the resulting values and adds two rules:
+
+- **η for functions.** `f ≡ λ x. f x`, in either direction and under binders.
+- **Definitional proof irrelevance.** Two values whose type is a proposition are equal when their types are equal: any two proofs `p q : P` with `P : Prop` are interchangeable, also inside dependent types (`B p ≡ B q`). Values of a `Type`, and proofs of different propositions, keep their identity. To apply the rule, conversion tracks the types of the variables in scope and infers the types of stuck terms; it is tried only after structural comparison fails, so the common path is unaffected.
 
 ## Checking Proof Terms
 
@@ -77,14 +92,7 @@ Checking is linear in the nesting depth of a term:
 | 3 200 | ≈ 2.29 ms | ≈ 3.16 ms | ≈ 5.90 ms | ≈ 3.34 ms |
 | 6 400 | ≈ 5.05 ms | ≈ 6.26 ms | ≈ 12.6 ms | ≈ 6.80 ms |
 
-Run them with:
-
-```bash
-cargo run --release -p klx-kernel --example bench_vs_lean
-lean crates/klx-kernel/examples/bench_vs_lean.lean
-```
-
-These are micro-benchmarks of a small fragment. Lean's kernel also handles inductive types, η and proof irrelevance, native `Nat` arithmetic, and hash-consed sharing of terms, which this kernel does not have yet, and in Lean most checking time is spent in the elaborator and tactics rather than the kernel. They show the kernels are in the same performance class, not which is faster on real developments.
+These are micro-benchmarks of a small fragment. Lean's kernel also handles inductive types, native `Nat` arithmetic, and hash-consed sharing of terms, which this kernel does not have yet, and in Lean most checking time is spent in the elaborator and tactics rather than the kernel. They show the kernels are in the same performance class, not which is faster on real developments.
 
 ## Test Coverage
 
@@ -92,9 +100,7 @@ The tests cover identity, modus ponens, hypothetical syllogism, reduction throug
 
 The depth tests build five shapes of deep terms (nested applications, lambdas, products, `let` chains, and chains of definitions unfolded by δ). On a 1 MiB stack, terms 40 levels deep check under the default budget, terms 3 000 levels deep fail with `DepthExceeded` instead of overflowing, and a raised budget on a larger stack admits deeper terms. A scaling test checks that all five shapes at 3 000 levels stay fast, and another checks that a dependent result type (`f : Π x, B x` applied to `id P p`) still evaluates the deferred argument and rejects `B q`. A cache test reuses a closed subterm at top level and under a binder, checks that a failing subterm is reported every time, and that universe parameters are re-checked on every call.
 
-One current limit is pinned by a test:
-
-- **No η-rule.** A function `f` and its expansion `λ x. f x` are not definitionally equal; β still identifies them once applied to an argument.
+Conversion tests cover η (one- and two-argument expansions, in both directions, and distinct functions staying distinct) and proof irrelevance (equal proofs of one proposition, inside a dependent family, under η for proofs of implications, while elements of a `Type` and proofs of different propositions stay distinct). Declaration tests cover opaque theorems (not unfolded by `normalize`, still equal to other proofs, rejected when the statement is not a proposition or the proof is wrong) and transitive axiom tracking through types, bodies, and other declarations.
 
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 

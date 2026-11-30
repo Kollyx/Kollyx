@@ -1,4 +1,8 @@
-use klx_kernel::{DEFAULT_MAX_DEPTH, DEFAULT_STACK_BUDGET, ErrorKind, Kernel, Level, Term, TermId};
+use std::collections::BTreeSet;
+
+use klx_kernel::{
+    DEFAULT_MAX_DEPTH, DEFAULT_STACK_BUDGET, DeclKind, ErrorKind, Kernel, Level, Term, TermId,
+};
 
 fn sort(kernel: &mut Kernel, level: Level) -> TermId {
     kernel.alloc(Term::Sort(level))
@@ -264,26 +268,6 @@ fn rejects_type_in_type_and_implicit_cumulativity() {
 }
 
 #[test]
-fn conversion_keeps_distinct_proofs_distinct_in_dependent_types() {
-    let mut kernel = Kernel::new();
-    let prop = sort(&mut kernel, Level::Zero);
-    kernel.declare_axiom("P", 0, prop).unwrap();
-    let proposition = constant(&mut kernel, "P", vec![]);
-    kernel.declare_axiom("p", 0, proposition).unwrap();
-    kernel.declare_axiom("q", 0, proposition).unwrap();
-    let p = constant(&mut kernel, "p", vec![]);
-    let q = constant(&mut kernel, "q", vec![]);
-    assert!(!kernel.definitionally_equal(p, q, 0).unwrap());
-
-    let family_ty = pi(&mut kernel, proposition, prop);
-    kernel.declare_axiom("Family", 0, family_ty).unwrap();
-    let family = constant(&mut kernel, "Family", vec![]);
-    let left = app(&mut kernel, family, p);
-    let right = app(&mut kernel, family, q);
-    assert!(!kernel.definitionally_equal(left, right, 0).unwrap());
-}
-
-#[test]
 fn rejects_bad_terms_and_reports_the_local_context() {
     let mut kernel = Kernel::new();
     let prop = sort(&mut kernel, Level::Zero);
@@ -388,29 +372,94 @@ fn rejects_out_of_range_universe_arguments_and_declarations() {
     );
 }
 
-/// Documents current behaviour: conversion has no η-rule, so a function and
-/// its η-expansion are different. Flip this test when η is added.
+/// η: a function equals its expansion `λ x. f x`, in both directions and
+/// under binders. `A : Type` keeps proof irrelevance out of the picture.
 #[test]
-fn conversion_has_no_eta_rule_yet() {
+fn conversion_has_eta_for_functions() {
+    let mut kernel = Kernel::new();
+    let type0 = sort(&mut kernel, Level::Zero.succ());
+    kernel.declare_axiom("A", 0, type0).unwrap();
+    let a = constant(&mut kernel, "A", vec![]);
+    let a_to_a = pi(&mut kernel, a, a);
+    kernel.declare_axiom("f", 0, a_to_a).unwrap();
+    kernel.declare_axiom("g", 0, a_to_a).unwrap();
+    let f = constant(&mut kernel, "f", vec![]);
+    let g = constant(&mut kernel, "g", vec![]);
+
+    let [v0, v1] = vars(&mut kernel);
+    let f_x = app(&mut kernel, f, v0);
+    let expanded = lam(&mut kernel, a, f_x);
+    kernel.check(expanded, a_to_a, 0).unwrap();
+    assert!(kernel.definitionally_equal(f, expanded, 0).unwrap());
+    assert!(kernel.definitionally_equal(expanded, f, 0).unwrap());
+    // Different functions stay different after expansion.
+    assert!(!kernel.definitionally_equal(g, expanded, 0).unwrap());
+
+    // Two-argument expansion: `h ≡ λ x y. h x y`.
+    let a_to_a_to_a = pi(&mut kernel, a, a_to_a);
+    kernel.declare_axiom("h", 0, a_to_a_to_a).unwrap();
+    let h = constant(&mut kernel, "h", vec![]);
+    let h_x = app(&mut kernel, h, v1);
+    let h_x_y = app(&mut kernel, h_x, v0);
+    let inner = lam(&mut kernel, a, h_x_y);
+    let expanded_twice = lam(&mut kernel, a, inner);
+    assert!(kernel.definitionally_equal(h, expanded_twice, 0).unwrap());
+    // `λ x. h x ≡ h` (η on the partially applied function).
+    let h_v0 = app(&mut kernel, h, v0);
+    let partially = lam(&mut kernel, a, h_v0);
+    assert!(kernel.definitionally_equal(partially, h, 0).unwrap());
+}
+
+/// Definitional proof irrelevance: proofs of the same proposition are equal,
+/// also inside dependent types; values of a `Type` are not, and proofs of
+/// different propositions are not.
+#[test]
+fn proofs_of_the_same_proposition_are_definitionally_equal() {
     let mut kernel = Kernel::new();
     let prop = sort(&mut kernel, Level::Zero);
+    let type0 = sort(&mut kernel, Level::Zero.succ());
     kernel.declare_axiom("P", 0, prop).unwrap();
-    let p = constant(&mut kernel, "P", vec![]);
-    let p_to_p = pi(&mut kernel, p, p);
-    kernel.declare_axiom("f", 0, p_to_p).unwrap();
-    let f = constant(&mut kernel, "f", vec![]);
+    kernel.declare_axiom("Q", 0, prop).unwrap();
+    let proposition = constant(&mut kernel, "P", vec![]);
+    let other = constant(&mut kernel, "Q", vec![]);
+    kernel.declare_axiom("p", 0, proposition).unwrap();
+    kernel.declare_axiom("q", 0, proposition).unwrap();
+    kernel.declare_axiom("r", 0, other).unwrap();
+    let p = constant(&mut kernel, "p", vec![]);
+    let q = constant(&mut kernel, "q", vec![]);
+    let r = constant(&mut kernel, "r", vec![]);
+    assert!(kernel.definitionally_equal(p, q, 0).unwrap());
+    assert!(!kernel.definitionally_equal(p, r, 0).unwrap());
 
-    let [v0] = vars(&mut kernel);
-    let f_x = app(&mut kernel, f, v0);
-    let expanded = lam(&mut kernel, p, f_x);
-    kernel.check(expanded, p_to_p, 0).unwrap();
-    assert!(!kernel.definitionally_equal(f, expanded, 0).unwrap());
-    // β still identifies the expansion applied to an argument with `f` applied to it.
-    kernel.declare_axiom("x", 0, p).unwrap();
-    let x = constant(&mut kernel, "x", vec![]);
-    let left = app(&mut kernel, expanded, x);
-    let right = app(&mut kernel, f, x);
+    let family_ty = pi(&mut kernel, proposition, prop);
+    kernel.declare_axiom("Family", 0, family_ty).unwrap();
+    let family = constant(&mut kernel, "Family", vec![]);
+    let left = app(&mut kernel, family, p);
+    let right = app(&mut kernel, family, q);
     assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+
+    // Proofs of an implication are functions: irrelevance applies under η.
+    let p_to_p = pi(&mut kernel, proposition, proposition);
+    kernel.declare_axiom("k", 0, p_to_p).unwrap();
+    let k = constant(&mut kernel, "k", vec![]);
+    let [v0] = vars(&mut kernel);
+    let identity = lam(&mut kernel, proposition, v0);
+    assert!(kernel.definitionally_equal(k, identity, 0).unwrap());
+
+    // Elements of a `Type` keep their identity.
+    kernel.declare_axiom("X", 0, type0).unwrap();
+    let x_ty = constant(&mut kernel, "X", vec![]);
+    kernel.declare_axiom("a", 0, x_ty).unwrap();
+    kernel.declare_axiom("b", 0, x_ty).unwrap();
+    let a = constant(&mut kernel, "a", vec![]);
+    let b = constant(&mut kernel, "b", vec![]);
+    assert!(!kernel.definitionally_equal(a, b, 0).unwrap());
+    let x_family_ty = pi(&mut kernel, x_ty, prop);
+    kernel.declare_axiom("XFamily", 0, x_family_ty).unwrap();
+    let x_family = constant(&mut kernel, "XFamily", vec![]);
+    let left = app(&mut kernel, x_family, a);
+    let right = app(&mut kernel, x_family, b);
+    assert!(!kernel.definitionally_equal(left, right, 0).unwrap());
 }
 
 /// Rust's default stack size on WebAssembly.
@@ -622,7 +671,9 @@ fn dependent_result_types_use_the_deferred_argument() {
     let id_body = bind(&mut kernel, &[sort_u, v0], v0, lam);
     kernel.define("id", 1, id_ty, id_body).unwrap();
 
-    kernel.declare_axiom("P", 0, prop).unwrap();
+    // `P : Type` (not a proposition), so `p` and `q` are not proof-irrelevant.
+    let type0 = sort(&mut kernel, Level::Zero.succ());
+    kernel.declare_axiom("P", 0, type0).unwrap();
     let p_ty = constant(&mut kernel, "P", vec![]);
     kernel.declare_axiom("p", 0, p_ty).unwrap();
     kernel.declare_axiom("q", 0, p_ty).unwrap();
@@ -636,7 +687,7 @@ fn dependent_result_types_use_the_deferred_argument() {
 
     let p = constant(&mut kernel, "p", vec![]);
     let q = constant(&mut kernel, "q", vec![]);
-    let id = constant(&mut kernel, "id", vec![Level::Zero]);
+    let id = constant(&mut kernel, "id", vec![Level::Zero.succ()]);
     let id_p = app(&mut kernel, id, p_ty);
     let id_p_p = app(&mut kernel, id_p, p);
     let f = constant(&mut kernel, "f", vec![]);
@@ -701,4 +752,99 @@ fn closed_term_caches_do_not_change_results() {
         kernel.infer(sort_param, 0).unwrap_err().kind,
         ErrorKind::UnboundUniverse(0)
     );
+}
+
+fn names(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+/// Theorems are checked like definitions but never unfolded, and they must
+/// state a proposition. A rejected theorem leaves the environment unchanged.
+#[test]
+fn theorems_are_opaque_and_must_state_propositions() {
+    let mut kernel = Kernel::new();
+    let prop = sort(&mut kernel, Level::Zero);
+    let type0 = sort(&mut kernel, Level::Zero.succ());
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p_ty = constant(&mut kernel, "P", vec![]);
+    kernel.declare_axiom("p", 0, p_ty).unwrap();
+    let p = constant(&mut kernel, "p", vec![]);
+
+    kernel.declare_theorem("t", 0, p_ty, p).unwrap();
+    kernel.define("d", 0, p_ty, p).unwrap();
+    let info = kernel.declaration("t").unwrap();
+    assert_eq!(info.kind, DeclKind::Theorem);
+    assert_eq!((info.ty, info.body), (p_ty, Some(p)));
+    assert_eq!(kernel.declaration("d").unwrap().kind, DeclKind::Definition);
+    assert_eq!(kernel.declaration("p").unwrap().kind, DeclKind::Axiom);
+    assert!(kernel.declaration("missing").is_none());
+
+    // δ unfolds the definition but not the theorem…
+    let t = constant(&mut kernel, "t", vec![]);
+    let d = constant(&mut kernel, "d", vec![]);
+    let normal = kernel.normalize(d, 0).unwrap();
+    assert_eq!(kernel.term(normal), kernel.term(p));
+    let normal = kernel.normalize(t, 0).unwrap();
+    assert_eq!(kernel.term(normal), kernel.term(t));
+    // …and proof irrelevance still identifies it with any other proof of `P`.
+    assert!(kernel.definitionally_equal(t, p, 0).unwrap());
+
+    // The statement must be a proposition.
+    kernel.declare_axiom("A", 0, type0).unwrap();
+    let a_ty = constant(&mut kernel, "A", vec![]);
+    kernel.declare_axiom("a", 0, a_ty).unwrap();
+    let a = constant(&mut kernel, "a", vec![]);
+    let error = kernel.declare_theorem("bad", 0, a_ty, a).unwrap_err();
+    assert!(
+        matches!(error.kind, ErrorKind::TheoremNotProp { .. }),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("must state a proposition"));
+    assert!(kernel.declaration("bad").is_none());
+    // A wrong proof is a type error, as for definitions.
+    let error = kernel.declare_theorem("wrong", 0, p_ty, a).unwrap_err();
+    assert!(matches!(error.kind, ErrorKind::TypeMismatch { .. }));
+}
+
+/// `axioms_of` lists the axioms a declaration depends on, through its type,
+/// its body, and other declarations — what `@formal` reports as
+/// axiom-dependent.
+#[test]
+fn tracks_the_axioms_a_declaration_depends_on() {
+    let mut kernel = Kernel::new();
+    let prop = sort(&mut kernel, Level::Zero);
+    let sort_u = sort(&mut kernel, Level::Param(0));
+    let [v0, v1] = vars(&mut kernel);
+    let id_ty = bind(&mut kernel, &[sort_u, v0], v1, pi);
+    let id_body = bind(&mut kernel, &[sort_u, v0], v0, lam);
+    kernel.define("id", 1, id_ty, id_body).unwrap();
+    assert_eq!(kernel.axioms_of("id"), Some(&BTreeSet::new()));
+
+    kernel.declare_axiom("P", 0, prop).unwrap();
+    let p_ty = constant(&mut kernel, "P", vec![]);
+    kernel.declare_axiom("p", 0, p_ty).unwrap();
+    assert_eq!(kernel.axioms_of("P"), Some(&names(&["P"])));
+    assert_eq!(kernel.axioms_of("p"), Some(&names(&["P", "p"])));
+
+    // A theorem proved with `id P p` depends on `P` and `p`, not on `id`.
+    let id = constant(&mut kernel, "id", vec![Level::Zero]);
+    let id_p = app(&mut kernel, id, p_ty);
+    let p = constant(&mut kernel, "p", vec![]);
+    let proof = app(&mut kernel, id_p, p);
+    kernel.declare_theorem("t", 0, p_ty, proof).unwrap();
+    assert_eq!(kernel.axioms_of("t"), Some(&names(&["P", "p"])));
+
+    // Dependencies propagate through other declarations.
+    let t = constant(&mut kernel, "t", vec![]);
+    kernel.define("u", 0, p_ty, t).unwrap();
+    assert_eq!(kernel.axioms_of("u"), Some(&names(&["P", "p"])));
+
+    // `P → P` is provable from no axiom other than `P` in its statement.
+    let p_to_p = pi(&mut kernel, p_ty, p_ty);
+    let identity = lam(&mut kernel, p_ty, v0);
+    kernel
+        .declare_theorem("self_implication", 0, p_to_p, identity)
+        .unwrap();
+    assert_eq!(kernel.axioms_of("self_implication"), Some(&names(&["P"])));
+    assert_eq!(kernel.axioms_of("missing"), None);
 }
