@@ -33,7 +33,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`prove`](prove.md) | | Check a `.kxp` proof file with the native kernel. |
 | [`graph`](graph.md) | | Print the theorem dependency graph. |
 | [`doctor`](doctor.md) | | Check project spec, native proof cache, and external tools on `PATH`. |
-| `lsp` | | Run the built-in Language Server Protocol server over stdio (`.klx` and `.kxp`). |
+| [`lsp`](lsp.md) | | Run the built-in Language Server Protocol server over stdio (`.klx` and `.kxp`). |
 
 ## Sources and reproducibility
 
