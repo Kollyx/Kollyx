@@ -71,6 +71,8 @@ pub struct BuildPlan {
     pub native_proofs: BTreeMap<std::path::PathBuf, klx_proof::CheckedFile>,
     pub verify_suites: Vec<VerifySuiteIr>,
     pub source_blocks: BTreeMap<String, Vec<SourceSpec>>,
+    pub data_entries: BTreeMap<String, DataEntryIr>,
+    pub compute_artifacts: BTreeMap<String, ComputeArtifactIr>,
     pub targets: Vec<TargetIr>,
     /// Named TeX fragments (`@name = some_template(...);` or `@name = ```tex ...```;`),
     /// spliced into inputs wherever `\klxuse{name}` appears.
@@ -86,6 +88,26 @@ pub struct FragmentIr {
     pub name: String,
     pub tex: String,
     pub file: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataEntryIr {
+    pub id: String,
+    pub path: String,
+    pub expected_blake3: Option<String>,
+    pub actual_blake3: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputeArtifactIr {
+    pub name: String,
+    pub kind: String,
+    pub cache_key: String,
+    pub cache_hit: bool,
+    pub inputs: Vec<String>,
+    pub tex: String,
     pub span: Span,
 }
 

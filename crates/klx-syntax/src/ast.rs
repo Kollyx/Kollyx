@@ -30,6 +30,8 @@ pub enum Stmt {
     Package(PackageDecl),
     Dependencies(DependenciesBlock),
     Sources(SourceBlock),
+    Data(DataBlock),
+    Compute(ComputeBlock),
     Target(TargetBlock),
     For(ForStmt),
     If(IfStmt),
@@ -224,6 +226,28 @@ pub struct SourceEntry {
     pub id: String,
     pub chain: Vec<ProviderEndpoint>,
     pub modifiers: Vec<Modifier>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataBlock {
+    pub name: String,
+    pub entries: Vec<DataEntry>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataEntry {
+    pub id: String,
+    pub path: Expr,
+    pub expected_blake3: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputeBlock {
+    pub name: String,
+    pub body: Vec<BodyItem>,
     pub span: Span,
 }
 

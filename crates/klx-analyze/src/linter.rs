@@ -510,6 +510,16 @@ fn collect_vars_in_stmt(
                 collect_vars_in_expr(&kv.value, referenced);
             }
         }
+        Stmt::Data(d) => {
+            for entry in &d.entries {
+                collect_vars_in_expr(&entry.path, referenced);
+            }
+        }
+        Stmt::Compute(c) => {
+            for item in &c.body {
+                collect_vars_in_body_item(item, declared, referenced);
+            }
+        }
         Stmt::Target(t) => {
             for item in &t.body {
                 collect_vars_in_body_item(item, declared, referenced);

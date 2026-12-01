@@ -193,6 +193,12 @@ impl Parser {
             }
             TokenKind::AtIdent(_) => self.parse_var_decl().map(Stmt::VarDecl),
             TokenKind::Sources => self.parse_sources().map(Stmt::Sources),
+            TokenKind::Ident(name) if name == "data" && !self.is_call_stmt_ahead() => {
+                self.parse_data_block().map(Stmt::Data)
+            }
+            TokenKind::Ident(name) if name == "compute" && !self.is_call_stmt_ahead() => {
+                self.parse_compute_block().map(Stmt::Compute)
+            }
             TokenKind::Paper
             | TokenKind::Extract
             | TokenKind::Anthology
@@ -531,6 +537,79 @@ impl Parser {
         Ok(SourceBlock {
             name,
             entries,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_data_block(&mut self) -> Result<DataBlock, Diagnostic> {
+        let start = self.advance().span; // data
+        let name = if let TokenKind::Ident(_) = self.current().kind {
+            self.expect_ident("expected data block name")?
+        } else {
+            "default".to_string()
+        };
+        self.expect(&TokenKind::LBrace, "expected `{` after `data`")?;
+        let mut entries = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let doc_start = self.current().span.start;
+            self.attach_doc(doc_start);
+            let estart = self.current().span;
+            let id = self.expect_ident("expected entry identifier in `data` block")?;
+            self.expect(&TokenKind::Assign, "expected `=` after data entry identifier")?;
+            let path = self.parse_expr()?;
+            let mut expected_blake3 = None;
+            while self.eat(&TokenKind::Bang) {
+                let mod_name =
+                    self.expect_ident("expected modifier name after `!` (expected `blake3`)")?;
+                if mod_name == "blake3" {
+                    self.expect(&TokenKind::LParen, "expected `(` after `!blake3`")?;
+                    let digest =
+                        self.expect_string("expected hex BLAKE3 string inside `!blake3(\"...\")`")?;
+                    self.expect(&TokenKind::RParen, "expected `)` after `!blake3(...)`")?;
+                    expected_blake3 = Some(digest);
+                } else {
+                    return Err(Diagnostic::error(
+                        "E0105",
+                        &self.file,
+                        self.current().span,
+                        format!("unknown data modifier `!{}` (supported: `!blake3(\"...\")`)", mod_name),
+                    ));
+                }
+            }
+            let eend = self
+                .expect(&TokenKind::Semi, "expected `;` after data entry")?
+                .span;
+            entries.push(DataEntry {
+                id,
+                path,
+                expected_blake3,
+                span: estart.merge(eend),
+            });
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `data` block")?
+            .span;
+        Ok(DataBlock {
+            name,
+            entries,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_compute_block(&mut self) -> Result<ComputeBlock, Diagnostic> {
+        let start = self.advance().span; // compute
+        let name = self.expect_ident("expected compute block identifier")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `compute` block")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_body_item()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `compute` block")?
+            .span;
+        Ok(ComputeBlock {
+            name,
+            body,
             span: start.merge(end),
         })
     }

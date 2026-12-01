@@ -1,3 +1,4 @@
+pub mod blake3;
 pub mod hir;
 pub mod typed;
 pub mod quantity;
@@ -11,9 +12,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use klx_syntax::{
-    parse_str, suggest_closest, BinaryOp, BodyItem, CallStmt, Diagnostic, Expr, FnDecl, ForStmt,
-    FormalDecl, IfStmt, KvPair, MacroDecl, Modifier, PackageDecl, PreludeBlock, Program,
-    ScopedItem, SourceBlock, Span, Stmt, TargetBlock, TargetKind, TemplateDecl, VerifyDecl,
+    parse_str, suggest_closest, BinaryOp, BodyItem, CallStmt, ComputeBlock, DataBlock,
+    Diagnostic, Expr, FnDecl, ForStmt, FormalDecl, IfStmt, KvPair, MacroDecl, Modifier,
+    PackageDecl, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt, TargetBlock,
+    TargetKind, TemplateDecl, VerifyDecl,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -909,6 +911,8 @@ impl Evaluator {
             Stmt::Package(p) => self.eval_package(p)?,
             Stmt::Dependencies(d) => self.eval_dependencies(d)?,
             Stmt::Sources(s) => self.eval_sources(s),
+            Stmt::Data(d) => self.eval_data(d)?,
+            Stmt::Compute(c) => self.eval_compute(c)?,
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
             Stmt::If(i) | Stmt::When(i) => self.eval_top_if(i, ns)?,
@@ -1052,6 +1056,8 @@ impl Evaluator {
             Stmt::Verify(v) => ("verify", v.name.clone(), v.span.start),
             Stmt::Package(p) => ("package", p.name.clone(), p.span.start),
             Stmt::Sources(s) => ("sources", s.name.clone(), s.span.start),
+            Stmt::Data(d) => ("data", d.name.clone(), d.span.start),
+            Stmt::Compute(c) => ("compute", c.name.clone(), c.span.start),
             Stmt::Target(t) => (t.kind.as_str(), t.name.clone(), t.span.start),
             Stmt::FnDef(f) => ("fn", signature(&f.name, &f.params), f.span.start),
             Stmt::MacroDef(m) => ("macro", signature(&m.name, &m.params), m.span.start),
@@ -1609,6 +1615,235 @@ impl Evaluator {
             });
         }
         self.plan.source_blocks.insert(s.name.clone(), specs);
+    }
+
+    fn eval_data(&mut self, d: &DataBlock) -> Result<(), Diagnostic> {
+        let mut map_entries = BTreeMap::new();
+        for entry in &d.entries {
+            self.record_item_doc("data", format!("{}.{}", d.name, entry.id), entry.span.start);
+            let rel_path = self.eval_expr(&entry.path)?.as_string();
+            let full_path = self.base_dir.join(&rel_path);
+            let bytes = fs::read(&full_path).map_err(|e| {
+                Diagnostic::error(
+                    "E0501",
+                    &self.cur_file,
+                    entry.span,
+                    format!(
+                        "data entry `{}.{}` could not read `{}`: {}",
+                        d.name, entry.id, rel_path, e
+                    ),
+                )
+            })?;
+            let actual_blake3 = blake3::blake3_hex(&bytes);
+            if let Some(expected) = &entry.expected_blake3 {
+                if !actual_blake3.eq_ignore_ascii_case(expected) {
+                    return Err(Diagnostic::error(
+                        "E0502",
+                        &self.cur_file,
+                        entry.span,
+                        format!(
+                            "data integrity check failed for `{}.{}` (`{}`): expected BLAKE3 `{}`, got `{}`",
+                            d.name, entry.id, rel_path, expected, actual_blake3
+                        ),
+                    )
+                    .with_label("data file changed silently")
+                    .with_hint("restore the original data file or update `!blake3(\"...\")`"));
+                }
+            }
+
+            let qualified = format!("{}.{}", d.name, entry.id);
+            let ir = DataEntryIr {
+                id: qualified.clone(),
+                path: rel_path,
+                expected_blake3: entry.expected_blake3.clone(),
+                actual_blake3,
+                span: entry.span,
+            };
+            self.plan.data_entries.insert(qualified.clone(), ir.clone());
+            if d.name == "default" {
+                self.plan.data_entries.insert(entry.id.clone(), ir);
+            }
+            map_entries.insert(entry.id.clone(), Value::String(format!("data:{qualified}")));
+        }
+        self.vars.insert(d.name.clone(), Value::Map(map_entries));
+        Ok(())
+    }
+
+    fn resolve_compute_input(
+        &self,
+        raw: &str,
+        span: Span,
+    ) -> Result<(String, String, Vec<u8>), Diagnostic> {
+        let key_or_path = raw.strip_prefix("data:").unwrap_or(raw);
+        let (rel_path, expected_hash) = if let Some(entry) = self.plan.data_entries.get(key_or_path) {
+            (entry.path.clone(), Some(entry.actual_blake3.clone()))
+        } else {
+            (key_or_path.to_string(), None)
+        };
+        let full_path = self.base_dir.join(&rel_path);
+        let bytes = fs::read(&full_path).map_err(|e| {
+            Diagnostic::error(
+                "E0503",
+                &self.cur_file,
+                span,
+                format!("compute input `{}` could not be read: {}", rel_path, e),
+            )
+        })?;
+        let actual_hash = blake3::blake3_hex(&bytes);
+        if let Some(exp) = expected_hash {
+            if actual_hash != exp {
+                return Err(Diagnostic::error(
+                    "E0502",
+                    &self.cur_file,
+                    span,
+                    format!(
+                        "compute input `{}` changed silently during build (expected BLAKE3 `{}`, got `{}`)",
+                        rel_path, exp, actual_hash
+                    ),
+                ));
+            }
+        }
+        Ok((rel_path, actual_hash, bytes))
+    }
+
+    fn eval_compute(&mut self, c: &ComputeBlock) -> Result<(), Diagnostic> {
+        let mut props = BTreeMap::new();
+        let mut prop_spans = BTreeMap::new();
+        let mut items = Vec::new();
+        self.collect_body_items(&c.body, &mut props, &mut prop_spans, &mut items)?;
+
+        let mut kind = "table".to_string();
+        let mut caption: Option<String> = None;
+        let mut label: Option<String> = None;
+        let mut x_col: Option<String> = None;
+        let mut y_col: Option<String> = None;
+        let mut output_name = c.name.clone();
+        let mut columns: Vec<String> = Vec::new();
+        let mut input_refs: Vec<String> = Vec::new();
+
+        for (key, val) in props {
+            match key.as_str() {
+                "from" | "data" => input_refs.push(val.as_string()),
+                "inputs" => match val {
+                    Value::List(vs) => {
+                        for v in vs {
+                            input_refs.push(v.as_string());
+                        }
+                    }
+                    other => input_refs.push(other.as_string()),
+                },
+                "kind" => kind = val.as_string(),
+                "caption" => caption = Some(val.as_string()),
+                "label" => label = Some(val.as_string()),
+                "x" => x_col = Some(val.as_string()),
+                "y" => y_col = Some(val.as_string()),
+                "output" => output_name = val.as_string(),
+                "columns" => match val {
+                    Value::List(vs) => columns = vs.into_iter().map(|v| v.as_string()).collect(),
+                    other => columns.push(other.as_string()),
+                },
+                other => {
+                    let span = prop_spans.get(&key).copied().unwrap_or(c.span);
+                    return Err(Diagnostic::error(
+                        "E0504",
+                        &self.cur_file,
+                        span,
+                        format!("unknown property `{}` in `compute {}`", other, c.name),
+                    ));
+                }
+            }
+        }
+
+        if input_refs.is_empty() {
+            return Err(Diagnostic::error(
+                "E0505",
+                &self.cur_file,
+                c.span,
+                format!("`compute {}` requires `from:` or `inputs:`", c.name),
+            ));
+        }
+
+        let mut resolved_inputs = Vec::new();
+        let mut key_material = format!(
+            "v1|{}|{}|{}|{}|{}|{}|",
+            kind,
+            caption.as_deref().unwrap_or(""),
+            label.as_deref().unwrap_or(""),
+            x_col.as_deref().unwrap_or(""),
+            y_col.as_deref().unwrap_or(""),
+            columns.join(",")
+        );
+        for iref in &input_refs {
+            let (path, hash, bytes) = self.resolve_compute_input(iref, c.span)?;
+            key_material.push_str(&format!("{}:{}|", path, hash));
+            resolved_inputs.push((path, bytes));
+        }
+
+        let cache_key = blake3::blake3_hex(key_material.as_bytes());
+        let cache_dir = self.base_dir.join(".kollyx").join("cache").join("compute");
+        let cache_path = cache_dir.join(format!("{}.tex", cache_key));
+
+        let (tex, cache_hit) = if let Ok(cached) = fs::read_to_string(&cache_path) {
+            (cached, true)
+        } else {
+            let raw_text = String::from_utf8_lossy(&resolved_inputs[0].1);
+            let (headers, rows) = parse_delimited_rows(&raw_text);
+            let rendered = match kind.as_str() {
+                "table" => render_compute_table(
+                    &headers,
+                    &rows,
+                    &columns,
+                    caption.as_deref(),
+                    label.as_deref(),
+                ),
+                "chart" | "plot" | "bar" | "line" => render_compute_chart(
+                    &headers,
+                    &rows,
+                    x_col.as_deref(),
+                    y_col.as_deref(),
+                    &kind,
+                    caption.as_deref(),
+                    label.as_deref(),
+                ),
+                other => {
+                    return Err(Diagnostic::error(
+                        "E0506",
+                        &self.cur_file,
+                        c.span,
+                        format!(
+                            "unknown `compute` kind `{}` (expected `table`, `chart`, `plot`, `bar`, or `line`)",
+                            other
+                        ),
+                    ));
+                }
+            };
+            let _ = fs::create_dir_all(&cache_dir);
+            let _ = fs::write(&cache_path, &rendered);
+            (rendered, false)
+        };
+
+        self.plan.fragments.insert(
+            output_name.clone(),
+            FragmentIr {
+                name: output_name.clone(),
+                tex: tex.clone(),
+                file: self.cur_file.clone(),
+                span: c.span,
+            },
+        );
+        self.plan.compute_artifacts.insert(
+            output_name.clone(),
+            ComputeArtifactIr {
+                name: output_name,
+                kind,
+                cache_key,
+                cache_hit,
+                inputs: resolved_inputs.into_iter().map(|(p, _)| p).collect(),
+                tex,
+                span: c.span,
+            },
+        );
+        Ok(())
     }
 
     fn eval_top_for(&mut self, f: &ForStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
@@ -3272,6 +3507,126 @@ fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String
     (s, status, prover)
 }
 
+fn parse_delimited_rows(raw: &str) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut lines = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let Some(header_line) = lines.next() else {
+        return (Vec::new(), Vec::new());
+    };
+    let delim = if header_line.contains('\t') && !header_line.contains(',') {
+        '\t'
+    } else {
+        ','
+    };
+    let split_row = |line: &str| -> Vec<String> {
+        line.split(delim)
+            .map(|c| c.trim().trim_matches('"').to_string())
+            .collect()
+    };
+    let headers = split_row(header_line);
+    let rows = lines.map(split_row).collect();
+    (headers, rows)
+}
+
+fn escape_tex_cell(s: &str) -> String {
+    s.replace('\\', "\\textbackslash{}")
+        .replace('&', "\\&")
+        .replace('%', "\\%")
+        .replace('$', "\\$")
+        .replace('#', "\\#")
+        .replace('_', "\\_")
+}
+
+fn render_compute_table(
+    headers: &[String],
+    rows: &[Vec<String>],
+    columns: &[String],
+    caption: Option<&str>,
+    label: Option<&str>,
+) -> String {
+    let col_indices: Vec<usize> = if columns.is_empty() {
+        (0..headers.len()).collect()
+    } else {
+        columns
+            .iter()
+            .filter_map(|name| headers.iter().position(|h| h == name))
+            .collect()
+    };
+    let col_spec = "l".repeat(col_indices.len().max(1));
+    let mut out = String::from("\\begin{table}[htbp]\n\\centering\n");
+    out.push_str(&format!("\\begin{{tabular}}{{{}}}\n\\hline\n", col_spec));
+    let hdr_cells: Vec<String> = col_indices
+        .iter()
+        .filter_map(|&i| headers.get(i).map(|h| escape_tex_cell(h)))
+        .collect();
+    out.push_str(&hdr_cells.join(" & "));
+    out.push_str(" \\\\\n\\hline\n");
+    for row in rows {
+        let cells: Vec<String> = col_indices
+            .iter()
+            .map(|&i| row.get(i).map(|c| escape_tex_cell(c)).unwrap_or_default())
+            .collect();
+        out.push_str(&cells.join(" & "));
+        out.push_str(" \\\\\n");
+    }
+    out.push_str("\\hline\n\\end{tabular}\n");
+    if let Some(cap) = caption {
+        out.push_str(&format!("\\caption{{{}}}\n", escape_tex_cell(cap)));
+    }
+    if let Some(lbl) = label {
+        out.push_str(&format!("\\label{{{}}}\n", lbl));
+    }
+    out.push_str("\\end{table}\n");
+    out
+}
+
+fn render_compute_chart(
+    headers: &[String],
+    rows: &[Vec<String>],
+    x_col: Option<&str>,
+    y_col: Option<&str>,
+    kind: &str,
+    caption: Option<&str>,
+    label: Option<&str>,
+) -> String {
+    let xi = x_col
+        .and_then(|name| headers.iter().position(|h| h == name))
+        .unwrap_or(0);
+    let yi = y_col
+        .and_then(|name| headers.iter().position(|h| h == name))
+        .unwrap_or(1);
+    let xlabel = headers.get(xi).map(|s| escape_tex_cell(s)).unwrap_or_default();
+    let ylabel = headers.get(yi).map(|s| escape_tex_cell(s)).unwrap_or_default();
+    let plot_opts = if kind == "bar" { "ybar" } else { "mark=*" };
+
+    let mut coords = Vec::new();
+    for row in rows {
+        if let (Some(xv), Some(yv)) = (row.get(xi), row.get(yi)) {
+            coords.push(format!("({}, {})", xv, yv));
+        }
+    }
+    let mut out = String::from("\\begin{figure}[htbp]\n\\centering\n\\begin{tikzpicture}\n");
+    out.push_str(&format!(
+        "\\begin{{axis}}[xlabel={{{}}}, ylabel={{{}}}, {}]\n",
+        xlabel, ylabel, plot_opts
+    ));
+    out.push_str(&format!(
+        "\\addplot coordinates {{ {} }};\n",
+        coords.join(" ")
+    ));
+    out.push_str("\\end{axis}\n\\end{tikzpicture}\n");
+    if let Some(cap) = caption {
+        out.push_str(&format!("\\caption{{{}}}\n", escape_tex_cell(cap)));
+    }
+    if let Some(lbl) = label {
+        out.push_str(&format!("\\label{{{}}}\n", lbl));
+    }
+    out.push_str("\\end{figure}\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3893,5 +4248,78 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         assert_eq!(ams.authors.as_deref(), Some(&["C. Almeida (AMS)".to_string()][..]));
         assert_eq!(ams.inputs, None);
         assert_eq!(ams.preludes, None);
+    }
+
+    #[test]
+    fn reproducible_data_and_compute_cache_and_fail_on_silent_change() {
+        let dir = std::env::temp_dir().join(format!(
+            "klx_data_compute_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let csv_bytes = b"method,latency_ms\nkollyx,12\nbaseline,48\n";
+        fs::write(dir.join("bench.csv"), csv_bytes).unwrap();
+        let expected_hash = blake3::blake3_hex(csv_bytes);
+
+        let src = format!(
+            r#"
+            data bench {{
+                results = "bench.csv" !blake3("{expected_hash}");
+            }}
+
+            compute perf_table {{
+                from: bench.results;
+                kind: "table";
+                caption: "Latency";
+                label: "tab:latency";
+            }}
+
+            compute perf_chart {{
+                from: bench.results;
+                kind: "bar";
+                x: "method";
+                y: "latency_ms";
+                caption: "Latency Chart";
+                label: "fig:latency";
+            }}
+        "#
+        );
+
+        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
+            .with_source(&src)
+            .parse_program()
+            .unwrap();
+
+        // First run: cache miss, computes and writes `.kollyx/cache/compute/<key>.tex`
+        let plan1 = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        assert!(!plan1.compute_artifacts["perf_table"].cache_hit);
+        assert!(!plan1.compute_artifacts["perf_chart"].cache_hit);
+        assert!(plan1.fragments["perf_table"].tex.contains("kollyx & 12"));
+        assert!(plan1.fragments["perf_table"].tex.contains("\\label{tab:latency}"));
+        assert!(plan1.fragments["perf_chart"].tex.contains("\\addplot coordinates { (kollyx, 12) (baseline, 48) }"));
+
+        // Second run: cache hit!
+        let plan2 = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        assert!(plan2.compute_artifacts["perf_table"].cache_hit);
+        assert!(plan2.compute_artifacts["perf_chart"].cache_hit);
+        assert_eq!(plan2.fragments["perf_table"].tex, plan1.fragments["perf_table"].tex);
+
+        // Silent mutation of `bench.csv` must fail with E0502!
+        fs::write(dir.join("bench.csv"), b"method,latency_ms\nkollyx,99\n").unwrap();
+        let err = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap_err();
+        assert_eq!(err.code, "E0502");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
