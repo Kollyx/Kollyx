@@ -25,6 +25,8 @@ pub struct WatchConfig {
     pub target_filter: Option<String>,
     /// `-D name=value` overrides for `let` constants.
     pub defines: std::collections::BTreeMap<String, String>,
+    /// Run incremental tests (`lint`, `@verify`, `@formal`) on affected files.
+    pub test_mode: bool,
     pub max_cycles: Option<usize>,
 }
 
@@ -39,6 +41,7 @@ impl Default for WatchConfig {
             solutions: false,
             target_filter: None,
             defines: std::collections::BTreeMap::new(),
+            test_mode: false,
             max_cycles: None,
         }
     }
@@ -355,6 +358,46 @@ pub fn execute_incremental_cycle(
     }
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    if cfg.test_mode {
+        let parsed = parse_str(&dsl_source, &file_str).ok();
+        let lint_warns = if let Some(prog) = &parsed {
+            let report = klx_analyze::run_linter(
+                prog,
+                &plan,
+                &index,
+                &file_str,
+                &dsl_source,
+                &std::collections::BTreeSet::new(),
+            );
+            report
+                .diagnostics
+                .iter()
+                .filter(|d| {
+                    klx_changed
+                        || changed_files.is_empty()
+                        || changed_files
+                            .iter()
+                            .any(|cf| cf.replace('\\', "/").ends_with(&d.file.replace('\\', "/")))
+                })
+                .count()
+        } else {
+            0
+        };
+        let cas_passed = index.cas_report.passed_checks();
+        let cas_total = index.cas_report.total_checks();
+        let formal_ok = if !plan.formal_sets.is_empty()
+            && (klx_changed || changed_files.iter().any(|f| f.ends_with(".kxp")))
+        {
+            klx_resolve::verify_formal_provers(&plan, base_dir).is_ok()
+        } else {
+            true
+        };
+        println!(
+            "  [watch-test] lint warning(s): {lint_warns} | @verify CAS: {cas_passed}/{cas_total} | @formal: {}",
+            if formal_ok { "PASS" } else { "FAIL" }
+        );
+    }
 
     // Discover primary web-paper HTML, slides HTML, and PDF paths for `--serve`
     {

@@ -266,33 +266,33 @@ pub fn run_linter(
     report.fixes.retain(|f| !f.file.starts_with("fragment:"));
 
     // Filter out any `--allow <CODE>` rules and inline `@allow(...)` directives
-    if !allowed_codes.is_empty() || !program.allows.is_empty() {
-        report.diagnostics.retain(|d| {
-            if d.severity != klx_syntax::Severity::Warning {
-                return true;
-            }
-            !crate::is_warning_suppressed(
-                d.code,
-                &d.file,
-                d.span,
-                program,
-                plan,
-                klx_file,
-                allowed_codes,
-            )
-        });
-        report.fixes.retain(|f| {
-            !crate::is_warning_suppressed(
-                f.rule_code,
-                &f.file,
-                f.span,
-                program,
-                plan,
-                klx_file,
-                allowed_codes,
-            )
-        });
-    }
+    report.diagnostics.retain(|d| {
+        if d.severity != klx_syntax::Severity::Warning {
+            return true;
+        }
+        !crate::is_warning_suppressed(
+            d.code,
+            &d.file,
+            d.span,
+            program,
+            plan,
+            klx_file,
+            allowed_codes,
+            Some(&index.file_sources),
+        )
+    });
+    report.fixes.retain(|f| {
+        !crate::is_warning_suppressed(
+            f.rule_code,
+            &f.file,
+            f.span,
+            program,
+            plan,
+            klx_file,
+            allowed_codes,
+            Some(&index.file_sources),
+        )
+    });
 
     for d in &report.diagnostics {
         *report.counts_by_code.entry(d.code).or_insert(0) += 1;

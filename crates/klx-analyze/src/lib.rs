@@ -26,6 +26,74 @@ fn normalize_rel_path(p: &str) -> String {
     s.strip_prefix("./").unwrap_or(&s).to_string()
 }
 
+fn extract_comment_allow_codes(line: &str, marker: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    if !(trimmed.starts_with('%') || trimmed.starts_with("<!--") || trimmed.starts_with("//")) {
+        return Vec::new();
+    }
+    let mut codes = Vec::new();
+    let mut rest = trimmed;
+    while let Some(pos) = rest.find(marker) {
+        let after = &rest[pos + marker.len()..];
+        if let Some(close) = after.find(')') {
+            for part in after[..close].split(',') {
+                let c = part.trim().trim_matches('"').trim_matches('\'').to_ascii_uppercase();
+                if !c.is_empty() {
+                    codes.push(c);
+                }
+            }
+            rest = &after[close + 1..];
+        } else {
+            break;
+        }
+    }
+    codes
+}
+
+fn is_suppressed_in_text(src: &str, span: Span, upper_code: &str) -> bool {
+    // 1. File-level `@allow-file(...)`
+    for line in src.lines() {
+        if extract_comment_allow_codes(line, "@allow-file(")
+            .iter()
+            .any(|c| c == upper_code)
+        {
+            return true;
+        }
+    }
+    if span == Span::NONE {
+        return false;
+    }
+    // 2. Block/paragraph/equation-level `@allow(...)` on contiguous lines above `span.start`
+    let offset = span.start.min(src.len());
+    let prefix = &src[..offset];
+    let current_line_idx = prefix.bytes().filter(|&b| b == b'\n').count();
+    let lines: Vec<&str> = src.lines().collect();
+    if current_line_idx >= lines.len() {
+        return false;
+    }
+    if extract_comment_allow_codes(lines[current_line_idx], "@allow(")
+        .iter()
+        .any(|c| c == upper_code)
+    {
+        return true;
+    }
+    let mut idx = current_line_idx;
+    while idx > 0 {
+        idx -= 1;
+        let line = lines[idx];
+        if line.trim().is_empty() {
+            break;
+        }
+        if extract_comment_allow_codes(line, "@allow(")
+            .iter()
+            .any(|c| c == upper_code)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn is_warning_suppressed(
     code: &str,
     file: &str,
@@ -34,10 +102,24 @@ pub fn is_warning_suppressed(
     plan: &BuildPlan,
     klx_file: &str,
     cli_allowed: &BTreeSet<String>,
+    file_sources: Option<&BTreeMap<String, String>>,
 ) -> bool {
     let upper = code.to_ascii_uppercase();
     if cli_allowed.contains(&upper) {
         return true;
+    }
+    if let Some(sources) = file_sources {
+        let norm_file = normalize_rel_path(file);
+        if let Some(src) = sources.get(file).or_else(|| {
+            sources
+                .iter()
+                .find(|(k, _)| normalize_rel_path(k) == norm_file)
+                .map(|(_, v)| v)
+        }) {
+            if is_suppressed_in_text(src, span, &upper) {
+                return true;
+            }
+        }
     }
     if program.allows.is_empty() {
         return false;
@@ -113,15 +195,25 @@ pub fn filter_allowed_diagnostics(
     plan: &BuildPlan,
     klx_file: &str,
     cli_allowed: &BTreeSet<String>,
+    file_sources: Option<&BTreeMap<String, String>>,
 ) {
-    if cli_allowed.is_empty() && program.allows.is_empty() {
+    if cli_allowed.is_empty() && program.allows.is_empty() && file_sources.is_none() {
         return;
     }
     diagnostics.retain(|d| {
         if d.severity != Severity::Warning {
             return true;
         }
-        !is_warning_suppressed(d.code, &d.file, d.span, program, plan, klx_file, cli_allowed)
+        !is_warning_suppressed(
+            d.code,
+            &d.file,
+            d.span,
+            program,
+            plan,
+            klx_file,
+            cli_allowed,
+            file_sources,
+        )
     });
 }
 
@@ -1169,7 +1261,14 @@ mod tests {
         assert!(diags.iter().any(|d| d.code == "W0402"));
 
         let empty_cli = BTreeSet::new();
-        filter_allowed_diagnostics(&mut diags, &program, &plan, "kollyx.klx", &empty_cli);
+        filter_allowed_diagnostics(
+            &mut diags,
+            &program,
+            &plan,
+            "kollyx.klx",
+            &empty_cli,
+            Some(&index.file_sources),
+        );
         assert!(
             !diags.iter().any(|d| d.code == "W0401" || d.code == "W0402"),
             "expected W0401 and W0402 to be suppressed, got: {:?}",
@@ -1182,6 +1281,58 @@ mod tests {
             "expected L106 to be suppressed, got: {:?}",
             lint_report.diagnostics
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tex_comment_allow_suppresses_block_and_file_warnings() {
+        let dir = std::env::temp_dir().join(format!(
+            "klx_tex_allow_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("body.tex"),
+            "% @allow(L201)\n$$x = 1$$\n\n% @allow(W0402)\n\\begin{equation}\\label{eq:ignored}\ny = 2\n\\end{equation}\n\n$$z = 3$$\n",
+        )
+        .unwrap();
+
+        let src = r#"
+            paper main {
+                title: "Test";
+                authors: ["A"];
+                inputs: ["body.tex"];
+            }
+        "#;
+        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
+            .with_source(src)
+            .parse_program()
+            .unwrap();
+        let plan = klx_eval::Evaluator::new(klx_eval::EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        let (index, mut diags) = analyze_plan(&plan, &dir).unwrap();
+        let empty = BTreeSet::new();
+
+        filter_allowed_diagnostics(
+            &mut diags,
+            &program,
+            &plan,
+            "kollyx.klx",
+            &empty,
+            Some(&index.file_sources),
+        );
+        assert!(!diags.iter().any(|d| d.code == "W0402"), "{:?}", diags);
+
+        let lint = run_linter(&program, &plan, &index, "kollyx.klx", src, &empty);
+        let l201_count = lint.diagnostics.iter().filter(|d| d.code == "L201").count();
+        assert_eq!(l201_count, 1, "expected first $$ suppressed and second $$ reported: {:?}", lint.diagnostics);
 
         let _ = fs::remove_dir_all(&dir);
     }

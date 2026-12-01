@@ -58,6 +58,7 @@ enum Command {
     Graph,
     Lock,
     DataLock,
+    Doctor,
     Pdf,
     Prove,
     Login,
@@ -118,6 +119,8 @@ struct CliArgs {
     online: bool,
     fix: bool,
     strict: bool,
+    watch_test: bool,
+    output_format: String,
     list_rules: bool,
     explain_code: Option<String>,
     allowed_lints: BTreeSet<String>,
@@ -180,6 +183,8 @@ impl Default for CliArgs {
             online: true,
             fix: false,
             strict: false,
+            watch_test: false,
+            output_format: "text".to_string(),
             list_rules: false,
             explain_code: None,
             allowed_lints: BTreeSet::new(),
@@ -321,6 +326,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                         ));
                     }
                 }
+            }
+            "doctor" => {
+                cfg.command = Command::Doctor;
+                cfg.online = false;
             }
             "pdf" => cfg.command = Command::Pdf,
             "prove" => {
@@ -542,6 +551,11 @@ fn apply_flag(
         "--offline" => cfg.online = false,
         "--fix" => cfg.fix = true,
         "--strict" | "--deny-warnings" => cfg.strict = true,
+        "--test" => cfg.watch_test = true,
+        "--watch" => {
+            cfg.command = Command::Watch;
+            cfg.watch_test = true;
+        }
         "--rules" => {
             cfg.command = Command::Lint;
             cfg.list_rules = true;
@@ -597,20 +611,23 @@ fn apply_flag(
         "--format" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0013", "cli", Span::NONE, "missing format after `--format`")
-                    .with_hint("supported formats: `mermaid`, `dot`, `json`")
+                    .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`")
             })?;
-            if !matches!(val.as_str(), "mermaid" | "dot" | "json") {
+            if !matches!(val.as_str(), "mermaid" | "dot" | "json" | "sarif" | "text") {
                 return Err(
                     Diagnostic::error(
                         "E0014",
                         "cli",
                         Span::NONE,
-                        format!("unsupported graph format `{}`", val),
+                        format!("unsupported format `{}`", val),
                     )
-                    .with_hint("supported formats for `kollyx graph --format`: `mermaid`, `dot`, `json`"),
+                    .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`"),
                 );
             }
-            cfg.graph_format = val;
+            cfg.output_format = val.clone();
+            if matches!(val.as_str(), "mermaid" | "dot" | "json") {
+                cfg.graph_format = val;
+            }
         }
         "-h" | "--help" => cfg.command = Command::Help,
         other if !other.starts_with('-') => {
@@ -838,6 +855,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Graph => "graph",
             Command::Lock => "lock",
             Command::DataLock => "data lock",
+            Command::Doctor => "doctor",
             Command::Pdf => "pdf",
             Command::Prove => "prove",
             Command::Login => "login",
@@ -1352,6 +1370,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return run_standalone_tex_syntax(&args.file);
     }
 
+    if args.command == Command::Doctor {
+        return run_doctor_command(args);
+    }
+
     let resolved_file = locate_klx_file(args)?;
     args.file = resolved_file;
     let base_dir = args
@@ -1370,6 +1392,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             solutions: args.solutions,
             target_filter: args.target.clone(),
             defines: args.defines.clone(),
+            test_mode: args.watch_test,
             max_cycles: if args.once { Some(0) } else { None },
         };
         run_watch_loop(&watch_cfg, base_dir).map_err(|d| (d, String::new()))?;
@@ -1519,6 +1542,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         &plan,
         &file_str,
         &args.allowed_lints,
+        Some(&index.file_sources),
     );
 
     let mut pre_errors = 0usize;
@@ -2065,6 +2089,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Login
         | Command::Logout
         | Command::DataLock
+        | Command::Doctor
         | Command::Cite => unreachable!(),
     }
 
@@ -2159,6 +2184,145 @@ fn run_data_lock(
     Ok(Some(updated))
 }
 
+struct StructuredDiag {
+    code: String,
+    level: &'static str,
+    file: String,
+    line: usize,
+    column: usize,
+    message: String,
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn offset_to_line_col(src: &str, offset: usize) -> (usize, usize) {
+    let clamped = offset.min(src.len());
+    let prefix = &src[..clamped];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let col = prefix.rsplit('\n').next().map(|l| l.chars().count() + 1).unwrap_or(1);
+    (line, col)
+}
+
+fn structured_from_diag(d: &Diagnostic, fallback_src: &str) -> StructuredDiag {
+    let src = d.source_override.as_deref().unwrap_or(fallback_src);
+    let (line, column) = if d.span == Span::NONE {
+        (1, 1)
+    } else {
+        offset_to_line_col(src, d.span.start)
+    };
+    let level = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    };
+    StructuredDiag {
+        code: d.code.to_string(),
+        level,
+        file: d.file.replace('\\', "/"),
+        line,
+        column,
+        message: d.message.clone(),
+    }
+}
+
+fn render_diagnostics_json(tool: &str, items: &[StructuredDiag], ok: bool) -> String {
+    let mut out = format!("{{\"tool\":\"{}\",\"ok\":{},\"diagnostics\":[", json_escape(tool), ok);
+    for (i, it) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"code\":\"{}\",\"level\":\"{}\",\"file\":\"{}\",\"line\":{},\"column\":{},\"message\":\"{}\"}}",
+            json_escape(&it.code),
+            it.level,
+            json_escape(&it.file),
+            it.line,
+            it.column,
+            json_escape(&it.message)
+        ));
+    }
+    out.push_str("]}\n");
+    out
+}
+
+fn render_diagnostics_sarif(tool: &str, items: &[StructuredDiag]) -> String {
+    let mut out = format!(
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"{}\"}}}},\"results\":[",
+        json_escape(tool)
+    );
+    for (i, it) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"ruleId\":\"{}\",\"level\":\"{}\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+            json_escape(&it.code),
+            it.level,
+            json_escape(&it.message),
+            json_escape(&it.file),
+            it.line.max(1),
+            it.column.max(1)
+        ));
+    }
+    out.push_str("]}]}\n");
+    out
+}
+
+fn probe_tool(bin: &str, arg: &str) -> Option<String> {
+    let out = std::process::Command::new(bin).arg(arg).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    let line = s.lines().next().unwrap_or("").trim().to_string();
+    if line.is_empty() {
+        Some("available".to_string())
+    } else {
+        Some(line)
+    }
+}
+
+fn run_doctor_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
+    println!("kollyx doctor — environment & project diagnostics");
+    let klx_ok = args.file.exists();
+    println!(
+        "  • Project spec (`{}`): {}",
+        args.file.display(),
+        if klx_ok { "found" } else { "not found" }
+    );
+    let cache_dir = klx_proof::proof_cache_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "unavailable".to_string());
+    println!("  • Native kernel (`klx-kernel` / `klx-proof`): ready (cache: {cache_dir})");
+    for (label, bin, flag) in [
+        ("Lean 4 (`lean`)", "lean", "--version"),
+        ("Coq/Rocq (`coqc`)", "coqc", "--version"),
+        ("Isabelle (`isabelle`)", "isabelle", "version"),
+        ("LaTeX (`pdflatex`)", "pdflatex", "--version"),
+        ("Python (`python`)", "python", "--version"),
+    ] {
+        match probe_tool(bin, flag) {
+            Some(ver) => println!("  • {label}: {ver}"),
+            None => println!("  • {label}: not found on PATH"),
+        }
+    }
+    Ok(false)
+}
+
 fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     let file = args.file.display().to_string();
     let mut options = klx_proof::ProveOptions::default();
@@ -2167,6 +2331,34 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
     match klx_proof::check_file_with(&args.file, options) {
         Ok(checked) => {
+            let visible_warnings: Vec<_> = checked
+                .warnings
+                .iter()
+                .filter(|w| !args.allowed_lints.contains(&w.warning.code.to_ascii_uppercase()))
+                .collect();
+            let aborted = args.strict && !visible_warnings.is_empty();
+            if matches!(args.output_format.as_str(), "json" | "sarif") {
+                let items: Vec<StructuredDiag> = visible_warnings
+                    .iter()
+                    .map(|w| {
+                        let (line, column) = offset_to_line_col(&w.text, w.warning.span.start);
+                        StructuredDiag {
+                            code: w.warning.code.to_string(),
+                            level: if args.strict { "error" } else { "warning" },
+                            file: w.path.to_string_lossy().replace('\\', "/"),
+                            line,
+                            column,
+                            message: w.warning.message.clone(),
+                        }
+                    })
+                    .collect();
+                if args.output_format == "sarif" {
+                    print!("{}", render_diagnostics_sarif("kollyx prove", &items));
+                } else {
+                    print!("{}", render_diagnostics_json("kollyx prove", &items, !aborted));
+                }
+                return Ok(aborted);
+            }
             for decl in &checked.declarations {
                 let kind = match decl.kind {
                     klx_proof::DeclKind::Inductive => "data",
@@ -2182,15 +2374,10 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                 };
                 println!("  ✓ {kind:<9} {:<24} ({axioms})", decl.name);
             }
-            let visible_warnings: Vec<_> = checked
-                .warnings
-                .iter()
-                .filter(|w| !args.allowed_lints.contains(&w.warning.code.to_ascii_uppercase()))
-                .collect();
             for w in &visible_warnings {
                 eprintln!("{w}\n");
             }
-            if args.strict && !visible_warnings.is_empty() {
+            if aborted {
                 eprintln!(
                     "✗ kollyx prove: {} declaration(s) in `{file}` checked, but aborted due to {} warning(s) under `--strict`",
                     checked.declarations.len(),
@@ -2660,6 +2847,24 @@ fn run_test_command(
     };
 
     let all_ok = static_ok && !doctest_failed && cas_ok && formal_ok;
+    if matches!(args.output_format.as_str(), "json" | "sarif") {
+        let mut items: Vec<StructuredDiag> = static_diags
+            .iter()
+            .map(|d| structured_from_diag(d, dsl_source))
+            .collect();
+        items.extend(
+            lint_report
+                .diagnostics
+                .iter()
+                .map(|d| structured_from_diag(d, dsl_source)),
+        );
+        if args.output_format == "sarif" {
+            print!("{}", render_diagnostics_sarif("kollyx test", &items));
+        } else {
+            print!("{}", render_diagnostics_json("kollyx test", &items, all_ok));
+        }
+        return Ok(!all_ok);
+    }
     println!(
         "\ntest result: {}.",
         if all_ok { "ok" } else { "FAILED" }
@@ -2737,6 +2942,24 @@ fn run_lint_command(
             Severity::Warning => warnings += 1,
             Severity::Note => notes += 1,
         }
+    }
+
+    if matches!(args.output_format.as_str(), "json" | "sarif") {
+        let items: Vec<StructuredDiag> = report
+            .diagnostics
+            .iter()
+            .map(|d| structured_from_diag(d, dsl_source))
+            .collect();
+        let failed = errors > 0 || (args.strict && warnings > 0);
+        if args.output_format == "sarif" {
+            print!("{}", render_diagnostics_sarif("kollyx lint", &items));
+        } else {
+            print!("{}", render_diagnostics_json("kollyx lint", &items, !failed));
+        }
+        return Ok(failed);
+    }
+
+    for d in &report.diagnostics {
         eprintln!("{}\n", d.render(dsl_source));
     }
 
