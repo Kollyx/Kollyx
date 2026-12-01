@@ -293,6 +293,24 @@ fn compile_paper(
                 }
             }
         }
+        if index.formal_coverage.formalized_items > 0 || !plan.formal_sets.is_empty() {
+            let md_path = out_dir.join("verification-report.md");
+            let json_path = out_dir.join("verification-report.json");
+            let md = index.render_article_report_markdown(plan);
+            let json = index.render_article_report_json(plan);
+            write_file_checked(&md_path, md.as_bytes())?;
+            write_file_checked(&json_path, json.as_bytes())?;
+            artifacts.push(EmittedArtifact {
+                target_name: paper.name.clone(),
+                kind: "verification-report-md",
+                path: md_path,
+            });
+            artifacts.push(EmittedArtifact {
+                target_name: paper.name.clone(),
+                kind: "verification-report-json",
+                path: json_path,
+            });
+        }
     }
 
     Ok(())

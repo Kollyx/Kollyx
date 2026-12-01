@@ -41,3 +41,19 @@ When running `kollyx check`:
 3. On success, it computes the real **BLAKE3** digest of the compiled binaries (`.olean` or `.vo`), caches them in `.kollyx/formal_cache/`, and records the 64-character `olean_blake3` in `kollyx.lock`.
 
 This makes the **Formalized X%** badge cryptographically auditable.
+
+## Article Verification Reports (`--formal-report`)
+
+When compiling a `paper` target that contains `@formal` bindings or proof sets, `kollyx build` automatically emits `verification-report.md` and `verification-report.json` inside the paper's output directory (`out_dir`). You can also write a report explicitly from `kollyx check`, `kollyx build`, or `kollyx test`:
+
+```bash
+kollyx check --formal-report dist/verification-report.md
+kollyx check --formal-report dist/verification-report.json
+```
+
+Each report links every manuscript theorem/claim (`\label{...}`) to:
+- Its linked formal proof (`decl` and `source_file`)
+- The verification **kernel** (`Kollyx`, `Lean 4`, `Coq`, `Isabelle`) and status (`verified`, `axiom-dependent`, `incomplete`)
+- Transitive **axioms** per theorem and consolidated across the article
+- **In-document theorem dependencies** (from `\ref` inside proof blocks)
+- **Stdlib fingerprint** (`stdlib_version` + `blake3`), **package dependencies**, and **`@formal` proof sets** (`toolchain`, `repo`, `rev`)

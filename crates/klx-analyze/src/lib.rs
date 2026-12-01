@@ -461,6 +461,206 @@ pub struct DocumentIndex {
 }
 
 impl DocumentIndex {
+    /// Returns the labels of in-document theorems/lemmas that `label`'s proof depends on.
+    pub fn theorem_dependencies(&self, label: &str) -> Vec<String> {
+        let Some(&id) = self.label_to_id.get(label) else {
+            return Vec::new();
+        };
+        let mut deps = BTreeSet::new();
+        for &(from, to) in &self.proof_deps {
+            if from == id
+                && let Some(item) = self.items.iter().find(|it| it.id == to)
+                && let Some(dep_lbl) = &item.label
+            {
+                deps.insert(dep_lbl.clone());
+            }
+        }
+        deps.into_iter().collect()
+    }
+
+    /// Renders an article verification report in Markdown linking each theorem to its proof,
+    /// kernel, axioms, in-document dependencies, stdlib fingerprint, and package dependencies.
+    pub fn render_article_report_markdown(&self, plan: &BuildPlan) -> String {
+        let mut out = String::new();
+        let cov = &self.formal_coverage;
+        let (stdlib_ver, stdlib_hash) = klx_eval::stdlib_fingerprint();
+
+        out.push_str("# Article Verification Report\n\n");
+        out.push_str(&format!(
+            "- **Formalization Coverage**: {}% ({}/{} deductive items linked)\n",
+            cov.coverage_pct, cov.formalized_items, cov.total_deductive_items
+        ));
+        out.push_str(&format!(
+            "- **Status Breakdown**: {} verified, {} axiom-dependent, {} incomplete\n",
+            cov.verified_count, cov.axiom_dependent_count, cov.incomplete_count
+        ));
+        let kernels = if cov.provers_used.is_empty() {
+            "none".to_string()
+        } else {
+            cov.provers_used.join(", ")
+        };
+        out.push_str(&format!("- **Kernels**: {}\n", kernels));
+        let all_ax = cov.all_axioms();
+        out.push_str(&format!(
+            "- **Axioms Used**: {}\n",
+            if all_ax.is_empty() {
+                "none (axiom-free)".to_string()
+            } else {
+                all_ax.join(", ")
+            }
+        ));
+        out.push_str(&format!(
+            "- **Stdlib**: `v{}` (`blake3:{}`)\n",
+            stdlib_ver,
+            &stdlib_hash[..stdlib_hash.len().min(16)]
+        ));
+
+        if !plan.dependencies.is_empty() {
+            let pkgs: Vec<String> = plan
+                .dependencies
+                .iter()
+                .map(|d| format!("`{} {}`", d.name, d.version_req))
+                .collect();
+            out.push_str(&format!("- **Package Dependencies**: {}\n", pkgs.join(", ")));
+        }
+        if !plan.formal_sets.is_empty() {
+            let sets: Vec<String> = plan
+                .formal_sets
+                .values()
+                .map(|fs| format!("`{}` ({})", fs.name, fs.prover.display_name()))
+                .collect();
+            out.push_str(&format!("- **Formal Proof Sets**: {}\n", sets.join(", ")));
+        }
+        out.push('\n');
+
+        if cov.bindings_list.is_empty() {
+            out.push_str("_No `@formal` theorems were linked in this article._\n");
+            return out;
+        }
+
+        out.push_str("## Linked Theorems\n\n");
+        out.push_str("| Theorem / Claim | Linked Proof | Kernel | Status | Axioms | Document Dependencies | Source |\n");
+        out.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
+        for fb in &cov.bindings_list {
+            let axioms = if fb.axioms.is_empty() {
+                "none".to_string()
+            } else {
+                fb.axioms.join(", ")
+            };
+            let doc_deps = self.theorem_dependencies(&fb.label);
+            let deps_col = if doc_deps.is_empty() {
+                "-".to_string()
+            } else {
+                doc_deps.join(", ")
+            };
+            let src = fb.source_file.as_deref().unwrap_or("-");
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} {} | {} | {} | `{}` |\n",
+                fb.label,
+                fb.decl,
+                fb.prover.display_name(),
+                fb.status.badge_icon(),
+                fb.status.as_str(),
+                axioms,
+                deps_col,
+                src
+            ));
+        }
+        out
+    }
+
+    /// Renders an article verification report in structured JSON.
+    pub fn render_article_report_json(&self, plan: &BuildPlan) -> String {
+        fn esc(s: &str) -> String {
+            s.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+                .replace('\r', "\\r")
+        }
+        let cov = &self.formal_coverage;
+        let (stdlib_ver, stdlib_hash) = klx_eval::stdlib_fingerprint();
+
+        let kernels_json: Vec<String> = cov
+            .provers_used
+            .iter()
+            .map(|k| format!("\"{}\"", esc(k)))
+            .collect();
+        let axioms_json: Vec<String> = cov
+            .all_axioms()
+            .iter()
+            .map(|a| format!("\"{}\"", esc(a)))
+            .collect();
+        let pkgs_json: Vec<String> = plan
+            .dependencies
+            .iter()
+            .map(|d| {
+                format!(
+                    "{{\"name\":\"{}\",\"req\":\"{}\"}}",
+                    esc(&d.name),
+                    esc(&d.version_req)
+                )
+            })
+            .collect();
+        let sets_json: Vec<String> = plan
+            .formal_sets
+            .values()
+            .map(|fs| {
+                format!(
+                    "{{\"name\":\"{}\",\"kernel\":\"{}\",\"toolchain\":\"{}\",\"repo\":\"{}\",\"rev\":\"{}\"}}",
+                    esc(&fs.name),
+                    esc(fs.prover.display_name()),
+                    esc(&fs.toolchain),
+                    esc(&fs.repo),
+                    esc(&fs.rev)
+                )
+            })
+            .collect();
+        let claims_json: Vec<String> = cov
+            .bindings_list
+            .iter()
+            .map(|fb| {
+                let ax: Vec<String> = fb.axioms.iter().map(|a| format!("\"{}\"", esc(a))).collect();
+                let deps: Vec<String> = self
+                    .theorem_dependencies(&fb.label)
+                    .iter()
+                    .map(|d| format!("\"{}\"", esc(d)))
+                    .collect();
+                let src = fb
+                    .source_file
+                    .as_ref()
+                    .map(|s| format!("\"{}\"", esc(s)))
+                    .unwrap_or_else(|| "null".to_string());
+                format!(
+                    "{{\"claim\":\"{}\",\"theorem\":\"{}\",\"kernel\":\"{}\",\"status\":\"{}\",\"axioms\":[{}],\"document_dependencies\":[{}],\"source_file\":{}}}",
+                    esc(&fb.label),
+                    esc(&fb.decl),
+                    esc(fb.prover.display_name()),
+                    esc(fb.status.as_str()),
+                    ax.join(","),
+                    deps.join(","),
+                    src
+                )
+            })
+            .collect();
+
+        format!(
+            "{{\"total_deductive_items\":{},\"formalized_items\":{},\"verified_count\":{},\"axiom_dependent_count\":{},\"incomplete_count\":{},\"coverage_pct\":{},\"stdlib\":{{\"version\":\"{}\",\"blake3\":\"{}\"}},\"kernels\":[{}],\"axioms_used\":[{}],\"package_dependencies\":[{}],\"formal_sets\":[{}],\"claims\":[{}]}}\n",
+            cov.total_deductive_items,
+            cov.formalized_items,
+            cov.verified_count,
+            cov.axiom_dependent_count,
+            cov.incomplete_count,
+            cov.coverage_pct,
+            esc(stdlib_ver),
+            esc(&stdlib_hash),
+            kernels_json.join(","),
+            axioms_json.join(","),
+            pkgs_json.join(","),
+            sets_json.join(","),
+            claims_json.join(",")
+        )
+    }
+
     pub fn to_dot(&self) -> String {
         let mut out = String::from("digraph TheoremDAG {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Inter\"];\n");
         for item in &self.items {
@@ -1507,5 +1707,20 @@ mod tests {
         assert!(json.contains("\"theorem\":\"Classical.dne\""), "{json}");
         assert!(json.contains("\"kernel\":\"Kollyx\""), "{json}");
         assert!(json.contains("\"axioms_used\":[\"Classical.em\"]"), "{json}");
+
+        let mut idx = DocumentIndex::default();
+        idx.formal_coverage = rep;
+        let mut plan = BuildPlan::default();
+        plan.dependencies.push(klx_eval::DependencySpec {
+            name: "comm-alg".to_string(),
+            version_req: "^0.2.0".to_string(),
+            span: Span::NONE,
+        });
+        let art_md = idx.render_article_report_markdown(&plan);
+        assert!(art_md.contains("# Article Verification Report"), "{art_md}");
+        assert!(art_md.contains("comm-alg ^0.2.0") && art_md.contains("Stdlib"), "{art_md}");
+        let art_json = idx.render_article_report_json(&plan);
+        assert!(art_json.contains("\"package_dependencies\":[{\"name\":\"comm-alg\",\"req\":\"^0.2.0\"}]"), "{art_json}");
+        assert!(art_json.contains("\"stdlib\":{\"version\":"), "{art_json}");
     }
 }

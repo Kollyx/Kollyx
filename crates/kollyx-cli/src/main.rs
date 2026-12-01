@@ -1930,7 +1930,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 }
             }
             if let Some(ref report_path) = args.formal_report {
-                write_formal_report_file(report_path, &index.formal_coverage, &dsl_source)?;
+                write_formal_report_file(report_path, &index, &plan, &dsl_source)?;
             }
         }
     }
@@ -3228,7 +3228,7 @@ fn run_test_command(
                     );
                 }
                 if let Some(ref report_path) = args.formal_report {
-                    write_formal_report_file(report_path, &index.formal_coverage, dsl_source)?;
+                    write_formal_report_file(report_path, index, plan, dsl_source)?;
                 }
                 println!(
                     "  [formal]   PASS ({}/{} set(s) checked)",
@@ -3273,7 +3273,8 @@ fn run_test_command(
 
 fn write_formal_report_file(
     path: &Path,
-    cov: &klx_analyze::FormalCoverageReport,
+    index: &klx_analyze::DocumentIndex,
+    plan: &klx_eval::BuildPlan,
     dsl_source: &str,
 ) -> Result<(), (Diagnostic, String)> {
     let is_json = path
@@ -3281,9 +3282,9 @@ fn write_formal_report_file(
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let content = if is_json {
-        cov.render_formal_report_json()
+        index.render_article_report_json(plan)
     } else {
-        cov.render_formal_report_markdown()
+        index.render_article_report_markdown(plan)
     };
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)

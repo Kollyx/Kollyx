@@ -70,3 +70,7 @@ paper my_paper use blind_review {
 ```
 
 Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`, `style`) override earlier profiles, and the target's own properties take highest precedence. See the full [Composable Publication Profiles guide](../extras/profiles.md).
+
+## Article Verification Reports
+
+When a `paper` target includes `@formal` theorems or proof sets, `kollyx build` automatically emits `verification-report.md` and `verification-report.json` alongside the paper's compiled outputs, listing each theorem's linked proof, kernel, axioms, in-document dependencies, stdlib fingerprint, and package dependencies. See [Formal Proofs (`@formal`)](../verification/formal-proofs.md#article-verification-reports---formal-report).
