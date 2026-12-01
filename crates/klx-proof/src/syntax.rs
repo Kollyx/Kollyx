@@ -486,7 +486,10 @@ struct Parser {
 }
 
 pub fn parse(src: &str) -> Result<Vec<Decl>, ElabError> {
-    let (imports, decls) = parse_file(src)?;
+    let (imports, decls, errors) = parse_file(src)?;
+    if let Some(error) = errors.into_iter().next() {
+        return Err(error);
+    }
     if let Some(import) = imports.first() {
         return Err(ElabError::new(
             import.span,
@@ -504,7 +507,13 @@ pub(crate) struct Import {
     pub span: Span,
 }
 
-pub(crate) fn parse_file(src: &str) -> Result<(Vec<Import>, Vec<Decl>), ElabError> {
+/// Imports, the declarations that parsed, and the syntax errors of the others.
+/// After an error in a declaration, parsing resumes at the next line that
+/// starts with a declaration keyword, so one mistake does not hide the rest of
+/// the file. An error in the imports stops parsing.
+type Parsed = (Vec<Import>, Vec<Decl>, Vec<ElabError>);
+
+pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
     let mut parser = Parser {
         toks: lex(src)?,
         pos: 0,
@@ -520,19 +529,48 @@ pub(crate) fn parse_file(src: &str) -> Result<(Vec<Import>, Vec<Decl>), ElabErro
         imports.push(Import { path, span });
     }
     let mut decls = Vec::new();
+    let mut errors = Vec::new();
     while parser.peek() != &Tok::Eof {
         if parser.keyword("import") {
-            return Err(ElabError::new(
+            errors.push(ElabError::new(
                 parser.prev_span(),
                 "imports must precede declarations",
             ));
+            parser.skip_to_next_declaration(src);
+            continue;
         }
-        decls.push(parser.decl()?);
+        match parser.decl() {
+            Ok(decl) => decls.push(decl),
+            Err(error) => {
+                errors.push(error);
+                parser.skip_to_next_declaration(src);
+            }
+        }
     }
-    Ok((imports, decls))
+    Ok((imports, decls, errors))
 }
 
+/// Keywords that start a top-level declaration.
+const DECLARATION_KEYWORDS: &[&str] = &[
+    "data", "structure", "class", "define", "instance", "claim", "assume", "primitive", "import",
+];
+
 impl Parser {
+    /// Skips past the current token, then to the first declaration keyword at
+    /// the start of a line (or the end of the file).
+    fn skip_to_next_declaration(&mut self, src: &str) {
+        if self.peek() != &Tok::Eof {
+            self.pos += 1;
+        }
+        while self.peek() != &Tok::Eof {
+            let at_line_start = src[..self.span().start].rsplit('\n').next().is_some_and(|l| l.trim().is_empty());
+            if at_line_start && matches!(self.peek(), Tok::Ident(w) if DECLARATION_KEYWORDS.contains(&w.as_str())) {
+                return;
+            }
+            self.pos += 1;
+        }
+    }
+
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
     }

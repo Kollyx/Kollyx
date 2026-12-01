@@ -39,20 +39,71 @@ pub struct CheckedFile {
     pub sources: Vec<ProofSource>,
 }
 
+/// One error, with the file it belongs to.
 #[derive(Debug)]
-pub struct FileError {
+pub struct Located {
     path: PathBuf,
     text: String,
     error: ElabError,
 }
 
-impl fmt::Display for FileError {
+impl fmt::Display for Located {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.text.is_empty() {
             write!(f, "{}: error: {}", self.path.display(), self.error)
         } else {
             f.write_str(&self.error.render(&self.text, &self.path.to_string_lossy()))
         }
+    }
+}
+
+/// Every error found while checking a file and its imports, in source order
+/// per file. Displayed one after another, separated by blank lines.
+#[derive(Debug)]
+pub struct FileError {
+    errors: Vec<Located>,
+    /// Declarations that passed, even though others failed.
+    pub declarations: Vec<Checked>,
+}
+
+impl FileError {
+    fn single(path: PathBuf, text: String, error: ElabError) -> Self {
+        Self {
+            errors: vec![Located { path, text, error }],
+            declarations: Vec::new(),
+        }
+    }
+
+    /// Number of errors.
+    pub fn count(&self) -> usize {
+        self.errors.len()
+    }
+
+    /// The errors, each with its file.
+    pub fn errors(&self) -> &[Located] {
+        &self.errors
+    }
+}
+
+impl Located {
+    pub fn error(&self) -> &ElabError {
+        &self.error
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl fmt::Display for FileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, error) in self.errors.iter().enumerate() {
+            if i > 0 {
+                f.write_str("\n\n")?;
+            }
+            write!(f, "{error}")?;
+        }
+        Ok(())
     }
 }
 
@@ -63,6 +114,8 @@ struct Module {
     display_path: PathBuf,
     imports: alloc::vec::IntoIter<Import>,
     declarations: Vec<Decl>,
+    /// Syntax errors in declarations; parsing resumed after each one.
+    parse_errors: Vec<ElabError>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,10 +128,12 @@ impl Module {
     fn load(id: &ModuleId, display_path: PathBuf) -> Result<Self, FileError> {
         let (path, text, embedded) = match id {
             ModuleId::Local(path) => {
-                let text = fs::read_to_string(path).map_err(|error| FileError {
-                    path: display_path.clone(),
-                    text: String::new(),
-                    error: ElabError::new(Default::default(), error.to_string()),
+                let text = fs::read_to_string(path).map_err(|error| {
+                    FileError::single(
+                        display_path.clone(),
+                        String::new(),
+                        ElabError::new(Default::default(), error.to_string()),
+                    )
                 })?;
                 (path.clone(), text, false)
             }
@@ -87,15 +142,9 @@ impl Module {
                 (display_path.clone(), text.into(), true)
             }
         };
-        let (imports, declarations) = match parse_file(&text) {
+        let (imports, declarations, parse_errors) = match parse_file(&text) {
             Ok(parsed) => parsed,
-            Err(error) => {
-                return Err(FileError {
-                    path: display_path,
-                    text,
-                    error,
-                });
-            }
+            Err(error) => return Err(FileError::single(display_path, text, error)),
         };
         Ok(Self {
             source: ProofSource {
@@ -105,6 +154,7 @@ impl Module {
             },
             display_path,
             declarations,
+            parse_errors,
             imports: imports.into_iter(),
         })
     }
@@ -146,7 +196,11 @@ impl Module {
     }
 
     fn error(&self, error: ElabError) -> FileError {
-        FileError {
+        FileError::single(self.display_path.clone(), self.source.text.clone(), error)
+    }
+
+    fn located(&self, error: ElabError) -> Located {
+        Located {
             path: self.display_path.clone(),
             text: self.source.text.clone(),
             error,
@@ -156,10 +210,12 @@ impl Module {
 
 /// Checks a local proof file and its imports in a fresh proof environment.
 pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
-    let root = path.canonicalize().map_err(|error| FileError {
-        path: path.to_path_buf(),
-        text: String::new(),
-        error: ElabError::new(Default::default(), error.to_string()),
+    let root = path.canonicalize().map_err(|error| {
+        FileError::single(
+            path.to_path_buf(),
+            String::new(),
+            ElabError::new(Default::default(), error.to_string()),
+        )
     })?;
     let root = ModuleId::Local(root);
     let mut active = BTreeSet::from([root.clone()]);
@@ -170,6 +226,7 @@ pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
         sources: Vec::new(),
     };
     let mut session = Session::new();
+    let mut errors = Vec::new();
 
     while let Some((_, module)) = stack.last_mut() {
         if let Some(import) = module.imports.next() {
@@ -192,15 +249,24 @@ pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
                 stack.push((id, module));
             }
         } else {
-            let (id, module) = stack.pop().unwrap();
-            let declarations = session
-                .check_declarations(&module.declarations)
-                .map_err(|error| module.error(error))?;
+            let (id, mut module) = stack.pop().unwrap();
+            let (declarations, elab_errors) = session.check_declarations_recovering(&module.declarations);
+            let mut module_errors = core::mem::take(&mut module.parse_errors);
+            module_errors.extend(elab_errors);
+            module_errors.sort_by_key(|e| e.span.start);
+            errors.extend(module_errors.into_iter().map(|e| module.located(e)));
             active.remove(&id);
             checked.insert(id);
             result.declarations.extend(declarations);
             result.sources.push(module.source);
         }
     }
-    Ok(result)
+    if errors.is_empty() {
+        Ok(result)
+    } else {
+        Err(FileError {
+            errors,
+            declarations: result.declarations,
+        })
+    }
 }

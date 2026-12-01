@@ -39,7 +39,7 @@ use core::fmt;
 use klx_kernel::Kernel;
 
 #[cfg(feature = "std")]
-pub use file::{CheckedFile, FileError, ProofSource, check_file};
+pub use file::{CheckedFile, FileError, Located, ProofSource, check_file};
 pub use syntax::{DeclKind, Span};
 
 /// An error with the source range it refers to.
@@ -124,6 +124,61 @@ impl Session {
     pub fn check(&mut self, src: &str) -> Result<Vec<Checked>, ElabError> {
         let decls = syntax::parse(src)?;
         self.check_declarations(&decls)
+    }
+
+    /// Checks every declaration and keeps going after errors, as Lean does.
+    /// A declaration that fails is replaced by an axiom with its statement,
+    /// when the statement itself elaborates, so later declarations that use it
+    /// are still checked. Returns the declarations that passed and every error.
+    pub fn check_all(&mut self, src: &str) -> (Vec<Checked>, Vec<ElabError>) {
+        let (imports, decls, mut errors) = match syntax::parse_file(src) {
+            Ok(parsed) => parsed,
+            Err(error) => return (Vec::new(), alloc::vec![error]),
+        };
+        if let Some(import) = imports.first() {
+            errors.push(ElabError::new(
+                import.span,
+                format!("import `{}` needs a file path (use `kollyx prove`)", import.path),
+            ));
+        }
+        let (checked, more) = self.check_declarations_recovering(&decls);
+        errors.extend(more);
+        errors.sort_by_key(|e| e.span.start);
+        (checked, errors)
+    }
+
+    pub(crate) fn check_declarations_recovering(
+        &mut self,
+        decls: &[syntax::Decl],
+    ) -> (Vec<Checked>, Vec<ElabError>) {
+        let mut out = Vec::new();
+        let mut errors = Vec::new();
+        for decl in decls {
+            match self.elab.declare(decl) {
+                Ok(checked) => out.push(checked),
+                Err(error) => {
+                    errors.push(error);
+                    self.assume_statement(decl);
+                }
+            }
+        }
+        (out, errors)
+    }
+
+    /// After `decl` failed: declare its statement as an axiom, so that the
+    /// declarations after it can still refer to it. Nothing is added when the
+    /// statement does not elaborate either (or `decl` is a data family).
+    fn assume_statement(&mut self, decl: &syntax::Decl) {
+        if matches!(decl.kind, DeclKind::Inductive | DeclKind::Primitive) || self.elab.sigs.contains_key(&decl.name) {
+            return;
+        }
+        let statement = syntax::Decl {
+            kind: DeclKind::Axiom,
+            body: None,
+            equations: Vec::new(),
+            ..decl.clone()
+        };
+        let _ = self.elab.declare(&statement);
     }
 
     fn check_declarations(&mut self, decls: &[syntax::Decl]) -> Result<Vec<Checked>, ElabError> {

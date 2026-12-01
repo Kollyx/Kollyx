@@ -2033,6 +2033,12 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
         Err(error) => {
             eprintln!("{error}");
+            eprintln!(
+                "
+✗ kollyx prove: {} error(s) in `{file}`; {} declaration(s) checked",
+                error.count(),
+                error.declarations.len()
+            );
             Ok(true)
         }
     }
