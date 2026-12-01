@@ -51,7 +51,7 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn infer_closed(&mut self, term: TermId) -> Result<TermId, Error> {
         let ty = self.infer(term)?;
-        self.quote(term, &ty, 0)
+        self.quote_unfolded(term, &ty)
     }
 
     pub(crate) fn check_closed(&mut self, term: TermId, ty: TermId) -> Result<(), Error> {
@@ -63,7 +63,15 @@ impl<'a> Checker<'a> {
     pub(crate) fn normalize(&mut self, term: TermId) -> Result<TermId, Error> {
         self.infer(term)?;
         let value = self.eval(term)?;
-        self.quote(term, &value, 0)
+        self.quote_unfolded(term, &value)
+    }
+
+    /// Readback with every definition unfolded: the normal form.
+    fn quote_unfolded(&mut self, term: TermId, value: &Value) -> Result<TermId, Error> {
+        self.kernel.deep_readback.set(true);
+        let quoted = self.quote(term, value, 0);
+        self.kernel.deep_readback.set(false);
+        quoted
     }
 
     pub(crate) fn definitionally_equal(
@@ -83,7 +91,7 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn infer_sort(&mut self, term: TermId) -> Result<Level, Error> {
         let ty = self.infer(term)?;
-        let ty = self.force(term, &ty)?;
+        let ty = self.whnf(term, &ty)?;
         match ty.as_ref() {
             ValueKind::Sort(level) => Ok(level.clone()),
             _ => {
@@ -166,7 +174,7 @@ impl<'a> Checker<'a> {
             }
             Term::App { function, argument } => {
                 let function_ty = self.infer(function)?;
-                let function_ty = self.force(function, &function_ty)?;
+                let function_ty = self.whnf(function, &function_ty)?;
                 let ValueKind::Pi(domain, codomain) = function_ty.as_ref() else {
                     let found = self.describe(&function_ty);
                     return Err(self.error(function, ErrorKind::ExpectedFunction { found }));
@@ -245,7 +253,7 @@ impl<'a> Checker<'a> {
         };
         match shape {
             Some(Term::Lam { domain, body }) => {
-                let expected = self.force(term, expected)?;
+                let expected = self.whnf(term, expected)?;
                 if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
                     self.infer_sort(domain)?;
                     let domain_value = self.eval(domain)?;
@@ -340,6 +348,13 @@ impl<'a> Checker<'a> {
     fn force(&self, term: TermId, value: &Value) -> Result<Value, Error> {
         self.kernel
             .force(value)
+            .map_err(|TooDeep| self.too_deep(term))
+    }
+
+    /// The value with definitions at its head unfolded (see `Kernel::whnf`).
+    fn whnf(&self, term: TermId, value: &Value) -> Result<Value, Error> {
+        self.kernel
+            .whnf(value)
             .map_err(|TooDeep| self.too_deep(term))
     }
 

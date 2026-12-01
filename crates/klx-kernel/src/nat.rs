@@ -18,7 +18,7 @@ use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
     check::Checker,
-    nbe::{Env, Neutral, TooDeep, Value, ValueKind, neutral},
+    nbe::{Neutral, TooDeep, Value, ValueKind, neutral},
 };
 
 /// An operation on natural numbers that the kernel computes in binary.
@@ -237,7 +237,7 @@ impl Kernel {
     /// or `Nat.succ` applied to one of those (without overflow).
     pub(crate) fn nat_value(&self, value: &Value) -> Result<Option<u128>, TooDeep> {
         let mut successors: u128 = 0;
-        let mut value = self.force(value)?;
+        let mut value = self.whnf(value)?;
         loop {
             let base = match value.as_ref() {
                 ValueKind::Lit(n) => *n,
@@ -249,7 +249,7 @@ impl Kernel {
                             return Ok(None);
                         };
                         successors = next;
-                        value = self.force(argument)?;
+                        value = self.whnf(argument)?;
                         continue;
                     }
                     _ => return Ok(None),
@@ -286,13 +286,9 @@ impl Kernel {
                 })),
             }));
         }
-        // Not two numbers: δ-unfold the definition and apply it.
-        let body = self.globals[name]
-            .body
-            .expect("accelerated operations are definitions");
-        let function = self.eval(body, &Env::default(), &None)?;
-        let partial = self.apply_value(&function, left.clone())?;
-        Ok(Some(self.apply_value(&partial, right.clone())?))
+        // Not two numbers: the application stays folded, as any definition,
+        // and unfolds when something needs its shape.
+        Ok(None)
     }
 }
 

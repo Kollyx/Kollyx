@@ -66,6 +66,7 @@ impl Kernel {
                     ty,
                     body: None,
                     axioms,
+                    height: 0,
                 },
             );
             added.push(name);
@@ -232,7 +233,7 @@ impl Kernel {
         let (Some(major), Some(minor)) = (reversed[0], reversed[arity - 4]) else {
             return Ok(None);
         };
-        let quotient = self.force(major)?;
+        let quotient = self.whnf(major)?;
         let ValueKind::Neutral(quotient) = quotient.as_ref() else {
             return Ok(None);
         };

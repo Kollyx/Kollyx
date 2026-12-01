@@ -266,6 +266,7 @@ impl Kernel {
                 ty: decl.ty,
                 body: None,
                 axioms,
+                height: 0,
             },
         );
         added.push(decl.name.clone());
@@ -306,6 +307,7 @@ impl Kernel {
                     ty: shape.ty,
                     body: None,
                     axioms,
+                    height: 0,
                 },
             );
             added.push(shape.name.clone());
@@ -340,6 +342,7 @@ impl Kernel {
                 ty: recursor_ty,
                 body: None,
                 axioms,
+                height: 0,
             },
         );
         added.push(recursor.clone());
@@ -737,7 +740,8 @@ impl Kernel {
         args.reverse();
         let p = rec.num_params;
 
-        let major = self.force(&args[rec.arity() - 1])?;
+        // The major premise may be a folded definition that unfolds to a constructor.
+        let major = self.whnf(&args[rec.arity() - 1])?;
         let major = match major.as_ref() {
             ValueKind::Neutral(major) => major.clone(),
             // Literals only have type `Nat`, whose recursor this then is.
@@ -832,7 +836,7 @@ impl Kernel {
 type Spine<'a> = (&'a String, &'a Rc<[Level]>, Vec<Value>);
 
 /// `head args…` of a stuck application whose head is a constant.
-fn spine_of(neutral: &Neutral) -> Option<Spine<'_>> {
+pub(crate) fn spine_of(neutral: &Neutral) -> Option<Spine<'_>> {
     let mut args = Vec::new();
     let mut cursor = neutral;
     loop {

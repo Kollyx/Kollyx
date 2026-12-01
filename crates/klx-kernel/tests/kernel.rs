@@ -485,8 +485,9 @@ enum Shape {
     Products,
     /// `let _ : P := p; let … ; #0`: ζ-reduction and checking under lets.
     Lets,
-    /// `d_n := d_{n-1}`, …, `d_0 := p`: each definition is shallow, but
-    /// normalizing `d_n` unfolds the whole chain (δ).
+    /// `d_n := d_{n-1}`, …, `d_0 := p`: each definition is shallow, and
+    /// normalizing `d_n` unfolds the whole chain (δ) iteratively, so any
+    /// length fits the budget.
     Definitions,
 }
 
@@ -580,6 +581,14 @@ fn moderately_nested_terms_fit_the_default_budget() {
 #[test]
 fn deep_terms_fail_with_a_depth_error_instead_of_overflowing() {
     for shape in SHAPES {
+        if matches!(shape, Shape::Definitions) {
+            // Unfolding is a loop, not a recursion: a deep chain checks.
+            on_stack(WASM_STACK, move || {
+                let mut kernel = Kernel::new();
+                check_shape(&mut kernel, shape, 3_000).unwrap();
+            });
+            continue;
+        }
         let kind = on_stack(WASM_STACK, move || {
             let mut kernel = Kernel::new();
             check_shape(&mut kernel, shape, 3_000).unwrap_err()
@@ -701,7 +710,8 @@ fn dependent_result_types_use_the_deferred_argument() {
 
     let error = kernel.check(applied, b_q, 0).unwrap_err();
     assert!(matches!(error.kind, ErrorKind::TypeMismatch { .. }));
-    assert!(error.to_string().contains("(B p)"), "{error}");
+    // Definitions stay folded in messages, as written: `B (id P p)`.
+    assert!(error.to_string().contains("(B ((id"), "{error}");
 }
 
 /// Types and values of closed subterms are cached for the duration of one

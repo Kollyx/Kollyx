@@ -115,6 +115,8 @@ pub struct Kernel {
     nat_ops: BTreeMap<String, NatOp>,
     /// Whether `Nat` has been seen with the shape literals need.
     nat_ready: Cell<bool>,
+    /// Whether readback unfolds definitions (for `normalize` and `infer`).
+    deep_readback: Cell<bool>,
     max_depth: usize,
     stack_budget: usize,
     /// Nested kernel steps currently on the stack.
@@ -166,6 +168,9 @@ struct Declaration {
     body: Option<TermId>,
     /// Axioms this declaration depends on, transitively (an axiom lists itself).
     axioms: BTreeSet<String>,
+    /// Declaration order. When conversion compares two different definitions,
+    /// it unfolds the higher (later) one first, as Lean's lazy δ-reduction does.
+    height: usize,
 }
 
 impl Declaration {
@@ -212,6 +217,7 @@ impl Kernel {
             quotient: false,
             nat_ops: BTreeMap::new(),
             nat_ready: Cell::new(false),
+            deep_readback: Cell::new(false),
             max_depth: DEFAULT_MAX_DEPTH,
             stack_budget: DEFAULT_STACK_BUDGET,
             depth: Cell::new(0),
@@ -423,6 +429,7 @@ impl Kernel {
         if kind == DeclKind::Axiom {
             axioms.insert(name.clone());
         }
+        let height = self.globals.len();
         self.globals.insert(
             name,
             Declaration {
@@ -431,6 +438,7 @@ impl Kernel {
                 ty,
                 body,
                 axioms,
+                height,
             },
         );
         Ok(())

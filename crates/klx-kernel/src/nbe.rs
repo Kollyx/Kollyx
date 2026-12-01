@@ -205,6 +205,47 @@ impl Kernel {
         Ok(lazy.value.get_or_init(|| forced).clone())
     }
 
+    /// The height of the definition at the head of `value`, if it is a folded
+    /// definition applied to arguments.
+    fn delta_height(&self, value: &Value) -> Option<usize> {
+        let ValueKind::Neutral(neutral) = value.as_ref() else {
+            return None;
+        };
+        let decl = self.globals.get(head_name(neutral)?)?;
+        decl.transparent_body().map(|_| decl.height)
+    }
+
+    /// One δ-step: the definition at the head replaced by its body, applied to
+    /// the arguments. `None` when the head is not a definition.
+    pub(crate) fn unfold_definition(&self, value: &Value) -> Result<Option<Value>, TooDeep> {
+        let ValueKind::Neutral(neutral) = value.as_ref() else {
+            return Ok(None);
+        };
+        let Some((name, levels, args)) = crate::inductive::spine_of(neutral) else {
+            return Ok(None);
+        };
+        let Some(body) = self.globals.get(name).and_then(|d| d.transparent_body()) else {
+            return Ok(None);
+        };
+        let universes = (!levels.is_empty()).then(|| levels.clone());
+        let mut result = self.eval(body, &Env::default(), &universes)?;
+        for arg in args {
+            result = self.apply_value(&result, arg)?;
+        }
+        Ok(Some(result))
+    }
+
+    /// Weak head normal form: definitions at the head are unfolded until a
+    /// λ, Π, sort, literal, constructor, variable, or other stuck head shows.
+    /// Iterative, so long chains of definitions use no stack.
+    pub(crate) fn whnf(&self, value: &Value) -> Result<Value, TooDeep> {
+        let mut value = self.force(value)?;
+        while let Some(unfolded) = self.unfold_definition(&value)? {
+            value = self.force(&unfolded)?;
+        }
+        Ok(value)
+    }
+
     /// Applies a function value to an argument (β for λ, otherwise a stuck
     /// application that ι-reduces when it completes a recursor call).
     pub(crate) fn apply_value(&self, function: &Value, argument: Value) -> Result<Value, TooDeep> {
@@ -270,22 +311,12 @@ impl Kernel {
                 self.eval(*body, &env, universes)?
             }
             Term::NatLit(n) => Rc::new(ValueKind::Lit(*n)),
-            Term::Const { name, levels } => {
-                let levels = instantiate(levels, universes);
-                // Accelerated operations stay folded until applied (see `nat_reduce`).
-                let body = if self.nat_ops.contains_key(name) {
-                    None
-                } else {
-                    self.globals[name].transparent_body()
-                };
-                match body {
-                    Some(body) => self.eval(body, &Env::default(), &Some(levels))?,
-                    None => Rc::new(ValueKind::Neutral(Rc::new(Neutral::Const {
-                        name: name.clone(),
-                        levels,
-                    }))),
-                }
-            }
+            // Definitions stay folded: `whnf` and conversion unfold them only
+            // when they need to (lazy δ-reduction).
+            Term::Const { name, levels } => Rc::new(ValueKind::Neutral(Rc::new(Neutral::Const {
+                name: name.clone(),
+                levels: instantiate(levels, universes),
+            }))),
         })
     }
 
@@ -298,7 +329,11 @@ impl Kernel {
     }
 
     fn quote_step(&mut self, value: &Value, binders: usize) -> Result<TermId, TooDeep> {
-        let value = self.force(value)?;
+        let value = if self.deep_readback.get() {
+            self.whnf(value)?
+        } else {
+            self.force(value)?
+        };
         let term = match value.as_ref() {
             ValueKind::Sort(level) => Term::Sort(level.clone()),
             ValueKind::Pi(domain, codomain) => {
@@ -372,10 +407,10 @@ impl Kernel {
         left: &Value,
         right: &Value,
     ) -> Result<bool, TooDeep> {
-        let (left, right) = (self.force(left)?, self.force(right)?);
-        if Rc::ptr_eq(&left, &right) {
-            return Ok(true);
-        }
+        let (left, right) = match self.lazy_delta(types, left, right)? {
+            Delta::Decided(equal) => return Ok(equal),
+            Delta::Compare(left, right) => (left, right),
+        };
         match (left.as_ref(), right.as_ref()) {
             (ValueKind::Sort(left), ValueKind::Sort(right)) => Ok(left.equivalent(right)),
             (ValueKind::Pi(left_domain, left_body), ValueKind::Pi(right_domain, right_body))
@@ -413,6 +448,46 @@ impl Kernel {
                 self.convert_neutral(types, &constructor, other)
             }
             _ => Ok(false),
+        }
+    }
+
+    /// Lazy δ: compare folded definitions by name and arguments first, and
+    /// otherwise unfold the later one (both when declared together), until
+    /// neither side has a definition at its head. Kept out of `convert_step`
+    /// so the frame of that recursive function stays small.
+    #[inline(never)]
+    fn lazy_delta(
+        &self,
+        types: &mut Types<'_>,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Delta, TooDeep> {
+        let (mut left, mut right) = (self.force(left)?, self.force(right)?);
+        loop {
+            if Rc::ptr_eq(&left, &right) {
+                return Ok(Delta::Decided(true));
+            }
+            let (left_height, right_height) = (self.delta_height(&left), self.delta_height(&right));
+            if left_height.is_none() && right_height.is_none() {
+                return Ok(Delta::Compare(left, right));
+            }
+            if let (ValueKind::Neutral(l), ValueKind::Neutral(r)) = (left.as_ref(), right.as_ref())
+                && left_height.is_some()
+                && same_head(l, r)
+                && self.convert_neutral(types, l, r)?
+            {
+                return Ok(Delta::Decided(true));
+            }
+            let (unfold_left, unfold_right) = match (left_height, right_height) {
+                (Some(l), Some(r)) => (l >= r, r >= l),
+                (left_height, right_height) => (left_height.is_some(), right_height.is_some()),
+            };
+            if unfold_left {
+                left = self.force(&self.unfold_definition(&left)?.expect("has a height"))?;
+            }
+            if unfold_right {
+                right = self.force(&self.unfold_definition(&right)?.expect("has a height"))?;
+            }
         }
     }
 
@@ -509,7 +584,7 @@ impl Kernel {
                 let Some(head_ty) = self.neutral_type(types, head)? else {
                     return Ok(None);
                 };
-                match self.force(&head_ty)?.as_ref() {
+                match self.whnf(&head_ty)?.as_ref() {
                     ValueKind::Pi(_, codomain) => Some(codomain.apply(self, argument.clone())?),
                     _ => None,
                 }
@@ -526,7 +601,7 @@ impl Kernel {
     }
 
     fn is_proposition_step(&self, types: &mut Types<'_>, ty: &Value) -> Result<bool, TooDeep> {
-        let ty = self.force(ty)?;
+        let ty = self.whnf(ty)?;
         match ty.as_ref() {
             // `Sort u : Sort (u + 1)`, never `Prop`; a λ or a number is not a type.
             ValueKind::Sort(_) | ValueKind::Lam(..) | ValueKind::Lit(_) => Ok(false),
@@ -537,7 +612,7 @@ impl Kernel {
             }
             ValueKind::Neutral(neutral) => match self.neutral_type(types, neutral)? {
                 Some(sort) => Ok(matches!(
-                    self.force(&sort)?.as_ref(),
+                    self.whnf(&sort)?.as_ref(),
                     ValueKind::Sort(level) if level.equivalent(&Level::Zero)
                 )),
                 None => Ok(false),
@@ -580,6 +655,37 @@ impl<'a> Types<'a> {
         self.extra.pop();
         result
     }
+}
+
+/// Outcome of lazy δ: decided, or two values with no definition at the head.
+pub(crate) enum Delta {
+    Decided(bool),
+    Compare(Value, Value),
+}
+
+/// The constant at the head of a stuck application, if any.
+fn head_name(neutral: &Neutral) -> Option<&String> {
+    let mut cursor = neutral;
+    loop {
+        match cursor {
+            Neutral::App(head, _) => cursor = head,
+            Neutral::Const { name, .. } => return Some(name),
+            Neutral::Var(_) => return None,
+        }
+    }
+}
+
+/// Same head constant with the same number of arguments.
+fn same_head(left: &Neutral, right: &Neutral) -> bool {
+    fn arity(mut cursor: &Neutral) -> usize {
+        let mut count = 0;
+        while let Neutral::App(head, _) = cursor {
+            count += 1;
+            cursor = head;
+        }
+        count
+    }
+    head_name(left).is_some() && head_name(left) == head_name(right) && arity(left) == arity(right)
 }
 
 fn instantiate(levels: &[Level], universes: &Universes) -> Rc<[Level]> {
