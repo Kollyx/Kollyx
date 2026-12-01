@@ -250,7 +250,8 @@ pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
             }
         } else {
             let (id, mut module) = stack.pop().unwrap();
-            let (declarations, elab_errors) = session.check_declarations_recovering(&module.declarations);
+            let (declarations, elab_errors) =
+                session.check_declarations_recovering(&module.declarations);
             let mut module_errors = core::mem::take(&mut module.parse_errors);
             module_errors.extend(elab_errors);
             module_errors.sort_by_key(|e| e.span.start);

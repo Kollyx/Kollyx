@@ -768,7 +768,9 @@ pub(crate) fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Ex
         return replaced;
     }
     match e {
-        Expr::Var(..) | Expr::Explicit(..) | Expr::Sort(..) | Expr::Hole(..) | Expr::Num(..) => e.clone(),
+        Expr::Var(..) | Expr::Explicit(..) | Expr::Sort(..) | Expr::Hole(..) | Expr::Num(..) => {
+            e.clone()
+        }
         Expr::App(head, args, s) => Expr::App(
             Box::new(map(head, bound, f)),
             args.iter().map(|a| map(a, bound, f)).collect(),

@@ -27,9 +27,9 @@ extern crate std;
 mod elab;
 mod engine;
 mod equations;
-mod instances;
 #[cfg(feature = "std")]
 mod file;
+mod instances;
 pub mod syntax;
 mod tactic;
 
@@ -138,7 +138,10 @@ impl Session {
         if let Some(import) = imports.first() {
             errors.push(ElabError::new(
                 import.span,
-                format!("import `{}` needs a file path (use `kollyx prove`)", import.path),
+                format!(
+                    "import `{}` needs a file path (use `kollyx prove`)",
+                    import.path
+                ),
             ));
         }
         let (checked, more) = self.check_declarations_recovering(&decls);
@@ -169,7 +172,9 @@ impl Session {
     /// declarations after it can still refer to it. Nothing is added when the
     /// statement does not elaborate either (or `decl` is a data family).
     fn assume_statement(&mut self, decl: &syntax::Decl) {
-        if matches!(decl.kind, DeclKind::Inductive | DeclKind::Primitive) || self.elab.sigs.contains_key(&decl.name) {
+        if matches!(decl.kind, DeclKind::Inductive | DeclKind::Primitive)
+            || self.elab.sigs.contains_key(&decl.name)
+        {
             return;
         }
         let statement = syntax::Decl {

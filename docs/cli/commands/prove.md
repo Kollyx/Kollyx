@@ -36,11 +36,11 @@ The kinds are `data`, `define`, `claim`, `assume`, and `primitive`. Declarations
 An error does not stop the check: `prove` reports every error in the file and its imports, in source order, and then a summary line. Each error shows the file, line, and column, the source line with the error underlined, and, for a type mismatch, the expected and found types. An incomplete proof reports `unsolved goals` with the context and target of each goal that is left:
 
 ```text
-notes.kxp:3:40: error: unknown identifier `Nat.one`
+notes.kxp:3:26: error: unknown identifier `Nat.one`
     3 | claim first: add(0, 0) = Nat.one { reflexive; }
-      |                                        ^^^^^^^
+      |                          ^^^^^^^
 
-notes.kxp:5:37: error: expected an expression
+notes.kxp:5:30: error: expected an expression
     5 | claim broken(n: Nat): add(n, = n { reflexive; }
       |                              ^
 
@@ -53,7 +53,7 @@ goal 1
     7 | claim incomplete(a: Nat, b: Nat): add(a, b) = add(b, a) {
       |                                                         ^
 
-✗ kollyx prove: 3 error(s) in `notes.kxp`; 10 declaration(s) checked
+✗ kollyx prove: 3 error(s) in `notes.kxp`; 9 declaration(s) checked
 ```
 
 Checking continues as Lean does:

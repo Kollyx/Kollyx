@@ -552,7 +552,15 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
 
 /// Keywords that start a top-level declaration.
 const DECLARATION_KEYWORDS: &[&str] = &[
-    "data", "structure", "class", "define", "instance", "claim", "assume", "primitive", "import",
+    "data",
+    "structure",
+    "class",
+    "define",
+    "instance",
+    "claim",
+    "assume",
+    "primitive",
+    "import",
 ];
 
 impl Parser {
@@ -563,8 +571,13 @@ impl Parser {
             self.pos += 1;
         }
         while self.peek() != &Tok::Eof {
-            let at_line_start = src[..self.span().start].rsplit('\n').next().is_some_and(|l| l.trim().is_empty());
-            if at_line_start && matches!(self.peek(), Tok::Ident(w) if DECLARATION_KEYWORDS.contains(&w.as_str())) {
+            let at_line_start = src[..self.span().start]
+                .rsplit('\n')
+                .next()
+                .is_some_and(|l| l.trim().is_empty());
+            if at_line_start
+                && matches!(self.peek(), Tok::Ident(w) if DECLARATION_KEYWORDS.contains(&w.as_str()))
+            {
                 return;
             }
             self.pos += 1;
@@ -1024,7 +1037,10 @@ impl Parser {
     fn equality(&mut self) -> Result<Expr, ElabError> {
         let left = self.sum()?;
         let tok = self.peek().clone();
-        if !matches!(tok, Tok::Eq | Tok::Ne | Tok::Le | Tok::Lt | Tok::Ge | Tok::Gt) {
+        if !matches!(
+            tok,
+            Tok::Eq | Tok::Ne | Tok::Le | Tok::Lt | Tok::Ge | Tok::Gt
+        ) {
             return Ok(left);
         }
         let op = self.bump();
@@ -1032,7 +1048,11 @@ impl Parser {
         let span = left.span().to(right.span());
         Ok(match tok {
             Tok::Eq => Expr::Eq(Box::new(left), Box::new(right), span),
-            Tok::Ne => call("Not", op, alloc::vec![Expr::Eq(Box::new(left), Box::new(right), span)]),
+            Tok::Ne => call(
+                "Not",
+                op,
+                alloc::vec![Expr::Eq(Box::new(left), Box::new(right), span)],
+            ),
             Tok::Le => call("LE.le", op, alloc::vec![left, right]),
             Tok::Lt => call("LT.lt", op, alloc::vec![left, right]),
             Tok::Ge => call("LE.le", op, alloc::vec![right, left]),
@@ -1418,7 +1438,11 @@ impl Parser {
 
 fn binary(op: &str, op_span: Span, left: Expr, right: Expr) -> Expr {
     let span = left.span().to(right.span());
-    Expr::App(Box::new(Expr::Var(op.into(), op_span)), alloc::vec![left, right], span)
+    Expr::App(
+        Box::new(Expr::Var(op.into(), op_span)),
+        alloc::vec![left, right],
+        span,
+    )
 }
 
 /// `head(args…)` with the operator's span on the whole expression.
@@ -1437,7 +1461,11 @@ fn call(head: &str, op: Span, args: Vec<Expr>) -> Expr {
 pub(crate) fn unary(n: u32, span: Span) -> Expr {
     let mut nat = Expr::Var("Nat.zero".into(), span);
     for _ in 0..n {
-        nat = Expr::App(Box::new(Expr::Var("Nat.succ".into(), span)), alloc::vec![nat], span);
+        nat = Expr::App(
+            Box::new(Expr::Var("Nat.succ".into(), span)),
+            alloc::vec![nat],
+            span,
+        );
     }
     nat
 }
@@ -1448,6 +1476,10 @@ pub(crate) fn numeral(n: u32, span: Span) -> Expr {
     match n {
         0 => Expr::Var("Zero.zero".into(), span),
         1 => Expr::Var("One.one".into(), span),
-        _ => Expr::App(Box::new(Expr::Var("OfNat.ofNat".into(), span)), alloc::vec![unary(n, span)], span),
+        _ => Expr::App(
+            Box::new(Expr::Var("OfNat.ofNat".into(), span)),
+            alloc::vec![unary(n, span)],
+            span,
+        ),
     }
 }

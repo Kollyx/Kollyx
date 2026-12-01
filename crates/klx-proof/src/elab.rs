@@ -215,7 +215,9 @@ impl Elab {
                     Rc::new(body_tm?),
                 ))
             }
-            (_, Val::Pi(pi_name, icit, domain, clo)) if icit.inferred() && !matches!(e, Expr::Hole(_)) => {
+            (_, Val::Pi(pi_name, icit, domain, clo))
+                if icit.inferred() && !matches!(e, Expr::Hole(_)) =>
+            {
                 let body_ty = clo_inst(self, clo, ctx);
                 self.implicit_lambda(ctx, e, pi_name, domain, body_ty)
             }
@@ -260,7 +262,13 @@ impl Elab {
         ))
     }
 
-    pub(crate) fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V, span: Span) -> (Tm, V) {
+    pub(crate) fn insert_implicits(
+        &mut self,
+        ctx: &Ctx,
+        mut t: Tm,
+        mut ty: V,
+        span: Span,
+    ) -> (Tm, V) {
         loop {
             let forced = self.whnf(&ty);
             let Val::Pi(_, icit, domain, clo) = &*forced else {
@@ -499,8 +507,8 @@ impl Elab {
                 }
             }
         }
-        let keeps_implicits =
-            expected.is_some_and(|e| matches!(&*self.whnf(e), Val::Pi(_, icit, ..) if icit.inferred()));
+        let keeps_implicits = expected
+            .is_some_and(|e| matches!(&*self.whnf(e), Val::Pi(_, icit, ..) if icit.inferred()));
         let (f, fty) = if keeps_implicits {
             (f, fty)
         } else {
@@ -531,7 +539,8 @@ impl Elab {
         args: &[Expr],
         expected: &V,
     ) -> Option<Result<(Tm, V), ElabError>> {
-        let keeps_implicits = matches!(&*self.whnf(expected), Val::Pi(_, icit, ..) if icit.inferred());
+        let keeps_implicits =
+            matches!(&*self.whnf(expected), Val::Pi(_, icit, ..) if icit.inferred());
         let depth = ctx.depth();
         let outer = ctx.clone();
         let span = args.first().map_or(Span::default(), |a| a.span());
@@ -870,10 +879,20 @@ impl Elab {
     /// `define S.f(implicit params, self: S(params)): T => S.rec(fn(fields) => f, self);`
     /// Later field types refer to earlier fields through their projections. For
     /// a class, `self` is an `instance` argument.
-    fn declare_projections(&mut self, d: &Decl, structure: &crate::syntax::Structure) -> Result<Vec<String>, ElabError> {
+    fn declare_projections(
+        &mut self,
+        d: &Decl,
+        structure: &crate::syntax::Structure,
+    ) -> Result<Vec<String>, ElabError> {
         let span = d.span;
-        let taken = |n: &str| d.binders.iter().any(|b| b.name == n) || structure.fields.iter().any(|f| f.name == n);
-        let self_name = if taken("self") { "self_".to_string() } else { "self".to_string() };
+        let taken = |n: &str| {
+            d.binders.iter().any(|b| b.name == n) || structure.fields.iter().any(|f| f.name == n)
+        };
+        let self_name = if taken("self") {
+            "self_".to_string()
+        } else {
+            "self".to_string()
+        };
         let mut params: Vec<Binder> = d.binders.clone();
         for p in &mut params {
             if p.icit == Icit::Explicit {
@@ -889,16 +908,28 @@ impl Elab {
         let self_ty = if explicit_params.is_empty() {
             Expr::Var(d.name.clone(), span)
         } else {
-            Expr::App(Box::new(Expr::Var(d.name.clone(), span)), explicit_params, span)
+            Expr::App(
+                Box::new(Expr::Var(d.name.clone(), span)),
+                explicit_params,
+                span,
+            )
         };
-        let all_params: Vec<Expr> = d.binders.iter().map(|b| Expr::Var(b.name.clone(), span)).collect();
+        let all_params: Vec<Expr> = d
+            .binders
+            .iter()
+            .map(|b| Expr::Var(b.name.clone(), span))
+            .collect();
         let mut declared = Vec::new();
         let mut earlier: Vec<String> = Vec::new();
         for (i, field) in structure.fields.iter().enumerate() {
             let projection = |name: &str| {
                 let mut args = all_params.clone();
                 args.push(Expr::Var(self_name.clone(), span));
-                Expr::App(Box::new(Expr::Explicit(format!("{}.{name}", d.name), span)), args, span)
+                Expr::App(
+                    Box::new(Expr::Explicit(format!("{}.{name}", d.name), span)),
+                    args,
+                    span,
+                )
             };
             let field_ty = field.ty.clone().expect("structure fields have types");
             let ty = crate::equations::map(&field_ty, &mut Vec::new(), &mut |e, bound| match e {
@@ -908,19 +939,32 @@ impl Elab {
             let mut binders = params.clone();
             binders.push(Binder {
                 name: self_name.clone(),
-                icit: if structure.class { Icit::Instance } else { Icit::Explicit },
+                icit: if structure.class {
+                    Icit::Instance
+                } else {
+                    Icit::Explicit
+                },
                 ty: Some(self_ty.clone()),
                 span,
             });
             let fields: Vec<Binder> = structure
                 .fields
                 .iter()
-                .map(|f| Binder { name: f.name.clone(), icit: Icit::Explicit, ty: None, span })
+                .map(|f| Binder {
+                    name: f.name.clone(),
+                    icit: Icit::Explicit,
+                    ty: None,
+                    span,
+                })
                 .collect();
             let body = Expr::App(
                 Box::new(Expr::Var(format!("{}.rec", d.name), span)),
                 alloc::vec![
-                    Expr::Lam(fields, Box::new(Expr::Var(structure.fields[i].name.clone(), span)), span),
+                    Expr::Lam(
+                        fields,
+                        Box::new(Expr::Var(structure.fields[i].name.clone(), span)),
+                        span
+                    ),
                     Expr::Var(self_name.clone(), span),
                 ],
                 span,

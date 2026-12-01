@@ -573,7 +573,12 @@ impl Elab {
                 if level_has_meta(&a) || level_has_meta(&b) =>
             {
                 let saved = self.level_metas.clone();
-                let (x1, y1, x2, y2) = ((**x1).clone(), (**y1).clone(), (**x2).clone(), (**y2).clone());
+                let (x1, y1, x2, y2) = (
+                    (**x1).clone(),
+                    (**y1).clone(),
+                    (**x2).clone(),
+                    (**y2).clone(),
+                );
                 let result = self
                     .unify_level(&x1, &x2)
                     .and_then(|()| self.unify_level(&y1, &y2));
@@ -1144,14 +1149,22 @@ const ATOM: u8 = 10;
 fn nat_literal(t: &Tm) -> Option<u64> {
     match t {
         Tm::Const(n, _) if n == "Nat.zero" => Some(0),
-        Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => nat_literal(a).map(|k| k + 1),
+        Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => {
+            nat_literal(a).map(|k| k + 1)
+        }
         _ => None,
     }
 }
 
 /// Operators and numerals for the constants the parser produces.
 fn show_notation(names: &mut Vec<String>, head: &str, args: &[&Tm], prec: u8) -> Option<String> {
-    let wrap = |text: String, level: u8| if level < prec { format!("({text})") } else { text };
+    let wrap = |text: String, level: u8| {
+        if level < prec {
+            format!("({text})")
+        } else {
+            text
+        }
+    };
     let mut infix = |op: &str, level: u8, left: &Tm, right: &Tm, left_prec: u8, right_prec: u8| {
         let text = format!(
             "{} {op} {}",
