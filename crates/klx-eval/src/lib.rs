@@ -423,7 +423,11 @@ impl Evaluator {
     fn resolve_type_key(&self, key: &str) -> String {
         if let Some(ns) = &self.cur_module_ns {
             let q = format!("{}.{}", ns, key);
-            if self.struct_defs.contains_key(&q) || self.enum_defs.contains_key(&q) {
+            if self.struct_defs.contains_key(&q)
+                || self.enum_defs.contains_key(&q)
+                || self.traits.contains_key(&q)
+                || self.profiles.contains_key(&q)
+            {
                 return q;
             }
         }
@@ -2505,7 +2509,11 @@ impl Evaluator {
         let target_key = match ns {
             Some(prefix) => {
                 let q = format!("{}.{}", prefix, imp.target_type);
-                if self.struct_defs.contains_key(&q) || self.enum_defs.contains_key(&q) {
+                if self.struct_defs.contains_key(&q)
+                || self.enum_defs.contains_key(&q)
+                || self.traits.contains_key(&q)
+                || self.profiles.contains_key(&q)
+            {
                     q
                 } else {
                     self.resolve_type_key(&imp.target_type)
@@ -3205,7 +3213,7 @@ impl Evaluator {
                     name: t.name.clone(),
                     title,
                     authors,
-                    anonymize: self.ctx.anonymize,
+                    anonymize,
                     acknowledgments,
                     strip_git_metadata,
                     inputs,
