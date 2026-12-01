@@ -173,16 +173,28 @@ Checking is linear in the nesting depth of a term:
 
 ### Comparison with Lean 4
 
-`examples/bench_vs_lean.rs` and `examples/bench_vs_lean.lean` build the same terms directly (no elaborator) and time kernel checking only: `Kernel::check` here, `addDecl` in Lean. Medians in release, Lean 4.34.0-rc2, same machine:
+**Kernel only.** `examples/bench_vs_lean.rs` and `examples/bench_vs_lean.lean` build the same terms directly (no elaborator) and time kernel checking only: `Kernel::check` here, `addDecl` in Lean. Medians of three runs of five, release build, Lean 4.34.0-rc2, same machine:
 
 | Nested levels | `id P (… p)` Lean | `id P (… p)` Kollyx | λ chain Lean | λ chain Kollyx |
 | --- | --- | --- | --- | --- |
-| 800 | ≈ 0.86 ms | ≈ 0.74 ms | ≈ 1.17 ms | ≈ 0.81 ms |
-| 1 600 | ≈ 1.47 ms | ≈ 1.56 ms | ≈ 2.51 ms | ≈ 1.72 ms |
-| 3 200 | ≈ 2.29 ms | ≈ 3.16 ms | ≈ 5.90 ms | ≈ 3.34 ms |
-| 6 400 | ≈ 5.05 ms | ≈ 6.26 ms | ≈ 12.6 ms | ≈ 6.80 ms |
+| 800 | ≈ 0.79 ms | ≈ 0.79 ms | ≈ 1.18 ms | ≈ 0.93 ms |
+| 1 600 | ≈ 1.19 ms | ≈ 1.63 ms | ≈ 2.48 ms | ≈ 1.84 ms |
+| 3 200 | ≈ 2.31 ms | ≈ 3.58 ms | ≈ 5.51 ms | ≈ 3.89 ms |
+| 6 400 | ≈ 4.79 ms | ≈ 7.22 ms | ≈ 11.8 ms | ≈ 9.96 ms |
 
-These are micro-benchmarks of a small fragment. Lean's kernel also handles inductive types, native `Nat` arithmetic, and hash-consed sharing of terms, which this kernel does not have yet, and in Lean most checking time is spent in the elaborator and tactics rather than the kernel. They show the kernels are in the same performance class, not which is faster on real developments.
+Lean is about 40% faster on nested applications of a definition, and this kernel about 20% faster on λ chains. Lazy δ-reduction costs nested applications a little (each application of `id` looks up its height), in exchange for the large gains on real developments described above. Lean also hash-conses terms, which this kernel does not.
+
+**Whole files.** The same developments written in `.kxp` and `.lean`, timed as whole processes (`kollyx prove` and `lean`), medians of five, release build, same machine. Kollyx is shown with a warm [standard library cache](/docs/cli/commands/prove.md#cache) and with `--no-cache`:
+
+| File | Kollyx | Kollyx `--no-cache` | Lean |
+| --- | --- | --- | --- |
+| Empty file (start-up) | 18 ms | 59 ms | 671 ms |
+| Six facts about large numbers by `decide` and reflexivity (`123456789 * 987654321`, `2^64`, `≤`, `≠`, truncated subtraction), with `std:all` | 165 ms | 2 859 ms | 674 ms |
+| An inductive type, addition by equations, and four lemmas by induction (`add_zero`, `zero_add`, `succ_add`, `add_comm`) | 22 ms | 63 ms | 684 ms |
+| The same, 50 times | 289 ms | 327 ms | 1 563 ms |
+| 1 000 definitions `dᵢ = dᵢ₋₁ + 1` and `d₁₀₀₀ = 1000` by computation | 137 ms | 134 ms | 2 062 ms |
+
+Read these with care. Lean starts by loading its whole prelude (`Init`, tens of thousands of declarations), while Kollyx loads only the modules a file imports, which explains most of the start-up gap. Lean also does more per declaration: it compiles every `def` to executable code, generates equation lemmas, and records information for the editor. Without its cache, Kollyx spends about 3 s on `std:all`, four times what Lean needs. Beyond start-up, the per-file work was about 3× faster in Kollyx for the 50 induction developments, about 10× for the chain of definitions (which, with Lean's default `maxRecDepth`, fails with `maximum recursion depth has been reached`), and a few milliseconds in both for the arithmetic. These are small developments on each system's own standard library; they do not predict performance on libraries the size of Mathlib.
 
 ## Test Coverage
 
