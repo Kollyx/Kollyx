@@ -123,3 +123,40 @@ template author_card(a: Author, track: Track) ```tex
 
 Fields, defaults, and variant payloads are validated at compile time (even inside `if false { ... }`
 branches) before any template expands. Access fields with `a.name` or `{{a.name}}`.
+
+## Traits and Methods (`trait` and `impl`)
+
+Attach inherent methods and associated functions directly to `struct` and `enum` types using `impl`, or define shared contracts with `trait` and `impl <Trait> for <Type>`:
+
+```klx
+trait Renderable {
+    fn to_tex(self): tex;
+    fn badge(self, prefix: string = "["): string {
+        return "${prefix}verified]";
+    }
+}
+
+impl Author {
+    fn cite_label(self): string {
+        return "${self.name} (${self.orcid})";
+    }
+    fn anonymous(): Author {
+        return Author { name: "Anon", orcid: "0000-0000" };
+    }
+}
+
+impl Renderable for Author {
+    fn to_tex(self): tex {
+        return "\\textbf{${self.name}}";
+    }
+}
+
+@ada = Author { name: "Ada", orcid: "0000-0001" };
+@anon = Author.anonymous();
+@lbl = ada.cite_label();
+@tex = ada.to_tex();
+```
+
+- **Instance methods** declare `self` as their first parameter and are called on a `struct`/`enum` value (`ada.cite_label()`).
+- **Associated functions** omit `self` and are called on the type (`Author.anonymous()`).
+- **Trait contracts** verify that every required method is implemented with matching arity (`E0238` / `E0239`), automatically inherit default trait methods when omitted, and validate optional `: ReturnType` annotations at return time (`E0230`).

@@ -42,6 +42,8 @@ pub enum Stmt {
     TemplateDef(TemplateDecl),
     StructDef(StructDecl),
     EnumDef(EnumDecl),
+    TraitDef(TraitDecl),
+    ImplDef(ImplDecl),
     Call(CallStmt),
     Return(Option<Expr>, Span),
 }
@@ -92,6 +94,7 @@ pub struct Param {
 pub struct FnDecl {
     pub name: String,
     pub params: Vec<Param>,
+    pub return_ty: Option<TypeExpr>,
     pub body: Vec<ScopedItem>,
     pub is_pub: bool,
     pub span: Span,
@@ -136,6 +139,32 @@ pub struct EnumVariant {
 pub struct EnumDecl {
     pub name: String,
     pub variants: Vec<EnumVariant>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_ty: Option<TypeExpr>,
+    pub default_body: Option<Vec<ScopedItem>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitDecl {
+    pub name: String,
+    pub methods: Vec<TraitMethodSig>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImplDecl {
+    pub trait_name: Option<String>,
+    pub target_type: String,
+    pub methods: Vec<FnDecl>,
     pub is_pub: bool,
     pub span: Span,
 }

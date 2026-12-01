@@ -106,7 +106,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
     }
 }
 
-fn resolve_type_with_defs(
+pub fn resolve_type_with_defs(
     te: &TypeExpr,
     file: &str,
     nested: bool,
@@ -891,6 +891,19 @@ pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result
                     ("template", resolve_params_with_types(&t.params, file, kt_opt)?),
                 );
             }
+            Stmt::TraitDef(tr) => {
+                for m in &tr.methods {
+                    let _ = resolve_params_with_types(&m.params, file, kt_opt)?;
+                }
+            }
+            Stmt::ImplDef(imp) => {
+                for m in &imp.methods {
+                    let resolved = resolve_params_with_types(&m.params, file, kt_opt)?;
+                    if !resolved.first().is_some_and(|p| p.name == "self") {
+                        sigs.insert(format!("{}.{}", imp.target_type, m.name), ("method", resolved));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1047,6 +1060,16 @@ impl StaticChecker<'_> {
             Stmt::Match(m) => self.match_stmt(m),
             Stmt::FnDef(f) => f.body.iter().try_for_each(|s| self.scoped(s)),
             Stmt::MacroDef(m) => m.body.iter().try_for_each(|s| self.scoped(s)),
+            Stmt::TraitDef(tr) => tr.methods.iter().try_for_each(|m| {
+                m.default_body
+                    .iter()
+                    .flatten()
+                    .try_for_each(|s| self.scoped(s))
+            }),
+            Stmt::ImplDef(imp) => imp
+                .methods
+                .iter()
+                .try_for_each(|m| m.body.iter().try_for_each(|s| self.scoped(s))),
             Stmt::Call(c) => self.call(&c.name, &c.args, c.span),
             Stmt::Return(Some(e), _) => self.expr(e),
             _ => Ok(()),

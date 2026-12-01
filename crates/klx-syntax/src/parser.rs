@@ -184,6 +184,12 @@ impl Parser {
             TokenKind::Ident(name) if name == "enum" => {
                 self.parse_enum_decl(false).map(Stmt::EnumDef)
             }
+            TokenKind::Ident(name) if name == "trait" => {
+                self.parse_trait_decl(false).map(Stmt::TraitDef)
+            }
+            TokenKind::Ident(name) if name == "impl" => {
+                self.parse_impl_decl(false).map(Stmt::ImplDef)
+            }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
             TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
                 self.parse_let_decl(false).map(Stmt::VarDecl)
@@ -390,6 +396,16 @@ impl Parser {
                 let mut e = self.parse_enum_decl(true)?;
                 e.span = pub_span.merge(e.span);
                 Ok(Stmt::EnumDef(e))
+            }
+            TokenKind::Ident(name) if name == "trait" => {
+                let mut t = self.parse_trait_decl(true)?;
+                t.span = pub_span.merge(t.span);
+                Ok(Stmt::TraitDef(t))
+            }
+            TokenKind::Ident(name) if name == "impl" => {
+                let mut i = self.parse_impl_decl(true)?;
+                i.span = pub_span.merge(i.span);
+                Ok(Stmt::ImplDef(i))
             }
             _ => Err(self
                 .error_here("expected `fn`, `template`, `macro`, `struct`, `enum`, or `let` after `pub`")
@@ -1645,6 +1661,11 @@ impl Parser {
         let start = self.advance().span;
         let name = self.expect_ident("expected function name after `fn`")?;
         let params = self.parse_param_list()?;
+        let return_ty = if self.eat(&TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
         self.expect(&TokenKind::LBrace, "expected `{` to start `fn` body")?;
         let mut body = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
@@ -1654,7 +1675,104 @@ impl Parser {
         Ok(FnDecl {
             name,
             params,
+            return_ty,
             body,
+            is_pub,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_trait_decl(&mut self, is_pub: bool) -> Result<TraitDecl, Diagnostic> {
+        let start = self.advance().span; // trait
+        let name = self.expect_ident("expected trait name after `trait`")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `trait` body")?;
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let mstart = self.current().span;
+            match &self.current().kind {
+                TokenKind::Ident(kw) if kw == "fn" => {
+                    self.advance();
+                }
+                _ => {
+                    return Err(self
+                        .error_here("expected `fn` method signature inside `trait` body")
+                        .with_hint("example: `fn to_tex(self): tex;`"));
+                }
+            }
+            let mname = self.expect_ident("expected method name after `fn`")?;
+            let params = self.parse_param_list()?;
+            let return_ty = if self.eat(&TokenKind::Colon) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            let (default_body, mend) = if self.eat(&TokenKind::LBrace) {
+                let mut body = Vec::new();
+                while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                    body.push(self.parse_scoped_item()?);
+                }
+                let end = self
+                    .expect(&TokenKind::RBrace, "expected `}` to close default trait method body")?
+                    .span;
+                (Some(body), end)
+            } else {
+                let end = self
+                    .expect(&TokenKind::Semi, "expected `;` or `{ ... }` after trait method signature")?
+                    .span;
+                (None, end)
+            };
+            methods.push(TraitMethodSig {
+                name: mname,
+                params,
+                return_ty,
+                default_body,
+                span: mstart.merge(mend),
+            });
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `trait` body")?.span;
+        Ok(TraitDecl {
+            name,
+            methods,
+            is_pub,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_impl_decl(&mut self, is_pub: bool) -> Result<ImplDecl, Diagnostic> {
+        let start = self.advance().span; // impl
+        let first_name = self.expect_ident("expected trait or type name after `impl`")?;
+        let (trait_name, target_type) = if self.eat(&TokenKind::For) {
+            let ty = self.expect_ident("expected target type name after `for`")?;
+            (Some(first_name), ty)
+        } else {
+            (None, first_name)
+        };
+        self.expect(&TokenKind::LBrace, "expected `{` to open `impl` body")?;
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let m_pub = match &self.current().kind {
+                TokenKind::Ident(kw) if kw == "pub" => {
+                    self.advance();
+                    true
+                }
+                _ => is_pub,
+            };
+            match &self.current().kind {
+                TokenKind::Ident(kw) if kw == "fn" => {
+                    methods.push(self.parse_fn_decl(m_pub)?);
+                }
+                _ => {
+                    return Err(self
+                        .error_here("expected `fn` method inside `impl` block")
+                        .with_hint("example: `fn cite_label(self): string { ... }`"));
+                }
+            }
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `impl` body")?.span;
+        Ok(ImplDecl {
+            trait_name,
+            target_type,
+            methods,
             is_pub,
             span: start.merge(end),
         })

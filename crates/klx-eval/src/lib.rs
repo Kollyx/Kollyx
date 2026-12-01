@@ -167,6 +167,12 @@ pub struct Evaluator {
     pub struct_defs: BTreeMap<String, Vec<typed::ResolvedParam>>,
     /// Declared `enum` types (`name -> variant -> resolved fields`).
     pub enum_defs: BTreeMap<String, BTreeMap<String, Vec<typed::ResolvedParam>>>,
+    /// Declared `trait` interfaces (`name -> TraitDecl`).
+    pub traits: BTreeMap<String, klx_syntax::TraitDecl>,
+    /// Inherent and trait methods attached to `struct` / `enum` types (`type_key -> method_name -> FnDecl`).
+    pub type_methods: BTreeMap<String, BTreeMap<String, FnDecl>>,
+    /// Trait implementations (`(trait_key, type_key) -> method_name -> FnDecl`).
+    pub trait_impls: BTreeMap<(String, String), BTreeMap<String, FnDecl>>,
     /// Import-once cache keyed by canonical module path (`A -> B, C` and `B, C -> D` evaluates `D` once).
     pub module_cache: BTreeMap<PathBuf, CachedModule>,
     /// Number of times each canonical module path was evaluated (1 for cached modules).
@@ -211,6 +217,9 @@ impl Evaluator {
             next_import_id: 0,
             struct_defs: BTreeMap::new(),
             enum_defs: BTreeMap::new(),
+            traits: BTreeMap::new(),
+            type_methods: BTreeMap::new(),
+            trait_impls: BTreeMap::new(),
             module_cache: BTreeMap::new(),
             module_eval_counts: BTreeMap::new(),
             kxp_fns: BTreeMap::new(),
@@ -677,6 +686,34 @@ impl Evaluator {
         for (dk, v) in edefs {
             self.enum_defs.insert(dk, v);
         }
+        let traits: Vec<_> = self
+            .traits
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in traits {
+            self.traits.insert(dk, v);
+        }
+        let tmethods: Vec<_> = self
+            .type_methods
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in tmethods {
+            self.type_methods.entry(dk).or_default().extend(v);
+        }
+        let timpls: Vec<_> = self
+            .trait_impls
+            .iter()
+            .filter_map(|((tr, ty), v)| {
+                let ntr = remap(tr).unwrap_or_else(|| tr.clone());
+                let nty = remap(ty).unwrap_or_else(|| ty.clone());
+                (remap(tr).is_some() || remap(ty).is_some()).then_some(((ntr, nty), v.clone()))
+            })
+            .collect();
+        for (k, v) in timpls {
+            self.trait_impls.insert(k, v);
+        }
         let tpls: Vec<_> = self
             .templates
             .iter()
@@ -756,6 +793,17 @@ impl Evaluator {
         }
         if let Some(ed) = self.enum_defs.get(src_key).cloned() {
             self.enum_defs.insert(dst_key.to_string(), ed);
+            found = true;
+        }
+        if let Some(tr) = self.traits.get(src_key).cloned() {
+            self.traits.insert(dst_key.to_string(), tr);
+            found = true;
+        }
+        if let Some(tm) = self.type_methods.get(src_key).cloned() {
+            self.type_methods
+                .entry(dst_key.to_string())
+                .or_default()
+                .extend(tm);
             found = true;
         }
         if let Some(t) = self.templates.get(src_key).cloned() {
@@ -1198,6 +1246,34 @@ impl Evaluator {
                     self.private_symbols.remove(&key);
                 }
                 self.enum_defs.insert(key, variants);
+            }
+            Stmt::TraitDef(tr) => {
+                let kt = self.known_type_names();
+                for m in &tr.methods {
+                    let _ = typed::resolve_params_with_types(
+                        &m.params,
+                        &self.cur_file,
+                        (!kt.is_empty()).then_some(&kt),
+                    )?;
+                }
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, tr.name),
+                    None => tr.name.clone(),
+                };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !tr.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("trait", self.cur_file.clone(), tr.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
+                self.traits.insert(key, tr.clone());
+            }
+            Stmt::ImplDef(imp) => {
+                self.eval_impl_def(imp, ns)?;
             }
             Stmt::Call(c) => {
                 self.eval_call_stmt(c, ns)?;
@@ -2242,6 +2318,10 @@ impl Evaluator {
     }
 
     fn eval_call_stmt(&mut self, c: &CallStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+        if let Some(res) = self.try_eval_method_call(&c.name, &c.args, c.span)? {
+            let _ = res;
+            return Ok(());
+        }
         let raw_key = c.name.join(".");
         let key = self.resolve_callable_key(&raw_key);
         if let Some(m) = self.macros.get(&key).cloned() {
@@ -2385,20 +2465,233 @@ impl Evaluator {
         res
     }
 
+    fn eval_impl_def(
+        &mut self,
+        imp: &klx_syntax::ImplDecl,
+        ns: Option<&str>,
+    ) -> Result<(), Diagnostic> {
+        let target_key = match ns {
+            Some(prefix) => {
+                let q = format!("{}.{}", prefix, imp.target_type);
+                if self.struct_defs.contains_key(&q) || self.enum_defs.contains_key(&q) {
+                    q
+                } else {
+                    self.resolve_type_key(&imp.target_type)
+                }
+            }
+            None => self.resolve_type_key(&imp.target_type),
+        };
+        if !self.struct_defs.contains_key(&target_key) && !self.enum_defs.contains_key(&target_key)
+        {
+            return Err(Diagnostic::error(
+                "E0236",
+                &self.cur_file,
+                imp.span,
+                format!("cannot `impl` for unknown type `{}`", imp.target_type),
+            )
+            .with_hint("declare the `struct` or `enum` before its `impl` block"));
+        }
+
+        let kt = self.known_type_names();
+        let mut impl_methods = BTreeMap::new();
+        for m in &imp.methods {
+            let _ = typed::resolve_params_with_types(
+                &m.params,
+                &self.cur_file,
+                (!kt.is_empty()).then_some(&kt),
+            )?;
+            let method_origin_key = format!("{}.{}", target_key, m.name);
+            self.symbol_origins.insert(
+                method_origin_key,
+                (ns.map(str::to_string), self.cur_file.clone()),
+            );
+            impl_methods.insert(m.name.clone(), m.clone());
+        }
+
+        if let Some(tr_name) = &imp.trait_name {
+            let trait_key = match ns {
+                Some(prefix) => {
+                    let q = format!("{}.{}", prefix, tr_name);
+                    if self.traits.contains_key(&q) {
+                        q
+                    } else {
+                        self.resolve_type_key(tr_name)
+                    }
+                }
+                None => self.resolve_type_key(tr_name),
+            };
+            self.check_visibility(&trait_key, imp.span)?;
+            let tr = self.traits.get(&trait_key).cloned().ok_or_else(|| {
+                Diagnostic::error(
+                    "E0237",
+                    &self.cur_file,
+                    imp.span,
+                    format!("unknown trait `{}` in `impl` block", tr_name),
+                )
+            })?;
+
+            // Check that every provided method belongs to the trait
+            for (mname, mdecl) in &impl_methods {
+                let Some(sig) = tr.methods.iter().find(|s| s.name == *mname) else {
+                    return Err(Diagnostic::error(
+                        "E0238",
+                        &self.cur_file,
+                        mdecl.span,
+                        format!(
+                            "method `{}` is not a member of trait `{}`",
+                            mname, tr.name
+                        ),
+                    ));
+                };
+                if mdecl.params.len() != sig.params.len() {
+                    return Err(Diagnostic::error(
+                        "E0238",
+                        &self.cur_file,
+                        mdecl.span,
+                        format!(
+                            "method `{}` in `impl {} for {}` has {} parameter(s), but trait `{}` expects {}",
+                            mname,
+                            tr.name,
+                            imp.target_type,
+                            mdecl.params.len(),
+                            tr.name,
+                            sig.params.len()
+                        ),
+                    ));
+                }
+            }
+
+            // Fill in default methods or error on missing required methods
+            for sig in &tr.methods {
+                if !impl_methods.contains_key(&sig.name) {
+                    if let Some(default_body) = &sig.default_body {
+                        let method_origin_key = format!("{}.{}", target_key, sig.name);
+                        self.symbol_origins.insert(
+                            method_origin_key,
+                            (ns.map(str::to_string), self.cur_file.clone()),
+                        );
+                        impl_methods.insert(
+                            sig.name.clone(),
+                            FnDecl {
+                                name: sig.name.clone(),
+                                params: sig.params.clone(),
+                                return_ty: sig.return_ty.clone(),
+                                body: default_body.clone(),
+                                is_pub: imp.is_pub,
+                                span: sig.span,
+                            },
+                        );
+                    } else {
+                        return Err(Diagnostic::error(
+                            "E0239",
+                            &self.cur_file,
+                            imp.span,
+                            format!(
+                                "missing method `{}` in `impl {} for {}`",
+                                sig.name, tr.name, imp.target_type
+                            ),
+                        )
+                        .with_hint(format!(
+                            "implement `fn {}(...) {{ ... }}` inside the `impl` block",
+                            sig.name
+                        )));
+                    }
+                }
+            }
+
+            self.trait_impls
+                .insert((trait_key, target_key.clone()), impl_methods.clone());
+        }
+
+        self.type_methods
+            .entry(target_key)
+            .or_default()
+            .extend(impl_methods);
+        Ok(())
+    }
+
+    fn resolve_member_receiver(&self, parts: &[String]) -> Option<Value> {
+        if parts.is_empty() {
+            return None;
+        }
+        let joined = parts.join(".");
+        if let Some(v) = self.vars.get(&joined).cloned() {
+            return Some(v);
+        }
+        let root_val = self.vars.get(&self.resolve_var_key(&parts[0])).cloned()?;
+        if parts.len() == 1 {
+            Some(root_val)
+        } else {
+            traverse_value_fields(root_val, &parts[1..])
+        }
+    }
+
+    fn try_eval_method_call(
+        &mut self,
+        name: &[String],
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Option<Value>, Diagnostic> {
+        if name.len() < 2 {
+            return Ok(None);
+        }
+        let method_name = &name[name.len() - 1];
+        let prefix_parts = &name[..name.len() - 1];
+
+        // 1. Associated function call on a type: `Type.method(...)` or `mod.Type.method(...)`
+        let type_raw = prefix_parts.join(".");
+        let resolved_type = self.resolve_type_key(&type_raw);
+        if let Some(mdecl) = self
+            .type_methods
+            .get(&resolved_type)
+            .and_then(|ms| ms.get(method_name))
+            .cloned()
+        {
+            let origin_key = format!("{}.{}", resolved_type, method_name);
+            return self
+                .execute_fn_decl(&origin_key, &mdecl, None, args, span)
+                .map(Some);
+        }
+
+        // 2. Instance method call on a struct/enum value: `val.method(...)`
+        if let Some(recv_val) = self.resolve_member_receiver(prefix_parts) {
+            let ty_name = match &recv_val {
+                Value::Struct { type_name, .. } | Value::Enum { type_name, .. } => {
+                    Some(type_name.clone())
+                }
+                _ => None,
+            };
+            if let Some(ty) = ty_name {
+                let resolved_recv_ty = self.resolve_type_key(&ty);
+                let found = self
+                    .type_methods
+                    .get(&resolved_recv_ty)
+                    .and_then(|ms| ms.get(method_name))
+                    .cloned()
+                    .or_else(|| {
+                        self.type_methods
+                            .get(&ty)
+                            .and_then(|ms| ms.get(method_name))
+                            .cloned()
+                    });
+                if let Some(mdecl) = found {
+                    let origin_key = format!("{}.{}", resolved_recv_ty, method_name);
+                    return self
+                        .execute_fn_decl(&origin_key, &mdecl, Some(recv_val), args, span)
+                        .map(Some);
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
     fn eval_fn_call(
         &mut self,
         key: &str,
         args: &[Expr],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        if self.call_depth >= 64 {
-            return Err(Diagnostic::error(
-                "E0212",
-                &self.file,
-                span,
-                format!("maximum fn recursion depth exceeded in `{}`", key),
-            ));
-        }
         self.check_visibility(key, span)?;
         let f = self.fns.get(key).cloned().ok_or_else(|| {
             Diagnostic::error(
@@ -2408,16 +2701,70 @@ impl Evaluator {
                 format!("undefined function `{}`", key),
             )
         })?;
+        self.execute_fn_decl(key, &f, None, args, span)
+    }
+
+    fn execute_fn_decl(
+        &mut self,
+        origin_key: &str,
+        f: &FnDecl,
+        receiver: Option<Value>,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if self.call_depth >= 64 {
+            return Err(Diagnostic::error(
+                "E0212",
+                &self.file,
+                span,
+                format!("maximum fn recursion depth exceeded in `{}`", origin_key),
+            ));
+        }
         let kt = self.known_type_names();
-        let params = typed::resolve_params_with_types(&f.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
-        let bound = self.bind_args("function", &f.name, &params, args, span)?;
-        let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
+        let params = typed::resolve_params_with_types(
+            &f.params,
+            &self.cur_file,
+            (!kt.is_empty()).then_some(&kt),
+        )?;
+        let mut saved: Vec<(String, Option<Value>)> = Vec::new();
+        let bind_params = match receiver {
+            Some(recv_val) => {
+                if !params.first().is_some_and(|p| p.name == "self") {
+                    return Err(Diagnostic::error(
+                        "E0213",
+                        &self.file,
+                        span,
+                        format!(
+                            "`{}` is an associated function without `self` and cannot be called on a value",
+                            origin_key
+                        ),
+                    ));
+                }
+                saved.push(("self".to_string(), self.vars.insert("self".to_string(), recv_val)));
+                &params[1..]
+            }
+            None => {
+                if params.first().is_some_and(|p| p.name == "self") {
+                    return Err(Diagnostic::error(
+                        "E0213",
+                        &self.file,
+                        span,
+                        format!(
+                            "method `{}` requires a `self` receiver value",
+                            origin_key
+                        ),
+                    ));
+                }
+                &params[..]
+            }
+        };
+        let bound = self.bind_args("function", &f.name, bind_params, args, span)?;
         for (param, val, _) in bound {
             saved.push((param.clone(), self.vars.insert(param, val)));
         }
         let (mod_ns, mod_file) = self
             .symbol_origins
-            .get(key)
+            .get(origin_key)
             .cloned()
             .unwrap_or_else(|| (self.cur_module_ns.clone(), self.cur_file.clone()));
         let saved_ns = std::mem::replace(&mut self.cur_module_ns, mod_ns);
@@ -2436,10 +2783,30 @@ impl Evaluator {
                 self.vars.remove(&param);
             }
         }
-        match ret? {
-            Some(v) => Ok(v),
-            None => Ok(Value::String(String::new())),
+        let result_val = match ret? {
+            Some(v) => v,
+            None => Value::String(String::new()),
+        };
+        if let Some(ret_ty_expr) = &f.return_ty {
+            let (expected_ty, _optional) = typed::resolve_type_with_defs(
+                ret_ty_expr,
+                &self.cur_file,
+                false,
+                (!kt.is_empty()).then_some(&kt),
+            )?;
+            if let Err(reason) = typed::check_value(&expected_ty, result_val.clone()) {
+                return Err(Diagnostic::error(
+                    "E0230",
+                    &self.cur_file,
+                    span,
+                    format!(
+                        "return value of `{}` does not match declared return type `{}`: {}",
+                        origin_key, expected_ty, reason
+                    ),
+                ));
+            }
         }
+        Ok(result_val)
     }
 
     fn eval_fn_body(&mut self, items: &[ScopedItem]) -> Result<Option<Value>, Diagnostic> {
@@ -3335,24 +3702,24 @@ impl Evaluator {
                     if let Some(variants) = self.enum_defs.get(&resolved_enum).cloned() {
                         self.check_visibility(&resolved_enum, *span)?;
                         let vname = &name[name.len() - 1];
-                        let Some(vfields) = variants.get(vname).cloned() else {
-                            return Err(Diagnostic::error(
-                                "E0235",
-                                &self.cur_file,
-                                *span,
-                                format!("enum `{}` has no variant `{}`", enum_key, vname),
-                            ));
-                        };
-                        let callee = format!("{}.{}", enum_key, vname);
-                        let bound = self.bind_args("enum variant", &callee, &vfields, args, *span)?;
-                        let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
-                        let bare_enum = resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
-                        return Ok(Value::Enum {
-                            type_name: bare_enum,
-                            variant: vname.clone(),
-                            fields,
-                        });
+                        if let Some(vfields) = variants.get(vname).cloned() {
+                            let callee = format!("{}.{}", enum_key, vname);
+                            let bound =
+                                self.bind_args("enum variant", &callee, &vfields, args, *span)?;
+                            let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
+                            let bare_enum =
+                                resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
+                            return Ok(Value::Enum {
+                                type_name: bare_enum,
+                                variant: vname.clone(),
+                                fields,
+                            });
+                        }
+                        // Fall through to associated method lookup if not a variant name
                     }
+                }
+                if let Some(res) = self.try_eval_method_call(name, args, *span)? {
+                    return Ok(res);
                 }
                 let key = self.resolve_callable_key(&raw_key);
                 if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
@@ -4911,5 +5278,128 @@ import { add_zero, add } from "./proofs.kxp";
         assert!(!ev.plan.native_proofs.is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn traits_and_impl_methods_on_structs_and_enums() {
+        let src = r#"
+struct Author {
+    name: string;
+    year: int;
+}
+
+enum Status {
+    Draft,
+    Published(doi: string),
+}
+
+trait Renderable {
+    fn to_tex(self): tex;
+    fn badge(self, prefix: string = "["): string {
+        return "${prefix}verified]";
+    }
+}
+
+impl Author {
+    fn cite_label(self): string {
+        return "${self.name} (${self.year})";
+    }
+    fn anonymous(): Author {
+        return Author { name: "Anon", year: 2026 };
+    }
+}
+
+impl Renderable for Author {
+    fn to_tex(self): tex {
+        return "\\textbf{${self.name}}";
+    }
+}
+
+impl Renderable for Status {
+    fn to_tex(self): tex {
+        match self {
+            Status.Draft => { return "\\emph{Draft}"; }
+            Status.Published(doi) => { return "DOI: ${doi}"; }
+        }
+    }
+}
+
+@ada = Author { name: "Ada", year: 1843 };
+@anon = Author.anonymous();
+@lbl = ada.cite_label();
+@ada_tex = ada.to_tex();
+@ada_badge = ada.badge();
+@st = Status.Published(doi: "10.1000/klx");
+@st_tex = st.to_tex();
+"#;
+        let tokens = klx_syntax::Lexer::new(src, "traits.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "traits.klx")
+            .with_source(src)
+            .parse_program()
+            .unwrap();
+        typed::static_check_program(&program, "traits.klx").unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), ".", "traits.klx");
+        for s in &program.statements {
+            ev.eval_stmt(s, None).unwrap();
+        }
+        assert_eq!(ev.vars["lbl"].as_string(), "Ada (1843)");
+        assert_eq!(ev.vars["ada_badge"].as_string(), "[verified]");
+        assert_eq!(ev.vars["ada_tex"].as_string().trim(), "\\textbf{Ada}");
+        assert_eq!(ev.vars["st_tex"].as_string().trim(), "DOI: 10.1000/klx");
+        match &ev.vars["anon"] {
+            Value::Struct { type_name, fields } => {
+                assert_eq!(type_name, "Author");
+                assert_eq!(fields["name"].as_string(), "Anon");
+                assert_eq!(fields["year"], Value::Int(2026));
+            }
+            other => panic!("expected Author struct, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn rejects_missing_trait_method_and_bad_return_type() {
+        let missing_src = r#"
+struct Paper { title: string; }
+trait Renderable {
+    fn to_tex(self): tex;
+}
+impl Renderable for Paper {
+}
+"#;
+        let tokens = klx_syntax::Lexer::new(missing_src, "bad_trait.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "bad_trait.klx")
+            .with_source(missing_src)
+            .parse_program()
+            .unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), ".", "bad_trait.klx");
+        let err = program
+            .statements
+            .iter()
+            .try_for_each(|s| ev.eval_stmt(s, None))
+            .unwrap_err();
+        assert_eq!(err.code, "E0239");
+
+        let bad_ret_src = r#"
+struct Paper { title: string; }
+impl Paper {
+    fn count(self): int {
+        return "not an int";
+    }
+}
+@p = Paper { title: "A" };
+@c = p.count();
+"#;
+        let tokens = klx_syntax::Lexer::new(bad_ret_src, "bad_ret.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "bad_ret.klx")
+            .with_source(bad_ret_src)
+            .parse_program()
+            .unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), ".", "bad_ret.klx");
+        let err = program
+            .statements
+            .iter()
+            .try_for_each(|s| ev.eval_stmt(s, None))
+            .unwrap_err();
+        assert_eq!(err.code, "E0230");
     }
 }
