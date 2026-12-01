@@ -2505,7 +2505,8 @@ fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let from_project = || -> Option<String> {
         let path = locate_klx_file(args).ok()?;
-        let source = fs::read_to_string(&path).ok()?;
+        let canon = fs::canonicalize(&path).ok()?;
+        let source = fs::read_to_string(&canon).ok()?;
         let file = path.to_string_lossy().to_string();
         let program = parse_str(&source, &file).ok()?;
         let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));

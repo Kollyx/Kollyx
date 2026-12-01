@@ -299,7 +299,13 @@ pub struct TrustStore {
 }
 
 pub fn load_trust_store(path: &Path) -> TrustStore {
-    let Ok(raw) = fs::read_to_string(path) else {
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return TrustStore::default();
+    }
+    let Ok(canon) = fs::canonicalize(path) else {
+        return TrustStore::default();
+    };
+    let Ok(raw) = fs::read_to_string(&canon) else {
         return TrustStore::default();
     };
     let mut store = TrustStore::default();
