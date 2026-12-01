@@ -17,6 +17,7 @@ One line per command. Each command has a full page in the [Command Reference](/d
 ## Verification, Citations, and Quality
 
 - [`kollyx check`](/docs/cli/commands/check.md) `[--offline] [--locked]` — Syntax, references, `@verify` CAS checks, `@formal` provers (native kernel, `lake build`, `coqc`), and URL probes.
+- [`kollyx test`](/docs/cli/commands/test.md) `[--online] [--locked] [--strict] [--no-test]` — Run static checks, doctests, `@verify` CAS, and `@formal` proofs in one unified CI report.
 - [`kollyx syntax`](/docs/cli/commands/syntax.md) `[<file.tex|file.md>]` — Fast syntax and schema check, offline, for the project or one file.
 - [`kollyx lint`](/docs/cli/commands/lint.md) `[--fix] [--strict] [-A <code>]... | --rules | --explain <code>` — 17 rules for the DSL, typography, mathematical rigor, and proof structure.
 - [`kollyx fmt`](/docs/cli/commands/fmt.md) `[--check] [<file.tex|file.bib>]` — Format `.klx`, aligned `.tex` environments, and `.bib` files. Alias: `format`.

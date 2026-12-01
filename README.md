@@ -161,6 +161,7 @@ See [Quantities and Units](docs/language/quantities-and-units.md) and [Dimension
 | `kollyx fmt`                   | Canonically format `.klx` specs, align `.tex` `align`/`tabular` columns, and sort `.bib` (`--check`)        |
 | `kollyx lint --fix`            | Run academic, mathematical rigor, and LaTeX typography linter (`--fix`, `--rules`, `--explain`, `--strict`)     |
 | `kollyx check`                 | Verify citations, references, notation conflicts, `@verify` CAS, and `@formal` proofs                               |
+| `kollyx test`                  | Run static checks, doctests, `@verify` CAS, and `@formal` proofs in one unified CI report                           |
 | `kollyx syntax [file.tex]`     | Run fast compile-time LaTeX/DSL syntax check                                                                            |
 | `kollyx cite <doi\|arxiv\|isbn>` | Fetch live citation metadata and insert into `sources { ... }` with `!blake3` and `!bib`                          |
 | `kollyx urls`                  | Probe live HTTP/HTTPS connectivity of all providers, mirrors, and URLs in parallel                                      |

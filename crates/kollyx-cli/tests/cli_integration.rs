@@ -1529,3 +1529,87 @@ claim bad(P: Prop): P -> P { conclude hidden_id(P); }
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_test_runs_static_doctests_cas_and_formal_in_one_report() {
+    let tmp = fresh_tmp("klx_cli_unified_test");
+
+    fs::write(
+        tmp.join("proofs.kxp"),
+        "claim id(A: Prop): A -> A { take h; conclude h; }\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("paper.tex"),
+        "\\begin{theorem}[Identity]\\label{thm:id}\nEvery proposition implies itself.\n\\end{theorem}\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"//! ```klx
+//! assert_eq(2 + 3, 5);
+//! ```
+package test-demo {
+    version: "0.1.0";
+    kind: "package";
+    description: "Unified test command";
+}
+
+@verify alg {
+    identity sq_sum { lhs: "(a + b)^2"; rhs: "a^2 + 2*a*b + b^2"; }
+}
+
+@formal native {
+    prover: "kollyx";
+    repo: "proofs.kxp";
+    bindings: { "thm:id": "id"; };
+}
+
+paper main {
+    inputs: ["paper.tex"];
+    outputs: [pdf];
+}
+"#,
+    )
+    .unwrap();
+
+    let ok_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["test"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(
+        ok_out.status.success(),
+        "kollyx test failed:\nstdout: {}\nstderr: {}",
+        stdout,
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    assert!(stdout.contains("[static]   PASS"), "{stdout}");
+    assert!(stdout.contains("[doctests] PASS (1 passed, 0 failed, 0 ignored)"), "{stdout}");
+    assert!(stdout.contains("[cas]      PASS (1/1 checks passed)"), "{stdout}");
+    assert!(stdout.contains("[formal]   PASS (1/1 set(s) checked)"), "{stdout}");
+    assert!(stdout.contains("test result: ok."), "{stdout}");
+
+    // Failing doctest causes non-zero exit with `test result: FAILED.`
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"//! ```klx
+//! assert_eq(1, 2);
+//! ```
+package test-demo { version: "0.1.0"; kind: "package"; description: "Unified test fail"; }
+"#,
+    )
+    .unwrap();
+    let fail_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["test"])
+        .output()
+        .unwrap();
+    assert!(!fail_out.status.success());
+    let fail_stdout = String::from_utf8_lossy(&fail_out.stdout);
+    assert!(fail_stdout.contains("[doctests] FAIL"), "{fail_stdout}");
+    assert!(fail_stdout.contains("test result: FAILED."), "{fail_stdout}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

@@ -50,6 +50,7 @@ enum Command {
     Watch,
     Fmt,
     Check,
+    Test,
     Syntax,
     Lint,
     Urls,
@@ -256,6 +257,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.online = false;
             }
             "check" => cfg.command = Command::Check,
+            "test" => {
+                cfg.command = Command::Test;
+                cfg.online = false;
+            }
             "syntax" => {
                 cfg.command = Command::Syntax;
                 cfg.online = false;
@@ -700,6 +705,7 @@ COMMANDS:\n  \
   prove    Check a .kxp proof file with the native kernel (kollyx prove file.kxp)\n  \
   syntax  Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
   check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
+  test     Run doctests, @verify (CAS), @formal proofs, and static checks in one CI report\n  \
   lint     Run academic, LaTeX typography, mathematical rigor, and .klx DSL linter (--fix, --explain)\n  \
   urls     Check live online connectivity (HTTP/HTTPS) of all providers, mirrors, and URLs in .klx\n  \
   graph    Emit theorem dependency DAG from \\ref inside proof blocks (dot|mermaid|json)\n  \
@@ -804,6 +810,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Watch => "watch",
             Command::Fmt => "fmt",
             Command::Check => "check",
+            Command::Test => "test",
             Command::Syntax => "syntax",
             Command::Lint => "lint",
             Command::Urls => "urls",
@@ -1481,7 +1488,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
     }
 
-    if pre_errors > 0 && args.command != Command::Lint {
+    if pre_errors > 0 && !matches!(args.command, Command::Lint | Command::Test) {
         for d in &pre_net_diags {
             eprintln!("{}\n", d.render(&dsl_source));
         }
@@ -1569,6 +1576,19 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Lint {
         return run_lint_command(args, &program, &plan, &index, &file_str, &dsl_source, base_dir);
+    }
+
+    if args.command == Command::Test {
+        return run_test_command(
+            args,
+            &program,
+            &plan,
+            &index,
+            &pre_net_diags,
+            &file_str,
+            &dsl_source,
+            base_dir,
+        );
     }
 
     let mut all_diags = pre_net_diags;
@@ -1991,6 +2011,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Pdf
         | Command::Prove
         | Command::Lint
+        | Command::Test
         | Command::Fmt
         | Command::Watch
         | Command::Init
@@ -2294,6 +2315,205 @@ fn run_and_print_doctests(
         status, report.passed, report.failed, report.ignored
     );
     report.failed > 0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_test_command(
+    args: &CliArgs,
+    program: &klx_syntax::Program,
+    plan: &klx_eval::BuildPlan,
+    index: &klx_analyze::DocumentIndex,
+    pre_net_diags: &[Diagnostic],
+    file_str: &str,
+    dsl_source: &str,
+    base_dir: &Path,
+) -> Result<bool, (Diagnostic, String)> {
+    println!("kollyx test — `{}`", file_str);
+
+    // 1. Static checks (+ optional online URL probes & strict lint)
+    let mut static_diags: Vec<Diagnostic> = pre_net_diags.to_vec();
+    if args.online {
+        let manuscript_urls: Vec<_> = index
+            .urls
+            .iter()
+            .map(|u| {
+                (
+                    u.value.clone(),
+                    u.file.clone(),
+                    u.span,
+                    index.file_sources.get(&u.file).cloned(),
+                )
+            })
+            .collect();
+        let probe_targets = collect_plan_urls(plan, file_str, manuscript_urls);
+        let (_, url_diags) = check_urls_online(&probe_targets);
+        static_diags.extend(url_diags);
+    }
+    let lint_report = run_linter(program, plan, index, file_str, dsl_source, &args.allowed_lints);
+    let mut lint_warnings = 0usize;
+    let mut lint_errors = 0usize;
+    for ld in &lint_report.diagnostics {
+        let eff_err = ld.severity == Severity::Error || (args.strict && ld.severity == Severity::Warning);
+        if eff_err {
+            lint_errors += 1;
+            eprintln!("{}\n", ld.render(dsl_source));
+        } else if ld.severity == Severity::Warning {
+            lint_warnings += 1;
+        }
+    }
+
+    let mut static_errors = lint_errors;
+    let mut static_warnings = lint_warnings;
+    for d in &static_diags {
+        match d.severity {
+            Severity::Error => {
+                static_errors += 1;
+                eprintln!("{}\n", d.render(dsl_source));
+            }
+            Severity::Warning => {
+                static_warnings += 1;
+                eprintln!("{}\n", d.render(dsl_source));
+            }
+            Severity::Note => {}
+        }
+    }
+    let static_ok = static_errors == 0;
+    println!(
+        "  [static]   {} ({} error(s), {} warning(s))",
+        if static_ok { "PASS" } else { "FAIL" },
+        static_errors,
+        static_warnings
+    );
+
+    // 2. Doctests
+    let mut klx_sources = Vec::new();
+    collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
+    if klx_sources.is_empty() {
+        if let Ok(bytes) = fs::read(file_str) {
+            let rel = Path::new(file_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("kollyx.klx")
+                .to_string();
+            klx_sources.push((rel, bytes));
+        }
+    }
+    let doctest_failed = if args.no_test {
+        println!("  [doctests] SKIP (--no-test)");
+        false
+    } else {
+        let rep = run_doctests(base_dir, &klx_sources);
+        for res in &rep.results {
+            if let DoctestOutcome::Failed(err) = &res.outcome {
+                eprintln!(
+                    "    FAIL {} (line {}) - doctest #{}: {}",
+                    res.case.file, res.case.line, res.case.index, err
+                );
+            }
+        }
+        let badge = if rep.failed == 0 { "PASS" } else { "FAIL" };
+        println!(
+            "  [doctests] {} ({} passed, {} failed, {} ignored)",
+            badge, rep.passed, rep.failed, rep.ignored
+        );
+        rep.failed > 0
+    };
+
+    // 3. Symbolic CAS (@verify / @check_eq)
+    let cas_total = index.cas_report.total_checks();
+    let cas_passed = index.cas_report.passed_checks();
+    let cas_ok = cas_passed == cas_total;
+    if cas_total == 0 {
+        println!("  [cas]      SKIP (no @verify checks)");
+    } else {
+        for r in &index.cas_report.results {
+            if !r.passed {
+                eprintln!(
+                    "    FAIL [{}] {}.{} -> {}",
+                    r.category, r.suite_name, r.check_name, r.detail
+                );
+            }
+        }
+        println!(
+            "  [cas]      {} ({}/{} checks passed)",
+            if cas_ok { "PASS" } else { "FAIL" },
+            cas_passed,
+            cas_total
+        );
+    }
+
+    // 4. Formal proofs (@formal: native .kxp kernel / external provers)
+    let formal_ok = if plan.formal_sets.is_empty() {
+        println!("  [formal]   SKIP (no @formal blocks)");
+        true
+    } else {
+        match verify_formal_provers(plan, base_dir) {
+            Ok(results) => {
+                let mut verified_sets = 0usize;
+                for pr in &results {
+                    match &pr.status {
+                        ProverRunStatus::NativeVerified => {
+                            verified_sets += 1;
+                            println!(
+                                "    ✓ @formal `{}` [Kollyx]: {} binding(s)",
+                                pr.formal_name,
+                                pr.binding_hashes.len()
+                            );
+                        }
+                        ProverRunStatus::Verified {
+                            command,
+                            artifact_count,
+                            ..
+                        } => {
+                            verified_sets += 1;
+                            println!(
+                                "    ✓ @formal `{}` [{}]: `{}` ({} artifact(s))",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                command,
+                                artifact_count
+                            );
+                        }
+                        ProverRunStatus::ArtifactsCached { artifact_count, .. } => {
+                            verified_sets += 1;
+                            println!(
+                                "    ✓ @formal `{}` [{}]: {} cached artifact(s)",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                artifact_count
+                            );
+                        }
+                        ProverRunStatus::Skipped(reason) => {
+                            println!(
+                                "    - @formal `{}` [{}]: skipped ({})",
+                                pr.formal_name,
+                                pr.prover.display_name(),
+                                reason
+                            );
+                        }
+                    }
+                }
+                println!(
+                    "  [formal]   PASS ({}/{} set(s) checked)",
+                    verified_sets,
+                    results.len()
+                );
+                true
+            }
+            Err(diag) => {
+                eprintln!("{}\n", diag.render(dsl_source));
+                println!("  [formal]   FAIL ({})", diag.message);
+                false
+            }
+        }
+    };
+
+    let all_ok = static_ok && !doctest_failed && cas_ok && formal_ok;
+    println!(
+        "\ntest result: {}.",
+        if all_ok { "ok" } else { "FAILED" }
+    );
+    Ok(!all_ok)
 }
 
 fn print_lint_rules_table() {
