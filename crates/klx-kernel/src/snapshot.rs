@@ -118,6 +118,8 @@ impl Writer {
             NatOp::Leb => 4,
             NatOp::Eqb => 5,
             NatOp::Beq => 6,
+            NatOp::Div => 7,
+            NatOp::Mod => 8,
         });
     }
 }
@@ -206,6 +208,8 @@ impl<'a> Reader<'a> {
             4 => NatOp::Leb,
             5 => NatOp::Eqb,
             6 => NatOp::Beq,
+            7 => NatOp::Div,
+            8 => NatOp::Mod,
             _ => return Err(SnapshotError),
         })
     }

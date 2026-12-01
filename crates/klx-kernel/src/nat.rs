@@ -38,10 +38,14 @@ pub enum NatOp {
     Eqb,
     /// `m = n` as a `Bool`, by recursion on `m`, then on `n`.
     Beq,
+    /// Euclidean division `m / n` (`m / 0 = 0`).
+    Div,
+    /// Euclidean remainder `m % n` (`m % 0 = m`).
+    Mod,
 }
 
 impl NatOp {
-    const ALL: [NatOp; 7] = [
+    const ALL: [NatOp; 9] = [
         NatOp::Add,
         NatOp::Sub,
         NatOp::Mul,
@@ -49,6 +53,8 @@ impl NatOp {
         NatOp::Leb,
         NatOp::Eqb,
         NatOp::Beq,
+        NatOp::Div,
+        NatOp::Mod,
     ];
 
     fn returns_bool(self) -> bool {
@@ -64,6 +70,8 @@ impl NatOp {
             NatOp::Pow => NatResult::Nat(m.checked_pow(u32::try_from(n).ok()?)?),
             NatOp::Leb => NatResult::Bool(m <= n),
             NatOp::Eqb | NatOp::Beq => NatResult::Bool(m == n),
+            NatOp::Div => NatResult::Nat(if n == 0 { 0 } else { m / n }),
+            NatOp::Mod => NatResult::Nat(if n == 0 { m } else { m % n }),
         })
     }
 }
@@ -516,6 +524,79 @@ impl<'k> Reference<'k> {
                 let body = self.nat_rec(outer_motive, zero_case, succ_case, x);
                 self.lam(nat, body)
             }
+            NatOp::Mod => {
+                // `n` is `var(0)` in `binary`, and under `Nat.rec`'s `fn(k, r)` it is `var(2)`.
+                let n_in_case = self.var(2);
+                let body = self.mod_nat(m, n_in_case);
+                self.binary(body)
+            }
+            NatOp::Div => {
+                let nat = self.nat();
+                let motive = self.motive(nat, nat);
+                let bool_ty = self.bool();
+                let bool_motive = self.motive(bool_ty, nat);
+                let zero = self.zero();
+                // Inside `fn(k, q)`: `q = 0`, `k = 1`, `n = 2`.
+                let q = self.var(0);
+                let k = self.var(1);
+                let n_in_case = self.var(2);
+                // Inside `mod_nat(k, n_under_two)`'s `fn(k2, r2)`: `n` is `var(4)`.
+                let n_under_four = self.var(4);
+                let rem = self.mod_nat(k, n_under_four);
+                let succ_rem = self.succ(rem);
+                let cond = self.beq_call(succ_rem, n_in_case);
+                let succ_q = self.succ(q);
+                let rec = self.constant("Bool.rec", vec![Level::Zero.succ()]);
+                let step = self.app(rec, &[bool_motive, q, succ_q, cond]);
+                let succ_case = self.succ_case(nat, step);
+                let body = self.nat_rec(motive, zero, succ_case, m);
+                self.binary(body)
+            }
         }
+    }
+
+    fn beq_fn(&mut self) -> TermId {
+        let nat = self.nat();
+        let bool_ty = self.bool();
+        let function = self.arrow(nat, bool_ty);
+        let outer_motive = self.motive(nat, function);
+        let inner_motive = self.motive(nat, bool_ty);
+        let true_value = self.constant("Bool.true", Vec::new());
+        let false_value = self.constant("Bool.false", Vec::new());
+        let false_step = self.succ_case(bool_ty, false_value);
+        let y = self.var(0);
+        let zero_inner = self.nat_rec(inner_motive, true_value, false_step, y);
+        let zero_case = self.lam(nat, zero_inner);
+        let ih_m = self.var(3);
+        let n_inner = self.var(1);
+        let call = self.app(ih_m, &[n_inner]);
+        let call_step = self.succ_case(bool_ty, call);
+        let y = self.var(0);
+        let succ_inner = self.nat_rec(inner_motive, false_value, call_step, y);
+        let over_y = self.lam(nat, succ_inner);
+        let succ_case = self.succ_case(function, over_y);
+        let x = self.var(0);
+        let body = self.nat_rec(outer_motive, zero_case, succ_case, x);
+        self.lam(nat, body)
+    }
+
+    fn beq_call(&mut self, a: TermId, b: TermId) -> TermId {
+        let f = self.beq_fn();
+        self.app(f, &[a, b])
+    }
+
+    fn mod_nat(&mut self, m: TermId, n_in_case: TermId) -> TermId {
+        let nat = self.nat();
+        let motive = self.motive(nat, nat);
+        let bool_ty = self.bool();
+        let bool_motive = self.motive(bool_ty, nat);
+        let zero = self.zero();
+        let r = self.var(0);
+        let succ_r = self.succ(r);
+        let cond = self.beq_call(succ_r, n_in_case);
+        let rec = self.constant("Bool.rec", vec![Level::Zero.succ()]);
+        let step = self.app(rec, &[bool_motive, succ_r, zero, cond]);
+        let succ_case = self.succ_case(nat, step);
+        self.nat_rec(motive, zero, succ_case, m)
     }
 }

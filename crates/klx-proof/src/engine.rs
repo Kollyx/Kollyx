@@ -317,6 +317,14 @@ impl Elab {
         match &**f {
             Val::Lam(_, _, _, clo) => self.inst(clo, arg),
             Val::Rigid(head, spine) => {
+                if matches!(head, Head::Const(name, levels) if name == "Nat.succ" && levels.is_empty())
+                    && spine.is_empty()
+                    && self.kernel.nat_literals_available()
+                    && let Val::Lit(n) = &*self.whnf(&arg)
+                    && let Some(next) = n.checked_add(1)
+                {
+                    return Rc::new(Val::Lit(next));
+                }
                 let mut spine = spine.clone();
                 spine.push(arg);
                 let value = Rc::new(Val::Rigid(head.clone(), spine));

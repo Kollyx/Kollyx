@@ -87,3 +87,30 @@ fn numbers_beyond_128_bits_are_rejected() {
     let message = check("define big: Nat => 340282366920938463463374607431768211456;").unwrap_err();
     assert!(message.contains("too large"), "{message}");
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn accelerated_div_mod_and_succ_on_large_literals() {
+    let source = r#"
+import "std:naturals";
+
+claim succ_big: Nat.succ(999999999999) = 1000000000000 { reflexive; }
+claim div_big: Nat.div(1000000000000, 7) = 142857142857 { reflexive; }
+claim mod_big: Nat.mod(1000000000000, 7) = 1 { reflexive; }
+claim div_zero: Nat.div(1000000, 0) = 0 { reflexive; }
+claim mod_zero: Nat.mod(1000000, 0) = 1000000 { reflexive; }
+"#;
+    let dir = std::env::temp_dir().join(format!(
+        "klx_nat_div_mod_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("divmod.kxp");
+    std::fs::write(&path, source).unwrap();
+    klx_proof::check_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

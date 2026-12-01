@@ -31,6 +31,29 @@ define Nat.leb(m: Nat, n: Nat): Bool => Nat.lebFrom(m)(n);
 @[accelerate]
 define Nat.eqb(m: Nat, n: Nat): Bool => Bool.ifThenElse(Nat.leb(m, n), Nat.leb(n, m), Bool.false);
 
+define Nat.beqFrom(x: Nat): Nat -> Bool =>
+    Nat.rec(
+        fn(y) => Nat.rec(Bool.true, fn(n, ih) => Bool.false, y),
+        fn(m, ih_m) => fn(y) => Nat.rec(Bool.false, fn(n, ih_n) => ih_m(n), y),
+        x
+    );
+
+@[accelerate]
+define Nat.mod(m: Nat, n: Nat): Nat =>
+    Nat.rec(
+        Nat.zero,
+        fn(k, r) => Bool.rec(Nat.succ(r), Nat.zero, Nat.beqFrom(Nat.succ(r))(n)),
+        m
+    );
+
+@[accelerate]
+define Nat.div(m: Nat, n: Nat): Nat =>
+    Nat.rec(
+        Nat.zero,
+        fn(k, q) => Bool.rec(q, Nat.succ(q), Nat.beqFrom(Nat.succ(Nat.mod(k, n)))(n)),
+        m
+    );
+
 data Nat.Le: Nat -> Nat -> Prop {
     zero(n: Nat): Nat.Le(Nat.zero, n);
     succ(implicit m: Nat, implicit n: Nat, h: Nat.Le(m, n)): Nat.Le(Nat.succ(m), Nat.succ(n));

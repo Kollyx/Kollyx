@@ -258,6 +258,13 @@ impl Kernel {
     }
 
     fn apply_neutral(&self, head: Rc<Neutral>, argument: Value) -> Result<Value, TooDeep> {
+        if self.nat_literals_available()
+            && matches!(head.as_ref(), Neutral::Const { name, levels } if name == "Nat.succ" && levels.is_empty())
+            && let ValueKind::Lit(n) = argument.as_ref()
+            && let Some(next) = n.checked_add(1)
+        {
+            return Ok(Rc::new(ValueKind::Lit(next)));
+        }
         let spine = Rc::new(Neutral::App(head, argument));
         if !self.nat_ops.is_empty()
             && let Some(reduced) = self.nat_reduce(&spine)?
