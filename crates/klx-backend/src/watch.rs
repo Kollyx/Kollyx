@@ -267,6 +267,7 @@ pub fn execute_incremental_cycle(
             defines: cfg.defines.clone(),
             build_epoch: None,
             disable_compute: false,
+            ..EvalContext::default()
         };
         let plan = match Evaluator::new(eval_ctx, base_dir, &file_str).eval_program(&program) {
             Ok(pl) => pl,

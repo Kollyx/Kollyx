@@ -4,7 +4,8 @@ Kollyx (`.klx`) is designed to compile untrusted academic manuscripts, verify ma
 
 ## Topics
 
-- [Execution Sandboxing & Resource Limits](execution-sandboxing.md) — Controlling `compute.run` (`--disable-compute`, `KOLLYX_DISABLE_COMPUTE=1`, automatic LSP safe mode, `E0507`) and range allocation bounds (`MAX_RANGE_LEN`, `E0253`)
+- [Security Profiles (`--security-profile`)](security-profiles.md) — `standard`, `restricted`, and `untrusted` (`--safe`) presets for limits, isolation, and PQC enforcement
+- [Execution Sandboxing & Resource Limits](execution-sandboxing.md) — Controlling `compute.run` (`--disable-compute`, `KOLLYX_DISABLE_COMPUTE=1`, automatic LSP safe mode, `E0507`), `--compute-isolation`, and explicit memory/time limits
 - [Supply-Chain & Safe-Mode Flags](supply-chain-flags.md) — `--safe`, `--require-pqc`, `--no-tofu`, `--disable-compute`, `--trust-store`, `--locked`, and safe CI/audit workflows
 - [Filesystem & `.vlypkg` Archive Protections](filesystem-and-archives.md) — Symlink-aware path containment (`resolve_contained_path` / `resolve_contained_write_path`), `.vlypkg` streaming verification, Zip-Slip prevention, Gzip-bomb limits (`256 MiB`), and executable blocking (`E0979`)
 - [Post-Quantum Cryptography (PQC)](post-quantum-cryptography.md) — `SLH-DSA-SHA2-128s` signatures (`kollyx keygen`, `publish`, `yank`, `capsule`) and `ML-KEM-768` (`KLXENC1`) encrypted packages

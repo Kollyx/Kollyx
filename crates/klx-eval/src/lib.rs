@@ -142,6 +142,7 @@ pub struct Evaluator {
     /// `cite` arguments awaiting lookup in the declared `sources` blocks: (key, file, span).
     pub pending_cites: Vec<(String, String, Span)>,
     pub call_depth: usize,
+    pub eval_steps: usize,
     pub plan: BuildPlan,
     pub docs: BTreeMap<usize, String>,
     pub cur_file: String,
@@ -235,6 +236,7 @@ impl Evaluator {
             labels_seen: BTreeMap::new(),
             pending_cites: Vec::new(),
             call_depth: 0,
+            eval_steps: 0,
             plan: BuildPlan::default(),
             docs: BTreeMap::new(),
             cur_file: String::new(),
@@ -2099,6 +2101,7 @@ impl Evaluator {
         } else {
             let rendered = if let Some(cmd_str) = &run_cmd {
                 if self.ctx.disable_compute
+                    || self.ctx.compute_isolation == ComputeIsolation::Disabled
                     || std::env::var("KOLLYX_DISABLE_COMPUTE").as_deref() == Ok("1")
                 {
                     return Err(Diagnostic::error(
@@ -2108,7 +2111,14 @@ impl Evaluator {
                         "external `compute.run` commands are disabled in safe/LSP mode",
                     ));
                 }
-                run_compute_command(&self.base_dir, cmd_str, &resolved_inputs, &self.cur_file, c.span)?
+                run_compute_command(
+                    &self.base_dir,
+                    cmd_str,
+                    &resolved_inputs,
+                    &self.ctx,
+                    &self.cur_file,
+                    c.span,
+                )?
             } else {
                 let raw_text = String::from_utf8_lossy(&resolved_inputs[0].1);
                 let (headers, rows) = parse_delimited_rows(&raw_text);
@@ -2475,12 +2485,15 @@ impl Evaluator {
         span: Span,
         ns: Option<&str>,
     ) -> Result<(), Diagnostic> {
-        if self.call_depth >= 64 {
+        if self.call_depth >= self.ctx.max_recursion_depth {
             return Err(Diagnostic::error(
                 "E0212",
                 &self.file,
                 span,
-                format!("maximum macro/fn recursion depth exceeded in `{}`", m.name),
+                format!(
+                    "maximum macro/fn recursion depth ({}) exceeded in `{}`",
+                    self.ctx.max_recursion_depth, m.name
+                ),
             ));
         }
         let kt = self.known_type_names();
@@ -2776,12 +2789,15 @@ impl Evaluator {
         args: &[Expr],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        if self.call_depth >= 64 {
+        if self.call_depth >= self.ctx.max_recursion_depth {
             return Err(Diagnostic::error(
                 "E0212",
                 &self.file,
                 span,
-                format!("maximum fn recursion depth exceeded in `{}`", origin_key),
+                format!(
+                    "maximum fn recursion depth ({}) exceeded in `{}`",
+                    self.ctx.max_recursion_depth, origin_key
+                ),
             ));
         }
         let kt = self.known_type_names();
@@ -3806,6 +3822,18 @@ impl Evaluator {
     }
 
     pub fn eval_expr(&mut self, expr: &Expr) -> Result<Value, Diagnostic> {
+        self.eval_steps = self.eval_steps.saturating_add(1);
+        if self.ctx.max_eval_steps > 0 && self.eval_steps > self.ctx.max_eval_steps {
+            return Err(Diagnostic::error(
+                "E0254",
+                &self.cur_file,
+                Span::NONE,
+                format!(
+                    "evaluation step limit exceeded ({} steps, max {})",
+                    self.eval_steps, self.ctx.max_eval_steps
+                ),
+            ));
+        }
         match expr {
             Expr::String(s, _) => Ok(Value::String(s.clone())),
             Expr::Int(i, _) => Ok(Value::Int(*i)),
@@ -4036,16 +4064,16 @@ impl Evaluator {
                 let e = self.eval_expr(end)?.as_int().ok_or_else(|| {
                     Diagnostic::error("E0204", &self.file, *span, "range end must be an integer")
                 })?;
-                const MAX_RANGE_LEN: i128 = 1_000_000;
+                let max_range_len = self.ctx.max_range_len;
                 let len = (e as i128) - (s as i128) + if *inclusive { 1 } else { 0 };
-                if len > MAX_RANGE_LEN {
+                if len > max_range_len {
                     return Err(Diagnostic::error(
                         "E0253",
                         &self.cur_file,
                         *span,
                         format!(
                             "range of {} elements exceeds maximum allowed size ({})",
-                            len, MAX_RANGE_LEN
+                            len, max_range_len
                         ),
                     ));
                 }
@@ -4666,13 +4694,68 @@ fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String
     (s, status, prover)
 }
 
+fn read_bounded_pipe<R: std::io::Read + Send + 'static>(
+    mut reader: R,
+    max_bytes: usize,
+) -> std::thread::JoinHandle<Result<(Vec<u8>, bool), std::io::Error>> {
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let limit = max_bytes.saturating_add(1) as u64;
+        (&mut reader).take(limit).read_to_end(&mut buf)?;
+        let exceeded = buf.len() > max_bytes;
+        if exceeded {
+            buf.truncate(max_bytes);
+        }
+        Ok((buf, exceeded))
+    })
+}
+
 fn run_compute_command(
     base_dir: &Path,
     cmd_str: &str,
     inputs: &[(String, Vec<u8>)],
+    ctx: &EvalContext,
     file: &str,
     span: Span,
 ) -> Result<String, Diagnostic> {
+    if ctx.compute_isolation == ComputeIsolation::Disabled {
+        return Err(Diagnostic::error(
+            "E0507",
+            file,
+            span,
+            "external `compute.run` commands are disabled",
+        ));
+    }
+
+    let strict_dir = if ctx.compute_isolation == ComputeIsolation::Strict {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("klx-compute-{}-{}", std::process::id(), nanos));
+        fs::create_dir_all(&dir).map_err(|e| {
+            Diagnostic::error(
+                "E0507",
+                file,
+                span,
+                format!("failed to create isolated `compute` workspace: {}", e),
+            )
+        })?;
+        for (rel_path, bytes) in inputs {
+            if let Ok(dest) = klx_syntax::resolve_contained_write_path(&dir, rel_path) {
+                if let Some(parent) = dest.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::write(&dest, bytes);
+            }
+        }
+        Some(dir)
+    } else {
+        None
+    };
+
+    let work_dir = strict_dir.as_deref().unwrap_or(base_dir);
     let mut cmd = if cfg!(windows) {
         let mut c = std::process::Command::new("cmd");
         c.args(["/C", cmd_str]);
@@ -4682,9 +4765,23 @@ fn run_compute_command(
         c.args(["-c", cmd_str]);
         c
     };
-    cmd.current_dir(base_dir);
+    cmd.current_dir(work_dir);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
     cmd.env_clear();
-    for var in ["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "HOME"] {
+
+    let base_vars: &[&str] = if ctx.compute_isolation == ComputeIsolation::Strict {
+        &["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"]
+    } else {
+        &["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "HOME"]
+    };
+    for var in base_vars {
+        if let Ok(val) = std::env::var(var) {
+            cmd.env(var, val);
+        }
+    }
+    for var in &ctx.compute_allow_env {
         if let Ok(val) = std::env::var(var) {
             cmd.env(var, val);
         }
@@ -4701,7 +4798,10 @@ fn run_compute_command(
     let joined: Vec<&str> = inputs.iter().map(|(p, _)| p.as_str()).collect();
     cmd.env("KOLLYX_INPUTS", joined.join(";"));
 
-    let output = cmd.output().map_err(|e| {
+    let mut child = cmd.spawn().map_err(|e| {
+        if let Some(ref dir) = strict_dir {
+            let _ = fs::remove_dir_all(dir);
+        }
         Diagnostic::error(
             "E0507",
             file,
@@ -4709,8 +4809,86 @@ fn run_compute_command(
             format!("failed to execute `compute` command `{}`: {}", cmd_str, e),
         )
     })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let max_bytes = ctx.compute_max_output_bytes;
+    let out_handle = child.stdout.take().map(|r| read_bounded_pipe(r, max_bytes));
+    let err_handle = child.stderr.take().map(|r| read_bounded_pipe(r, max_bytes));
+
+    let started = std::time::Instant::now();
+    let timeout = if ctx.compute_timeout_ms > 0 {
+        Some(std::time::Duration::from_millis(ctx.compute_timeout_ms))
+    } else {
+        None
+    };
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if let Some(limit) = timeout {
+                    if started.elapsed() >= limit {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        if let Some(ref dir) = strict_dir {
+                            let _ = fs::remove_dir_all(dir);
+                        }
+                        return Err(Diagnostic::error(
+                            "E0507",
+                            file,
+                            span,
+                            format!(
+                                "`compute` command `{}` timed out after {} ms",
+                                cmd_str, ctx.compute_timeout_ms
+                            ),
+                        ));
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                if let Some(ref dir) = strict_dir {
+                    let _ = fs::remove_dir_all(dir);
+                }
+                return Err(Diagnostic::error(
+                    "E0507",
+                    file,
+                    span,
+                    format!("failed waiting for `compute` command `{}`: {}", cmd_str, e),
+                ));
+            }
+        }
+    };
+
+    if let Some(ref dir) = strict_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    let (stdout_bytes, out_exceeded) = out_handle
+        .and_then(|h| h.join().ok())
+        .transpose()
+        .map_err(|e| Diagnostic::error("E0507", file, span, format!("failed reading `compute` stdout: {}", e)))?
+        .unwrap_or_default();
+    let (stderr_bytes, err_exceeded) = err_handle
+        .and_then(|h| h.join().ok())
+        .transpose()
+        .map_err(|e| Diagnostic::error("E0507", file, span, format!("failed reading `compute` stderr: {}", e)))?
+        .unwrap_or_default();
+
+    if out_exceeded || err_exceeded || stdout_bytes.len().saturating_add(stderr_bytes.len()) > max_bytes {
+        return Err(Diagnostic::error(
+            "E0507",
+            file,
+            span,
+            format!(
+                "`compute` command `{}` output exceeded memory limit ({} bytes)",
+                cmd_str, max_bytes
+            ),
+        ));
+    }
+
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         return Err(Diagnostic::error(
             "E0507",
             file,
@@ -4718,12 +4896,12 @@ fn run_compute_command(
             format!(
                 "`compute` command `{}` exited with {}: {}",
                 cmd_str,
-                output.status,
+                status,
                 stderr.trim()
             ),
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    Ok(String::from_utf8_lossy(&stdout_bytes).to_string())
 }
 
 fn parse_delimited_rows(raw: &str) -> (Vec<String>, Vec<Vec<String>>) {
@@ -5938,5 +6116,120 @@ paper my_paper use blind_review {
         assert_eq!(p.y_label, "Distance [m]");
         assert_eq!(p.series[0].points, vec![(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)]);
         assert_eq!(plan.fragments["traj"].tex, "\\klxplot{plot_1}");
+    }
+
+    #[test]
+    fn security_profiles_and_explicit_limits_enforce_bounds() {
+        let dir = std::env::temp_dir().join(format!("klx-prof-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("in.txt"), "x").unwrap();
+
+        // 1. Untrusted profile disables compute.run (E0507)
+        let hash = blake3::blake3_hex(b"x");
+        let compute_src = format!(
+            r#"
+data d {{
+    vals = "in.txt" !blake3("{hash}");
+}}
+compute tbl {{
+    from: d.vals;
+    run: "echo hi";
+}}
+"#
+        );
+        let prog = parse_str(&compute_src, "untrusted.klx").unwrap();
+        let err = Evaluator::new(
+            EvalContext::from_profile(SecurityProfile::Untrusted),
+            &dir,
+            "untrusted.klx",
+        )
+        .eval_program(&prog)
+        .unwrap_err();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(err.code, "E0507");
+
+        // 2. Range limit tightened in Restricted/Untrusted (E0253)
+        let range_src = r#"
+let xs = 0..150000;
+"#;
+        let prog_range = parse_str(range_src, "range.klx").unwrap();
+        let err_range = Evaluator::new(
+            EvalContext::from_profile(SecurityProfile::Restricted),
+            ".",
+            "range.klx",
+        )
+        .eval_program(&prog_range)
+        .unwrap_err();
+        assert_eq!(err_range.code, "E0253");
+
+        // 3. Explicit step limit (E0254)
+        let steps_src = r#"
+let a = 1 + 2 + 3 + 4 + 5;
+"#;
+        let prog_steps = parse_str(steps_src, "steps.klx").unwrap();
+        let mut ctx_steps = EvalContext::default();
+        ctx_steps.max_eval_steps = 3;
+        let err_steps = Evaluator::new(ctx_steps, ".", "steps.klx")
+            .eval_program(&prog_steps)
+            .unwrap_err();
+        assert_eq!(err_steps.code, "E0254");
+    }
+
+    #[test]
+    fn compute_isolation_strict_and_output_timeout_limits() {
+        let dir = std::env::temp_dir().join(format!("klx-sec-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("in.txt"), "hello").unwrap();
+
+        // Output limit exceeded -> E0507
+        let cmd = if cfg!(windows) {
+            "echo 12345678901234567890"
+        } else {
+            "printf 12345678901234567890"
+        };
+        let mut ctx_out = EvalContext::from_profile(SecurityProfile::Restricted);
+        ctx_out.compute_max_output_bytes = 8;
+        let err_out = run_compute_command(
+            &dir,
+            cmd,
+            &[("in.txt".to_string(), b"hello".to_vec())],
+            &ctx_out,
+            "sec.klx",
+            Span::NONE,
+        )
+        .unwrap_err();
+        assert_eq!(err_out.code, "E0507");
+        assert!(err_out.message.contains("memory limit"), "{}", err_out.message);
+
+        // Strict isolation runs in a clean scratch dir with staged inputs
+        let ok_cmd = if cfg!(windows) { "type in.txt" } else { "cat in.txt" };
+        let ctx_strict = EvalContext::from_profile(SecurityProfile::Restricted);
+        let out = run_compute_command(
+            &dir,
+            ok_cmd,
+            &[("in.txt".to_string(), b"hello".to_vec())],
+            &ctx_strict,
+            "sec.klx",
+            Span::NONE,
+        )
+        .unwrap();
+        assert!(out.contains("hello"), "{out}");
+
+        // Timeout exceeded -> E0507
+        let slow_cmd = if cfg!(windows) {
+            "powershell -NoProfile -Command \"Start-Sleep -Seconds 3\""
+        } else {
+            "sleep 3"
+        };
+        let mut ctx_to = EvalContext::from_profile(SecurityProfile::Restricted);
+        ctx_to.compute_timeout_ms = 50;
+        let err_to = run_compute_command(&dir, slow_cmd, &[], &ctx_to, "sec.klx", Span::NONE)
+            .unwrap_err();
+        assert_eq!(err_to.code, "E0507");
+        assert!(err_to.message.contains("timed out"), "{}", err_to.message);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

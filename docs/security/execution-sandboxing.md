@@ -43,17 +43,31 @@ Opening a project in an IDE or querying package metadata should never execute ar
 
 ---
 
-## 2. Bounded Range Expansion (`MAX_RANGE_LEN`)
+## 2. Security Profiles
 
-In `.klx`, range expressions (`start..end` / `start..=end`, `Expr::Range`) expand into integer lists before iteration. Without a cap, a malicious `.klx` file such as `0..999999999999` could allocate gigabytes of memory and crash the compiler or LSP process.
+For pre-configured bundles of limits and isolation settings (`standard`, `restricted`, `untrusted`), see [Security Profiles (`--security-profile`)](security-profiles.md).
 
-To prevent memory-exhaustion Denial of Service (DoS), `klx-eval/src/lib.rs` computes the range length in `i128` **before** allocating the `Vec` and enforces:
+---
 
-```text
-MAX_RANGE_LEN = 1_000_000
-```
+## 3. Configurable Isolation for External Commands (`--compute-isolation`)
 
-Any range exceeding `1_000_000` elements is rejected immediately with diagnostic **`E0253`**.
+`run_compute_command` (`klx-eval/src/lib.rs`) supports three isolation levels via `--compute-isolation <standard|strict|disabled>`:
+
+- **`standard`**: Clears the environment (`env_clear()`), forwards only minimal OS variables (`PATH`, `SystemRoot`, `SYSTEMROOT`, `TEMP`, `TMP`, `HOME`) plus any `--compute-allow-env <VAR>` entries, and runs in `base_dir`.
+- **`strict`**: Creates a fresh temporary scratch directory, stages only declared `inputs` into it via `resolve_contained_write_path`, does **not** inherit `HOME`, and deletes the scratch directory after completion.
+- **`disabled`**: Blocks `compute.run` completely (`E0507`).
+
+---
+
+## 4. Explicit Memory & Time Limits
+
+Every limit can be tuned explicitly from the CLI:
+
+- **`--compute-timeout <MS>`**: Kills `compute.run` child processes that exceed the wall-clock timeout and returns `E0507`.
+- **`--compute-max-output <BYTES>`**: Bounds stdout/stderr capture (`read_bounded_pipe`) to prevent OOM from noisy commands (`E0507`).
+- **`--max-recursion <N>`**: Caps `fn`/`macro` call depth (`E0212`).
+- **`--max-range <N>`**: Caps `Expr::Range` integer expansion (`E0253`) before `Vec` allocation.
+- **`--max-steps <N>`**: Caps total expression evaluation steps (`E0254`) to stop runaway loops.
 
 ---
 

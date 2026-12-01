@@ -1,7 +1,66 @@
 use std::collections::BTreeMap;
 use klx_syntax::{ProviderEndpoint, Span};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SecurityProfile {
+    /// Normal project evaluation (`compute.run` allowed with scrubbed env, 30s timeout, 16 MiB output cap).
+    #[default]
+    Standard,
+    /// Hardened evaluation for semi-trusted projects (`compute.run` runs in an isolated scratch dir, 5s timeout, 1 MiB output cap).
+    Restricted,
+    /// Untrusted project evaluation (`compute.run` disabled, tighter recursion/range/step limits).
+    Untrusted,
+}
+
+impl SecurityProfile {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "standard" | "default" => Ok(Self::Standard),
+            "restricted" | "sandbox" | "sandboxed" => Ok(Self::Restricted),
+            "untrusted" | "safe" => Ok(Self::Untrusted),
+            other => Err(format!(
+                "unknown security profile `{}` (expected `standard`, `restricted`, or `untrusted`)",
+                other
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Restricted => "restricted",
+            Self::Untrusted => "untrusted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComputeIsolation {
+    /// Scrubbed environment (`env_clear` + minimal OS vars), runs in `base_dir`.
+    #[default]
+    Standard,
+    /// Runs in a fresh isolated temporary directory with only declared `inputs` staged,
+    /// does not inherit `HOME`, and enforces strict output/timeout limits.
+    Strict,
+    /// Completely blocks `compute.run` (`E0507`).
+    Disabled,
+}
+
+impl ComputeIsolation {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "standard" | "default" => Ok(Self::Standard),
+            "strict" | "sandbox" | "sandboxed" => Ok(Self::Strict),
+            "disabled" | "none" | "off" => Ok(Self::Disabled),
+            other => Err(format!(
+                "unknown compute isolation `{}` (expected `standard`, `strict`, or `disabled`)",
+                other
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalContext {
     pub anonymize: bool,
     pub solutions: bool,
@@ -15,6 +74,89 @@ pub struct EvalContext {
     pub build_epoch: Option<i64>,
     /// When true, `compute.run` shell commands are rejected (used by LSP / safe analysis).
     pub disable_compute: bool,
+    /// Active security profile governing defaults for limits and external command isolation.
+    pub security_profile: SecurityProfile,
+    /// Isolation mode for `compute.run` external commands.
+    pub compute_isolation: ComputeIsolation,
+    /// Extra host environment variable names explicitly forwarded to `compute.run`.
+    pub compute_allow_env: Vec<String>,
+    /// Maximum wall-clock duration (ms) for a single `compute.run` command (`0` = no timeout).
+    pub compute_timeout_ms: u64,
+    /// Maximum combined stdout/stderr bytes captured from a `compute.run` command.
+    pub compute_max_output_bytes: usize,
+    /// Maximum `fn`/`macro` call recursion depth.
+    pub max_recursion_depth: usize,
+    /// Maximum elements allowed in a single `Expr::Range` expansion.
+    pub max_range_len: i128,
+    /// Maximum expression evaluation steps before aborting (`E0254`).
+    pub max_eval_steps: usize,
+}
+
+impl Default for EvalContext {
+    fn default() -> Self {
+        Self::from_profile(SecurityProfile::Standard)
+    }
+}
+
+impl EvalContext {
+    pub fn from_profile(profile: SecurityProfile) -> Self {
+        match profile {
+            SecurityProfile::Standard => Self {
+                anonymize: false,
+                solutions: false,
+                target_filter: None,
+                locked: false,
+                offline: false,
+                defines: BTreeMap::new(),
+                build_epoch: None,
+                disable_compute: false,
+                security_profile: profile,
+                compute_isolation: ComputeIsolation::Standard,
+                compute_allow_env: Vec::new(),
+                compute_timeout_ms: 30_000,
+                compute_max_output_bytes: 16 * 1024 * 1024,
+                max_recursion_depth: 64,
+                max_range_len: 1_000_000,
+                max_eval_steps: 5_000_000,
+            },
+            SecurityProfile::Restricted => Self {
+                anonymize: false,
+                solutions: false,
+                target_filter: None,
+                locked: false,
+                offline: false,
+                defines: BTreeMap::new(),
+                build_epoch: None,
+                disable_compute: false,
+                security_profile: profile,
+                compute_isolation: ComputeIsolation::Strict,
+                compute_allow_env: Vec::new(),
+                compute_timeout_ms: 5_000,
+                compute_max_output_bytes: 1024 * 1024,
+                max_recursion_depth: 32,
+                max_range_len: 100_000,
+                max_eval_steps: 500_000,
+            },
+            SecurityProfile::Untrusted => Self {
+                anonymize: false,
+                solutions: false,
+                target_filter: None,
+                locked: false,
+                offline: false,
+                defines: BTreeMap::new(),
+                build_epoch: None,
+                disable_compute: true,
+                security_profile: profile,
+                compute_isolation: ComputeIsolation::Disabled,
+                compute_allow_env: Vec::new(),
+                compute_timeout_ms: 0,
+                compute_max_output_bytes: 1024 * 1024,
+                max_recursion_depth: 32,
+                max_range_len: 100_000,
+                max_eval_steps: 500_000,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

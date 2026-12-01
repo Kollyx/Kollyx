@@ -26,7 +26,7 @@ use klx_backend::{
     sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
     KpmRegistry, PublishOptions, WatchConfig, YankOptions,
 };
-use klx_eval::{EvalContext, Evaluator, PackageKind};
+use klx_eval::{ComputeIsolation, EvalContext, Evaluator, PackageKind, SecurityProfile};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{
     check_urls_online, collect_plan_urls, fetch_citation_metadata, insert_source_into_klx,
@@ -109,6 +109,14 @@ struct CliArgs {
     require_pqc: bool,
     no_tofu: bool,
     disable_compute: bool,
+    security_profile: SecurityProfile,
+    compute_isolation: Option<ComputeIsolation>,
+    compute_allow_env: Vec<String>,
+    compute_timeout_ms: Option<u64>,
+    compute_max_output_bytes: Option<usize>,
+    max_recursion_depth: Option<usize>,
+    max_range_len: Option<i128>,
+    max_eval_steps: Option<usize>,
     trust_store: Option<PathBuf>,
     trust_pubkey: Option<String>,
     trust_list: bool,
@@ -177,6 +185,14 @@ impl Default for CliArgs {
             require_pqc: false,
             no_tofu: false,
             disable_compute: false,
+            security_profile: SecurityProfile::Standard,
+            compute_isolation: None,
+            compute_allow_env: Vec::new(),
+            compute_timeout_ms: None,
+            compute_max_output_bytes: None,
+            max_recursion_depth: None,
+            max_range_len: None,
+            max_eval_steps: None,
             trust_store: None,
             trust_pubkey: None,
             trust_list: false,
@@ -483,9 +499,93 @@ fn apply_flag(
         "--no-tofu" => cfg.no_tofu = true,
         "--disable-compute" | "--no-compute" => cfg.disable_compute = true,
         "--safe" => {
+            cfg.security_profile = SecurityProfile::Untrusted;
             cfg.disable_compute = true;
             cfg.require_pqc = true;
             cfg.no_tofu = true;
+        }
+        "--security-profile" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error(
+                    "E0038",
+                    "cli",
+                    Span::NONE,
+                    "missing profile (`standard`, `restricted`, `untrusted`) after `--security-profile`",
+                )
+            })?;
+            let prof = SecurityProfile::parse(&val)
+                .map_err(|msg| Diagnostic::error("E0038", "cli", Span::NONE, msg))?;
+            cfg.security_profile = prof;
+            if prof == SecurityProfile::Untrusted {
+                cfg.disable_compute = true;
+                cfg.require_pqc = true;
+                cfg.no_tofu = true;
+            }
+        }
+        "--compute-isolation" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error(
+                    "E0039",
+                    "cli",
+                    Span::NONE,
+                    "missing mode (`standard`, `strict`, `disabled`) after `--compute-isolation`",
+                )
+            })?;
+            cfg.compute_isolation = Some(
+                ComputeIsolation::parse(&val)
+                    .map_err(|msg| Diagnostic::error("E0039", "cli", Span::NONE, msg))?,
+            );
+        }
+        "--compute-allow-env" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0040", "cli", Span::NONE, "missing env var name after `--compute-allow-env`")
+            })?;
+            cfg.compute_allow_env.push(val);
+        }
+        "--compute-timeout" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0041", "cli", Span::NONE, "missing milliseconds after `--compute-timeout`")
+            })?;
+            let ms = val.parse::<u64>().map_err(|_| {
+                Diagnostic::error("E0041", "cli", Span::NONE, format!("invalid `--compute-timeout` value `{}`", val))
+            })?;
+            cfg.compute_timeout_ms = Some(ms);
+        }
+        "--compute-max-output" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0042", "cli", Span::NONE, "missing bytes after `--compute-max-output`")
+            })?;
+            let bytes = val.parse::<usize>().map_err(|_| {
+                Diagnostic::error("E0042", "cli", Span::NONE, format!("invalid `--compute-max-output` value `{}`", val))
+            })?;
+            cfg.compute_max_output_bytes = Some(bytes);
+        }
+        "--max-recursion" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0043", "cli", Span::NONE, "missing depth after `--max-recursion`")
+            })?;
+            let depth = val.parse::<usize>().map_err(|_| {
+                Diagnostic::error("E0043", "cli", Span::NONE, format!("invalid `--max-recursion` value `{}`", val))
+            })?;
+            cfg.max_recursion_depth = Some(depth);
+        }
+        "--max-range" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0044", "cli", Span::NONE, "missing limit after `--max-range`")
+            })?;
+            let limit = val.parse::<i128>().map_err(|_| {
+                Diagnostic::error("E0044", "cli", Span::NONE, format!("invalid `--max-range` value `{}`", val))
+            })?;
+            cfg.max_range_len = Some(limit);
+        }
+        "--max-steps" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0045", "cli", Span::NONE, "missing step limit after `--max-steps`")
+            })?;
+            let steps = val.parse::<usize>().map_err(|_| {
+                Diagnostic::error("E0045", "cli", Span::NONE, format!("invalid `--max-steps` value `{}`", val))
+            })?;
+            cfg.max_eval_steps = Some(steps);
         }
         "--trust-store" => {
             let val = args.next().ok_or_else(|| {
@@ -724,6 +824,14 @@ fn apply_flag(
                 "--disable-compute",
                 "--no-compute",
                 "--safe",
+                "--security-profile",
+                "--compute-isolation",
+                "--compute-allow-env",
+                "--compute-timeout",
+                "--compute-max-output",
+                "--max-recursion",
+                "--max-range",
+                "--max-steps",
                 "--trust-store",
                 "--list",
                 "--remove",
@@ -804,7 +912,15 @@ OPTIONS:\n  \
       --require-pqc       `install`: reject unsigned `.vlypkg` packages without a valid SLH-DSA signature\n  \
       --no-tofu           `install`: disable Trust-On-First-Use (only accept keys already pinned in trust store)\n  \
       --disable-compute   Block `compute.run` shell execution when checking/building untrusted projects\n  \
-      --safe              Supply-chain safe mode (enables `--disable-compute --require-pqc --no-tofu`)\n  \
+      --safe              Supply-chain safe mode (enables `--security-profile untrusted --require-pqc --no-tofu`)\n  \
+      --security-profile <P>  Evaluation security profile: `standard`, `restricted`, or `untrusted`\n  \
+      --compute-isolation <M> External `compute.run` isolation: `standard`, `strict`, or `disabled`\n  \
+      --compute-allow-env <V> Forward an extra host env var to `compute.run` (repeatable)\n  \
+      --compute-timeout <MS>  Max wall-clock ms per `compute.run` command [default: 30000]\n  \
+      --compute-max-output <B> Max stdout/stderr bytes per `compute.run` command [default: 16777216]\n  \
+      --max-recursion <N> Max `fn`/`macro` call recursion depth [default: 64]\n  \
+      --max-range <N>     Max elements in a single range expansion [default: 1000000]\n  \
+      --max-steps <N>     Max expression evaluation steps [default: 5000000]\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
     );
@@ -1463,16 +1579,38 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
     }
 
-    let eval_ctx = EvalContext {
-        anonymize: args.anonymize,
-        solutions: args.solutions,
-        target_filter: args.target.clone(),
-        locked: args.locked,
-        offline: false,
-        defines: args.defines.clone(),
-        build_epoch: None,
-        disable_compute: args.disable_compute,
-    };
+    let mut eval_ctx = EvalContext::from_profile(args.security_profile);
+    eval_ctx.anonymize = args.anonymize;
+    eval_ctx.solutions = args.solutions;
+    eval_ctx.target_filter = args.target.clone();
+    eval_ctx.locked = args.locked;
+    eval_ctx.offline = false;
+    eval_ctx.defines = args.defines.clone();
+    eval_ctx.build_epoch = None;
+    if args.disable_compute {
+        eval_ctx.disable_compute = true;
+    }
+    if let Some(iso) = args.compute_isolation {
+        eval_ctx.compute_isolation = iso;
+    }
+    if !args.compute_allow_env.is_empty() {
+        eval_ctx.compute_allow_env.extend(args.compute_allow_env.clone());
+    }
+    if let Some(ms) = args.compute_timeout_ms {
+        eval_ctx.compute_timeout_ms = ms;
+    }
+    if let Some(bytes) = args.compute_max_output_bytes {
+        eval_ctx.compute_max_output_bytes = bytes;
+    }
+    if let Some(depth) = args.max_recursion_depth {
+        eval_ctx.max_recursion_depth = depth;
+    }
+    if let Some(limit) = args.max_range_len {
+        eval_ctx.max_range_len = limit;
+    }
+    if let Some(steps) = args.max_eval_steps {
+        eval_ctx.max_eval_steps = steps;
+    }
 
     let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)
         .eval_program(&program)
@@ -2531,14 +2669,9 @@ fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
         let program = parse_str(&source, &file).ok()?;
         let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let ctx = EvalContext {
-            anonymize: false,
-            solutions: false,
-            target_filter: None,
-            locked: false,
             offline: true,
             defines: args.defines.clone(),
-            build_epoch: None,
-            disable_compute: true,
+            ..EvalContext::from_profile(SecurityProfile::Untrusted)
         };
         let plan = Evaluator::new(ctx, base, &file).eval_program(&program).ok()?;
         plan.package.and_then(|p| p.registry)

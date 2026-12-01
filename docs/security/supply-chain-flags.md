@@ -8,7 +8,15 @@ Kollyx provides composable CLI flags to harden dependency installation, verifica
 
 | Flag | Commands | Effect |
 | --- | --- | --- |
-| `--safe` | Global | Convenience meta-flag enabling `--disable-compute`, `--require-pqc`, and `--no-tofu` together. |
+| `--safe` | Global | Convenience meta-flag enabling `--security-profile untrusted`, `--require-pqc`, and `--no-tofu` together. |
+| `--security-profile <P>` | Evaluation | Selects `standard`, `restricted`, or `untrusted` limits and isolation defaults. |
+| `--compute-isolation <M>` | Evaluation | Sets `compute.run` isolation to `standard`, `strict` (scratch dir + staged inputs, no `HOME`), or `disabled`. |
+| `--compute-allow-env <VAR>` | Evaluation | Explicitly forwards an additional host environment variable to `compute.run` (repeatable). |
+| `--compute-timeout <MS>` | Evaluation | Maximum wall-clock duration in milliseconds per `compute.run` command. |
+| `--compute-max-output <B>` | Evaluation | Maximum stdout/stderr bytes captured per `compute.run` command. |
+| `--max-recursion <N>` | Evaluation | Maximum `fn`/`macro` call recursion depth (`E0212`). |
+| `--max-range <N>` | Evaluation | Maximum elements in a single range expansion (`E0253`). |
+| `--max-steps <N>` | Evaluation | Maximum expression evaluation steps (`E0254`). |
 | `--disable-compute` / `--no-compute` | `build`, `check`, `test`, `watch`, `doc` | Blocks `compute.run` shell execution (`E0507`). |
 | `--require-pqc` | `install`, `build` | Rejects any `.vlypkg` package that does not carry a valid `SLH-DSA-SHA2-128s` signature. |
 | `--no-tofu` | `install`, `build` | Disables Trust-On-First-Use; only packages signed by keys already pinned in the trust store are accepted (`TRUST STORE UNPINNED`). |
