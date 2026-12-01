@@ -31,10 +31,14 @@ core-math = "^0.2.0"                                                  # Vellyum
 linear-algebra = { git = "https://github.com/acme/linear-algebra", rev = "v0.5.0" }
 extra = { external = "https://example.com/extra-1.0.0.vlypkg" }
 pinned = { version = ">=1.0.0, <2.0.0" }                              # Vellyum
+
+[slices]
+logic = ["eq.kxp", "logic.kxp", "snapshots/logic.kxp.snapshot"]
 ```
 
 Running `kollyx install` without arguments restores every entry. Transitive dependencies of
 `git` / `external` packages (declared in their `kollyx.klx`) are resolved from Vellyum.
+When publishing a `.vlypkg`, Kollyx automatically populates `[slices]` in `vellyum.toml` (and `slices` in `kpm.json`) with every standalone-importable `.kxp`/`.klx` module and its transitive local files, which can be installed selectively via `kollyx install <pkg> --only logic` or `kollyx install <pkg>#logic`.
 
 
 ## `vellyum.lock`

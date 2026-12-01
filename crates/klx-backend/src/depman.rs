@@ -54,6 +54,7 @@ pub struct DependencyManifest {
     pub name: Option<String>,
     pub version: Option<String>,
     pub dependencies: BTreeMap<String, DependencySource>,
+    pub slices: BTreeMap<String, Vec<String>>,
 }
 
 fn manifest_err(msg: impl Into<String>) -> Diagnostic {
@@ -161,6 +162,21 @@ impl DependencyManifest {
                     };
                     manifest.dependencies.insert(key, source);
                 }
+                "slices" => {
+                    let inner = value
+                        .strip_prefix('[')
+                        .and_then(|r| r.strip_suffix(']'))
+                        .ok_or_else(|| {
+                            manifest_err(format!("line {}: expected `[...]` list for slice `{}`", idx + 1, key))
+                        })?;
+                    let files: Vec<String> = inner
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(unquote)
+                        .collect();
+                    manifest.slices.insert(key, files);
+                }
                 _ => {}
             }
         }
@@ -195,6 +211,17 @@ impl DependencyManifest {
                 DependencySource::External(url) => {
                     out.push_str(&format!("{} = {{ external = \"{}\" }}\n", name, url));
                 }
+            }
+        }
+        if !self.slices.is_empty() {
+            out.push_str("\n[slices]\n");
+            for (slice, files) in &self.slices {
+                let arr = files
+                    .iter()
+                    .map(|f| format!("\"{}\"", f))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("{} = [{}]\n", slice, arr));
             }
         }
         out
@@ -800,5 +827,20 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
         let tmp = std::env::temp_dir().join("klx_depman_unsafe");
         assert!(install_git_package(None, "--upload-pack=evil", None, &tmp).is_err());
         assert!(install_git_package(None, "https://x/y.git", Some("--evil"), &tmp).is_err());
+    }
+
+    #[test]
+    fn slices_round_trip_in_vellyum_toml() {
+        let mut m = DependencyManifest::default();
+        m.name = Some("stdlib".to_string());
+        m.version = Some("0.1.0".to_string());
+        m.slices.insert(
+            "logic".to_string(),
+            vec!["eq.kxp".to_string(), "logic.kxp".to_string()],
+        );
+        let toml = m.to_toml();
+        assert!(toml.contains("[slices]\nlogic = [\"eq.kxp\", \"logic.kxp\"]"), "{toml}");
+        let parsed = DependencyManifest::parse(&toml).unwrap();
+        assert_eq!(parsed.slices, m.slices);
     }
 }

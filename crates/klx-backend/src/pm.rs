@@ -557,6 +557,8 @@ pub struct KpmEntry {
     pub cas_passed: usize,
     pub cas_total: usize,
     pub dependencies: BTreeMap<String, String>,
+    /// Standalone-importable slices (`slice_name -> [files...]`) generated in `kpm.json`.
+    pub slices: BTreeMap<String, Vec<String>>,
     pub yanked: bool,
     pub yank_reason: Option<String>,
     pub yank_pqc_sig: Option<String>,
@@ -777,6 +779,7 @@ pub fn publish_project(
             .iter()
             .map(|d| (d.name.clone(), d.version_req.clone()))
             .collect(),
+        slices: BTreeMap::new(),
         yanked: false,
         yank_reason: None,
         yank_pqc_sig: None,
@@ -817,6 +820,29 @@ pub fn publish_project(
         let index_path = "snapshots/index.tsv".to_string();
         if !payload.iter().any(|(p, _)| p == &index_path) {
             payload.push((index_path, snapshot_index_lines.join("\n").into_bytes()));
+        }
+    }
+
+    // Generate standalone-importable slices in the `.vlypkg` manifest (`kpm.json` and `vellyum.toml`)
+    entry.slices = compute_standalone_slices(&payload);
+    if !entry.slices.is_empty() {
+        let mut toml_manifest = payload
+            .iter()
+            .find(|(p, _)| p == "vellyum.toml")
+            .and_then(|(_, b)| crate::depman::DependencyManifest::parse(&String::from_utf8_lossy(b)).ok())
+            .unwrap_or_default();
+        if toml_manifest.name.is_none() {
+            toml_manifest.name = Some(name.clone());
+        }
+        if toml_manifest.version.is_none() {
+            toml_manifest.version = Some(version.clone());
+        }
+        toml_manifest.slices = entry.slices.clone();
+        let toml_bytes = toml_manifest.to_toml().into_bytes();
+        if let Some((_, existing)) = payload.iter_mut().find(|(p, _)| p == "vellyum.toml") {
+            *existing = toml_bytes;
+        } else {
+            payload.push(("vellyum.toml".to_string(), toml_bytes));
         }
     }
 
@@ -2654,6 +2680,19 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .map(|(k, v)| format!("\"{}\": \"{}\"", json_esc(k), json_esc(v)))
         .collect::<Vec<_>>()
         .join(", ");
+    let slices_json = e
+        .slices
+        .iter()
+        .map(|(k, files)| {
+            let arr = files
+                .iter()
+                .map(|f| format!("\"{}\"", json_esc(f)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("\"{}\": [{}]", json_esc(k), arr)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     let rec_json = e
         .kem_recipients
         .iter()
@@ -2668,7 +2707,7 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"encrypted\": {},\n  \"kem_alg\": {},\n  \"kem_recipients\": [{}],\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"slices\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"encrypted\": {},\n  \"kem_alg\": {},\n  \"kem_recipients\": [{}],\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -2685,6 +2724,7 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         e.cas_passed,
         e.cas_total,
         deps_json,
+        slices_json,
         e.yanked,
         opt_json(&e.yank_reason),
         opt_json(&e.yank_pqc_sig),
@@ -2758,6 +2798,88 @@ fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
     out
 }
 
+fn compute_standalone_slices(payload: &[(String, Vec<u8>)]) -> BTreeMap<String, Vec<String>> {
+    let mut slices = BTreeMap::new();
+    for (rel_path, _) in payload {
+        let norm = rel_path.replace('\\', "/");
+        let norm = norm.trim_start_matches("./");
+        if norm == "kollyx.klx" || norm.starts_with("docs/") || norm.starts_with("snapshots/") {
+            continue;
+        }
+        let slice_name = if let Some(stem) = norm.strip_suffix(".kxp") {
+            stem.to_string()
+        } else if let Some(stem) = norm.strip_suffix(".klx") {
+            stem.to_string()
+        } else {
+            continue;
+        };
+        if let Ok(selected) = select_sparse_files(payload, std::slice::from_ref(&slice_name), "") {
+            let files: Vec<String> = selected
+                .into_iter()
+                .map(|(p, _)| p.clone())
+                .filter(|p| {
+                    let lower = p.to_ascii_lowercase();
+                    !matches!(
+                        p.as_str(),
+                        "kpm.json" | "vellyum.toml" | "kollyx.klx" | "snapshots/index.tsv"
+                    ) && !lower.starts_with("license")
+                        && !lower.starts_with("readme")
+                })
+                .collect();
+            if !files.is_empty() {
+                slices.insert(slice_name, files);
+            }
+        }
+    }
+    slices
+}
+
+fn extract_json_str_list_map(obj: &str, key: &str) -> BTreeMap<String, Vec<String>> {
+    let mut map = BTreeMap::new();
+    let needle = format!("\"{}\"", key);
+    let Some(pos) = obj.find(&needle) else {
+        return map;
+    };
+    let rest = &obj[pos + needle.len()..];
+    let Some(colon) = rest.find(':') else {
+        return map;
+    };
+    let after_colon = rest[colon + 1..].trim_start();
+    if !after_colon.starts_with('{') {
+        return map;
+    }
+    let Some(end_brace) = after_colon.find('}') else {
+        return map;
+    };
+    let body = &after_colon[1..end_brace];
+    let mut cur = 0usize;
+    while let Some(rel) = body[cur..].find('"') {
+        let k_start = cur + rel + 1;
+        let Some(k_end_rel) = body[k_start..].find('"') else {
+            break;
+        };
+        let k = body[k_start..k_start + k_end_rel].to_string();
+        let after_k = &body[k_start + k_end_rel + 1..];
+        let Some(lb) = after_k.find('[') else {
+            break;
+        };
+        let Some(rb) = after_k[lb + 1..].find(']') else {
+            break;
+        };
+        let arr_body = &after_k[lb + 1..lb + 1 + rb];
+        let mut vals = Vec::new();
+        for part in arr_body.split(',') {
+            let trimmed = part.trim();
+            if let Some(s) = trimmed.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                vals.push(s.to_string());
+            }
+        }
+        map.insert(k, vals);
+        cur = k_start + k_end_rel + 1 + lb + 1 + rb + 1;
+    }
+    map
+}
+
 fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let name = extract_json_str(obj, "name")?;
     let version = extract_json_str(obj, "version").unwrap_or_else(|| "0.1.0".to_string());
@@ -2775,6 +2897,7 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
     let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
     let dependencies = extract_json_str_map(obj, "dependencies");
+    let slices = extract_json_str_list_map(obj, "slices");
     let yanked = obj.contains("\"yanked\": true") || obj.contains("\"yanked\":true");
     let yank_reason = extract_json_str(obj, "yank_reason");
     let yank_pqc_sig = extract_json_str(obj, "yank_pqc_sig");
@@ -2802,6 +2925,7 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         cas_passed,
         cas_total,
         dependencies,
+        slices,
         yanked,
         yank_reason,
         yank_pqc_sig,
@@ -3846,5 +3970,20 @@ mod tests {
 
         let err = select_sparse_files(&archive, &["nonexistent".to_string()], "stdlib").unwrap_err();
         assert_eq!(err.code, "E0974");
+
+        let slices = compute_standalone_slices(&archive);
+        assert_eq!(
+            slices.get("eq").map(Vec::as_slice),
+            Some(&["eq.kxp".to_string()][..])
+        );
+        assert_eq!(
+            slices.get("logic").map(Vec::as_slice),
+            Some(&[
+                "eq.kxp".to_string(),
+                "logic.kxp".to_string(),
+                "snapshots/logic.kxp.snapshot".to_string(),
+            ][..])
+        );
+        assert!(slices.contains_key("real"));
     }
 }
