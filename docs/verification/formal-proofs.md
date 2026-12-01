@@ -18,7 +18,7 @@ Set `repo` to a local `.kxp` entry file. A binding can choose a different projec
 
 `kollyx check` and `kollyx build` check the proof and its imports with the native kernel. A claim with no axioms is `verified`. A claim that uses axioms is `axiom-dependent`, and the CLI and web-paper badge show their names. Invalid proofs, missing claims, and bindings to assumptions fail verification with `E0343`.
 
-`kollyx.lock` records `proof_source_blake3` over the checked entry file and its transitive imports. `--locked` detects edits to any of those files. [Proof language guide](proof-language.md)
+`kollyx.lock` records `proof_source_blake3` over the checked entry file and its transitive imports. `--locked` detects edits to any of those files. [Proof language guide](/docs/verification/proof-language.md)
 
 ## External provers
 

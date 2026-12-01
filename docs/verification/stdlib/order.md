@@ -8,12 +8,12 @@ import "std:order";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/order.kxp`](../../../crates/klx-proof/stdlib/order.kxp) |
-| **Depends on** | [`std:bool`](bool.md), [`std:sets`](sets.md) (for `PartialOrder` and `TotalOrder`) |
-| **Used by** | [`std:divisibility`](divisibility.md), [`std:lists`](lists.md), [`std:all`](all.md) |
+| **Source** | [`stdlib/order.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/order.kxp) |
+| **Depends on** | [`std:bool`](/docs/verification/stdlib/bool.md), [`std:sets`](/docs/verification/stdlib/sets.md) (for `PartialOrder` and `TotalOrder`) |
+| **Used by** | [`std:divisibility`](/docs/verification/stdlib/divisibility.md), [`std:lists`](/docs/verification/stdlib/lists.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
-`Nat.Le` and `Nat.Lt` are defined in [`std:naturals`](naturals.md): `Nat.Lt(m, n)` is `Nat.Le(Nat.succ(m), n)`.
+`Nat.Le` and `Nat.Lt` are defined in [`std:naturals`](/docs/verification/stdlib/naturals.md): `Nat.Lt(m, n)` is `Nat.Le(Nat.succ(m), n)`.
 
 ## The order
 

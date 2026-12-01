@@ -73,4 +73,4 @@ kollyx build --anonymize --dark
 
 ## See also
 
-[`watch`](watch.md) rebuilds on every change · [`check`](check.md) runs the same checks without compiling · [`lock`](lock.md) · [Compilation targets](../../targets/index.md) · [Global options](global-options.md)
+[`watch`](/docs/cli/commands/watch.md) rebuilds on every change · [`check`](/docs/cli/commands/check.md) runs the same checks without compiling · [`lock`](/docs/cli/commands/lock.md) · [Compilation targets](/docs/targets) · [Global options](/docs/cli/commands/global-options.md)

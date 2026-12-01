@@ -1,6 +1,6 @@
 # `std:groups` — Group and Ring Theory
 
-Theorems about the structures defined in [`std:algebra`](algebra.md): projections out of their laws, uniqueness of the identity, cancellation and inverses in groups, sign rules in rings, commutative monoids, semirings with `Nat` as an instance, and monoid homomorphisms.
+Theorems about the structures defined in [`std:algebra`](/docs/verification/stdlib/algebra.md): projections out of their laws, uniqueness of the identity, cancellation and inverses in groups, sign rules in rings, commutative monoids, semirings with `Nat` as an instance, and monoid homomorphisms.
 
 ```kxp
 import "std:groups";
@@ -8,9 +8,9 @@ import "std:groups";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/groups.kxp`](../../../crates/klx-proof/stdlib/groups.kxp) |
-| **Depends on** | [`std:algebra`](algebra.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/groups.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/groups.kxp) |
+| **Depends on** | [`std:algebra`](/docs/verification/stdlib/algebra.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 The structures take their operations as explicit arguments, so every theorem here is stated for an arbitrary carrier `A` and arbitrary operations, with the structure proof `h` as the first explicit argument.
@@ -25,7 +25,7 @@ The structures take their operations as explicit arguments, so every theorem her
 | `Ring.additive(h)`, `Ring.multiplicative(h)` | The additive group and the multiplicative monoid of a ring. |
 | `Ring.add_comm(h, a, b)`, `Ring.left_distrib(h, a, b, c)`, `Ring.right_distrib(h, a, b, c)` | The remaining ring laws. |
 
-`Group.monoid` and `Field.ring` are in [`std:algebra`](algebra.md).
+`Group.monoid` and `Field.ring` are in [`std:algebra`](/docs/verification/stdlib/algebra.md).
 
 ## Monoids and groups
 

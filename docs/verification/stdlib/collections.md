@@ -8,9 +8,9 @@ import "std:collections";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/collections.kxp`](../../../crates/klx-proof/stdlib/collections.kxp) |
-| **Depends on** | [`std:naturals`](naturals.md) |
-| **Used by** | [`std:rationals`](rationals.md), [`std:sets`](sets.md), [`std:linalg`](linalg.md), [`std:lists`](lists.md) |
+| **Source** | [`stdlib/collections.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/collections.kxp) |
+| **Depends on** | [`std:naturals`](/docs/verification/stdlib/naturals.md) |
+| **Used by** | [`std:rationals`](/docs/verification/stdlib/rationals.md), [`std:sets`](/docs/verification/stdlib/sets.md), [`std:linalg`](/docs/verification/stdlib/linalg.md), [`std:lists`](/docs/verification/stdlib/lists.md) |
 | **Axioms** | none |
 
 The type parameter of `Option` and `List` is explicit in the constructors (`List.cons(Nat, x, xs)`, `Option.some(Rat, q)`) and implicit in every function and lemma (`List.length(xs)`).
@@ -24,7 +24,7 @@ data Option levels(u)(A: Type[u]): Type[u] {
 }
 ```
 
-A value that may be missing. [`std:rationals`](rationals.md) uses it for division by zero.
+A value that may be missing. [`std:rationals`](/docs/verification/stdlib/rationals.md) uses it for division by zero.
 
 | Name | Signature | Meaning |
 | --- | --- | --- |

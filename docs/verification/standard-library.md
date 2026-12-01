@@ -1,6 +1,6 @@
 # Proof Standard Library
 
-Put a `std:` import at the top of a `.kxp` file. Kollyx loads the module and its dependencies from the executable. Every imported declaration is checked by the native kernel. Each module has its own reference page, with every declaration and checked examples: [Module reference](stdlib).
+Put a `std:` import at the top of a `.kxp` file. Kollyx loads the module and its dependencies from the executable. Every imported declaration is checked by the native kernel. Each module has its own reference page, with every declaration and checked examples: [Module reference](https://github.com/Kollyx/kollyx/tree/HEAD/docs/verification/stdlib).
 
 | Import            | Contents                                                                                                                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -74,6 +74,6 @@ claim lengths(xs: List(Nat), ys: List(Nat)):
 - `Set(A)` is a predicate on `A`. `FinSet(A)` represents membership using a list. Repeated elements are allowed. Use `Set.Equiv` or `FinSet.Equiv` for equality of membership.
 - `Array(A, n)` and `Vector(A, n)` are functions on `Fin(n)`. `Array.set` returns an updated tabulation. `Matrix(A, rows, cols)` takes one index for each dimension. `Matrix.mul` requires the number of columns on the left to match the number of rows on the right. Use `Vector.Equiv` and `Matrix.Equiv` for pointwise equality.
 - Algebraic structures are propositions about operations supplied explicitly. `Field` and `Module` use the kernel's equality. The library provides `Nat.addMonoid`, `Group.monoid`, and `Field.ring`.
-- `Real.limit(sequence, modulus, certificate)` checks a Cauchy certificate for the sequence. `Real.approx(r, n)` returns its rational approximant at index `n`. `Real.PointwiseEquiv` compares rational values at every index. `Real.equiv_of_pointwise` converts this agreement into `Real.Equiv`, the equivalence of approximations in the limit. [Real numbers](stdlib/real.md)
+- `Real.limit(sequence, modulus, certificate)` checks a Cauchy certificate for the sequence. `Real.approx(r, n)` returns its rational approximant at index `n`. `Real.PointwiseEquiv` compares rational values at every index. `Real.equiv_of_pointwise` converts this agreement into `Real.Equiv`, the equivalence of approximations in the limit. [Real numbers](/docs/verification/stdlib/real.md)
 
-The full example includes a Cauchy certificate for the constant zero sequence, exact fraction arithmetic, finite-set membership, and rectangular matrix multiplication. [stdlib.kxp](../../crates/klx-proof/examples/stdlib.kxp)
+The full example includes a Cauchy certificate for the constant zero sequence, exact fraction arithmetic, finite-set membership, and rectangular matrix multiplication. [stdlib.kxp](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/examples/stdlib.kxp)

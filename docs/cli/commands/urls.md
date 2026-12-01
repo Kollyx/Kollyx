@@ -54,4 +54,4 @@ kollyx ping --target ams
 
 ## See also
 
-[`check`](check.md), [`build`](build.md), and [`lock`](lock.md) run the same probes unless `--offline` · [Sources and citations](../../language/sources-and-citations.md)
+[`check`](/docs/cli/commands/check.md), [`build`](/docs/cli/commands/build.md), and [`lock`](/docs/cli/commands/lock.md) run the same probes unless `--offline` · [Sources and citations](/docs/language/sources-and-citations.md)

@@ -70,4 +70,4 @@ kollyx graph --format json > graph.json
 
 ## See also
 
-[`lint`](lint.md) rule `L304` reports lemmas that no theorem uses · [Formal proofs](../../verification/formal-proofs.md)
+[`lint`](/docs/cli/commands/lint.md) rule `L304` reports lemmas that no theorem uses · [Formal proofs](/docs/verification/formal-proofs.md)

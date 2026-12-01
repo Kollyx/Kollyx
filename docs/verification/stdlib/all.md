@@ -8,14 +8,14 @@ import "std:all";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/all.kxp`](../../../crates/klx-proof/stdlib/all.kxp) |
-| **Imports** | [`std:core`](core.md), [`std:bool`](bool.md), [`std:order`](order.md), [`std:divisibility`](divisibility.md), [`std:lists`](lists.md), [`std:relations`](relations.md), [`std:wellfounded`](wellfounded.md), [`std:algebra`](algebra.md), [`std:groups`](groups.md), [`std:int_ring`](integers.md), [`std:rat_ring`](rationals.md), [`std:rat_value`](rationals.md#rational-values), [`std:sets`](sets.md), [`std:real`](real.md), [`std:real_ring`](real.md#ring-laws), [`std:real_value`](real.md#real-values), [`std:linalg`](linalg.md), [`std:classical`](classical.md), [`std:quot`](quot.md), [`std:extensionality`](extensionality.md) |
+| **Source** | [`stdlib/all.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/all.kxp) |
+| **Imports** | [`std:core`](/docs/verification/stdlib/core.md), [`std:bool`](/docs/verification/stdlib/bool.md), [`std:order`](/docs/verification/stdlib/order.md), [`std:divisibility`](/docs/verification/stdlib/divisibility.md), [`std:lists`](/docs/verification/stdlib/lists.md), [`std:relations`](/docs/verification/stdlib/relations.md), [`std:wellfounded`](/docs/verification/stdlib/wellfounded.md), [`std:algebra`](/docs/verification/stdlib/algebra.md), [`std:groups`](/docs/verification/stdlib/groups.md), [`std:int_ring`](/docs/verification/stdlib/integers.md), [`std:rat_ring`](/docs/verification/stdlib/rationals.md), [`std:rat_value`](/docs/verification/stdlib/rationals.md#rational-values), [`std:sets`](/docs/verification/stdlib/sets.md), [`std:real`](/docs/verification/stdlib/real.md), [`std:real_ring`](/docs/verification/stdlib/real.md#ring-laws), [`std:real_value`](/docs/verification/stdlib/real.md#real-values), [`std:linalg`](/docs/verification/stdlib/linalg.md), [`std:classical`](/docs/verification/stdlib/classical.md), [`std:quot`](/docs/verification/stdlib/quot.md), [`std:extensionality`](/docs/verification/stdlib/extensionality.md) |
 | **Used by** | nothing |
 | **Axioms** | `Classical.em`, `Classical.choice`, `propext`, and `Quot.sound`, tracked per declaration |
 
 `all.kxp` contains only imports. `kollyx prove` reports `(no axioms)` for declarations whose proofs and dependencies use none of the available axioms.
 
-Use `std:all` for exploration and for files that use several areas at once. For a smaller environment, import the specific modules, starting from [`std:core`](core.md).
+Use `std:all` for exploration and for files that use several areas at once. For a smaller environment, import the specific modules, starting from [`std:core`](/docs/verification/stdlib/core.md).
 
 ## Example
 

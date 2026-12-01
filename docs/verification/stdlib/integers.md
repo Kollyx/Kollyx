@@ -8,9 +8,9 @@ import "std:integers";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/integers.kxp`](../../../crates/klx-proof/stdlib/integers.kxp) |
-| **Depends on** | [`std:naturals`](naturals.md), [`std:function`](function.md) |
-| **Used by** | [`std:rationals`](rationals.md) |
+| **Source** | [`stdlib/integers.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/integers.kxp) |
+| **Depends on** | [`std:naturals`](/docs/verification/stdlib/naturals.md), [`std:function`](/docs/verification/stdlib/function.md) |
+| **Used by** | [`std:rationals`](/docs/verification/stdlib/rationals.md) |
 | **Axioms** | none |
 
 ## Representation
@@ -75,7 +75,7 @@ Because `Int.Le` and `Int.Lt` are equations between booleans, a closed compariso
 
 ## Current scope
 
-Import `std:int_ring` for the additive group, the multiplicative monoid and both distributive laws. `Int.ring` packages them as `Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg)`. `Int.mul_comm` proves commutativity of multiplication. These claims use no axioms. [Integer ring laws](../../../crates/klx-proof/stdlib/int_ring.kxp)
+Import `std:int_ring` for the additive group, the multiplicative monoid and both distributive laws. `Int.ring` packages them as `Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg)`. `Int.mul_comm` proves commutativity of multiplication. These claims use no axioms. [Integer ring laws](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/int_ring.kxp)
 
 ## Examples
 

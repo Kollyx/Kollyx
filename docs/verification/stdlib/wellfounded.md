@@ -20,4 +20,4 @@ claim below_itself_is_impossible(n: Nat): Not(Nat.Lt(n, n)) =>
 | `InvImage.wf(f, wf)` | Pull a well-founded relation back along `f`. |
 | `WellFounded.no_descending_chain(wf, chain, down)` | Rule out an infinite descending chain. |
 
-These declarations use no axioms. [Module source](../../../crates/klx-proof/stdlib/wellfounded.kxp)
+These declarations use no axioms. [Module source](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/wellfounded.kxp)

@@ -8,9 +8,9 @@ import "std:function";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/function.kxp`](../../../crates/klx-proof/stdlib/function.kxp) |
-| **Depends on** | [`std:logic`](logic.md) |
-| **Used by** | [`std:integers`](integers.md), [`std:extensionality`](extensionality.md), [`std:core`](core.md) |
+| **Source** | [`stdlib/function.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/function.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md) |
+| **Used by** | [`std:integers`](/docs/verification/stdlib/integers.md), [`std:extensionality`](/docs/verification/stdlib/extensionality.md), [`std:core`](/docs/verification/stdlib/core.md) |
 | **Axioms** | none |
 
 ## Combinators

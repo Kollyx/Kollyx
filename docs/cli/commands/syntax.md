@@ -48,4 +48,4 @@ kollyx syntax --file examples/thesis.klx
 
 ## See also
 
-[`check`](check.md) runs every check · [`lint`](lint.md) · [`fmt`](fmt.md)
+[`check`](/docs/cli/commands/check.md) runs every check · [`lint`](/docs/cli/commands/lint.md) · [`fmt`](/docs/cli/commands/fmt.md)

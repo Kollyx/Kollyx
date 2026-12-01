@@ -1,6 +1,6 @@
 # `kollyx trust`
 
-Manages the trust store: the SLH-DSA public key expected for each package. [`install`](install.md) checks every signed package against it.
+Manages the trust store: the SLH-DSA public key expected for each package. [`install`](/docs/cli/commands/install.md) checks every signed package against it.
 
 ## Usage
 
@@ -29,11 +29,11 @@ The store is a TOML file at `~/.kollyx/trusted_keys.toml`, or at `KOLLYX_TRUST_S
 | `pinned` | `kollyx trust <package> <key>` | You chose this key explicitly. |
 | `tofu` | the first `kollyx install` of a signed package | *Trust on first use*: the key that signed the first download. |
 
-Once a package has an entry, `install` rejects any download of it signed by another key, and any unsigned download. See [Verification](install.md#verification).
+Once a package has an entry, `install` rejects any download of it signed by another key, and any unsigned download. See [Verification](/docs/cli/commands/install.md#verification).
 
 ## Pinning a key
 
-The key is a path to an `slh-dsa-128s.pub` file or its hexadecimal contents, as published by the package author (generated with [`keygen`](keygen.md)). Pinning before the first install protects that install too; trust on first use only protects later ones.
+The key is a path to an `slh-dsa-128s.pub` file or its hexadecimal contents, as published by the package author (generated with [`keygen`](/docs/cli/commands/keygen.md)). Pinning before the first install protects that install too; trust on first use only protects later ones.
 
 ```text
 ✓ Pinned SLH-DSA key `0faf26f43c1352ad` for `demo-pkg` in `~/.kollyx/trusted_keys.toml`
@@ -69,4 +69,4 @@ kollyx trust --trust-store ./ci-trust.toml --list
 
 ## See also
 
-[Trust store, TOFU, and `--require-pqc`](../../vellyum/security-pqc.md#trust-store-tofu-and---require-pqc) · [`install`](install.md) · [`keygen`](keygen.md)
+[Trust store, TOFU, and `--require-pqc`](/docs/vellyum/security-pqc.md#trust-store-tofu-and---require-pqc) · [`install`](/docs/cli/commands/install.md) · [`keygen`](/docs/cli/commands/keygen.md)

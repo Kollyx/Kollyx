@@ -1,6 +1,6 @@
 # `kollyx login` and `kollyx logout`
 
-`kollyx login` saves a registry token in the operating system's secure credential store, so [`publish`](publish.md) and [`yank`](yank.md) can authenticate without `--token`. `kollyx logout` removes it. Tokens are stored per registry URL and are never written to a Kollyx file.
+`kollyx login` saves a registry token in the operating system's secure credential store, so [`publish`](/docs/cli/commands/publish.md) and [`yank`](/docs/cli/commands/yank.md) can authenticate without `--token`. `kollyx logout` removes it. Tokens are stored per registry URL and are never written to a Kollyx file.
 
 ## Usage
 
@@ -92,4 +92,4 @@ KOLLYX_TOKEN="$VELLYUM_TOKEN" kollyx publish
 
 ## See also
 
-[`publish`](publish.md) · [`yank`](yank.md) · [Global options](global-options.md) · [Post-quantum security](../../vellyum/security-pqc.md)
+[`publish`](/docs/cli/commands/publish.md) · [`yank`](/docs/cli/commands/yank.md) · [Global options](/docs/cli/commands/global-options.md) · [Post-quantum security](/docs/vellyum/security-pqc.md)

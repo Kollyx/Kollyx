@@ -40,7 +40,7 @@ error[E0242]: `-D nope=...` does not match any top-level `let` constant
   ╰─▸ help: declare it in `kollyx.klx`: `let nope = ...;`
 ```
 
-See [Constants and build variables](../../language/syntax-and-types.md#constants-let).
+See [Constants and build variables](/docs/language/syntax-and-types.md#constants-let).
 
 ### Finding `kollyx.klx`
 
@@ -57,7 +57,7 @@ Only `build`, `check`, `urls`, and `lock` contact the network by default, to pro
 | `KOLLYX_REGISTRY` | `publish`, `install`, `search`, `yank`, `registry sync` | Default registry, as a URL or a local directory. Without it, the default is `https://api.vellyum.com/packages`. |
 | `KOLLYX_MIRRORS` | `install`, `search` | Extra mirrors, separated by `,` or `;`, tried after `--mirror`. |
 | `KOLLYX_TRUST_STORE` | `install`, `trust` | Path of the trust store. Default: `~/.kollyx/trusted_keys.toml`. |
-| `KOLLYX_TOKEN` | `publish`, `yank` | Registry token for CI. `--token` takes precedence; it takes precedence over the token saved by [`login`](login.md). |
+| `KOLLYX_TOKEN` | `publish`, `yank` | Registry token for CI. `--token` takes precedence; it takes precedence over the token saved by [`login`](/docs/cli/commands/login.md). |
 | `SOURCE_DATE_EPOCH` | `build` and every command that evaluates `kollyx.klx` | Fixes the date behind the `build.*` variables, for reproducible builds. |
 | `HOME` / `USERPROFILE` | `keygen`, `publish`, `capsule`, `yank`, `trust` | Location of `~/.kollyx/keys/` and the default trust store. |
 

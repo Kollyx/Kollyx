@@ -1,6 +1,6 @@
 # `std:nat` — Natural numbers
 
-The natural numbers as an inductive type with two constructors. Arithmetic is in [`std:arith`](arith.md) and [`std:naturals`](naturals.md).
+The natural numbers as an inductive type with two constructors. Arithmetic is in [`std:arith`](/docs/verification/stdlib/arith.md) and [`std:naturals`](/docs/verification/stdlib/naturals.md).
 
 ```kxp
 import "std:nat";
@@ -8,9 +8,9 @@ import "std:nat";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/nat.kxp`](../../../crates/klx-proof/stdlib/nat.kxp) |
+| **Source** | [`stdlib/nat.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/nat.kxp) |
 | **Depends on** | nothing |
-| **Used by** | [`std:arith`](arith.md) |
+| **Used by** | [`std:arith`](/docs/verification/stdlib/arith.md) |
 | **Axioms** | none |
 
 ## Declarations
@@ -24,7 +24,7 @@ data Nat {
 }
 ```
 
-Every natural number is `Nat.zero` or `Nat.succ(n)` for a smaller `n`. There are no numerals: `2` is written `Nat.succ(Nat.succ(Nat.zero))`, and [`std:naturals`](naturals.md) names `Nat.one`. `Nat` lives in `Type` (the default universe of `data`).
+Every natural number is `Nat.zero` or `Nat.succ(n)` for a smaller `n`. There are no numerals: `2` is written `Nat.succ(Nat.succ(Nat.zero))`, and [`std:naturals`](/docs/verification/stdlib/naturals.md) names `Nat.one`. `Nat` lives in `Type` (the default universe of `data`).
 
 ### `Nat.rec`
 
@@ -51,4 +51,4 @@ claim double_one: double(Nat.succ(Nat.zero)) = Nat.succ(Nat.succ(Nat.zero)) {
 }
 ```
 
-`predecessor` ignores the recursive result `ih` and returns the field `k`; [`std:naturals`](naturals.md) defines it as `Nat.pred`.
+`predecessor` ignores the recursive result `ih` and returns the field `k`; [`std:naturals`](/docs/verification/stdlib/naturals.md) defines it as `Nat.pred`.

@@ -21,7 +21,7 @@ kollyx bundle [--anonymize] [--target <name>] [-o <archive.tar.gz>] [-D <name>=<
 
 ## What it does
 
-1. Runs every static, CAS, and formal check, as [`build`](build.md) does, but offline. Any error aborts the bundle.
+1. Runs every static, CAS, and formal check, as [`build`](/docs/cli/commands/build.md) does, but offline. Any error aborts the bundle.
 2. **Flattens** `\input` and `\include` into `ms.tex` with `\pdfoutput=1`.
 3. **Strips comments**, including private `% TODO` and `% FIXME` notes.
 4. **Inlines the bibliography**: the `.bib` entries are compiled into `ms.bbl` and included in `ms.tex`, so arXiv does not need to run BibTeX.
@@ -68,4 +68,4 @@ kollyx bundle --target ieee
 
 ## See also
 
-[`capsule`](capsule.md) packages everything needed to rebuild the paper · [Double-blind review](../../targets/paper.md#double-blind-review---anonymize) · [`lint`](lint.md)
+[`capsule`](/docs/cli/commands/capsule.md) packages everything needed to rebuild the paper · [Double-blind review](/docs/targets/paper.md#double-blind-review---anonymize) · [`lint`](/docs/cli/commands/lint.md)

@@ -8,9 +8,9 @@ import "std:linalg";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/linalg.kxp`](../../../crates/klx-proof/stdlib/linalg.kxp) |
-| **Depends on** | [`std:algebra`](algebra.md), [`std:collections`](collections.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/linalg.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/linalg.kxp) |
+| **Depends on** | [`std:algebra`](/docs/verification/stdlib/algebra.md), [`std:collections`](/docs/verification/stdlib/collections.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Representation
@@ -20,7 +20,7 @@ define Vector levels(u)(A: Type[u], n: Nat): Type[u] => Array(A, n);
 define Matrix levels(u)(A: Type[u], rows: Nat, cols: Nat): Type[u] => Fin(rows) -> Fin(cols) -> A;
 ```
 
-A vector of length `n` is an [`Array`](collections.md) (a function on `Fin(n)`), and a matrix is a function of a row index and a column index. The dimensions are part of the type, so adding vectors of different lengths or multiplying matrices whose inner dimensions differ is rejected by the type checker.
+A vector of length `n` is an [`Array`](/docs/verification/stdlib/collections.md) (a function on `Fin(n)`), and a matrix is a function of a row index and a column index. The dimensions are part of the type, so adding vectors of different lengths or multiplying matrices whose inner dimensions differ is rejected by the type checker.
 
 The scalar operations are not fixed: every operation takes the `zero`, `plus`, and `times` of the scalar type explicitly, so the same definitions work over `Nat`, `Int`, `Rat`, or any ring.
 
@@ -60,7 +60,7 @@ define VectorSpace levels(u, v)(K: Type[u], V: Type[v], addK: K -> K -> K, mulK:
         Module(K, V, addK, mulK, zeroK, oneK, negK, addV, zeroV, negV, scale));
 ```
 
-A vector space is a [`Module`](algebra.md) over a [`Field`](algebra.md), with both structures stated explicitly.
+A vector space is a [`Module`](/docs/verification/stdlib/algebra.md) over a [`Field`](/docs/verification/stdlib/algebra.md), with both structures stated explicitly.
 
 ## Examples
 
@@ -90,4 +90,4 @@ claim rectangular: Matrix.mul(Nat.zero, add, Nat.mul, row, column)(Fin.first(Nat
 }
 ```
 
-The identity examples check each index by computation. A general statement such as `Vector.Equiv(Matrix.apply(…, Matrix.identity(…), v), v)` for every `n` needs induction over `Fin(n)` that also generalizes the bound proof, which `split` does not do yet (see the limits in the [proof language guide](../proof-language.md)).
+The identity examples check each index by computation. A general statement such as `Vector.Equiv(Matrix.apply(…, Matrix.identity(…), v), v)` for every `n` needs induction over `Fin(n)` that also generalizes the bound proof, which `split` does not do yet (see the limits in the [proof language guide](/docs/verification/proof-language.md)).

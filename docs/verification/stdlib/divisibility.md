@@ -8,9 +8,9 @@ import "std:divisibility";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/divisibility.kxp`](../../../crates/klx-proof/stdlib/divisibility.kxp) |
-| **Depends on** | [`std:order`](order.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/divisibility.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/divisibility.kxp) |
+| **Depends on** | [`std:order`](/docs/verification/stdlib/order.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Divisibility
@@ -52,7 +52,7 @@ define Nat.Odd(n: Nat): Prop => Exists(Nat, fn(k) => n = Nat.succ(add(k, k)));
 | `Nat.even_mul_two(n)` | `Nat.mul(Nat.two, n)`, written `Nat.mul(Nat.succ(Nat.one), n)`, is even. |
 | `Nat.two_dvd_of_even(h)` | Two divides every even number. |
 
-`Nat.two` is defined in [`std:naturals`](naturals.md) as `Nat.succ(Nat.one)`.
+`Nat.two` is defined in [`std:naturals`](/docs/verification/stdlib/naturals.md) as `Nat.succ(Nat.one)`.
 
 ## Primes
 

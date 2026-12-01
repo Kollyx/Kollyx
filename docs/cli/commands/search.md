@@ -16,7 +16,7 @@ kollyx search [<query>] [--registry <url|dir>] [--mirror <url|dir>]...
 | `--registry <url\|dir>` | Registry to search. Default: `KOLLYX_REGISTRY`, then `https://api.vellyum.com/packages`. |
 | `--mirror <url\|dir>` | Registry to fall back to when the previous ones cannot be reached. Repeatable. |
 
-The registries are tried in the order of the [install chain](install.md#registry-chain); the first one that answers is used, and its name is printed.
+The registries are tried in the order of the [install chain](/docs/cli/commands/install.md#registry-chain); the first one that answers is used, and its name is printed.
 
 ## Output
 
@@ -32,7 +32,7 @@ Kollyx Package & Paper Registry (`https://api.vellyum.com/packages`) — 2 resul
 | `[PAPER]` / `[PACKAGE]` | The kind of entry. |
 | `Formal` | Share of theorems with an `@formal` binding when it was published. |
 | `CAS` | `@verify` checks passed over checks run. |
-| `[YANKED: …]` | The version was retracted with [`yank`](yank.md); the reason follows. |
+| `[YANKED: …]` | The version was retracted with [`yank`](/docs/cli/commands/yank.md); the reason follows. |
 
 ## Examples
 
@@ -44,4 +44,4 @@ kollyx search --registry ./registry
 
 ## See also
 
-[`install`](install.md) · [`publish`](publish.md) · [`registry`](registry.md)
+[`install`](/docs/cli/commands/install.md) · [`publish`](/docs/cli/commands/publish.md) · [`registry`](/docs/cli/commands/registry.md)

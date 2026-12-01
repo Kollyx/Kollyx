@@ -24,7 +24,7 @@ kollyx pdf <file.tex> [-o <output.pdf>] [--target <preset>] [--dark] [--anonymiz
 2. The title comes from `\title{…}`, or the file name when there is none. The authors come from `\author{…}`, split on `\and`.
 3. The PDF is written and its size and preset are printed.
 
-There is no bibliography processing: use a project and [`build`](build.md) for documents with `sources`.
+There is no bibliography processing: use a project and [`build`](/docs/cli/commands/build.md) for documents with `sources`.
 
 ## Output
 
@@ -42,4 +42,4 @@ kollyx pdf dist/ams/main_manuscript.tex --dark
 
 ## See also
 
-[`syntax`](syntax.md) checks a `.tex` file without rendering · [`build`](build.md)
+[`syntax`](/docs/cli/commands/syntax.md) checks a `.tex` file without rendering · [`build`](/docs/cli/commands/build.md)

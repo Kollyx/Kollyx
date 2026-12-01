@@ -13,9 +13,9 @@ kollyx <file.kxp>
 
 ## What it does
 
-1. Parses the file and every file it imports, in dependency order. Relative imports (`import "./lemmas.kxp";`) are resolved from the importing file; `std:` imports load the [standard library](../../verification/stdlib.md) embedded in the executable. A file reached twice is checked once, and an import cycle is an error that shows the chain.
+1. Parses the file and every file it imports, in dependency order. Relative imports (`import "./lemmas.kxp";`) are resolved from the importing file; `std:` imports load the [standard library](/docs/verification/standard-library.md) embedded in the executable. A file reached twice is checked once, and an import cycle is an error that shows the chain.
 2. Elaborates each declaration: implicit arguments, recursor motives, universe levels, and proof steps.
-3. Sends the explicit term to the [native kernel](../../verification/native-proof-kernel.md), which checks it from scratch. The elaborator is not trusted; only the kernel decides.
+3. Sends the explicit term to the [native kernel](/docs/verification/native-proof-kernel.md), which checks it from scratch. The elaborator is not trusted; only the kernel decides.
 4. Prints one line per declaration with its kind and its axioms.
 
 ## Output
@@ -75,8 +75,8 @@ kollyx prove crates/klx-proof/examples/arith.kxp
 kollyx lemmas.kxp
 ```
 
-To link a checked claim to a theorem in a manuscript, use an `@formal` block with `prover: "kollyx"`; [`check`](check.md) and [`build`](build.md) then run the kernel for you.
+To link a checked claim to a theorem in a manuscript, use an `@formal` block with `prover: "kollyx"`; [`check`](/docs/cli/commands/check.md) and [`build`](/docs/cli/commands/build.md) then run the kernel for you.
 
 ## See also
 
-[Proof language](../../verification/proof-language.md) · [Standard library reference](../../verification/stdlib/index.md) · [Formal proofs](../../verification/formal-proofs.md)
+[Proof language](/docs/verification/proof-language.md) · [Standard library reference](/docs/verification/stdlib) · [Formal proofs](/docs/verification/formal-proofs.md)

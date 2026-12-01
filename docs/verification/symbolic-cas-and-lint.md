@@ -17,7 +17,7 @@ If any identity or check fails, compilation stops with a counterexample.
 ### Dimensional analysis of equations
 
 A `units` check with `vars` verifies that an equation is dimensionally homogeneous. Declare the unit
-of every symbol — as a unit string or as a `.klx` [quantity](../language/syntax-and-types.md#quantities-and-units)
+of every symbol — as a unit string or as a `.klx` [quantity](/docs/language/syntax-and-types.md#quantities-and-units)
 — and Kollyx infers the dimension of each term:
 
 ```klx

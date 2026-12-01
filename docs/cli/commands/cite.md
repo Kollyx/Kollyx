@@ -39,7 +39,7 @@ The `arxiv:`, `doi:`, and `isbn:` prefixes remove any ambiguity. An identifier t
    into the first `sources` block of `kollyx.klx`, or creates `sources refs { … }` when there is none. When the reference is already in `kollyx.klx`, the file is left unchanged and only the cache is refreshed.
 4. Stores the hash in `.kollyx/cite_cache/<key>.blake3`.
 
-The `!blake3` pin lets [`build`](build.md) and [`lock`](lock.md) detect when the upstream metadata changes.
+The `!blake3` pin lets [`build`](/docs/cli/commands/build.md) and [`lock`](/docs/cli/commands/lock.md) detect when the upstream metadata changes.
 
 ## Output
 
@@ -66,4 +66,4 @@ kollyx cite 978-0387902449 --bib refs/books.bib --dry-run
 
 ## See also
 
-[Sources and citations](../../language/sources-and-citations.md) · [`lock`](lock.md) · [`urls`](urls.md)
+[Sources and citations](/docs/language/sources-and-citations.md) · [`lock`](/docs/cli/commands/lock.md) · [`urls`](/docs/cli/commands/urls.md)

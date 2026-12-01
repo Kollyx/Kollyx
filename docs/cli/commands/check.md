@@ -1,6 +1,6 @@
 # `kollyx check`
 
-Runs every check of [`build`](build.md) without compiling: syntax, references, notation, the `@verify` CAS checks, the `@formal` proof provers, citations, and URL probes. Use it before committing or in CI.
+Runs every check of [`build`](/docs/cli/commands/build.md) without compiling: syntax, references, notation, the `@verify` CAS checks, the `@formal` proof provers, citations, and URL probes. Use it before committing or in CI.
 
 ## Usage
 
@@ -27,12 +27,12 @@ kollyx check [--offline] [--locked] [--target <name>] [-D <name>=<value>]... [--
 
    | Prover | What `check` does |
    | --- | --- |
-   | `kollyx` | Checks each binding with the [native kernel](../../verification/native-proof-kernel.md). |
+   | `kollyx` | Checks each binding with the [native kernel](/docs/verification/native-proof-kernel.md). |
    | `lean4` | In the directory with `lakefile.lean` or `lakefile.toml`, runs `lake build` and hashes the `.olean` files under `.lake/build`. Without `lake` on the `PATH`, it hashes pre-built `.olean` files if they exist. |
    | `coq` | In the directory with `_CoqProject` or `.v` files, runs `coqc` on each `.v` file and hashes the results. |
    | `isabelle` | Not run locally; reported as skipped. |
 
-   A prover whose project or toolchain is missing is reported as `skipped`, with the reason. The artifact hashes are cached so that [`lock`](lock.md) and [`build`](build.md) can record them in `kollyx.lock` (`olean_blake3`).
+   A prover whose project or toolchain is missing is reported as `skipped`, with the reason. The artifact hashes are cached so that [`lock`](/docs/cli/commands/lock.md) and [`build`](/docs/cli/commands/build.md) can record them in `kollyx.lock` (`olean_blake3`).
 5. **URL probes**, unless `--offline`: every source, mirror, and provider URL, in parallel and with retries.
 
 `check` never writes artifacts or `kollyx.lock`.
@@ -62,4 +62,4 @@ kollyx check --locked        # CI: the lockfile must be current
 
 ## See also
 
-[`syntax`](syntax.md) is the fast subset · [`lint`](lint.md) · [`urls`](urls.md) · [Formal proofs](../../verification/formal-proofs.md) · [Symbolic CAS](../../verification/symbolic-cas-and-lint.md)
+[`syntax`](/docs/cli/commands/syntax.md) is the fast subset · [`lint`](/docs/cli/commands/lint.md) · [`urls`](/docs/cli/commands/urls.md) · [Formal proofs](/docs/verification/formal-proofs.md) · [Symbolic CAS](/docs/verification/symbolic-cas-and-lint.md)

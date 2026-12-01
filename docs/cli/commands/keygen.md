@@ -20,10 +20,10 @@ Running `keygen` again **replaces** the keys in that directory. Keep a copy of t
 
 | File | Size | Used by |
 | --- | --- | --- |
-| `slh-dsa-128s.key` | 64 bytes | [`publish`](publish.md), [`yank`](yank.md), and [`capsule`](capsule.md) sign with it. Keep it secret. |
-| `slh-dsa-128s.pub` | 32 bytes | Share it so others can [`trust`](trust.md) your packages. |
-| `ml-kem-768.key` | 2400 bytes | [`install --kem-key`](install.md) decrypts packages encrypted for you. Keep it secret. |
-| `ml-kem-768.pub` | 1184 bytes | Others pass it to [`publish --encrypt-for`](publish.md). `publish --private` uses your own. |
+| `slh-dsa-128s.key` | 64 bytes | [`publish`](/docs/cli/commands/publish.md), [`yank`](/docs/cli/commands/yank.md), and [`capsule`](/docs/cli/commands/capsule.md) sign with it. Keep it secret. |
+| `slh-dsa-128s.pub` | 32 bytes | Share it so others can [`trust`](/docs/cli/commands/trust.md) your packages. |
+| `ml-kem-768.key` | 2400 bytes | [`install --kem-key`](/docs/cli/commands/install.md) decrypts packages encrypted for you. Keep it secret. |
+| `ml-kem-768.pub` | 1184 bytes | Others pass it to [`publish --encrypt-for`](/docs/cli/commands/publish.md). `publish --private` uses your own. |
 
 Keys are stored as hexadecimal text. A key ID, the first 8 bytes of the BLAKE3 hash of the public key, identifies each key in outputs and in the trust store.
 
@@ -51,4 +51,4 @@ kollyx keygen --dir ~/lab-keys
 
 ## See also
 
-[Post-quantum security](../../vellyum/security-pqc.md) · [`trust`](trust.md) · [`publish`](publish.md)
+[Post-quantum security](/docs/vellyum/security-pqc.md) · [`trust`](/docs/cli/commands/trust.md) · [`publish`](/docs/cli/commands/publish.md)

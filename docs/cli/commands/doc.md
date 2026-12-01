@@ -69,4 +69,4 @@ kollyx doc -o API.md --no-test
 
 ## See also
 
-[Docstrings and doctests](../../language/syntax-and-types.md#doctests-kollyx-doc) · [Functions and macros](../../language/functions-and-macros.md) · [`fmt`](fmt.md)
+[Docstrings and doctests](/docs/language/syntax-and-types.md#doctests-kollyx-doc) · [Functions and macros](/docs/language/functions-and-macros.md) · [`fmt`](/docs/cli/commands/fmt.md)

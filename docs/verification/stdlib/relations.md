@@ -8,9 +8,9 @@ import "std:relations";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/relations.kxp`](../../../crates/klx-proof/stdlib/relations.kxp) |
-| **Depends on** | [`std:logic`](logic.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/relations.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/relations.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Properties

@@ -8,9 +8,9 @@ import "std:products";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/products.kxp`](../../../crates/klx-proof/stdlib/products.kxp) |
-| **Depends on** | [`std:logic`](logic.md) |
-| **Used by** | [`std:core`](core.md) |
+| **Source** | [`stdlib/products.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/products.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md) |
+| **Used by** | [`std:core`](/docs/verification/stdlib/core.md) |
 | **Axioms** | none |
 
 There is no structure syntax: each type is a `data` declaration with one constructor (or two for `Sum`), and the projections are definitions through the recursor. Unlike Lean, the kernel has no η rule for structures, so `Prod.mk(A, B, Prod.fst(p), Prod.snd(p)) = p` is a lemma proved by cases (`Prod.eta`), not a definitional equality.

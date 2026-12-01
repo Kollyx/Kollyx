@@ -2,7 +2,7 @@
 
 Use a quotient when several values should represent the same mathematical object. For a relation `r: A -> A -> Prop`, `Quot(r)` is the type of classes and `Quot.mk(r, a)` puts the representative `a` in its class. A proof of `r(a, b)` gives an equation between their classes through `Quot.sound`.
 
-The primitive accepts a relation without requiring proofs of reflexivity, symmetry or transitivity. Equality of classes is itself an equivalence, so each identification also holds in reverse and composes with other identifications. The library uses equivalence relations to model both [rational values](rationals.md#rational-values) and [real values](real.md#real-values).
+The primitive accepts a relation without requiring proofs of reflexivity, symmetry or transitivity. Equality of classes is itself an equivalence, so each identification also holds in reverse and composes with other identifications. The library uses equivalence relations to model both [rational values](/docs/verification/stdlib/rationals.md#rational-values) and [real values](/docs/verification/stdlib/real.md#real-values).
 
 ## Constructing classes and lifting functions
 
@@ -79,4 +79,4 @@ claim has_representative(q: Quot(SameNat)):
 
 `import "std:quot";` loads equality and the quotient primitives, then introduces the axiom `Quot.sound`. The verifier tracks axiom use per declaration. In the parity example, `zero_class_eq_two_class` reports `(axioms: Quot.sound)`. `two_has_even_tag` and `zero_and_two_have_same_tag` compute by reduction and report `(no axioms)`.
 
-`funext(h)` turns a proof of pointwise equality into an equality of functions, including dependent functions. Its proof applies `Quot.sound` to the relation `Function.Pointwise`, then lifts evaluation through the quotient. A declaration that uses `funext` therefore reports `Quot.sound`. [Extensionality](extensionality.md) · [Module source](../../../crates/klx-proof/stdlib/quot.kxp)
+`funext(h)` turns a proof of pointwise equality into an equality of functions, including dependent functions. Its proof applies `Quot.sound` to the relation `Function.Pointwise`, then lifts evaluation through the quotient. A declaration that uses `funext` therefore reports `Quot.sound`. [Extensionality](/docs/verification/stdlib/extensionality.md) · [Module source](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/quot.kxp)

@@ -18,9 +18,9 @@ kollyx lock [--offline] [--file <kollyx.klx>] [-D <name>=<value>]...
 ## What it does
 
 1. Evaluates the project and runs the static checks.
-2. Unless `--offline`, probes every URL as [`urls`](urls.md) does. Any offline endpoint aborts without writing the lockfile.
+2. Unless `--offline`, probes every URL as [`urls`](/docs/cli/commands/urls.md) does. Any offline endpoint aborts without writing the lockfile.
 3. Resolves each source: provider, requested and resolved version, latest upstream version, retraction status, resolved URL, and BLAKE3 hashes of the content and of its BibTeX entry.
-4. Records each `@formal` set: toolchain, repository, revision, and the artifact hashes cached by [`check`](check.md) (`olean_blake3`).
+4. Records each `@formal` set: toolchain, repository, revision, and the artifact hashes cached by [`check`](/docs/cli/commands/check.md) (`olean_blake3`).
 5. Writes `kollyx.lock`.
 
 ## `kollyx.lock`
@@ -52,7 +52,7 @@ repo = "https://github.com/leanprover-community/mathlib4"
 
 ## Keeping it current
 
-- [`build`](build.md) refreshes `kollyx.lock` automatically after a successful check.
+- [`build`](/docs/cli/commands/build.md) refreshes `kollyx.lock` automatically after a successful check.
 - `build --locked` and `check --locked` fail when `kollyx.lock` is missing or differs from what would be written (`E0307`, `E0308`). Use them in CI, and run `kollyx lock` to update.
 
 ## Output
@@ -67,4 +67,4 @@ repo = "https://github.com/leanprover-community/mathlib4"
 
 ## See also
 
-[`urls`](urls.md) · [`build`](build.md) · [Sources and citations](../../language/sources-and-citations.md) · [`install`](install.md) writes the separate `vellyum.lock` for packages
+[`urls`](/docs/cli/commands/urls.md) · [`build`](/docs/cli/commands/build.md) · [Sources and citations](/docs/language/sources-and-citations.md) · [`install`](/docs/cli/commands/install.md) writes the separate `vellyum.lock` for packages

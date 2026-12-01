@@ -53,4 +53,4 @@ kollyx fmt refs.bib
 
 ## See also
 
-[`lint`](lint.md) · [`syntax`](syntax.md)
+[`lint`](/docs/cli/commands/lint.md) · [`syntax`](/docs/cli/commands/syntax.md)

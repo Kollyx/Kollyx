@@ -8,9 +8,9 @@ import "std:naturals";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/naturals.kxp`](../../../crates/klx-proof/stdlib/naturals.kxp) |
-| **Depends on** | [`std:arith`](arith.md), [`std:logic`](logic.md) |
-| **Used by** | [`std:bool`](bool.md), [`std:integers`](integers.md), [`std:collections`](collections.md), [`std:algebra`](algebra.md) |
+| **Source** | [`stdlib/naturals.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/naturals.kxp) |
+| **Depends on** | [`std:arith`](/docs/verification/stdlib/arith.md), [`std:logic`](/docs/verification/stdlib/logic.md) |
+| **Used by** | [`std:bool`](/docs/verification/stdlib/bool.md), [`std:integers`](/docs/verification/stdlib/integers.md), [`std:collections`](/docs/verification/stdlib/collections.md), [`std:algebra`](/docs/verification/stdlib/algebra.md) |
 | **Axioms** | none |
 
 ## `Bool`
@@ -24,7 +24,7 @@ define Bool.ifThenElse levels(u)(implicit A: Type[u], b: Bool, yes: A, no: A): A
 
 `Bool` is data, not a proposition: a `Bool` can be computed and tested, while a `Prop` is proved. `Bool.ifThenElse(b, yes, no)` returns `yes` when `b` is `Bool.true`. The constructors are declared `false` first, so `Bool.rec` takes the `false` case first.
 
-To turn a test into a proposition, compare it with `Bool.true`, as [`std:integers`](integers.md) does with `Int.Le(a, b) => Int.leb(a, b) = Bool.true`.
+To turn a test into a proposition, compare it with `Bool.true`, as [`std:integers`](/docs/verification/stdlib/integers.md) does with `Int.Le(a, b) => Int.leb(a, b) = Bool.true`.
 
 ## Operations
 
@@ -32,7 +32,7 @@ To turn a test into a proposition, compare it with `Bool.true`, as [`std:integer
 | --- | --- | --- |
 | `Nat.one` | `Nat.succ(Nat.zero)` | 1 |
 | `Nat.pred(n)` | recursion on `n` | `n − 1`, with `Nat.pred(Nat.zero) = Nat.zero` |
-| `Nat.add(m, n)` | `add(m, n)` | `m + n` (the [`std:arith`](arith.md) function under its namespaced name) |
+| `Nat.add(m, n)` | `add(m, n)` | `m + n` (the [`std:arith`](/docs/verification/stdlib/arith.md) function under its namespaced name) |
 | `Nat.sub(m, n)` | `pred` applied `n` times | truncated subtraction: `m − n`, or `0` when `n > m` |
 | `Nat.mul(m, n)` | recursion on `n` | `m · n`, with `Nat.mul(m, Nat.succ(k)) = add(Nat.mul(m, k), m)` |
 | `Nat.pow(m, n)` | recursion on `n` | `mⁿ`, with `Nat.pow(m, Nat.zero) = Nat.one` |
@@ -85,7 +85,7 @@ define Nat.Lt(m: Nat, n: Nat): Prop => Nat.Le(Nat.succ(m), n);
 | `Nat.add_comm(m, n)` | `m + n = n + m` | induction on `n` with `zero_add` and `succ_add` |
 | `Nat.add_right_comm(a, b, c)` | `(a + b) + c = (a + c) + b` | rewriting with `add_assoc` and `add_comm` |
 
-`zero_add`, `add_zero`, and `succ_add` are in [`std:arith`](arith.md) without the `Nat.` prefix. The statements use `add`, which `Nat.add` unfolds to, so they also rewrite goals written with `Nat.add`.
+`zero_add`, `add_zero`, and `succ_add` are in [`std:arith`](/docs/verification/stdlib/arith.md) without the `Nat.` prefix. The statements use `add`, which `Nat.add` unfolds to, so they also rewrite goals written with `Nat.add`.
 
 ## Multiplication
 
@@ -148,7 +148,7 @@ define Nat.Lt(m: Nat, n: Nat): Prop => Nat.Le(Nat.succ(m), n);
 | `Nat.sub_add_cancel(h)` | `Nat.Le(n, m)` gives `add(Nat.sub(m, n), n) = m`. |
 | `Nat.sub_le(m, n)` | `Nat.Le(Nat.sub(m, n), m)` |
 
-`Nat.two` is `Nat.succ(Nat.one)`. The order theory of `Nat` (antisymmetry, totality, `max`, `min`, strong induction) is in [`std:order`](order.md), and divisibility in [`std:divisibility`](divisibility.md).
+`Nat.two` is `Nat.succ(Nat.one)`. The order theory of `Nat` (antisymmetry, totality, `max`, `min`, strong induction) is in [`std:order`](/docs/verification/stdlib/order.md), and divisibility in [`std:divisibility`](/docs/verification/stdlib/divisibility.md).
 
 ## Examples
 

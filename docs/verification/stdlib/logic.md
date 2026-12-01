@@ -1,6 +1,6 @@
 # `std:logic` — Propositional and predicate logic
 
-The connectives of intuitionistic logic, their introduction and elimination rules, and the congruence lemmas for equality. Nothing here uses an axiom; classical reasoning is in [`std:classical`](classical.md).
+The connectives of intuitionistic logic, their introduction and elimination rules, and the congruence lemmas for equality. Nothing here uses an axiom; classical reasoning is in [`std:classical`](/docs/verification/stdlib/classical.md).
 
 ```kxp
 import "std:logic";
@@ -8,9 +8,9 @@ import "std:logic";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/logic.kxp`](../../../crates/klx-proof/stdlib/logic.kxp) |
-| **Depends on** | [`std:eq`](eq.md) |
-| **Used by** | [`std:classical`](classical.md), [`std:function`](function.md), [`std:products`](products.md), [`std:naturals`](naturals.md), [`std:algebra`](algebra.md), [`std:sets`](sets.md), [`std:real`](real.md), [`std:relations`](relations.md), [`std:core`](core.md) |
+| **Source** | [`stdlib/logic.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/logic.kxp) |
+| **Depends on** | [`std:eq`](/docs/verification/stdlib/eq.md) |
+| **Used by** | [`std:classical`](/docs/verification/stdlib/classical.md), [`std:function`](/docs/verification/stdlib/function.md), [`std:products`](/docs/verification/stdlib/products.md), [`std:naturals`](/docs/verification/stdlib/naturals.md), [`std:algebra`](/docs/verification/stdlib/algebra.md), [`std:sets`](/docs/verification/stdlib/sets.md), [`std:real`](/docs/verification/stdlib/real.md), [`std:relations`](/docs/verification/stdlib/relations.md), [`std:core`](/docs/verification/stdlib/core.md) |
 | **Axioms** | none |
 
 Propositions are types in `Prop`, and a proof of `P` is a value of type `P`. A proof of `P -> Q` is a function from proofs of `P` to proofs of `Q`, and a proof of `given(x: A) -> P(x)` is a function that returns a proof for every `x`.
@@ -81,7 +81,7 @@ define Iff(P: Prop, Q: Prop): Prop => And(P -> Q, Q -> P);
 | `absurd(h, n)` | `P → Not(P) → B` | Anything follows from a contradiction, for any `B: Sort[u]`, including data. It is a `define` because its result need not be a proposition. |
 | `Not.intro(h)` | `(P → False) → Not(P)` | Introduce a negation. |
 | `mt(f, nq)` | `(P → Q) → Not(Q) → Not(P)` | *Modus tollens*. |
-| `not_not_intro(h)` | `P → Not(Not(P))` | Double negation introduction. The converse needs [`std:classical`](classical.md). |
+| `not_not_intro(h)` | `P → Not(Not(P))` | Double negation introduction. The converse needs [`std:classical`](/docs/verification/stdlib/classical.md). |
 | `Exists.elim(h, f)` | `Exists(A, P) → (∀ a, P(a) → B) → B` | Use a witness to prove a proposition `B`. |
 
 All the propositions (`P`, `Q`, `R`, `B`) are implicit arguments.
@@ -111,7 +111,7 @@ These lemmas work for values of any type `A: Sort[u]`, including functions and p
 | `congrFun(h, a)` | `f = g → f(a) = g(a)` | Evaluate equal functions at a point. |
 | `congr(hf, hab)` | `f = g → a = b → f(a) = g(b)` | Both at once. |
 
-`congrArg` is how a fact about a function's output is obtained from an equation, for example `Nat.succ_inj` is `congrArg(Nat.pred, h)` in [`std:naturals`](naturals.md).
+`congrArg` is how a fact about a function's output is obtained from an equation, for example `Nat.succ_inj` is `congrArg(Nat.pred, h)` in [`std:naturals`](/docs/verification/stdlib/naturals.md).
 
 ## Connective lemmas
 
@@ -134,7 +134,7 @@ Lean's names for the everyday propositional facts. Each `Iff` lemma takes its pr
 
 ## Negation
 
-These are the constructive halves of De Morgan's laws; the classical halves are in [`std:classical`](classical.md).
+These are the constructive halves of De Morgan's laws; the classical halves are in [`std:classical`](/docs/verification/stdlib/classical.md).
 
 | Name | Statement |
 | --- | --- |

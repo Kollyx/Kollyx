@@ -8,9 +8,9 @@ import "std:sets";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/sets.kxp`](../../../crates/klx-proof/stdlib/sets.kxp) |
-| **Depends on** | [`std:logic`](logic.md), [`std:collections`](collections.md) |
-| **Used by** | [`std:order`](order.md), [`std:extensionality`](extensionality.md), [`std:all`](all.md) |
+| **Source** | [`stdlib/sets.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/sets.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md), [`std:collections`](/docs/verification/stdlib/collections.md) |
+| **Used by** | [`std:order`](/docs/verification/stdlib/order.md), [`std:extensionality`](/docs/verification/stdlib/extensionality.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## `Set` — predicate sets
@@ -69,7 +69,7 @@ Membership unfolds to a chain of `Or`, so a membership proof chooses the positio
 | `PartialOrder(A, le)` | `preorder: Preorder(A, le)`; `antisymm: le(a, b) -> le(b, a) -> a = b` |
 | `TotalOrder(A, le)` | `partial: PartialOrder(A, le)`; `total: Or(le(a, b), le(b, a))` |
 
-Like the structures of [`std:algebra`](algebra.md), these are propositions about an explicit relation, built with the constructor `laws`.
+Like the structures of [`std:algebra`](/docs/verification/stdlib/algebra.md), these are propositions about an explicit relation, built with the constructor `laws`.
 
 ## Set algebra
 
@@ -97,7 +97,7 @@ Like the structures of [`std:algebra`](algebra.md), these are propositions about
 | `Set.mem_image_of_mem(f, h)`, `Set.image_mono(f, h)` | Images contain the images of members and preserve inclusion. |
 | `Set.image_subset_iff(f, s, t)` | `Iff(Set.Subset(Set.image(f, s), t), Set.Subset(s, Set.preimage(f, t)))` |
 
-These hold up to `Set.Equiv`. [`std:extensionality`](extensionality.md) turns them into equations with `Set.ext`.
+These hold up to `Set.Equiv`. [`std:extensionality`](/docs/verification/stdlib/extensionality.md) turns them into equations with `Set.ext`.
 
 ## Examples
 

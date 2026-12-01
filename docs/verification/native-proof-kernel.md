@@ -1,6 +1,6 @@
 # Native Proof Kernel
 
-`klx-kernel` checks explicitly typed proof terms and supports WebAssembly. `kollyx prove file.kxp` elaborates and checks a `.kxp` file and its imports. Set `prover: "kollyx"` in `@formal` to link a checked claim to a manuscript label. [Proof language](proof-language.md) · [Formal proof bindings](formal-proofs.md)
+`klx-kernel` checks explicitly typed proof terms and supports WebAssembly. `kollyx prove file.kxp` elaborates and checks a `.kxp` file and its imports. Set `prover: "kollyx"` in `@formal` to link a checked claim to a manuscript label. [Proof language](/docs/verification/proof-language.md) · [Formal proof bindings](/docs/verification/formal-proofs.md)
 
 ## Identity
 
@@ -74,7 +74,7 @@ claim one_branch: followFirst(Tree.branch(fn(n) => Tree.leaf)) = Nat.succ(Nat.ze
 }
 ```
 
-`Acc` uses an indexed recursive function with a proof argument. Its generated recursor supports well-founded induction and recursion. [Well-founded recursion](stdlib/wellfounded.md)
+`Acc` uses an indexed recursive function with a proof argument. Its generated recursor supports well-founded induction and recursion. [Well-founded recursion](/docs/verification/stdlib/wellfounded.md)
 
 ### Example: commutativity of addition by induction
 
@@ -92,11 +92,11 @@ The kernel tests declare `Nat`, define `add` with `Nat.rec` (recursion on the se
 
 `axioms_of` is empty for every one of them, and `add_comm 2 3` checks against `2 + 3 = 3 + 2`. Wrong proofs are rejected with a type mismatch: a step of `zero_add` that uses the hypothesis as is, and a step of `add_comm` that forgets the final symmetry.
 
-The `.kxp` arithmetic example proves `zero_add` and `add_comm` with brace-delimited claims. The elaborator translates `split` into the generated `Nat.rec` and `rewrite` into applications of `Eq.rec`. It reports pending goals and their local contexts before submitting the completed proof to the kernel. [Arithmetic example](../../crates/klx-proof/examples/arith.kxp) · [Proof steps](proof-language.md#proof-steps)
+The `.kxp` arithmetic example proves `zero_add` and `add_comm` with brace-delimited claims. The elaborator translates `split` into the generated `Nat.rec` and `rewrite` into applications of `Eq.rec`. It reports pending goals and their local contexts before submitting the completed proof to the kernel. [Arithmetic example](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/examples/arith.kxp) · [Proof steps](/docs/verification/proof-language.md#proof-steps)
 
 ## Quotients
 
-The kernel provides `Quot(r)`, `Quot.mk(r, a)`, `Quot.lift(f, compatible, q)`, and `Quot.ind`. The compatibility proof must establish that `f` sends related representatives to equal results. Lifting and induction compute on `Quot.mk`. `std:quot` makes the primitive available and declares the tracked axiom `Quot.sound`. It proves `funext` from that axiom and function eta conversion. [Quotients](stdlib/quot.md)
+The kernel provides `Quot(r)`, `Quot.mk(r, a)`, `Quot.lift(f, compatible, q)`, and `Quot.ind`. The compatibility proof must establish that `f` sends related representatives to equal results. Lifting and induction compute on `Quot.mk`. `std:quot` makes the primitive available and declares the tracked axiom `Quot.sound`. It proves `funext` from that axiom and function eta conversion. [Quotients](/docs/verification/stdlib/quot.md)
 
 ## Universes and conversion
 

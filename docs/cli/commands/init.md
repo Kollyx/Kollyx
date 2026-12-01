@@ -66,4 +66,4 @@ kollyx init slides talk --force
 
 ## See also
 
-[Quickstart](../../getting-started/quickstart.md) · [Project layout](../../getting-started/installation.md) · [`build`](build.md)
+[Quickstart](/docs/getting-started/quickstart.md) · [Project layout](/docs/getting-started/installation.md) · [`build`](/docs/cli/commands/build.md)

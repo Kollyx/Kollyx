@@ -8,9 +8,9 @@ import "std:algebra";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/algebra.kxp`](../../../crates/klx-proof/stdlib/algebra.kxp) |
-| **Depends on** | [`std:logic`](logic.md), [`std:naturals`](naturals.md) |
-| **Used by** | [`std:linalg`](linalg.md), [`std:groups`](groups.md), [`std:all`](all.md) |
+| **Source** | [`stdlib/algebra.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/algebra.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md), [`std:naturals`](/docs/verification/stdlib/naturals.md) |
+| **Used by** | [`std:linalg`](/docs/verification/stdlib/linalg.md), [`std:groups`](/docs/verification/stdlib/groups.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Design
@@ -76,7 +76,7 @@ A module over a ring `R` with vectors `V`:
 | `addScale` | `scale(addR(r, s), a) = addV(scale(r, a), scale(s, a))` |
 | `scaleAdd` | `scale(r, addV(a, b)) = addV(scale(r, a), scale(r, b))` |
 
-A vector space is a module over a field; see `VectorSpace` in [`std:linalg`](linalg.md).
+A vector space is a module over a field; see `VectorSpace` in [`std:linalg`](/docs/verification/stdlib/linalg.md).
 
 ## Projections and instances
 
@@ -88,7 +88,7 @@ A vector space is a module over a field; see `VectorSpace` in [`std:linalg`](lin
 
 ## Examples
 
-A new instance supplies one proof per law. With the lemmas of [`std:naturals`](naturals.md), the naturals form a monoid under multiplication:
+A new instance supplies one proof per law. With the lemmas of [`std:naturals`](/docs/verification/stdlib/naturals.md), the naturals form a monoid under multiplication:
 
 ```kxp
 import "std:algebra";

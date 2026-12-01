@@ -35,8 +35,8 @@ Each connection is handled on its own thread. Stop the server with `Ctrl+C`.
 | `GET /api/index.json` | The registry index: every version with its metadata, digests, signatures, formal coverage, CAS results, and yank status. |
 | `GET /api/packages/<name>/<name>-<version>.vlypkg` | The package file. |
 | `GET /papers/<name>/<version>/[file]` | The published web paper (`paper.html` by default) or PDF of a paper. |
-| `POST /publish` (or `/api/publish`) | Receives a package from [`publish`](publish.md). |
-| `POST /api/yank` | Receives a signed retraction from [`yank`](yank.md). |
+| `POST /publish` (or `/api/publish`) | Receives a package from [`publish`](/docs/cli/commands/publish.md). |
+| `POST /api/yank` | Receives a signed retraction from [`yank`](/docs/cli/commands/yank.md). |
 
 Other paths return `404`. The server has no TLS: to expose it beyond the local machine, put it behind a reverse proxy that terminates HTTPS.
 
@@ -73,4 +73,4 @@ kollyx install core-math --mirror ./vellyum-mirror
 
 ## See also
 
-[Mirrors, publishing, syncing, and yank](../../vellyum/mirrors-and-yank.md) · [`publish`](publish.md) · [`install`](install.md)
+[Mirrors, publishing, syncing, and yank](/docs/vellyum/mirrors-and-yank.md) · [`publish`](/docs/cli/commands/publish.md) · [`install`](/docs/cli/commands/install.md)

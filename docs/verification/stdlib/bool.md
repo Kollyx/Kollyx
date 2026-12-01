@@ -8,9 +8,9 @@ import "std:bool";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/bool.kxp`](../../../crates/klx-proof/stdlib/bool.kxp) |
-| **Depends on** | [`std:naturals`](naturals.md), which defines `Bool` and `Bool.ifThenElse` |
-| **Used by** | [`std:order`](order.md), [`std:all`](all.md) |
+| **Source** | [`stdlib/bool.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/bool.kxp) |
+| **Depends on** | [`std:naturals`](/docs/verification/stdlib/naturals.md), which defines `Bool` and `Bool.ifThenElse` |
+| **Used by** | [`std:order`](/docs/verification/stdlib/order.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Operations

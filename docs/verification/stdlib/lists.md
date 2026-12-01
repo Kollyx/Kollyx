@@ -1,6 +1,6 @@
 # `std:lists` — List Lemmas
 
-The theory of `List` beyond [`std:collections`](collections.md): reversal, `map` and `foldRight` laws, sums, `replicate`, membership, `All`, `filter`, and `take`/`drop`.
+The theory of `List` beyond [`std:collections`](/docs/verification/stdlib/collections.md): reversal, `map` and `foldRight` laws, sums, `replicate`, membership, `All`, `filter`, and `take`/`drop`.
 
 ```kxp
 import "std:lists";
@@ -8,9 +8,9 @@ import "std:lists";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/lists.kxp`](../../../crates/klx-proof/stdlib/lists.kxp) |
-| **Depends on** | [`std:collections`](collections.md), [`std:order`](order.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/lists.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/lists.kxp) |
+| **Depends on** | [`std:collections`](/docs/verification/stdlib/collections.md), [`std:order`](/docs/verification/stdlib/order.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Reversal, map, and fold

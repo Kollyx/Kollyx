@@ -8,12 +8,12 @@ import "std:classes";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/classes.kxp`](../../../crates/klx-proof/stdlib/classes.kxp) |
-| **Depends on** | [`std:groups`](groups.md) |
-| **Used by** | [`std:int_ring`](integers.md), and through it `std:rat_ring`, `std:real_ring`, and [`std:all`](all.md) |
+| **Source** | [`stdlib/classes.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/classes.kxp) |
+| **Depends on** | [`std:groups`](/docs/verification/stdlib/groups.md) |
+| **Used by** | [`std:int_ring`](/docs/verification/stdlib/integers.md), and through it `std:rat_ring`, `std:real_ring`, and [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
-Classes, instances, and `instance` parameters are described in [Structures, classes, and notation](../proof-language.md#structures-classes-and-notation).
+Classes, instances, and `instance` parameters are described in [Structures, classes, and notation](/docs/verification/proof-language.md#structures-classes-and-notation).
 
 ## Notation classes
 
@@ -36,7 +36,7 @@ Each class `C` has the constructor `C.mk(A, value)` and a projection, such as `A
 | Type | Instances | Defined in |
 | --- | --- | --- |
 | `Nat` | `Zero`, `One`, `Add` (`add`), `Mul` (`Nat.mul`), `Sub` (truncated `Nat.sub`), `OfNat` (a numeral is its own unary value), `LE` (`Nat.Le`), `LT` (`Nat.Lt`) | `std:classes` |
-| `Int` | `CommRing`, and through it the arithmetic classes; `LE` (`Int.Le`), `LT` (`Int.Lt`) | [`std:int_ring`](integers.md) (`Int.commRing`) |
+| `Int` | `CommRing`, and through it the arithmetic classes; `LE` (`Int.Le`), `LT` (`Int.Lt`) | [`std:int_ring`](/docs/verification/stdlib/integers.md) (`Int.commRing`) |
 | `Rat` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat`, `LE` (`Rat.Le`), `LT` (`Rat.Lt`) | `std:rat_ring` |
 | `Real` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat` | `std:real_ring` |
 
@@ -56,7 +56,7 @@ class CommRing levels(u)(A: Type[u]) {
 }
 ```
 
-The `ring` field reuses `Ring` from [`std:algebra`](algebra.md), so every theorem of [`std:groups`](groups.md) applies. The instances `CommRing.toAdd`, `toMul`, `toZero`, `toOne`, `toNeg`, `toSub` (`a - b` is `a + -b`), and `toOfNat` (`n` is `0 + 1 + … + 1`) give any commutative ring the notation.
+The `ring` field reuses `Ring` from [`std:algebra`](/docs/verification/stdlib/algebra.md), so every theorem of [`std:groups`](/docs/verification/stdlib/groups.md) applies. The instances `CommRing.toAdd`, `toMul`, `toZero`, `toOne`, `toNeg`, `toSub` (`a - b` is `a + -b`), and `toOfNat` (`n` is `0 + 1 + … + 1`) give any commutative ring the notation.
 
 | Lemma | Statement |
 | --- | --- |

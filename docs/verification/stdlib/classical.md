@@ -1,6 +1,6 @@
 # `std:classical` — Classical logic
 
-The law of the excluded middle and the reasoning principles that follow from it. This is the only module of the library with an axiom, and it is opt-in: [`std:core`](core.md) does not import it, and [`std:all`](all.md) does.
+The law of the excluded middle and the reasoning principles that follow from it. This is the only module of the library with an axiom, and it is opt-in: [`std:core`](/docs/verification/stdlib/core.md) does not import it, and [`std:all`](/docs/verification/stdlib/all.md) does.
 
 ```kxp
 import "std:classical";
@@ -8,9 +8,9 @@ import "std:classical";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/classical.kxp`](../../../crates/klx-proof/stdlib/classical.kxp) |
-| **Depends on** | [`std:logic`](logic.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/classical.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/classical.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | `Classical.em` and `Classical.choice` |
 
 ## Why it is separate

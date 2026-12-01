@@ -19,7 +19,7 @@ kollyx capsule [-o <archive.tar.gz>] [--key <slh-dsa.key>] [--target <name>] [--
 
 ## What it does
 
-1. Runs every check offline, as [`build`](build.md) does. Any error aborts.
+1. Runs every check offline, as [`build`](/docs/cli/commands/build.md) does. Any error aborts.
 2. Collects `kollyx.klx`, the manuscripts, `kollyx.lock`, `vellyum.lock` (when the project has one), the compiled `paper.pdf`, and writes `CAPSULE_MANIFEST.json` with the BLAKE3 hash of every file.
 3. Writes the archive and prints its BLAKE3 and SHA-256 digests.
 4. With a key, writes a sidecar `<archive>.sig.json` with the `SLH-DSA-128s` signature and the key ID.
@@ -47,4 +47,4 @@ kollyx capsule --output dist/submission-capsule.tar.gz --key ~/keys/lab.key
 
 ## See also
 
-[`keygen`](keygen.md) · [`bundle`](bundle.md) · [Reproducibility capsule](../../vellyum/security-pqc.md#reproducibility-capsule-kollyx-capsule)
+[`keygen`](/docs/cli/commands/keygen.md) · [`bundle`](/docs/cli/commands/bundle.md) · [Reproducibility capsule](/docs/vellyum/security-pqc.md#reproducibility-capsule-kollyx-capsule)

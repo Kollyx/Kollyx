@@ -80,4 +80,4 @@ kollyx lint --explain L202
 
 ## See also
 
-[Symbolic CAS, linter, and formatter](../../verification/symbolic-cas-and-lint.md) · [`fmt`](fmt.md) · [`check`](check.md)
+[Symbolic CAS, linter, and formatter](/docs/verification/symbolic-cas-and-lint.md) · [`fmt`](/docs/cli/commands/fmt.md) · [`check`](/docs/cli/commands/check.md)

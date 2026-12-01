@@ -8,9 +8,9 @@ import "std:real";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/real.kxp`](../../../crates/klx-proof/stdlib/real.kxp) |
-| **Depends on** | [`std:logic`](logic.md), [`std:rationals`](rationals.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/real.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/real.kxp) |
+| **Depends on** | [`std:logic`](/docs/verification/stdlib/logic.md), [`std:rationals`](/docs/verification/stdlib/rationals.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## The Cauchy condition

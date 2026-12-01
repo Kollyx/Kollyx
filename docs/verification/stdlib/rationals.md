@@ -8,9 +8,9 @@ import "std:rationals";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/rationals.kxp`](../../../crates/klx-proof/stdlib/rationals.kxp) |
-| **Depends on** | [`std:integers`](integers.md), [`std:collections`](collections.md) |
-| **Used by** | [`std:real`](real.md), [`std:core`](core.md) |
+| **Source** | [`stdlib/rationals.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/rationals.kxp) |
+| **Depends on** | [`std:integers`](/docs/verification/stdlib/integers.md), [`std:collections`](/docs/verification/stdlib/collections.md) |
+| **Used by** | [`std:real`](/docs/verification/stdlib/real.md), [`std:core`](/docs/verification/stdlib/core.md) |
 | **Axioms** | none |
 
 ## Representation
@@ -51,7 +51,7 @@ In `std:rat_ring`, `Rat.add_equiv`, `Rat.mul_equiv`, and `Rat.neg_equiv` prove c
 | `Rat.sub(a, b)` | `a − b` | `Rat.add(a, Rat.neg(b))` |
 | `Rat.mul(a, b)` | `a · b` | Multiplies numerators and denominators. |
 | `Rat.abs(a)` | absolute value of `a` | Absolute value of the numerator. |
-| `Rat.distance(a, b)` | absolute value of `a − b` | Used by the Cauchy condition of [`std:real`](real.md). |
+| `Rat.distance(a, b)` | absolute value of `a − b` | Used by the Cauchy condition of [`std:real`](/docs/verification/stdlib/real.md). |
 | `Rat.reciprocal(q)` | `1 / q` | `Option.none(Rat)` when the numerator is zero; the sign moves to the numerator. |
 | `Rat.div(a, b)` | `a / b` | `Option.none(Rat)` when `b` is zero. |
 

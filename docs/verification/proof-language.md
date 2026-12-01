@@ -1,6 +1,6 @@
 # Proof Language (`.kxp`)
 
-Write proofs in `.kxp` files and check them with `kollyx prove`. The elaborator turns each declaration into an explicit term. The native kernel checks the term and reports the axioms it depends on. [Native proof kernel](native-proof-kernel.md)
+Write proofs in `.kxp` files and check them with `kollyx prove`. The elaborator turns each declaration into an explicit term. The native kernel checks the term and reports the axioms it depends on. [Native proof kernel](/docs/verification/native-proof-kernel.md)
 
 ```bash
 kollyx prove crates/klx-proof/examples/arith.kxp
@@ -31,7 +31,7 @@ claim add_comm(m: Nat, n: Nat): add(m, n) = add(n, m) {
 }
 ```
 
-[Arithmetic library](../../crates/klx-proof/stdlib/arith.kxp) · [Natural numbers](../../crates/klx-proof/stdlib/nat.kxp) · [Equality](../../crates/klx-proof/stdlib/eq.kxp)
+[Arithmetic library](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/arith.kxp) · [Natural numbers](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/nat.kxp) · [Equality](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/eq.kxp)
 
 ## Local imports
 
@@ -39,7 +39,7 @@ Put all `import "path.kxp";` statements before declarations. Each path is relati
 
 An entry point and its imports share a declaration environment. Give declarations distinct names and explicitly import the files that provide their dependencies.
 
-Imports starting with `std:` load modules embedded in Kollyx. For example, `import "std:core";` makes the basic data types and arithmetic available in any project. [Standard library](stdlib.md)
+Imports starting with `std:` load modules embedded in Kollyx. For example, `import "std:core";` makes the basic data types and arithmetic available in any project. [Standard library](/docs/verification/standard-library.md)
 
 ## Proof steps
 
@@ -67,7 +67,7 @@ Each step works on the first pending goal and places its new goals before the ot
 
 `simplify` tries rules in the listed order and restarts after each change. It indexes rules by the outer symbol of their pattern and searches the goal with those symbols left folded. A rule needs a fixed outer symbol in the chosen direction. Use `reverse` to swap the direction or supply arguments and proofs explicitly, as in `simplify lemma(n, h);`. Candidates with unresolved premises are skipped. Introduce binders with `take` when a rule needs their variables as arguments.
 
-If the simplified goal still needs a proof, the next step receives it. A repeated goal reports a rewrite cycle. A sequence that keeps changing the goal stops with a diagnostic after 64 rewrites if another rewrite applies. [simplify.kxp](../../crates/klx-proof/examples/simplify.kxp)
+If the simplified goal still needs a proof, the next step receives it. A repeated goal reports a rewrite cycle. A sequence that keeps changing the goal stops with a diagnostic after 64 rewrites if another rewrite applies. [simplify.kxp](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/examples/simplify.kxp)
 
 ```kxp
 import "std:arith";
@@ -84,7 +84,7 @@ claim step(a: Nat, b: Nat, h: a = b): Nat.succ(a) = Nat.succ(b) {
 }
 ```
 
-The local reasoning example constructs a proof of two equalities. `derive` proves the first equality once, and `focus` keeps the two constructor fields in separate blocks. [local-reasoning.kxp](../../crates/klx-proof/examples/local-reasoning.kxp)
+The local reasoning example constructs a proof of two equalities. `derive` proves the first equality once, and `focus` keeps the two constructor fields in separate blocks. [local-reasoning.kxp](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/examples/local-reasoning.kxp)
 
 ```kxp
 claim add_zero_both(n: Nat): Both(add(n, Nat.zero) = n, n = add(n, Nat.zero)) {
@@ -190,7 +190,7 @@ define mapList levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B)
 
 **Order and coverage.** The first equation that matches wins, so a later equation may use `_` for what the earlier ones left. The elaborator reports a case that no equation covers (`none matches Nat.succ here`) and an equation that can never be reached (`this equation is never used`).
 
-**Structural recursion.** A definition can call itself on a structurally smaller argument. Each recursive call must pass, at one argument position, a variable bound by a recursive field of the constructor matched there, such as `n` in `succ(n)` or `tail` in `cons(head, tail)`, and must pass the arguments before that position unchanged. Arguments after it may change: `times` above recurses on its first argument while keeping `n`. The elaborator picks the first argument position that satisfies every call. Recursion through a nested pattern (`succ(succ(n)) => f(n)`) or on a value that is not a field is rejected. For such definitions, use `WellFounded.fix` and `WellFounded.measure` from [`std:wellfounded`](stdlib/wellfounded.md).
+**Structural recursion.** A definition can call itself on a structurally smaller argument. Each recursive call must pass, at one argument position, a variable bound by a recursive field of the constructor matched there, such as `n` in `succ(n)` or `tail` in `cons(head, tail)`, and must pass the arguments before that position unchanged. Arguments after it may change: `times` above recurses on its first argument while keeping `n`. The elaborator picks the first argument position that satisfies every call. Recursion through a nested pattern (`succ(succ(n)) => f(n)`) or on a value that is not a field is rejected. For such definitions, use `WellFounded.fix` and `WellFounded.measure` from [`std:wellfounded`](/docs/verification/stdlib/wellfounded.md).
 
 **Proofs by equations.** In a `claim`, the equations are a proof by cases, and a recursive call is the induction hypothesis:
 
@@ -257,7 +257,7 @@ The parser turns operators into ordinary applications, so they elaborate, unify,
 
 | Written | Means | Class or definition |
 | --- | --- | --- |
-| `a + b`, `a - b`, `a * b`, `-a` | `Add.add(a, b)`, `Sub.sub(a, b)`, `Mul.mul(a, b)`, `Neg.neg(a)` | `Add`, `Sub`, `Mul`, `Neg` in [`std:classes`](stdlib/classes.md) |
+| `a + b`, `a - b`, `a * b`, `-a` | `Add.add(a, b)`, `Sub.sub(a, b)`, `Mul.mul(a, b)`, `Neg.neg(a)` | `Add`, `Sub`, `Mul`, `Neg` in [`std:classes`](/docs/verification/stdlib/classes.md) |
 | `0`, `1`, `2`, … | `Zero.zero`, `One.one`, `OfNat.ofNat(n)` | `Zero`, `One`, `OfNat` |
 | `a ≤ b`, `a < b` (`<=`) | `LE.le(a, b)`, `LT.lt(a, b)` | `LE`, `LT` |
 | `a ≥ b`, `a > b` (`>=`) | `LE.le(b, a)`, `LT.lt(b, a)` | `LE`, `LT` |
@@ -312,7 +312,7 @@ arith.kxp:4:17: error: unknown identifier `missing`
 
 An incomplete proof block reports `unsolved goals` and shows the context and target of each goal. Omitting `conclude h;` from the `step` example leaves the goal `⊢ a = b`. Declarations rejected by the kernel, such as a data family with a non-positive constructor, include the kernel's reason.
 
-`kollyx prove` reports every error of a file, not only the first. After a syntax error, parsing resumes at the next line that starts a declaration; after a rejected declaration, its statement stands in for it, so later declarations are still checked. See [`kollyx prove`](../cli/commands/prove.md#errors) for an example. The library API offers both: `check_source` and `Session::check` stop at the first error, and `Session::check_all` returns the declarations that passed and every error.
+`kollyx prove` reports every error of a file, not only the first. After a syntax error, parsing resumes at the next line that starts a declaration; after a rejected declaration, its statement stands in for it, so later declarations are still checked. See [`kollyx prove`](/docs/cli/commands/prove.md#errors) for an example. The library API offers both: `check_source` and `Session::check` stop at the first error, and `Session::check_all` returns the declarations that passed and every error.
 
 ## Current limits
 

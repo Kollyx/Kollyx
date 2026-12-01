@@ -8,9 +8,9 @@ import "std:extensionality";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/extensionality.kxp`](../../../crates/klx-proof/stdlib/extensionality.kxp) |
-| **Depends on** | [`std:sets`](sets.md), [`std:function`](function.md), [`std:quot`](quot.md) |
-| **Used by** | [`std:all`](all.md) |
+| **Source** | [`stdlib/extensionality.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/extensionality.kxp) |
+| **Depends on** | [`std:sets`](/docs/verification/stdlib/sets.md), [`std:function`](/docs/verification/stdlib/function.md), [`std:quot`](/docs/verification/stdlib/quot.md) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | `propext` and `Quot.sound` |
 
 ## Axioms
@@ -35,7 +35,7 @@ assume propext(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): P = Q;
 | `Set.subsetPartialOrder(A)` | `PartialOrder(Set(A), Set.Subset)`, which needs equality of sets. | both |
 | `Function.LeftInverse.comp_eq_id(h)` | A left inverse composes to `Function.id`. | `Quot.sound` |
 
-Without this module, use `Set.Equiv` and pointwise statements, as the rest of the library does; see [Equality of structured values](index.md#equality-of-structured-values).
+Without this module, use `Set.Equiv` and pointwise statements, as the rest of the library does; see [Equality of structured values](/docs/verification/stdlib#equality-of-structured-values).
 
 ## Examples
 

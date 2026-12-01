@@ -53,7 +53,7 @@ The output names the registry that served each package.
 ## Verification
 
 - The `.vlypkg` container is checked first: payload and package digests must match, or the package is rejected as corrupt.
-- **Signed packages**: the SLH-DSA signature is verified, then compared with the key pinned for that package in the trust store. The first time a package is installed, its key is pinned automatically (*trust on first use*, shown as `tofu` by [`trust`](trust.md)). A later download signed by a different key is rejected (`TRUST STORE MISMATCH`), and so is an unsigned download of a package whose key is pinned (`TRUST STORE DOWNGRADE REJECTED`). Pin keys in advance with `kollyx trust`.
+- **Signed packages**: the SLH-DSA signature is verified, then compared with the key pinned for that package in the trust store. The first time a package is installed, its key is pinned automatically (*trust on first use*, shown as `tofu` by [`trust`](/docs/cli/commands/trust.md)). A later download signed by a different key is rejected (`TRUST STORE MISMATCH`), and so is an unsigned download of a package whose key is pinned (`TRUST STORE DOWNGRADE REJECTED`). Pin keys in advance with `kollyx trust`.
 - **Lockfile**: a registry dependency stays at the version in `vellyum.lock` while it still satisfies the requirement, and a package whose digest differs from the locked one is rejected (`E0995`).
 - **Unsigned packages** are installed unless `--require-pqc` is given.
 - **Encrypted packages** need the matching `--kem-key`.
@@ -97,4 +97,4 @@ kollyx install                      # everything the project declares
 
 ## See also
 
-[Dependency manifest and install sources](../../vellyum/dependencies.md) · [Packages and papers](../../vellyum/packages-and-papers.md) · [`trust`](trust.md) · [`search`](search.md)
+[Dependency manifest and install sources](/docs/vellyum/dependencies.md) · [Packages and papers](/docs/vellyum/packages-and-papers.md) · [`trust`](/docs/cli/commands/trust.md) · [`search`](/docs/cli/commands/search.md)

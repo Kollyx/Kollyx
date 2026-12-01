@@ -18,14 +18,14 @@ kollyx watch [--serve] [--port <n>] [--once] [--target <name>] [-D <name>=<value
 | `--once` | off | Build once and exit without watching. Useful to check that the watch configuration builds. |
 | `-t`, `--target <name>` | all | Rebuild only this target. |
 | `-D`, `--define <name>=<value>` | | Override `let` constants for every rebuild. |
-| `--anonymize`, `--solutions` | off | As in [`build`](build.md). |
+| `--anonymize`, `--solutions` | off | As in [`build`](/docs/cli/commands/build.md). |
 
 ## Behavior
 
 - **Watched files:** the specification, every `.klx` file in `shared/`, the `inputs` of each `paper` target, the question bank of each `exam` target, and the local `.kxp` files of native proofs. The list is recomputed after each rebuild, so a newly added input is picked up.
 - Files are compared by BLAKE3 hash every 100 ms. A rebuild prints the changed files and the targets it rebuilt.
 - A failing rebuild prints its diagnostics and keeps watching. With `--serve`, the browser shows the error in an overlay until the next successful rebuild.
-- `watch` works offline: it does not probe URLs and does not write `kollyx.lock`. Run [`build`](build.md) or [`lock`](lock.md) for that.
+- `watch` works offline: it does not probe URLs and does not write `kollyx.lock`. Run [`build`](/docs/cli/commands/build.md) or [`lock`](/docs/cli/commands/lock.md) for that.
 - Stop with `Ctrl+C`.
 
 ## Server endpoints
@@ -60,4 +60,4 @@ kollyx watch --once
 
 ## See also
 
-[`build`](build.md) · [Paper targets](../../targets/paper.md)
+[`build`](/docs/cli/commands/build.md) · [Paper targets](/docs/targets/paper.md)

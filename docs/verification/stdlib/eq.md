@@ -8,9 +8,9 @@ import "std:eq";
 
 | | |
 | --- | --- |
-| **Source** | [`stdlib/eq.kxp`](../../../crates/klx-proof/stdlib/eq.kxp) |
+| **Source** | [`stdlib/eq.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/eq.kxp) |
 | **Depends on** | nothing |
-| **Used by** | [`std:logic`](logic.md), [`std:arith`](arith.md) |
+| **Used by** | [`std:logic`](/docs/verification/stdlib/logic.md), [`std:arith`](/docs/verification/stdlib/arith.md) |
 | **Axioms** | none |
 
 ## Declarations
@@ -42,7 +42,7 @@ Here the expected type `b = a` is abstracted over `b`, the property becomes `x =
 
 ## Derived lemmas
 
-`std:eq` defines only the type. The usual lemmas live in [`std:logic`](logic.md): `Eq.symm`, `Eq.trans`, `Eq.subst`, `Eq.mp`, `congrArg`, `congrFun`, and `congr`. [`std:arith`](arith.md) also has `eq_symm` and `eq_trans` specialized to `Nat`.
+`std:eq` defines only the type. The usual lemmas live in [`std:logic`](/docs/verification/stdlib/logic.md): `Eq.symm`, `Eq.trans`, `Eq.subst`, `Eq.mp`, `congrArg`, `congrFun`, and `congr`. [`std:arith`](/docs/verification/stdlib/arith.md) also has `eq_symm` and `eq_trans` specialized to `Nat`.
 
 ## Examples
 

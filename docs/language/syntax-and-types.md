@@ -148,7 +148,7 @@ paper report {
 
 Parameters of `fn`, `macro`, and `template` can be annotated with the static types `string`, `int`,
 `bool`, `tex`, `label`, `cite`, `list<T>`, `map`, and `any` (optional with `T?` or `= default`); see
-[Typed Parameters](functions-and-macros.md#typed-parameters).
+[Typed Parameters](/docs/language/functions-and-macros.md#typed-parameters).
 
 ## Quantities and Units
 
@@ -206,7 +206,7 @@ string gives `50 km/h`; interpolating it into a `template` gives `\SI{50}{km/h}`
 
 ### Quantity parameters and overrides
 
-Parameters can require a dimension (see [Typed Parameters](functions-and-macros.md#typed-parameters)):
+Parameters can require a dimension (see [Typed Parameters](/docs/language/functions-and-macros.md#typed-parameters)):
 
 ```klx
 macro race(name: string, v: quantity<m/s>, dist: quantity = 1 km) { ... }
@@ -219,7 +219,7 @@ race("bad", 3 kg);         // E0220: expected `quantity<m/s>` [velocity (m·s^-1
 `-D "limit=30 m/s"` names another unit of the same dimension; a different dimension fails with `E0241`.
 
 To check the dimensions of the **equations** in a manuscript, see `units` checks in
-[Symbolic Verification](../verification/symbolic-cas-and-lint.md#dimensional-analysis-of-equations).
+[Symbolic Verification](/docs/verification/symbolic-cas-and-lint.md#dimensional-analysis-of-equations).
 
 ## Operators
 
