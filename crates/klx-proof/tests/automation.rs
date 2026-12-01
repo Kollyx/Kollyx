@@ -101,6 +101,13 @@ fn simp_closes_trivial_refl_and_true_goals() {
 data True: Prop { intro: True; }
 claim simp_refl(n: Nat): n = n { simp; }
 claim simp_true: True { simp; }
+claim simp_local_eq(a: Nat, b: Nat, h: a = b): a = b { simp; }
+claim rw_closes_via_recall(P: Nat -> Prop, a: Nat, b: Nat, heq: a = b, hp: P(b)): P(a) {
+    rewrite heq;
+    conclude hp;
+}
+claim search_finds_lemma(n: Nat): add(n, Nat.zero) = n { search; }
+claim suggest_finds_hyp(P: Prop, h: P): P { suggest; }
 ",
     )
     .unwrap();

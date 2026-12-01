@@ -1151,7 +1151,8 @@ fn map_tactics(tactics: &[Tactic], bound: &mut Vec<String>, f: &mut Callback<'_>
             | Tactic::Contradict(_)
             | Tactic::Decide(_)
             | Tactic::Ring(_)
-            | Tactic::Omega(_) => t.clone(),
+            | Tactic::Omega(_)
+            | Tactic::Search(_) => t.clone(),
         };
         out.push(mapped);
     }

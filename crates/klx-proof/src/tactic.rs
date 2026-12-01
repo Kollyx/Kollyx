@@ -145,6 +145,7 @@ impl Elab {
                     .and_then(|proof| self.assign_goal(&ctx, id, &proof, span)),
                 Tactic::Ring(_) => self.ring(&mut ctx, id, target, span),
                 Tactic::Omega(_) => self.omega(&mut ctx, id, target, span),
+                Tactic::Search(_) => self.search_lemma(&mut ctx, id, &target, span),
                 Tactic::Simp(extra, _) => {
                     let mut rules: Vec<RwRule> = self
                         .simp_lemmas
@@ -154,6 +155,20 @@ impl Elab {
                             rule: Expr::Var(name.clone(), span),
                         })
                         .collect();
+                    // Also include local equality hypotheses (`h: a = b`) whose LHS has a fixed outer symbol.
+                    for (name, ty) in ctx.names.iter().zip(&ctx.types) {
+                        if name.is_empty() {
+                            continue;
+                        }
+                        if let Some(eq) = Equality::from_value(ty)
+                            && !matches!(&*self.force(&eq.left), Val::Flex(..))
+                        {
+                            rules.push(RwRule {
+                                reverse: false,
+                                rule: Expr::Var(name.clone(), span),
+                            });
+                        }
+                    }
                     rules.extend(extra.iter().cloned());
                     if rules.is_empty() {
                         self.reflexivity(&ctx, id, &target, span)
@@ -163,6 +178,7 @@ impl Elab {
                                     this.assign_goal(&ctx, id, &term, span)
                                 })
                             })
+                            .or_else(|_| self.recall(&ctx, id, &target, span))
                             .map_err(|_| {
                                 ElabError::new(
                                     span,
@@ -542,8 +558,64 @@ impl Elab {
         for rule in rules {
             (id, target) = self.rewrite_once(ctx, id, &target, rule)?;
         }
-        let _ = self.attempt(|this| this.reflexivity(ctx, id, &target, span));
+        if self
+            .attempt(|this| this.reflexivity(ctx, id, &target, span))
+            .is_err()
+        {
+            let _ = self.attempt(|this| {
+                let term = this.check(ctx, &Expr::Var("True.intro".into(), span), &target)?;
+                this.assign_goal(ctx, id, &term, span)
+            });
+        }
         Ok(())
+    }
+
+    fn search_lemma(
+        &mut self,
+        ctx: &mut Ctx,
+        id: usize,
+        target: &V,
+        span: Span,
+    ) -> Result<(), ElabError> {
+        // 1. Try local hypotheses first.
+        if self.attempt(|this| this.recall(ctx, id, target, span)).is_ok() {
+            return Ok(());
+        }
+        // 2. Try reflexivity / True.intro.
+        if self.attempt(|this| this.reflexivity(ctx, id, target, span)).is_ok() {
+            return Ok(());
+        }
+        // 3. Search public checked theorems/definitions whose conclusion unifies with `target`
+        //    and leaves no unsolved subgoals.
+        let candidates: Vec<String> = self
+            .sigs
+            .keys()
+            .filter(|name| !self.private_decls.contains_key(name.as_str()))
+            .cloned()
+            .collect();
+        for name in candidates {
+            let expr = Expr::Var(name.clone(), span);
+            let before_metas = self.metas.len();
+            let ok = self.attempt(|this| {
+                let (term, ty) = this.infer(ctx, &expr)?;
+                let proof = this.apply_to_goal(ctx, term, ty, target, span)?;
+                this.resolve_instances(true)?;
+                let has_open_subgoals = this.metas[before_metas..]
+                    .iter()
+                    .any(|m| m.solution.is_none());
+                if has_open_subgoals {
+                    return Err(ElabError::new(span, "open subgoals"));
+                }
+                this.assign_goal(ctx, id, &proof, span)
+            });
+            if ok.is_ok() {
+                return Ok(());
+            }
+        }
+        Err(ElabError::new(
+            span,
+            "`search` found no hypothesis or lemma that closes the goal",
+        ))
     }
 
     fn rewrite_once(

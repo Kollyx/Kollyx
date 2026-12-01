@@ -154,6 +154,8 @@ pub enum Tactic {
     Ring(Span),
     /// `omega;`: prove a linear arithmetic goal over `Nat` from the hypotheses.
     Omega(Span),
+    /// `search;` / `suggest;`: search local hypotheses and checked lemmas to close the goal.
+    Search(Span),
 }
 
 #[derive(Clone, Debug)]
@@ -201,7 +203,8 @@ impl Tactic {
             | Tactic::Decide(s)
             | Tactic::Simp(_, s)
             | Tactic::Ring(s)
-            | Tactic::Omega(s) => *s,
+            | Tactic::Omega(s)
+            | Tactic::Search(s) => *s,
         }
     }
 }
@@ -1813,6 +1816,10 @@ impl Parser {
             "omega" => {
                 let span = start.to(self.expect(Tok::Semicolon, "`;` after `omega`")?);
                 Tactic::Omega(span)
+            }
+            "search" | "suggest" => {
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after `search`")?);
+                Tactic::Search(span)
             }
             "simp" => {
                 let mut rules = Vec::new();

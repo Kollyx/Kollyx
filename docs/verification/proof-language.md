@@ -379,7 +379,9 @@ claim small: 2 + 3 = 5 ∧ ¬(4 = 5) ∧ (3 : Nat) ≤ 7 { decide; }
 
 When it fails, `decide` says why: there is no instance (`no instance of Decidable(P)`), the proposition is false (`… is false: its decision procedure evaluates to false`), or the computation is stuck on a variable or an opaque `claim`.
 
-**`simp`** rewrites the goal with every lemma marked `@[simp]` and with the rules listed in brackets, as many times as they apply, and then tries reflexivity (`Eq.refl`) or `True.intro` (even when no `@[simp]` lemmas are in scope). It uses the machinery of `simplify`, so each rule must be an equation whose left side has a fixed outer symbol. Mark lemmas with `@[simp]` on the line before `claim`:
+**`simp`** rewrites the goal with every lemma marked `@[simp]`, any local equality hypotheses (`h: a = b` in context), and the rules listed in brackets, as many times as they apply, and then tries reflexivity (`Eq.refl`), `True.intro`, or `recall` (even when no `@[simp]` lemmas are in scope). It uses the machinery of `simplify`, so each rule must be an equation whose left side has a fixed outer symbol. Mark lemmas with `@[simp]` on the line before `claim`:
+
+**`search;`** (or **`suggest;`**) searches local hypotheses and all public checked lemmas/theorems in scope for one whose conclusion unifies with the current goal without leaving open subgoals, and applies it automatically.
 
 ```kxp
 import "std:lists";

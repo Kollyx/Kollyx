@@ -127,6 +127,12 @@ impl Elab {
         {
             return Ok(None);
         }
+        if self
+            .attempt(|this| this.recall(ctx, id, &target, span))
+            .is_ok()
+        {
+            return Ok(None);
+        }
         Ok(Some(id))
     }
 
