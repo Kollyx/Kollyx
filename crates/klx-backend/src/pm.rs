@@ -78,7 +78,7 @@ fn sanitize_env_path(raw: &std::ffi::OsStr) -> Option<PathBuf> {
     Some(resolved)
 }
 
-fn ensure_no_parent_traversal(dir: &Path) -> Result<(), Diagnostic> {
+fn create_dir_all_sanitized(dir: &Path) -> Result<PathBuf, Diagnostic> {
     if dir.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err(Diagnostic::error(
             "E0971",
@@ -87,7 +87,33 @@ fn ensure_no_parent_traversal(dir: &Path) -> Result<(), Diagnostic> {
             format!("refusing path with `..` traversal: `{}`", dir.display()),
         ));
     }
-    Ok(())
+    let mut existing = dir;
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let canon_base = fs::canonicalize(existing).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let mut safe_dir = canon_base.clone();
+    for part in tail.into_iter().rev() {
+        safe_dir.push(part);
+    }
+    if !safe_dir.starts_with(&canon_base) {
+        return Err(Diagnostic::error(
+            "E0971",
+            dir.to_string_lossy(),
+            Span::NONE,
+            format!("refusing escaping directory: `{}`", dir.display()),
+        ));
+    }
+    fs::create_dir_all(&safe_dir).map_err(|e| Diagnostic::file_error("E0971", &safe_dir, &e))?;
+    Ok(safe_dir)
 }
 
 pub fn default_registry(_base_dir: &Path) -> KpmRegistry {
@@ -113,11 +139,10 @@ pub fn default_pqc_key_dir(base_dir: &Path) -> PathBuf {
 pub fn generate_and_save_pqc_keypair(
     dir: &Path,
 ) -> Result<(SlhDsaKeyPair, PathBuf, PathBuf), Diagnostic> {
-    ensure_no_parent_traversal(dir)?;
-    fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let safe_dir = create_dir_all_sanitized(dir)?;
     let kp = slh_keygen();
-    let pub_path = dir.join("slh-dsa-128s.pub");
-    let sec_path = dir.join("slh-dsa-128s.key");
+    let pub_path = safe_dir.join("slh-dsa-128s.pub");
+    let sec_path = safe_dir.join("slh-dsa-128s.key");
     fs::write(&pub_path, format!("{}\n", kp.public_key_hex()))
         .map_err(|e| Diagnostic::file_error("E0971", &pub_path, &e))?;
     fs::write(&sec_path, format!("{}\n", kp.secret_key_hex()))
@@ -128,11 +153,10 @@ pub fn generate_and_save_pqc_keypair(
 pub fn generate_and_save_ml_kem_keypair(
     dir: &Path,
 ) -> Result<(MlKemKeyPair, PathBuf, PathBuf), Diagnostic> {
-    ensure_no_parent_traversal(dir)?;
-    fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let safe_dir = create_dir_all_sanitized(dir)?;
     let kp = ml_kem_keygen();
-    let pub_path = dir.join("ml-kem-768.pub");
-    let sec_path = dir.join("ml-kem-768.key");
+    let pub_path = safe_dir.join("ml-kem-768.pub");
+    let sec_path = safe_dir.join("ml-kem-768.key");
     fs::write(&pub_path, format!("{}\n", kp.encapsulation_key_hex()))
         .map_err(|e| Diagnostic::file_error("E0971", &pub_path, &e))?;
     fs::write(&sec_path, format!("{}\n", kp.decapsulation_key_hex()))
@@ -328,8 +352,7 @@ pub fn load_trust_store(path: &Path) -> TrustStore {
 
 pub fn save_trust_store(path: &Path, store: &TrustStore) -> Result<(), Diagnostic> {
     if let Some(parent) = path.parent() {
-        ensure_no_parent_traversal(parent)?;
-        fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0971", parent, &e))?;
+        let _ = create_dir_all_sanitized(parent)?;
     }
     let mut out = String::from("# Kollyx PQC Trust Store (SLH-DSA public keys)\nversion = 1\n\n");
     for e in store.entries.values() {
@@ -1818,9 +1841,9 @@ fn yank_over_http(
 
 /// Synchronizes all packages and papers from an upstream KPM registry into a local mirror directory.
 pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, Diagnostic> {
-    ensure_no_parent_traversal(dest_dir)?;
+    let safe_dest = create_dir_all_sanitized(dest_dir)?;
     let upstream_entries = fetch_registry_index(from)?;
-    fs::create_dir_all(dest_dir).map_err(|e| Diagnostic::file_error("E0971", dest_dir, &e))?;
+    let dest_dir = safe_dest.as_path();
 
     let mut synced_count = 0usize;
     let mut skipped_count = 0usize;
@@ -2049,8 +2072,7 @@ fn extract_toml_str(line: &str, key: &str) -> Option<String> {
 // ============================================================================
 
 pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), Diagnostic> {
-    ensure_no_parent_traversal(reg_dir)?;
-    fs::create_dir_all(reg_dir).map_err(|e| Diagnostic::file_error("E0971", reg_dir, &e))?;
+    let _safe_reg = create_dir_all_sanitized(reg_dir)?;
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| {
         Diagnostic::error(
@@ -3599,7 +3621,9 @@ mod tests {
 
     #[test]
     fn publishes_and_installs_kollyx_packages_and_papers_via_local_kpm_registry() {
-        let tmp_root = env::temp_dir().join("klx_kpm_e2e_test");
+        let tmp_base = fs::canonicalize(env::temp_dir()).unwrap();
+        let tmp_root = tmp_base.join("klx_kpm_e2e_test");
+        assert!(tmp_root.starts_with(&tmp_base));
         let _ = fs::remove_dir_all(&tmp_root);
         let reg_dir = tmp_root.join("registry");
         let pkg_dir = tmp_root.join("comm_alg_pkg");

@@ -1217,7 +1217,8 @@ mod tests {
 
     #[test]
     fn inline_allow_suppresses_warnings_on_klx_blocks_and_paper_inputs() {
-        let dir = std::env::temp_dir().join(format!(
+        let tmp_root = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let dir = tmp_root.join(format!(
             "klx_allow_test_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1225,6 +1226,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
+        assert!(dir.starts_with(&tmp_root));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("intro.tex"),
@@ -1291,7 +1293,8 @@ mod tests {
 
     #[test]
     fn tex_comment_allow_suppresses_block_and_file_warnings() {
-        let dir = std::env::temp_dir().join(format!(
+        let tmp_root = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let dir = tmp_root.join(format!(
             "klx_tex_allow_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1299,6 +1302,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
+        assert!(dir.starts_with(&tmp_root));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("body.tex"),
