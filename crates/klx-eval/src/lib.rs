@@ -4156,7 +4156,213 @@ impl Evaluator {
 
     /// Built-in functions (a user `fn` with the same name takes precedence):
     /// `to(q, "km/h")`, `value(q)` / `value(q, "unit")`, `unit(q)`, `si(q)`.
+    fn eval_plot_builtin(&mut self, args: &[Expr], span: Span) -> Result<Value, Diagnostic> {
+        let mut named: BTreeMap<String, Value> = BTreeMap::new();
+        let mut positional: Vec<Value> = Vec::new();
+        for a in args {
+            match a {
+                Expr::NamedArg { name, value, .. } => {
+                    named.insert(name.clone(), self.eval_expr(value)?);
+                }
+                other => {
+                    positional.push(self.eval_expr(other)?);
+                }
+            }
+        }
+        let get_arg = |key: &str, pos: usize| -> Option<Value> {
+            named
+                .get(key)
+                .cloned()
+                .or_else(|| positional.get(pos).cloned())
+        };
+
+        let kind_str = get_arg("kind", 0)
+            .map(|v| v.as_string())
+            .unwrap_or_else(|| "line".to_string());
+        let kind = match kind_str.trim().to_ascii_lowercase().as_str() {
+            "line" | "lines" => hir::PlotKindIr::Line,
+            "scatter" | "points" => hir::PlotKindIr::Scatter,
+            "bar" | "bars" | "histogram" => hir::PlotKindIr::Bar,
+            other => {
+                return Err(Diagnostic::error(
+                    "E0252",
+                    &self.cur_file,
+                    span,
+                    format!("unknown plot kind `{}` (expected `line`, `scatter`, or `bar`)", other),
+                ));
+            }
+        };
+
+        let data_val = get_arg("data", 1).ok_or_else(|| {
+            Diagnostic::error(
+                "E0252",
+                &self.cur_file,
+                span,
+                "`plot(...)` requires a `data` argument (list of `[x, y]` pairs or CSV file path)",
+            )
+        })?;
+
+        let x_col = get_arg("x_col", 5)
+            .and_then(|v| match v {
+                Value::Int(i) if i >= 0 => Some(i as usize),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let y_col = get_arg("y_col", 6)
+            .and_then(|v| match v {
+                Value::Int(i) if i >= 0 => Some(i as usize),
+                _ => None,
+            })
+            .unwrap_or(1);
+
+        let mut x_unit: Option<String> = None;
+        let mut y_unit: Option<String> = None;
+        let points = match data_val {
+            Value::List(rows) => {
+                let mut pts = Vec::with_capacity(rows.len());
+                for (idx, row) in rows.into_iter().enumerate() {
+                    let extract_num = |v: &Value, unit_out: &mut Option<String>| -> Option<f64> {
+                        match v {
+                            Value::Int(i) => Some(*i as f64),
+                            Value::Quantity(q) => {
+                                if unit_out.is_none() && q.dim != [0; 7] {
+                                    let q_str = q.to_string();
+                                    if let Some(u) = q_str.split_whitespace().nth(1) {
+                                        *unit_out = Some(u.to_string());
+                                    }
+                                }
+                                Some(q.value())
+                            }
+                            Value::String(s) => s.trim().parse::<f64>().ok(),
+                            _ => None,
+                        }
+                    };
+                    match row {
+                        Value::List(pair) if pair.len() >= 2 => {
+                            let xv = extract_num(&pair[0], &mut x_unit).ok_or_else(|| {
+                                Diagnostic::error(
+                                    "E0252",
+                                    &self.cur_file,
+                                    span,
+                                    "plot point x-coordinate must be numeric or quantity",
+                                )
+                            })?;
+                            let yv = extract_num(&pair[1], &mut y_unit).ok_or_else(|| {
+                                Diagnostic::error(
+                                    "E0252",
+                                    &self.cur_file,
+                                    span,
+                                    "plot point y-coordinate must be numeric or quantity",
+                                )
+                            })?;
+                            pts.push((xv, yv));
+                        }
+                        other => {
+                            let yv = extract_num(&other, &mut y_unit).ok_or_else(|| {
+                                Diagnostic::error(
+                                    "E0252",
+                                    &self.cur_file,
+                                    span,
+                                    "plot `data` list elements must be `[x, y]` pairs or numbers",
+                                )
+                            })?;
+                            pts.push((idx as f64, yv));
+                        }
+                    }
+                }
+                pts
+            }
+            Value::String(csv_path) => {
+                let resolved = self.cur_dir.join(&csv_path);
+                let text = fs::read_to_string(&resolved).map_err(|e| {
+                    Diagnostic::error(
+                        "E0201",
+                        &self.cur_file,
+                        span,
+                        format!("failed to read plot CSV `{}`: {}", csv_path, e),
+                    )
+                })?;
+                let mut pts = Vec::new();
+                for (line_idx, raw_line) in text.lines().enumerate() {
+                    let line = raw_line.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    let cols: Vec<&str> = line.split(',').map(str::trim).collect();
+                    let (Some(xs), Some(ys)) = (cols.get(x_col), cols.get(y_col)) else {
+                        return Err(Diagnostic::error(
+                            "E0252",
+                            &self.cur_file,
+                            span,
+                            format!("CSV line {} missing requested columns ({}, {})", line_idx + 1, x_col, y_col),
+                        ));
+                    };
+                    match (xs.parse::<f64>(), ys.parse::<f64>()) {
+                        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => pts.push((x, y)),
+                        _ if line_idx == 0 => continue,
+                        _ => {
+                            return Err(Diagnostic::error(
+                                "E0252",
+                                &self.cur_file,
+                                span,
+                                format!("CSV line {} has non-numeric value (`{}`, `{}`)", line_idx + 1, xs, ys),
+                            ));
+                        }
+                    }
+                }
+                pts
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                    "E0252",
+                    &self.cur_file,
+                    span,
+                    "`plot(...)` `data` must be a list of `[x, y]` pairs or a CSV file path",
+                ));
+            }
+        };
+
+        let title = get_arg("title", 2).map(|v| v.as_string()).unwrap_or_default();
+        let mut x_label = get_arg("x_label", 3)
+            .map(|v| v.as_string())
+            .unwrap_or_else(|| "x".to_string());
+        let mut y_label = get_arg("y_label", 4)
+            .map(|v| v.as_string())
+            .unwrap_or_else(|| "y".to_string());
+        if let Some(u) = x_unit && !x_label.contains('[') {
+            x_label = format!("{} [{}]", x_label, u);
+        }
+        if let Some(u) = y_unit && !y_label.contains('[') {
+            y_label = format!("{} [{}]", y_label, u);
+        }
+        let grid = get_arg("grid", 7).map(|v| v.as_bool()).unwrap_or(true);
+        let series_label = get_arg("label", 8)
+            .map(|v| v.as_string())
+            .unwrap_or_else(|| y_label.clone());
+
+        let id = format!("plot_{}", self.plan.plots.len() + 1);
+        self.plan.plots.insert(
+            id.clone(),
+            hir::PlotIr {
+                id: id.clone(),
+                kind,
+                title,
+                x_label,
+                y_label,
+                series: vec![hir::PlotSeriesIr {
+                    label: series_label,
+                    points,
+                }],
+                grid,
+            },
+        );
+        Ok(Value::Tex(format!("\\klxplot{{{}}}", id)))
+    }
+
     fn eval_builtin(&mut self, key: &str, args: &[Expr], span: Span) -> Option<Result<Value, Diagnostic>> {
+        if key == "plot" {
+            return Some(self.eval_plot_builtin(args, span));
+        }
         if !matches!(key, "to" | "value" | "unit" | "si") {
             return None;
         }
@@ -5658,5 +5864,27 @@ paper my_paper use blind_review {
         assert!(p.strip_git_metadata);
         assert_eq!(p.outputs, vec![OutputFormat::Pdf]);
         assert_eq!(p.preludes, vec!["base_math", "arxiv_style"]);
+    }
+
+    #[test]
+    fn plot_builtin_registers_plot_ir_with_units_and_fragments() {
+        let src = r#"
+@traj = plot(
+    kind: "line",
+    data: [[0 s, 0 m], [1 s, 5 m], [2 s, 10 m]],
+    title: "Displacement",
+    x_label: "Time",
+    y_label: "Distance"
+);
+"#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(plan.plots.len(), 1);
+        let p = &plan.plots["plot_1"];
+        assert_eq!(p.kind, hir::PlotKindIr::Line);
+        assert_eq!(p.title, "Displacement");
+        assert_eq!(p.x_label, "Time [s]");
+        assert_eq!(p.y_label, "Distance [m]");
+        assert_eq!(p.series[0].points, vec![(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)]);
+        assert_eq!(plan.fragments["traj"].tex, "\\klxplot{plot_1}");
     }
 }

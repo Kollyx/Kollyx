@@ -61,3 +61,28 @@ kollyx data lock
 # or update hashes before running a command:
 kollyx build --update-hashes
 ```
+
+## Native Vector Plots (`plot`)
+
+Render native vector charts (`line`, `scatter`, `bar`) directly to `PdfCanvas` (for PDF) and `<svg>` (for HTML and web slides) without external `pgfplots` or Python:
+
+```klx
+@traj = plot(
+    kind: "line",
+    data: [[0 s, 0 m], [1 s, 5 m], [2 s, 10 m]],
+    title: "Displacement",
+    x_label: "Time",
+    y_label: "Distance"
+);
+
+@loss_chart = plot(
+    kind: "bar",
+    data: "results/metrics.csv",
+    x_col: 0,
+    y_col: 1,
+    title: "Throughput"
+);
+```
+
+- Dimensional `quantity` values automatically annotate axis labels with their unit (e.g. `Time [s]`, `Distance [m]`).
+- Use `\klxuse{traj}` inside `.tex`/`.md` inputs to embed the chart; `klx-pdf` renders vector paths natively into the PDF, and `klx-backend` embeds responsive SVG in HTML and slide decks.

@@ -55,7 +55,7 @@ pub struct DependencySpec {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BuildPlan {
     pub package: Option<PackageMetaIr>,
     pub dependencies: Vec<DependencySpec>,
@@ -71,10 +71,36 @@ pub struct BuildPlan {
     /// Named TeX fragments (`@name = some_template(...);` or `@name = ```tex ...```;`),
     /// spliced into inputs wherever `\klxuse{name}` appears.
     pub fragments: BTreeMap<String, FragmentIr>,
+    /// Native vector plots (`@p = plot(...)`), rendered as `PdfCanvas` vectors in PDF and SVG in HTML/Slides.
+    pub plots: BTreeMap<String, PlotIr>,
     /// Every declared top-level item with its docstring (`///`, `/** */`), if any.
     pub item_docs: Vec<ItemDoc>,
     /// File-level docstring from `//!` lines in the main `.klx` file.
     pub module_doc: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlotKindIr {
+    Line,
+    Scatter,
+    Bar,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlotSeriesIr {
+    pub label: String,
+    pub points: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlotIr {
+    pub id: String,
+    pub kind: PlotKindIr,
+    pub title: String,
+    pub x_label: String,
+    pub y_label: String,
+    pub series: Vec<PlotSeriesIr>,
+    pub grid: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

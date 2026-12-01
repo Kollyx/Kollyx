@@ -263,6 +263,7 @@ fn compile_paper(
                         &tex_source,
                         Some(resolution),
                         paper.style_source.as_deref(),
+                        Some(plan),
                     );
                     write_file_checked(&pdf_path, &pdf_bytes)?;
                     artifacts.push(EmittedArtifact {
@@ -282,6 +283,7 @@ fn compile_paper(
                         index,
                         resolution,
                     );
+                    let html = expand_klx_plots_in_html(&html, plan, paper.dark_mode);
                     write_file_checked(&html_path, html.as_bytes())?;
                     artifacts.push(EmittedArtifact {
                         target_name: paper.name.clone(),
@@ -364,7 +366,7 @@ fn compile_extract(
         match fmt {
             OutputFormat::Pdf => {
                 let pdf_path = base_out.with_extension("pdf");
-                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None, None);
+                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None, None, None);
                 write_file_checked(&pdf_path, &pdf_bytes)?;
                 artifacts.push(EmittedArtifact {
                     target_name: extract.name.clone(),
@@ -487,6 +489,7 @@ fn compile_anthology(
                     anthology.journal,
                     &full_tex,
                     Some(resolution),
+                    None,
                     None,
                 );
                 write_file_checked(&pdf_path, &pdf_bytes)?;
@@ -661,6 +664,7 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         dark_mode: false,
         bib_entries: Vec::new(),
         style: None,
+        plots: BTreeMap::new(),
     };
     let pdf_bytes = render_latex_to_pdf_with_extra_pages(&full_tex, &cfg, extra_pages);
     write_file_checked(&out_pdf, &pdf_bytes)?;
@@ -886,12 +890,14 @@ fn compile_slides(
             OutputFormat::WebPaper => {
                 let html_path = base_out.with_extension("html");
                 let mut html = render_slides_html(&deck_spec);
+                let dark = slides.theme.eq_ignore_ascii_case("dark");
                 if let Some(style_src) = &slides.style_source
                     && let Ok(sheet) = klx_pdf::StyleSheet::parse(style_src)
                 {
-                    let extra_css = sheet.to_css(slides.theme.eq_ignore_ascii_case("dark"));
+                    let extra_css = sheet.to_css(dark);
                     html = html.replacen("</style>", &format!("{extra_css}\n  </style>"), 1);
                 }
+                html = expand_klx_plots_in_html(&html, plan, dark);
                 write_file_checked(&html_path, html.as_bytes())?;
                 artifacts.push(EmittedArtifact {
                     target_name: slides.name.clone(),
@@ -1386,6 +1392,58 @@ fn render_latex_document(
     )
 }
 
+fn convert_plots(plan: &BuildPlan, dark_mode: bool) -> BTreeMap<String, klx_pdf::PlotSpec> {
+    let mut out = BTreeMap::new();
+    for (id, p) in &plan.plots {
+        let kind = match p.kind {
+            klx_eval::PlotKindIr::Line => klx_pdf::PlotKind::Line,
+            klx_eval::PlotKindIr::Scatter => klx_pdf::PlotKind::Scatter,
+            klx_eval::PlotKindIr::Bar => klx_pdf::PlotKind::Bar,
+        };
+        let series = p
+            .series
+            .iter()
+            .map(|s| klx_pdf::PlotSeries {
+                label: s.label.clone(),
+                points: s.points.clone(),
+                color: None,
+            })
+            .collect();
+        out.insert(
+            id.clone(),
+            klx_pdf::PlotSpec {
+                title: p.title.clone(),
+                x_label: p.x_label.clone(),
+                y_label: p.y_label.clone(),
+                kind,
+                width_pt: 380.0,
+                height_pt: 210.0,
+                series,
+                grid: p.grid,
+                dark_mode,
+            },
+        );
+    }
+    out
+}
+
+fn expand_klx_plots_in_html(html: &str, plan: &BuildPlan, dark_mode: bool) -> String {
+    if plan.plots.is_empty() {
+        return html.to_string();
+    }
+    let plots = convert_plots(plan, dark_mode);
+    let mut out = html.to_string();
+    for (id, spec) in &plots {
+        let token = format!("\\klxplot{{{}}}", id);
+        if out.contains(&token) {
+            let svg = klx_pdf::render_plot_to_svg(spec);
+            let fig = format!(r#"<figure class="klx-plot">{}</figure>"#, svg);
+            out = out.replace(&token, &fig);
+        }
+    }
+    out
+}
+
 /// Invokes Kollyx's native LaTeX and 2D mathematical formula typesetting engine (`klx-pdf`).
 fn synthesize_pdf_binary(
     title: &str,
@@ -1396,6 +1454,7 @@ fn synthesize_pdf_binary(
     tex_source: &str,
     resolution: Option<&ResolutionReport>,
     style_src: Option<&str>,
+    plan: Option<&BuildPlan>,
 ) -> Vec<u8> {
     let mut bib_entries = Vec::new();
     if let Some(res) = resolution {
@@ -1414,6 +1473,7 @@ fn synthesize_pdf_binary(
     }
 
     let style = style_src.and_then(|s| klx_pdf::StyleSheet::parse(s).ok());
+    let plots = plan.map(|p| convert_plots(p, dark_mode)).unwrap_or_default();
     let cfg = TypesetConfig {
         preset: LayoutPreset::from_str(journal.as_str()),
         title: title.to_string(),
@@ -1422,6 +1482,7 @@ fn synthesize_pdf_binary(
         dark_mode,
         bib_entries,
         style,
+        plots,
     };
 
     render_latex_to_pdf(tex_source, &cfg)

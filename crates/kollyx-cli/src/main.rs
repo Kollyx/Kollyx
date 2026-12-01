@@ -3066,6 +3066,7 @@ fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         dark_mode: args.dark,
         bib_entries: Vec::new(),
         style: None,
+        plots: BTreeMap::new(),
     };
 
     let pdf_bytes = render_latex_to_pdf(&tex_source, &cfg);

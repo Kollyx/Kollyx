@@ -333,6 +333,7 @@ theorem, definition {
             dark_mode: false,
             bib_entries: Vec::new(),
             style: Some(sheet),
+            plots: BTreeMap::new(),
         };
         let pdf = crate::render_latex_to_pdf("\\section{Intro}\nHello world.", &cfg);
         let text = String::from_utf8_lossy(&pdf);

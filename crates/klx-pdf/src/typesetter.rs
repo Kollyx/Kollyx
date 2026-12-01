@@ -141,6 +141,7 @@ enum FigureInner {
     TikzCd(String),
     PgfPlots(String),
     Mermaid(String),
+    KlxPlot(String),
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +189,7 @@ pub struct TypesetConfig {
     pub dark_mode: bool,
     pub bib_entries: Vec<BibEntrySummary>,
     pub style: Option<crate::style::StyleSheet>,
+    pub plots: BTreeMap<String, crate::plot::PlotSpec>,
 }
 
 pub fn render_latex_to_pdf(raw_tex: &str, cfg: &TypesetConfig) -> Vec<u8> {
@@ -910,6 +912,20 @@ fn parse_document_blocks(
                         _ => {}
                     }
                 }
+            }
+        }
+
+        if let Some(after_plot) = rest.strip_prefix("\\klxplot") {
+            if let Some((plot_id, after)) = read_braced(after_plot.trim_start()) {
+                flush_para(&mut para_buf, &mut blocks);
+                blocks.push(DocBlock::Figure {
+                    image_path: None,
+                    caption: None,
+                    label: None,
+                    inner_kind: FigureInner::KlxPlot(plot_id.trim().to_string()),
+                });
+                pos = body.len() - after.len();
+                continue;
             }
         }
 
@@ -2071,6 +2087,15 @@ impl<'a> PageEngine<'a> {
                 let h = diag.total_height.clamp(70.0, 260.0);
                 (w, h, Some(diag))
             }
+            FigureInner::KlxPlot(id) => {
+                if let Some(spec) = self.cfg.plots.get(id) {
+                    let w = spec.width_pt.clamp(180.0, self.active_col_width());
+                    let h = spec.height_pt.clamp(110.0, 280.0);
+                    (w, h, None)
+                } else {
+                    ((self.active_col_width() * 0.85).min(360.0), 180.0, None)
+                }
+            }
             _ => ((self.active_col_width() * 0.82).min(340.0), 125.0, None),
         };
         self.ensure_space(box_h + 36.0);
@@ -2112,6 +2137,18 @@ impl<'a> PageEngine<'a> {
             }
             FigureInner::Mermaid(code) => {
                 self.render_mermaid_canvas(start_x, bot_y, box_w, box_h, code);
+            }
+            FigureInner::KlxPlot(id) => {
+                if let Some(spec) = self.cfg.plots.get(id).cloned() {
+                    crate::plot::render_plot_to_canvas(
+                        &spec,
+                        self.current_canvas(),
+                        start_x,
+                        bot_y,
+                        box_w,
+                        box_h,
+                    );
+                }
             }
         }
 

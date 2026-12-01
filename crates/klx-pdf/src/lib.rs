@@ -4,6 +4,7 @@ pub mod macro_expand;
 pub mod math;
 pub mod omr;
 pub mod packages;
+pub mod plot;
 pub mod slides;
 pub mod style;
 pub mod tikzcd;
@@ -18,6 +19,7 @@ pub use omr::build_omr_answer_sheet_page;
 pub use packages::{
     preprocess_packages, AcronymDef, CustomTheoremSpec, PackageContext, TheoremStyleKind,
 };
+pub use plot::{render_plot_to_canvas, render_plot_to_svg, PlotKind, PlotSeries, PlotSpec};
 pub use slides::{render_slides_to_pdf, SlideDeckSpec, SlideFrame};
 pub use style::{PdfStyleOverrides, StyleRule, StyleSelector, StyleSheet};
 pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
@@ -151,6 +153,7 @@ theorem etale_descent : IsExact CechComplex := by
             dark_mode: false,
             bib_entries: Vec::new(),
             style: None,
+            plots: std::collections::BTreeMap::new(),
         };
 
         let pdf_bytes = render_latex_to_pdf(tex, &cfg);
