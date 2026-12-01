@@ -102,6 +102,19 @@ impl Value {
     }
 }
 
+fn scoped_to_body_items(items: &[ScopedItem]) -> Vec<BodyItem> {
+    items
+        .iter()
+        .filter_map(|s| match s {
+            ScopedItem::Body(b) => Some(b.clone()),
+            ScopedItem::Stmt(Stmt::If(i)) => Some(BodyItem::If(i.clone())),
+            ScopedItem::Stmt(Stmt::When(w)) => Some(BodyItem::When(w.clone())),
+            ScopedItem::Stmt(Stmt::Match(m)) => Some(BodyItem::Match(m.clone())),
+            ScopedItem::Stmt(_) => None,
+        })
+        .collect()
+}
+
 fn traverse_value_fields(mut cur: Value, segs: &[String]) -> Option<Value> {
     for seg in segs {
         cur = match &cur {
@@ -898,7 +911,8 @@ impl Evaluator {
             Stmt::Sources(s) => self.eval_sources(s),
             Stmt::Target(t) => self.eval_target(t)?,
             Stmt::For(f) => self.eval_top_for(f, ns)?,
-            Stmt::If(i) => self.eval_top_if(i, ns)?,
+            Stmt::If(i) | Stmt::When(i) => self.eval_top_if(i, ns)?,
+            Stmt::Match(m) => self.eval_top_match(m, ns)?,
             Stmt::TemplateDef(t) => {
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, t.name),
@@ -1608,7 +1622,10 @@ impl Evaluator {
                 match scoped {
                     ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
                     ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
-                    ScopedItem::Body(BodyItem::If(inner_i)) => self.eval_top_if(inner_i, ns)?,
+                    ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
+                        self.eval_top_if(inner_i, ns)?
+                    }
+                    ScopedItem::Body(BodyItem::Match(inner_m)) => self.eval_top_match(inner_m, ns)?,
                     ScopedItem::Body(_) => {}
                 }
             }
@@ -1629,11 +1646,58 @@ impl Evaluator {
             match scoped {
                 ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
                 ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
-                ScopedItem::Body(BodyItem::If(inner_i)) => self.eval_top_if(inner_i, ns)?,
+                ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
+                    self.eval_top_if(inner_i, ns)?
+                }
+                ScopedItem::Body(BodyItem::Match(inner_m)) => self.eval_top_match(inner_m, ns)?,
                 ScopedItem::Body(_) => {}
             }
         }
         Ok(())
+    }
+
+    fn eval_top_match(
+        &mut self,
+        m: &klx_syntax::MatchStmt,
+        ns: Option<&str>,
+    ) -> Result<(), Diagnostic> {
+        let val = self.eval_expr(&m.expr)?;
+        for arm in &m.arms {
+            if self.match_arm_matches(&val, &arm.patterns)? {
+                for scoped in &arm.body {
+                    match scoped {
+                        ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
+                        ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
+                        ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
+                            self.eval_top_if(inner_i, ns)?
+                        }
+                        ScopedItem::Body(BodyItem::Match(inner_m)) => {
+                            self.eval_top_match(inner_m, ns)?
+                        }
+                        ScopedItem::Body(_) => {}
+                    }
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn match_arm_matches(
+        &mut self,
+        val: &Value,
+        patterns: &[Option<Expr>],
+    ) -> Result<bool, Diagnostic> {
+        for pat in patterns {
+            let Some(pexpr) = pat else {
+                return Ok(true); // `_` wildcard
+            };
+            let pv = self.eval_expr(pexpr)?;
+            if *val == pv || val.as_string() == pv.as_string() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn eval_call_stmt(&mut self, c: &CallStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
@@ -1874,11 +1938,22 @@ impl Evaluator {
                     }
                 }
                 ScopedItem::Stmt(st) => self.eval_stmt(st, None)?,
-                ScopedItem::Body(BodyItem::If(i)) => {
+                ScopedItem::Body(BodyItem::If(i) | BodyItem::When(i)) => {
                     let cond = self.eval_expr(&i.condition)?.as_bool();
                     let branch = if cond { &i.then_branch } else { &i.else_branch };
                     if let Some(ret) = self.eval_fn_body(branch)? {
                         return Ok(Some(ret));
+                    }
+                }
+                ScopedItem::Body(BodyItem::Match(m)) => {
+                    let val = self.eval_expr(&m.expr)?;
+                    for arm in &m.arms {
+                        if self.match_arm_matches(&val, &arm.patterns)? {
+                            if let Some(ret) = self.eval_fn_body(&arm.body)? {
+                                return Ok(Some(ret));
+                            }
+                            break;
+                        }
                     }
                 }
                 ScopedItem::Body(_) => {}
@@ -1899,20 +1974,20 @@ impl Evaluator {
         let mut props = BTreeMap::new();
         let mut prop_spans = BTreeMap::new();
         let mut blocks = Vec::new();
-        self.collect_body_items(&t.body, &mut props, &mut prop_spans, &mut blocks)?;
+        self.collect_body_items_with_variant(&t.body, &mut props, &mut prop_spans, &mut blocks, None)?;
         self.validate_target_schema(t.kind, &t.name, &props, &prop_spans, &blocks)?;
 
         match t.kind {
             TargetKind::Paper => {
-                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
-                let authors = props
+                let mut title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let mut authors = props
                     .get("authors")
                     .map(Value::as_string_vec)
                     .unwrap_or_else(|| vec!["Anonymous".to_string()]);
                 let acknowledgments = props.get("acknowledgments").map(Value::as_bool).unwrap_or(!self.ctx.anonymize);
                 let strip_git_metadata = props.get("strip_git_metadata").map(Value::as_bool).unwrap_or(self.ctx.anonymize);
-                let inputs = props.get("inputs").map(Value::as_string_vec).unwrap_or_default();
-                let preludes = props.get("prelude").map(Value::as_string_vec).unwrap_or_default();
+                let mut inputs = props.get("inputs").map(Value::as_string_vec).unwrap_or_default();
+                let mut preludes = props.get("prelude").map(Value::as_string_vec).unwrap_or_default();
                 let bibliography = props.get("bibliography").map(Value::as_string);
                 let formal = props.get("formal").map(Value::as_string);
                 let journal = props
@@ -1944,10 +2019,43 @@ impl Evaluator {
                                 .get("out_dir")
                                 .map(Value::as_string)
                                 .unwrap_or_else(|| format!("dist/{}", vname));
+
+                            let mut vprops = BTreeMap::new();
+                            let mut vspans = BTreeMap::new();
+                            let mut vblocks = Vec::new();
+                            self.collect_body_items_with_variant(
+                                &t.body,
+                                &mut vprops,
+                                &mut vspans,
+                                &mut vblocks,
+                                Some((&vname, j.as_str())),
+                            )?;
+
+                            let v_title = vprops
+                                .get("title")
+                                .map(Value::as_string)
+                                .filter(|s| s != &title);
+                            let v_authors = vprops
+                                .get("authors")
+                                .map(Value::as_string_vec)
+                                .filter(|a| a != &authors);
+                            let v_inputs = vprops
+                                .get("inputs")
+                                .map(Value::as_string_vec)
+                                .filter(|i| i != &inputs);
+                            let v_preludes = vprops
+                                .get("prelude")
+                                .map(Value::as_string_vec)
+                                .filter(|p| p != &preludes);
+
                             variants.push(PaperVariant {
                                 name: vname,
                                 journal: j,
                                 out_dir,
+                                title: v_title,
+                                authors: v_authors,
+                                inputs: v_inputs,
+                                preludes: v_preludes,
                             });
                         }
                         "glossary" => {
@@ -1969,6 +2077,36 @@ impl Evaluator {
                             }
                         }
                         _ => {}
+                    }
+                }
+
+                if variants.is_empty() {
+                    let active_v = self
+                        .ctx
+                        .target_filter
+                        .clone()
+                        .unwrap_or_else(|| journal.as_str().to_string());
+                    let mut vprops = BTreeMap::new();
+                    let mut vspans = BTreeMap::new();
+                    let mut vblocks = Vec::new();
+                    self.collect_body_items_with_variant(
+                        &t.body,
+                        &mut vprops,
+                        &mut vspans,
+                        &mut vblocks,
+                        Some((&active_v, journal.as_str())),
+                    )?;
+                    if let Some(v) = vprops.get("title") {
+                        title = v.as_string();
+                    }
+                    if let Some(v) = vprops.get("authors") {
+                        authors = v.as_string_vec();
+                    }
+                    if let Some(v) = vprops.get("inputs") {
+                        inputs = v.as_string_vec();
+                    }
+                    if let Some(v) = vprops.get("prelude") {
+                        preludes = v.as_string_vec();
                     }
                 }
 
@@ -2365,6 +2503,54 @@ impl Evaluator {
         prop_spans: &mut BTreeMap<String, Span>,
         blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
     ) -> Result<(), Diagnostic> {
+        self.collect_body_items_with_variant(items, props, prop_spans, blocks, None)
+    }
+
+    fn collect_body_items_with_variant(
+        &mut self,
+        items: &[BodyItem],
+        props: &mut BTreeMap<String, Value>,
+        prop_spans: &mut BTreeMap<String, Span>,
+        blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+        variant_ctx: Option<(&str, &str)>,
+    ) -> Result<(), Diagnostic> {
+        let saved_vj = if let Some((vname, jname)) = variant_ctx {
+            let prev_v = self.vars.insert("variant".to_string(), Value::String(vname.to_string()));
+            let prev_j = self.vars.insert("journal".to_string(), Value::String(jname.to_string()));
+            Some((prev_v, prev_j))
+        } else {
+            None
+        };
+        let res = self.collect_body_items_inner(items, props, prop_spans, blocks, variant_ctx);
+        if let Some((prev_v, prev_j)) = saved_vj {
+            match prev_v {
+                Some(v) => {
+                    self.vars.insert("variant".to_string(), v);
+                }
+                None => {
+                    self.vars.remove("variant");
+                }
+            }
+            match prev_j {
+                Some(j) => {
+                    self.vars.insert("journal".to_string(), j);
+                }
+                None => {
+                    self.vars.remove("journal");
+                }
+            }
+        }
+        res
+    }
+
+    fn collect_body_items_inner(
+        &mut self,
+        items: &[BodyItem],
+        props: &mut BTreeMap<String, Value>,
+        prop_spans: &mut BTreeMap<String, Span>,
+        blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+        variant_ctx: Option<(&str, &str)>,
+    ) -> Result<(), Diagnostic> {
         for item in items {
             match item {
                 BodyItem::Property(KvPair { key, value, span }) => {
@@ -2407,15 +2593,34 @@ impl Evaluator {
                 BodyItem::If(i) => {
                     let cond = self.eval_expr(&i.condition)?.as_bool();
                     let branch = if cond { &i.then_branch } else { &i.else_branch };
-                    let body_only: Vec<BodyItem> = branch
-                        .iter()
-                        .filter_map(|s| match s {
-                            ScopedItem::Body(b) => Some(b.clone()),
-                            ScopedItem::Stmt(Stmt::If(nested_if)) => Some(BodyItem::If(nested_if.clone())),
-                            ScopedItem::Stmt(_) => None,
-                        })
-                        .collect();
-                    self.collect_body_items(&body_only, props, prop_spans, blocks)?;
+                    let body_only = scoped_to_body_items(branch);
+                    self.collect_body_items_inner(&body_only, props, prop_spans, blocks, variant_ctx)?;
+                }
+                BodyItem::When(w) => {
+                    if variant_ctx.is_some() {
+                        let cond = self.eval_expr(&w.condition)?.as_bool();
+                        let branch = if cond { &w.then_branch } else { &w.else_branch };
+                        let body_only = scoped_to_body_items(branch);
+                        self.collect_body_items_inner(&body_only, props, prop_spans, blocks, variant_ctx)?;
+                    }
+                }
+                BodyItem::Match(m) => {
+                    if variant_ctx.is_some() {
+                        let val = self.eval_expr(&m.expr)?;
+                        for arm in &m.arms {
+                            if self.match_arm_matches(&val, &arm.patterns)? {
+                                let body_only = scoped_to_body_items(&arm.body);
+                                self.collect_body_items_inner(
+                                    &body_only,
+                                    props,
+                                    prop_spans,
+                                    blocks,
+                                    variant_ctx,
+                                )?;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3635,5 +3840,58 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
             if false { @c = card(a: Venue { city: "Bonn" }); }
         "#;
         assert_eq!(eval_with(bad_tpl_arg, &[]).unwrap_err().code, "E0220");
+    }
+
+    #[test]
+    fn when_and_match_vary_paper_variants_without_duplicating_paper() {
+        let src = r#"
+            prelude base_mac ```tex
+            \newcommand{\Base}{1}
+            ```
+            prelude arxiv_mac ```tex
+            \newcommand{\Arxiv}{1}
+            ```
+
+            paper main {
+                title: "Adic Descent";
+                authors: ["C. Almeida"];
+                inputs: ["main.tex"];
+                prelude: base_mac;
+
+                when variant == "arxiv" {
+                    inputs: ["arxiv_main.tex"];
+                    prelude: arxiv_mac;
+                }
+
+                match journal {
+                    "ams" => { authors: ["C. Almeida (AMS)"]; }
+                    "arxiv" | "ieee" => { title: "Adic Descent (Preprint)"; }
+                    _ => {}
+                }
+
+                variant arxiv { journal: arxiv; out_dir: "dist/arxiv"; }
+                variant ams   { journal: ams;   out_dir: "dist/ams"; }
+            }
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(plan.targets.len(), 1);
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!("expected Paper");
+        };
+        assert_eq!(p.variants.len(), 2);
+
+        let arxiv = &p.variants[0];
+        assert_eq!(arxiv.name, "arxiv");
+        assert_eq!(arxiv.title.as_deref(), Some("Adic Descent (Preprint)"));
+        assert_eq!(arxiv.authors, None);
+        assert_eq!(arxiv.inputs.as_deref(), Some(&["arxiv_main.tex".to_string()][..]));
+        assert_eq!(arxiv.preludes.as_deref(), Some(&["arxiv_mac".to_string()][..]));
+
+        let ams = &p.variants[1];
+        assert_eq!(ams.name, "ams");
+        assert_eq!(ams.title, None);
+        assert_eq!(ams.authors.as_deref(), Some(&["C. Almeida (AMS)".to_string()][..]));
+        assert_eq!(ams.inputs, None);
+        assert_eq!(ams.preludes, None);
     }
 }

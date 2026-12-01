@@ -126,6 +126,10 @@ impl Parser {
             | TokenKind::Slides => self.parse_target().map(Stmt::Target),
             TokenKind::For => self.parse_for().map(Stmt::For),
             TokenKind::If => self.parse_if().map(Stmt::If),
+            TokenKind::Ident(name) if name == "when" => self.parse_when().map(Stmt::When),
+            TokenKind::Ident(name) if name == "match" && !self.is_call_stmt_ahead() => {
+                self.parse_match().map(Stmt::Match)
+            }
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
                     "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
@@ -592,6 +596,12 @@ impl Parser {
         match &self.current().kind {
             TokenKind::For => self.parse_for().map(BodyItem::For),
             TokenKind::If => self.parse_if().map(BodyItem::If),
+            TokenKind::Ident(name) if name == "when" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
+                self.parse_when().map(BodyItem::When)
+            }
+            TokenKind::Ident(name) if name == "match" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
+                self.parse_match().map(BodyItem::Match)
+            }
             _ if self.current_key_name().is_some() => {
                 // Can be `key: expr;` or `block_name [label_expr] { ... }`
                 if self.peek_kind(1) == Some(&TokenKind::Colon) {
@@ -719,10 +729,87 @@ impl Parser {
         })
     }
 
+    fn parse_scoped_block(&mut self) -> Result<(Vec<ScopedItem>, Span), Diagnostic> {
+        self.expect(&TokenKind::LBrace, "expected `{`")?;
+        let mut items = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            items.push(self.parse_scoped_item()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close block")?
+            .span;
+        Ok((items, end))
+    }
+
+    fn parse_when(&mut self) -> Result<IfStmt, Diagnostic> {
+        let start = self.advance().span; // when
+        let prev = std::mem::replace(&mut self.allow_struct_lit, false);
+        let cond_res = self.parse_expr();
+        self.allow_struct_lit = prev;
+        let condition = cond_res?;
+        let (then_branch, mut end) = self.parse_scoped_block()?;
+        let else_branch = if self.eat(&TokenKind::Else) {
+            let (eb, eend) = self.parse_scoped_block()?;
+            end = eend;
+            eb
+        } else {
+            Vec::new()
+        };
+        Ok(IfStmt {
+            condition,
+            then_branch,
+            else_branch,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_match(&mut self) -> Result<MatchStmt, Diagnostic> {
+        let start = self.advance().span; // match
+        let prev = std::mem::replace(&mut self.allow_struct_lit, false);
+        let expr_res = self.parse_expr();
+        self.allow_struct_lit = prev;
+        let expr = expr_res?;
+        self.expect(&TokenKind::LBrace, "expected `{` after `match` expression")?;
+        let mut arms = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let astart = self.current().span;
+            let mut patterns = Vec::new();
+            loop {
+                if matches!(&self.current().kind, TokenKind::Ident(w) if w == "_") {
+                    self.advance();
+                    patterns.push(None);
+                } else {
+                    let prev_pat = std::mem::replace(&mut self.allow_struct_lit, false);
+                    let pat_res = self.parse_expr();
+                    self.allow_struct_lit = prev_pat;
+                    patterns.push(Some(pat_res?));
+                }
+                if !self.eat(&TokenKind::Pipe) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::FatArrow, "expected `=>` after match pattern")?;
+            let (body, mut aend) = self.parse_scoped_block()?;
+            if self.check(&TokenKind::Comma) || self.check(&TokenKind::Semi) {
+                aend = self.advance().span;
+            }
+            arms.push(MatchArm {
+                patterns,
+                body,
+                span: astart.merge(aend),
+            });
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `match`")?.span;
+        Ok(MatchStmt {
+            expr,
+            arms,
+            span: start.merge(end),
+        })
+    }
+
     fn parse_scoped_item(&mut self) -> Result<ScopedItem, Diagnostic> {
         match &self.current().kind {
             TokenKind::Import
-            | TokenKind::Prelude
             | TokenKind::AtIdent(_)
             | TokenKind::Sources
             | TokenKind::Paper
@@ -730,8 +817,17 @@ impl Parser {
             | TokenKind::Anthology
             | TokenKind::Exam
             | TokenKind::Slides => self.parse_stmt().map(ScopedItem::Stmt),
+            TokenKind::Prelude if self.peek_kind(1) != Some(&TokenKind::Colon) => {
+                self.parse_stmt().map(ScopedItem::Stmt)
+            }
             TokenKind::For => self.parse_for().map(|f| ScopedItem::Body(BodyItem::For(f))),
             TokenKind::If => self.parse_if().map(|i| ScopedItem::Body(BodyItem::If(i))),
+            TokenKind::Ident(name) if name == "when" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
+                self.parse_when().map(|w| ScopedItem::Body(BodyItem::When(w)))
+            }
+            TokenKind::Ident(name) if name == "match" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
+                self.parse_match().map(|m| ScopedItem::Body(BodyItem::Match(m)))
+            }
             TokenKind::Ident(name) if matches!(name.as_str(), "fn" | "macro" | "return") => {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }

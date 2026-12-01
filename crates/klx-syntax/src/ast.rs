@@ -24,6 +24,8 @@ pub enum Stmt {
     Target(TargetBlock),
     For(ForStmt),
     If(IfStmt),
+    When(IfStmt),
+    Match(MatchStmt),
     FnDef(FnDecl),
     MacroDef(MacroDecl),
     TemplateDef(TemplateDecl),
@@ -299,6 +301,23 @@ pub enum BodyItem {
     },
     For(ForStmt),
     If(IfStmt),
+    When(IfStmt),
+    Match(MatchStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchArm {
+    /// `None` represents the wildcard `_` pattern.
+    pub patterns: Vec<Option<Expr>>,
+    pub body: Vec<ScopedItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchStmt {
+    pub expr: Expr,
+    pub arms: Vec<MatchArm>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

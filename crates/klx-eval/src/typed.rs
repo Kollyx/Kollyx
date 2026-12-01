@@ -1041,7 +1041,8 @@ impl StaticChecker<'_> {
             Stmt::Verify(v) => v.body.iter().try_for_each(|b| self.body(b)),
             Stmt::Target(t) => t.body.iter().try_for_each(|b| self.body(b)),
             Stmt::For(f) => self.for_stmt(f),
-            Stmt::If(i) => self.if_stmt(i),
+            Stmt::If(i) | Stmt::When(i) => self.if_stmt(i),
+            Stmt::Match(m) => self.match_stmt(m),
             Stmt::FnDef(f) => f.body.iter().try_for_each(|s| self.scoped(s)),
             Stmt::MacroDef(m) => m.body.iter().try_for_each(|s| self.scoped(s)),
             Stmt::Call(c) => self.call(&c.name, &c.args, c.span),
@@ -1059,6 +1060,17 @@ impl StaticChecker<'_> {
         self.expr(&i.condition)?;
         i.then_branch.iter().try_for_each(|s| self.scoped(s))?;
         i.else_branch.iter().try_for_each(|s| self.scoped(s))
+    }
+
+    fn match_stmt(&mut self, m: &klx_syntax::MatchStmt) -> Result<(), Diagnostic> {
+        self.expr(&m.expr)?;
+        for arm in &m.arms {
+            for pat in arm.patterns.iter().flatten() {
+                self.expr(pat)?;
+            }
+            arm.body.iter().try_for_each(|s| self.scoped(s))?;
+        }
+        Ok(())
     }
 
     fn scoped(&mut self, s: &klx_syntax::ScopedItem) -> Result<(), Diagnostic> {
@@ -1079,7 +1091,8 @@ impl StaticChecker<'_> {
                 body.iter().try_for_each(|b| self.body(b))
             }
             BodyItem::For(f) => self.for_stmt(f),
-            BodyItem::If(i) => self.if_stmt(i),
+            BodyItem::If(i) | BodyItem::When(i) => self.if_stmt(i),
+            BodyItem::Match(m) => self.match_stmt(m),
         }
     }
 

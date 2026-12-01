@@ -505,12 +505,26 @@ fn collect_vars_in_stmt(
                 }
             }
         }
-        Stmt::If(i) => {
+        Stmt::If(i) | Stmt::When(i) => {
             collect_vars_in_expr(&i.condition, referenced);
             for s in i.then_branch.iter().chain(i.else_branch.iter()) {
                 match s {
                     ScopedItem::Stmt(st) => collect_vars_in_stmt(st, declared, referenced),
                     ScopedItem::Body(b) => collect_vars_in_body_item(b, declared, referenced),
+                }
+            }
+        }
+        Stmt::Match(m) => {
+            collect_vars_in_expr(&m.expr, referenced);
+            for arm in &m.arms {
+                for pat in arm.patterns.iter().flatten() {
+                    collect_vars_in_expr(pat, referenced);
+                }
+                for s in &arm.body {
+                    match s {
+                        ScopedItem::Stmt(st) => collect_vars_in_stmt(st, declared, referenced),
+                        ScopedItem::Body(b) => collect_vars_in_body_item(b, declared, referenced),
+                    }
                 }
             }
         }
@@ -564,12 +578,26 @@ fn collect_vars_in_body_item(
                 }
             }
         }
-        BodyItem::If(i) => {
+        BodyItem::If(i) | BodyItem::When(i) => {
             collect_vars_in_expr(&i.condition, referenced);
             for s in i.then_branch.iter().chain(i.else_branch.iter()) {
                 match s {
                     ScopedItem::Stmt(st) => collect_vars_in_stmt(st, declared, referenced),
                     ScopedItem::Body(b) => collect_vars_in_body_item(b, declared, referenced),
+                }
+            }
+        }
+        BodyItem::Match(m) => {
+            collect_vars_in_expr(&m.expr, referenced);
+            for arm in &m.arms {
+                for pat in arm.patterns.iter().flatten() {
+                    collect_vars_in_expr(pat, referenced);
+                }
+                for s in &arm.body {
+                    match s {
+                        ScopedItem::Stmt(st) => collect_vars_in_stmt(st, declared, referenced),
+                        ScopedItem::Body(b) => collect_vars_in_body_item(b, declared, referenced),
+                    }
                 }
             }
         }

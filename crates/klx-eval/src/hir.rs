@@ -383,6 +383,10 @@ pub struct PaperVariant {
     pub name: String,
     pub journal: JournalPreset,
     pub out_dir: String,
+    pub title: Option<String>,
+    pub authors: Option<Vec<String>>,
+    pub inputs: Option<Vec<String>>,
+    pub preludes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

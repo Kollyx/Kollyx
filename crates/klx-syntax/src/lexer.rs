@@ -68,12 +68,14 @@ pub enum TokenKind {
     DotDotEq,
     Assign,
     EqEq,
+    FatArrow,
     BangEq,
     Bang,
     Lt,
     Gt,
     Plus,
     Minus,
+    Pipe,
     PipePipe,
     AmpAmp,
     Question,
@@ -191,6 +193,9 @@ impl<'a> Lexer<'a> {
                     if self.peek_at(1) == Some(b'=') {
                         self.pos += 2;
                         tokens.push(Token { kind: TokenKind::EqEq, span: Span::new(start, self.pos) });
+                    } else if self.peek_at(1) == Some(b'>') {
+                        self.pos += 2;
+                        tokens.push(Token { kind: TokenKind::FatArrow, span: Span::new(start, self.pos) });
                     } else {
                         self.pos += 1;
                         tokens.push(Token { kind: TokenKind::Assign, span: Span::new(start, self.pos) });
@@ -224,6 +229,10 @@ impl<'a> Lexer<'a> {
                 b'|' if self.peek_at(1) == Some(b'|') => {
                     self.pos += 2;
                     tokens.push(Token { kind: TokenKind::PipePipe, span: Span::new(start, self.pos) });
+                }
+                b'|' => {
+                    self.pos += 1;
+                    tokens.push(Token { kind: TokenKind::Pipe, span: Span::new(start, self.pos) });
                 }
                 b'&' if self.peek_at(1) == Some(b'&') => {
                     self.pos += 2;

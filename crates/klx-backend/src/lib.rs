@@ -180,36 +180,62 @@ fn compile_paper(
         }
     }
 
-    // 2. Collect combined preludes and inputs
-    let mut combined_prelude = collect_preludes(&paper.preludes, plan);
-    combined_prelude.push_str(&render_formal_directives_tex(index));
-    let combined_body = load_and_normalize_inputs(&paper.inputs, paper.anonymize, base_dir, &plan.fragments)?;
-
+    // 2. Resolve variants and compile per-variant preludes, inputs, and metadata
     let variants = if paper.variants.is_empty() {
-        vec![(paper.journal, format!("dist/{}", paper.name))]
+        vec![(
+            paper.journal,
+            format!("dist/{}", paper.name),
+            paper.title.as_str(),
+            paper.authors.as_slice(),
+            paper.inputs.as_slice(),
+            paper.preludes.as_slice(),
+        )]
     } else if let Some(vf) = target_filter.filter(|f| paper.variants.iter().any(|v| v.name == *f)) {
         paper
             .variants
             .iter()
             .filter(|v| v.name == vf)
-            .map(|v| (v.journal, v.out_dir.clone()))
+            .map(|v| {
+                (
+                    v.journal,
+                    v.out_dir.clone(),
+                    v.title.as_deref().unwrap_or(paper.title.as_str()),
+                    v.authors.as_deref().unwrap_or(paper.authors.as_slice()),
+                    v.inputs.as_deref().unwrap_or(paper.inputs.as_slice()),
+                    v.preludes.as_deref().unwrap_or(paper.preludes.as_slice()),
+                )
+            })
             .collect()
     } else {
         paper
             .variants
             .iter()
-            .map(|v| (v.journal, v.out_dir.clone()))
+            .map(|v| {
+                (
+                    v.journal,
+                    v.out_dir.clone(),
+                    v.title.as_deref().unwrap_or(paper.title.as_str()),
+                    v.authors.as_deref().unwrap_or(paper.authors.as_slice()),
+                    v.inputs.as_deref().unwrap_or(paper.inputs.as_slice()),
+                    v.preludes.as_deref().unwrap_or(paper.preludes.as_slice()),
+                )
+            })
             .collect()
     };
 
-    for (journal, out_dir_rel) in variants {
+    for (journal, out_dir_rel, title, authors, inputs, preludes) in variants {
+        let mut combined_prelude = collect_preludes(preludes, plan);
+        combined_prelude.push_str(&render_formal_directives_tex(index));
+        let combined_body =
+            load_and_normalize_inputs(inputs, paper.anonymize, base_dir, &plan.fragments)?;
+
         let out_dir = base_dir.join(&out_dir_rel);
         let _ = fs::create_dir_all(&out_dir);
 
         let tex_source = render_latex_document(
             journal,
-            &paper.title,
-            &paper.authors,
+            title,
+            authors,
             paper.anonymize,
             &combined_prelude,
             &combined_body,
@@ -229,8 +255,8 @@ fn compile_paper(
                 OutputFormat::Pdf => {
                     let pdf_path = out_dir.join(format!("{}.pdf", paper.name));
                     let pdf_bytes = synthesize_pdf_binary(
-                        &paper.title,
-                        &paper.authors,
+                        title,
+                        authors,
                         paper.anonymize,
                         paper.dark_mode,
                         journal,
@@ -247,8 +273,8 @@ fn compile_paper(
                 OutputFormat::WebPaper => {
                     let html_path = out_dir.join(format!("{}.html", paper.name));
                     let html = render_web_paper_html(
-                        &paper.title,
-                        &paper.authors,
+                        title,
+                        authors,
                         journal,
                         &combined_prelude,
                         &combined_body,
