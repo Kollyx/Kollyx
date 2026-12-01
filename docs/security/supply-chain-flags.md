@@ -1,0 +1,56 @@
+# Supply-Chain & Safe-Mode Flags
+
+Kollyx provides composable CLI flags to harden dependency installation, verification, and builds against compromised mirrors, malicious `.vlypkg` packages, and untrusted `.klx` projects.
+
+---
+
+## 1. Flag Reference
+
+| Flag | Commands | Effect |
+| --- | --- | --- |
+| `--safe` | Global | Convenience meta-flag enabling `--disable-compute`, `--require-pqc`, and `--no-tofu` together. |
+| `--disable-compute` / `--no-compute` | `build`, `check`, `test`, `watch`, `doc` | Blocks `compute.run` shell execution (`E0507`). |
+| `--require-pqc` | `install`, `build` | Rejects any `.vlypkg` package that does not carry a valid `SLH-DSA-SHA2-128s` signature. |
+| `--no-tofu` | `install`, `build` | Disables Trust-On-First-Use; only packages signed by keys already pinned in the trust store are accepted (`TRUST STORE UNPINNED`). |
+| `--trust-store <PATH>` | `install`, `build`, `trust` | Uses a specific trust store TOML file instead of `~/.kollyx/trusted_keys.toml`. |
+| `--locked` | `install`, `build`, `lock` | Enforces `kollyx.lock` and `vellyum.lock`; fails if any dependency resolves to a different version or digest. |
+| `--offline` | `build`, `check`, `install` | Skips network probes and uses only local/cached registries. |
+
+---
+
+## 2. Why `publish` with Access Tokens Still Works
+
+Requiring `SLH-DSA` signatures on the **consumer** side (`--require-pqc` / `--safe`) does **not** break `kollyx publish` workflows that authenticate with a registry token (`--token`, `KOLLYX_TOKEN`, or `kollyx login`):
+
+- During `kollyx publish`, signing is **automatic when a key exists** (`--signing-key` or `~/.kollyx/keys/slh-dsa-128s.key`), and **optional** when publishing solely with an access token.
+- Consumers decide their trust policy at install/build time via `--require-pqc`, `--no-tofu`, or `--safe`.
+
+---
+
+## 3. Recommended Workflows
+
+### Auditing an Untrusted Project
+Prevent shell execution, disallow unsigned packages, reject unpinned keys, and avoid network requests:
+
+```bash
+kollyx check --safe --locked --offline
+```
+
+### Reproducible CI Builds with Explicit Key Pinning
+Commit a project-local `ci-trust.toml` populated via `kollyx trust --trust-store ./ci-trust.toml <pkg> <pub>` and run:
+
+```bash
+kollyx install --safe --locked --trust-store ./ci-trust.toml
+kollyx build --safe --locked
+```
+
+### Installing External `.vlypkg` Files
+`kollyx install --external <URL|PATH>` enforces the same `.vlypkg` container verification, Zip-Slip containment, Gzip-bomb limit, and executable blocking as registry installs. Combine it with `--locked` or `--safe` when handling external packages.
+
+---
+
+## See Also
+
+- [Trust Store & TOFU](trust-store-and-tofu.md)
+- [Execution Sandboxing & Resource Limits](execution-sandboxing.md)
+- [Global Options](../cli/commands/global-options.md)
