@@ -117,6 +117,7 @@ struct CliArgs {
     max_recursion_depth: Option<usize>,
     max_range_len: Option<i128>,
     max_eval_steps: Option<usize>,
+    formal_report: Option<PathBuf>,
     trust_store: Option<PathBuf>,
     trust_pubkey: Option<String>,
     trust_list: bool,
@@ -193,6 +194,7 @@ impl Default for CliArgs {
             max_recursion_depth: None,
             max_range_len: None,
             max_eval_steps: None,
+            formal_report: None,
             trust_store: None,
             trust_pubkey: None,
             trust_list: false,
@@ -587,6 +589,12 @@ fn apply_flag(
             })?;
             cfg.max_eval_steps = Some(steps);
         }
+        "--formal-report" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0046", "cli", Span::NONE, "missing output path after `--formal-report`")
+            })?;
+            cfg.formal_report = Some(PathBuf::from(val));
+        }
         "--trust-store" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0037", "cli", Span::NONE, "missing path after `--trust-store`")
@@ -832,6 +840,7 @@ fn apply_flag(
                 "--max-recursion",
                 "--max-range",
                 "--max-steps",
+                "--formal-report",
                 "--trust-store",
                 "--list",
                 "--remove",
@@ -921,6 +930,7 @@ OPTIONS:\n  \
       --max-recursion <N> Max `fn`/`macro` call recursion depth [default: 64]\n  \
       --max-range <N>     Max elements in a single range expansion [default: 1000000]\n  \
       --max-steps <N>     Max expression evaluation steps [default: 5000000]\n  \
+      --formal-report <P> Write formal verification report (.json or .md) linking claims, kernels, and axioms\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
     );
@@ -1792,6 +1802,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                         fb.status.as_str()
                     );
                 }
+            }
+            if let Some(ref report_path) = args.formal_report {
+                write_formal_report_file(report_path, &index.formal_coverage, &dsl_source)?;
             }
         }
     }
@@ -3072,6 +3085,24 @@ fn run_test_command(
                         }
                     }
                 }
+                for fb in &index.formal_coverage.bindings_list {
+                    let axioms = if fb.axioms.is_empty() {
+                        "no axioms".to_string()
+                    } else {
+                        format!("axioms: {}", fb.axioms.join(", "))
+                    };
+                    println!(
+                        "      • [{}] {} -> {} ({}; {})",
+                        fb.prover.display_name(),
+                        fb.label,
+                        fb.decl,
+                        fb.status.as_str(),
+                        axioms
+                    );
+                }
+                if let Some(ref report_path) = args.formal_report {
+                    write_formal_report_file(report_path, &index.formal_coverage, dsl_source)?;
+                }
                 println!(
                     "  [formal]   PASS ({}/{} set(s) checked)",
                     verified_sets,
@@ -3111,6 +3142,30 @@ fn run_test_command(
         if all_ok { "ok" } else { "FAILED" }
     );
     Ok(!all_ok)
+}
+
+fn write_formal_report_file(
+    path: &Path,
+    cov: &klx_analyze::FormalCoverageReport,
+    dsl_source: &str,
+) -> Result<(), (Diagnostic, String)> {
+    let is_json = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    let content = if is_json {
+        cov.render_formal_report_json()
+    } else {
+        cov.render_formal_report_markdown()
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| (Diagnostic::file_error("E0971", parent, &e), dsl_source.to_string()))?;
+    }
+    fs::write(path, content.as_bytes())
+        .map_err(|e| (Diagnostic::file_error("E0971", path, &e), dsl_source.to_string()))?;
+    println!("✓ Formal verification report written to {}", path.display());
+    Ok(())
 }
 
 fn print_lint_rules_table() {

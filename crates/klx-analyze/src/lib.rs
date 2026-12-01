@@ -307,6 +307,130 @@ impl FormalCoverageReport {
             self.incomplete_count
         )
     }
+
+    /// Collects the deduplicated, sorted list of all axioms referenced across linked claims.
+    pub fn all_axioms(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for b in &self.bindings_list {
+            for ax in &b.axioms {
+                set.insert(ax.clone());
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// Renders a Markdown verification report linking each formal claim to its theorem, kernel, and axioms.
+    pub fn render_formal_report_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str("# Formal Verification Report\n\n");
+        out.push_str(&format!(
+            "- **Coverage**: {}% ({}/{} deductive items linked)\n",
+            self.coverage_pct, self.formalized_items, self.total_deductive_items
+        ));
+        out.push_str(&format!(
+            "- **Status Breakdown**: {} verified, {} axiom-dependent, {} incomplete\n",
+            self.verified_count, self.axiom_dependent_count, self.incomplete_count
+        ));
+        let kernels = if self.provers_used.is_empty() {
+            "none".to_string()
+        } else {
+            self.provers_used.join(", ")
+        };
+        out.push_str(&format!("- **Kernels**: {}\n", kernels));
+        let all_ax = self.all_axioms();
+        out.push_str(&format!(
+            "- **Axioms Used**: {}\n\n",
+            if all_ax.is_empty() {
+                "none (axiom-free)".to_string()
+            } else {
+                all_ax.join(", ")
+            }
+        ));
+
+        if self.bindings_list.is_empty() {
+            out.push_str("_No `@formal` claims were linked in this document._\n");
+            return out;
+        }
+
+        out.push_str("| Claim | Theorem | Kernel | Status | Axioms | Source |\n");
+        out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+        for fb in &self.bindings_list {
+            let axioms = if fb.axioms.is_empty() {
+                "none".to_string()
+            } else {
+                fb.axioms.join(", ")
+            };
+            let src = fb.source_file.as_deref().unwrap_or("-");
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} {} | {} | `{}` |\n",
+                fb.label,
+                fb.decl,
+                fb.prover.display_name(),
+                fb.status.badge_icon(),
+                fb.status.as_str(),
+                axioms,
+                src
+            ));
+        }
+        out
+    }
+
+    /// Renders a structured JSON verification report linking each formal claim to its theorem, kernel, and axioms.
+    pub fn render_formal_report_json(&self) -> String {
+        fn esc(s: &str) -> String {
+            s.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+                .replace('\r', "\\r")
+        }
+        let kernels_json: Vec<String> = self
+            .provers_used
+            .iter()
+            .map(|k| format!("\"{}\"", esc(k)))
+            .collect();
+        let axioms_json: Vec<String> = self
+            .all_axioms()
+            .iter()
+            .map(|a| format!("\"{}\"", esc(a)))
+            .collect();
+        let claims_json: Vec<String> = self
+            .bindings_list
+            .iter()
+            .map(|fb| {
+                let ax: Vec<String> = fb
+                    .axioms
+                    .iter()
+                    .map(|a| format!("\"{}\"", esc(a)))
+                    .collect();
+                let src = fb
+                    .source_file
+                    .as_ref()
+                    .map(|s| format!("\"{}\"", esc(s)))
+                    .unwrap_or_else(|| "null".to_string());
+                format!(
+                    "{{\"claim\":\"{}\",\"theorem\":\"{}\",\"kernel\":\"{}\",\"status\":\"{}\",\"axioms\":[{}],\"source_file\":{}}}",
+                    esc(&fb.label),
+                    esc(&fb.decl),
+                    esc(fb.prover.display_name()),
+                    esc(fb.status.as_str()),
+                    ax.join(","),
+                    src
+                )
+            })
+            .collect();
+        format!(
+            "{{\"total_deductive_items\":{},\"formalized_items\":{},\"verified_count\":{},\"axiom_dependent_count\":{},\"incomplete_count\":{},\"coverage_pct\":{},\"kernels\":[{}],\"axioms_used\":[{}],\"claims\":[{}]}}\n",
+            self.total_deductive_items,
+            self.formalized_items,
+            self.verified_count,
+            self.axiom_dependent_count,
+            self.incomplete_count,
+            self.coverage_pct,
+            kernels_json.join(","),
+            axioms_json.join(","),
+            claims_json.join(",")
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1343,5 +1467,45 @@ mod tests {
         assert_eq!(l201_count, 1, "expected first $$ suppressed and second $$ reported: {:?}", lint.diagnostics);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formal_report_renders_markdown_and_json_with_kernel_and_axioms() {
+        let rep = FormalCoverageReport {
+            total_deductive_items: 2,
+            formalized_items: 2,
+            verified_count: 1,
+            incomplete_count: 0,
+            axiom_dependent_count: 1,
+            coverage_pct: 100,
+            provers_used: vec!["Kollyx".to_string()],
+            bindings_list: vec![
+                FormalBinding {
+                    label: "thm:zero_add".to_string(),
+                    decl: "Nat.zero_add".to_string(),
+                    prover: klx_eval::ProverKind::Kollyx,
+                    status: klx_eval::FormalStatus::Verified,
+                    axioms: Vec::new(),
+                    source_file: Some("proofs/nat.kxp".to_string()),
+                },
+                FormalBinding {
+                    label: "thm:dne".to_string(),
+                    decl: "Classical.dne".to_string(),
+                    prover: klx_eval::ProverKind::Kollyx,
+                    status: klx_eval::FormalStatus::AxiomDependent,
+                    axioms: vec!["Classical.em".to_string()],
+                    source_file: Some("proofs/logic.kxp".to_string()),
+                },
+            ],
+        };
+        let md = rep.render_formal_report_markdown();
+        assert!(md.contains("thm:zero_add") && md.contains("Nat.zero_add"), "{md}");
+        assert!(md.contains("Classical.em") && md.contains("Kollyx"), "{md}");
+
+        let json = rep.render_formal_report_json();
+        assert!(json.contains("\"claim\":\"thm:dne\""), "{json}");
+        assert!(json.contains("\"theorem\":\"Classical.dne\""), "{json}");
+        assert!(json.contains("\"kernel\":\"Kollyx\""), "{json}");
+        assert!(json.contains("\"axioms_used\":[\"Classical.em\"]"), "{json}");
     }
 }
