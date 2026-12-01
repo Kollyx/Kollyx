@@ -390,6 +390,12 @@ fn write_installed(
 
     let mut files_extracted = 0usize;
     for (rel, content) in &pkg.files {
+        if crate::pm::is_dangerous_package_file(rel) {
+            return Err(install_err(format!(
+                "blocked potentially dangerous executable/script `{}` inside `.vlypkg` `{}`",
+                rel, pkg.name
+            )));
+        }
         let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel) else {
             continue;
         };

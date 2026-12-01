@@ -1484,6 +1484,18 @@ pub fn install_packages_with_options(
                 .join("packages")
                 .join(&matched.name)
                 .join(&matched.version);
+            if matched.name.contains("..")
+                || matched.name.contains(['/', '\\'])
+                || matched.version.contains("..")
+                || matched.version.contains(['/', '\\'])
+            {
+                return Err(Diagnostic::error(
+                    "E0971",
+                    "kollyx install",
+                    Span::NONE,
+                    format!("unsafe package identity `{}@{}`", matched.name, matched.version),
+                ));
+            }
             fs::create_dir_all(&install_dir)
                 .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
 
@@ -1503,10 +1515,20 @@ pub fn install_packages_with_options(
 
             let mut files_extracted = 0usize;
             for (rel_path, content) in to_extract {
-                if rel_path.contains("..") || rel_path.starts_with('/') {
-                    continue;
+                if is_dangerous_package_file(rel_path) {
+                    return Err(Diagnostic::error(
+                        "E0979",
+                        "kollyx install",
+                        Span::NONE,
+                        format!(
+                            "blocked potentially dangerous executable/script `{}` inside `.vlypkg` `{}`",
+                            rel_path, matched.name
+                        ),
+                    ));
                 }
-                let out_p = install_dir.join(rel_path);
+                let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel_path) else {
+                    continue;
+                };
                 if let Some(parent) = out_p.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
@@ -2300,6 +2322,14 @@ fn ingest_published_archive(
     let (unwrapped, manifest_str) = unwrap_vlypkg_payload(pkg_bytes)?;
     let tar_bytes = decompress_gzip(&unwrapped)?;
     let files = extract_ustar_archive(&tar_bytes);
+    for (rel_path, _) in &files {
+        if is_dangerous_package_file(rel_path) {
+            return Err(format!(
+                "rejected `.vlypkg` containing disallowed executable/script `{}`",
+                rel_path
+            ));
+        }
+    }
     let mut entry = parse_single_entry_json(&manifest_str)
         .ok_or_else(|| "invalid `kpm.json` manifest".to_string())?;
     entry.blake3 = blake3_hex(&blake3_bytes(pkg_bytes));
@@ -3384,6 +3414,8 @@ impl<'a> BitReader<'a> {
     }
 }
 
+const MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024; // 256 MiB anti-gzip-bomb limit
+
 fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut br = BitReader::new(data);
     let mut out = Vec::new();
@@ -3403,6 +3435,12 @@ fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 if br.byte_pos + len > br.data.len() {
                     return Err("truncated stored DEFLATE payload".to_string());
                 }
+                if out.len().saturating_add(len) > MAX_DECOMPRESSED_BYTES {
+                    return Err(format!(
+                        "decompressed `.vlypkg` payload exceeds {} bytes limit",
+                        MAX_DECOMPRESSED_BYTES
+                    ));
+                }
                 out.extend_from_slice(&br.data[br.byte_pos..br.byte_pos + len]);
                 br.byte_pos += len;
             }
@@ -3410,6 +3448,12 @@ fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 loop {
                     let sym = read_fixed_lit_len(&mut br)?;
                     if sym < 256 {
+                        if out.len() >= MAX_DECOMPRESSED_BYTES {
+                            return Err(format!(
+                                "decompressed `.vlypkg` payload exceeds {} bytes limit",
+                                MAX_DECOMPRESSED_BYTES
+                            ));
+                        }
                         out.push(sym as u8);
                     } else if sym == 256 {
                         break;
@@ -3419,6 +3463,12 @@ fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
                         let dist = decode_dist_sym(&mut br, dist_code)?;
                         if dist == 0 || dist > out.len() {
                             return Err("invalid LZ77 back-reference distance".to_string());
+                        }
+                        if out.len().saturating_add(length) > MAX_DECOMPRESSED_BYTES {
+                            return Err(format!(
+                                "decompressed `.vlypkg` payload exceeds {} bytes limit",
+                                MAX_DECOMPRESSED_BYTES
+                            ));
                         }
                         for _ in 0..length {
                             let b = out[out.len() - dist];
@@ -3516,6 +3566,18 @@ pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
         pos += size + if rem == 0 { 0 } else { 512 - rem };
     }
     out
+}
+
+/// Returns `true` if `rel_path` has a native executable, shared library, or OS script
+/// extension that should never be extracted from or published inside a `.vlypkg` archive.
+pub(crate) fn is_dangerous_package_file(rel_path: &str) -> bool {
+    let lower = rel_path.trim().to_ascii_lowercase();
+    const BLOCKED_EXTS: &[&str] = &[
+        ".exe", ".dll", ".so", ".dylib", ".sys", ".drv", ".scr", ".msi", ".msix",
+        ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
+        ".wsh", ".hta", ".com", ".pif", ".cpl", ".appimage", ".deb", ".rpm", ".dmg",
+    ];
+    BLOCKED_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
 fn sanitize_pkg_name(s: &str) -> String {
