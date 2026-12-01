@@ -79,6 +79,49 @@ claim ana_equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
         "ana_equiv_refl",
         &[],
     );
+    assert_axioms(
+        r#"
+import "std:analysis";
+claim ana_add_zero(x: Real): Real.Equiv(Real.add(x, Real.zero), x) => Real.add_zero_real(x);
+"#,
+        "ana_add_zero",
+        &[],
+    );
+
+    // Int order lemmas (constructive, 0 axioms)
+    assert_axioms(
+        r#"
+import "std:int_ring";
+claim int_order_trust(a: Int, b: Int, c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)): Int.Le(a, c) =>
+    Int.le_trans(h1, h2);
+"#,
+        "int_order_trust",
+        &[],
+    );
+}
+
+#[test]
+fn trust_checks_detect_custom_assumptions_and_quot_axioms() {
+    assert_axioms(
+        r#"
+import "std:core";
+assume OracleProp: Prop;
+assume custom_oracle: OracleProp;
+claim uses_oracle: OracleProp => custom_oracle;
+"#,
+        "uses_oracle",
+        &["OracleProp", "custom_oracle"],
+    );
+
+    assert_axioms(
+        r#"
+import "std:rat_value";
+claim rat_quot_sound(a: Rat, b: Rat, h: Rat.Equiv(a, b)): Rat.Value.ofFraction(a) = Rat.Value.ofFraction(b) =>
+    Rat.Value.sound(h);
+"#,
+        "rat_quot_sound",
+        &["Quot.sound"],
+    );
 }
 
 #[test]

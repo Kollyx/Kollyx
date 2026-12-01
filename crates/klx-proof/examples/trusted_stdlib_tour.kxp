@@ -25,6 +25,7 @@ claim ex_set_trans levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A),
 claim ex_const_converges(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
     Real.const_tendsto(q);
 claim ex_real_equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
+claim ex_real_add_zero(x: Real): Real.Equiv(Real.add(x, Real.zero), x) => Real.add_zero_real(x);
 
 // 5. Classical logic (explicitly depends on Classical.em)
 claim ex_classical_dne(P: Prop, h: Not(Not(P))): P => Classical.not_not(h);

@@ -18,3 +18,18 @@ claim Real.const_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus)
 
 claim Real.tendsto_pointwise_of_equiv(a: Real, b: Real, h: Real.Equiv(a, b)):
     Real.Equiv(b, a) => Real.equiv_symm(h);
+
+claim Real.equiv_trans_chain(a: Real, b: Real, c: Real, h1: Real.Equiv(a, b), h2: Real.Equiv(b, c)):
+    Real.Equiv(a, c) => Real.equiv_trans(h1, h2);
+
+claim Real.add_comm_real(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a)) =>
+    Real.equiv_of_approxEq(Real.add_comm(a, b));
+
+claim Real.add_zero_real(a: Real): Real.Equiv(Real.add(a, Real.zero), a) =>
+    Real.equiv_of_approxEq(Real.add_zero(a));
+
+claim Real.mul_one_real(a: Real): Real.Equiv(Real.mul(a, Real.one), a) =>
+    Real.equiv_of_approxEq(Real.mul_one(a));
+
+define Real.limit_of_cauchy(sequence: Nat -> Rat, modulus: Rat -> Nat,
+    cert: Real.Cauchy(sequence, modulus)): Real => Real.limit(sequence, modulus, cert);

@@ -34,6 +34,11 @@ A sequence of rationals `sequence` converges to `limit` with convergence rate `m
 | `Real.const_tendsto` | `(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus)` — every constant sequence converges to its value. |
 | `Real.const_cauchy` | `(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus)` — every constant sequence is Cauchy. |
 | `Real.tendsto_pointwise_of_equiv` | `(a: Real, b: Real, h: Real.Equiv(a, b)): Real.Equiv(b, a)` — symmetry of real equivalence. |
+| `Real.equiv_trans_chain` | `(a: Real, b: Real, c: Real, h1, h2): Real.Equiv(a, c)` — transitivity of real equivalence. |
+| `Real.add_comm_real` | `(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a))` — commutativity of real addition. |
+| `Real.add_zero_real` | `(a: Real): Real.Equiv(Real.add(a, Real.zero), a)` — right additive identity on `Real`. |
+| `Real.mul_one_real` | `(a: Real): Real.Equiv(Real.mul(a, Real.one), a)` — right multiplicative identity on `Real`. |
+| `Real.limit_of_cauchy` | `(sequence, modulus, cert): Real` — constructs a certified `Real` from a Cauchy certificate. |
 
 ## Examples
 
