@@ -146,6 +146,19 @@ define is_leaf(A: Type, r: Rose(A)): Nat =>
 claim rose_leaf_check: is_leaf(Nat, Rose.leaf(Nat, Nat.zero)) = Nat.succ(Nat.zero) {{
     reflexive;
 }}
+
+// Auto-generated `List.All` from nested inductive `Rose` allows direct structural induction on children
+claim rose_children_all(P: Rose(Nat) -> Prop, cs: List(Rose(Nat)), h: List.All(Rose(Nat), P, cs)):
+    List.All(Rose(Nat), P, cs) {{
+    induction h {{
+        case nil {{
+            conclude List.All.nil(Rose(Nat), P);
+        }}
+        case cons(head, tail, hp, htail, ih) {{
+            conclude List.All.cons(Rose(Nat), P, head, tail, hp, ih);
+        }}
+    }}
+}}
 "#
     );
     check_source(&source).unwrap_or_else(|e| panic!("{}", e.render(&source, "mutual_nested.kxp")));

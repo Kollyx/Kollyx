@@ -1582,7 +1582,389 @@ impl Elab {
             );
             declared.push(view.recursor);
         }
+        self.ensure_all_predicates(fam_data, root_decl.span, &mut declared)?;
         Ok(self.checked(root_decl, declared))
+    }
+
+    fn ensure_all_predicates(
+        &mut self,
+        fam_data: &[(&Decl, Ctx, Telescope, Tm)],
+        span: Span,
+        declared: &mut Vec<String>,
+    ) -> Result<(), ElabError> {
+        let fam_names: alloc::collections::BTreeSet<&str> =
+            fam_data.iter().map(|(f, _, _, _)| f.name.as_str()).collect();
+        let mut containers = Vec::new();
+        for (fam, _, _, _) in fam_data {
+            for c in &fam.constructors {
+                collect_nested_containers(&c.ty, &fam_names, &mut containers);
+            }
+        }
+        for g_name in containers {
+            let all_name = format!("{g_name}.All");
+            if self.sigs.contains_key(&all_name) {
+                continue;
+            }
+            if let Some(g_view) = self.kernel.inductive_view(&g_name) {
+                if g_view.num_params == 1 && g_view.num_indices == 0 {
+                    self.declare_all_predicate(&g_name, &g_view, span, declared)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn declare_all_predicate(
+        &mut self,
+        g_name: &str,
+        g_view: &klx_kernel::InductiveView,
+        span: Span,
+        declared: &mut Vec<String>,
+    ) -> Result<(), ElabError> {
+        use klx_kernel::{Level, Term};
+
+        let g_decl = self.kernel.declaration(g_name).expect("inductive decl");
+        let universe_params = g_decl.universe_params;
+        let Some(Term::Pi { domain: a_domain, .. }) = self.kernel.term(g_decl.ty).cloned() else {
+            return Ok(());
+        };
+        let levels: Vec<Level> = (0..universe_params).map(Level::Param).collect();
+        let all_name = format!("{g_name}.All");
+
+        // `P : A -> Prop` at depth 1
+        let var0 = self.kernel.alloc(Term::Var(0));
+        let prop = self.kernel.alloc(Term::Sort(Level::Zero));
+        let p_ty = self.kernel.alloc(Term::Pi {
+            domain: var0,
+            codomain: prop,
+        });
+        // `xs : G(A)` at depth 2
+        let var1 = self.kernel.alloc(Term::Var(1));
+        let g_const = self.kernel.alloc(Term::Const {
+            name: g_name.into(),
+            levels: levels.clone(),
+        });
+        let g_a = self.kernel.alloc(Term::App {
+            function: g_const,
+            argument: var1,
+        });
+        let all_ty = self.kernel.alloc(Term::Pi {
+            domain: g_a,
+            codomain: prop,
+        });
+        let all_ty = self.kernel.alloc(Term::Pi {
+            domain: p_ty,
+            codomain: all_ty,
+        });
+        let all_ty = self.kernel.alloc(Term::Pi {
+            domain: a_domain,
+            codomain: all_ty,
+        });
+
+        let mut ctors = Vec::new();
+        for c_view in &g_view.constructors {
+            let c_decl = self.kernel.declaration(&c_view.name).expect("ctor decl");
+            let Some(Term::Pi { codomain: mut cursor, .. }) =
+                self.kernel.term(c_decl.ty).cloned()
+            else {
+                return Ok(());
+            };
+            let mut field_tys = Vec::new();
+            let mut elem_fields = Vec::new();
+            let mut rec_fields = Vec::new();
+            let mut j = 0usize;
+            while let Some(Term::Pi { domain, codomain }) = self.kernel.term(cursor).cloned() {
+                if self.kernel.term(domain) == Some(&Term::Var(j)) {
+                    elem_fields.push(j);
+                }
+                if c_view.recursive_fields.contains(&j) {
+                    rec_fields.push(j);
+                }
+                field_tys.push(self.kernel_lift(domain, 1, j));
+                j += 1;
+                cursor = codomain;
+            }
+            let n = field_tys.len();
+            let total_extra = elem_fields.len() + rec_fields.len();
+
+            // Result: `G.All(A, P, c(A, f_0, ..., f_{n-1}))` at depth `2 + n + total_extra`.
+            let a_res = self.kernel.alloc(Term::Var(1 + n + total_extra));
+            let p_res = self.kernel.alloc(Term::Var(n + total_extra));
+            let mut c_app = self.kernel.alloc(Term::Const {
+                name: c_view.name.clone(),
+                levels: levels.clone(),
+            });
+            c_app = self.kernel.alloc(Term::App {
+                function: c_app,
+                argument: a_res,
+            });
+            for idx in 0..n {
+                let f_var = self.kernel.alloc(Term::Var(n - 1 - idx + total_extra));
+                c_app = self.kernel.alloc(Term::App {
+                    function: c_app,
+                    argument: f_var,
+                });
+            }
+            let all_const = self.kernel.alloc(Term::Const {
+                name: all_name.clone(),
+                levels: levels.clone(),
+            });
+            let mut res = self.kernel.alloc(Term::App {
+                function: all_const,
+                argument: a_res,
+            });
+            res = self.kernel.alloc(Term::App {
+                function: res,
+                argument: p_res,
+            });
+            res = self.kernel.alloc(Term::App {
+                function: res,
+                argument: c_app,
+            });
+
+            // Extra binders in reverse order so de Bruijn indices match.
+            let mut extra_binders = Vec::with_capacity(total_extra);
+            let mut extra_idx = 0usize;
+            for &ej in &elem_fields {
+                let p_var = self.kernel.alloc(Term::Var(n + extra_idx));
+                let f_var = self.kernel.alloc(Term::Var(n - 1 - ej + extra_idx));
+                extra_binders.push(self.kernel.alloc(Term::App {
+                    function: p_var,
+                    argument: f_var,
+                }));
+                extra_idx += 1;
+            }
+            for &rj in &rec_fields {
+                let a_var = self.kernel.alloc(Term::Var(1 + n + extra_idx));
+                let p_var = self.kernel.alloc(Term::Var(n + extra_idx));
+                let f_var = self.kernel.alloc(Term::Var(n - 1 - rj + extra_idx));
+                let mut app = self.kernel.alloc(Term::App {
+                    function: all_const,
+                    argument: a_var,
+                });
+                app = self.kernel.alloc(Term::App {
+                    function: app,
+                    argument: p_var,
+                });
+                app = self.kernel.alloc(Term::App {
+                    function: app,
+                    argument: f_var,
+                });
+                extra_binders.push(app);
+                extra_idx += 1;
+            }
+
+            let mut ctor_ty = res;
+            for dom in extra_binders.into_iter().rev() {
+                ctor_ty = self.kernel.alloc(Term::Pi {
+                    domain: dom,
+                    codomain: ctor_ty,
+                });
+            }
+            for dom in field_tys.into_iter().rev() {
+                ctor_ty = self.kernel.alloc(Term::Pi {
+                    domain: dom,
+                    codomain: ctor_ty,
+                });
+            }
+            ctor_ty = self.kernel.alloc(Term::Pi {
+                domain: p_ty,
+                codomain: ctor_ty,
+            });
+            ctor_ty = self.kernel.alloc(Term::Pi {
+                domain: a_domain,
+                codomain: ctor_ty,
+            });
+
+            let short = c_view.name.rsplit('.').next().unwrap_or(&c_view.name);
+            ctors.push(ConstructorDecl {
+                name: format!("{all_name}.{short}"),
+                ty: ctor_ty,
+            });
+        }
+
+        self.kernel
+            .declare_inductive(InductiveDecl {
+                name: all_name.clone(),
+                universe_params,
+                num_params: 2,
+                ty: all_ty,
+                constructors: ctors.clone(),
+            })
+            .map_err(|e| {
+                ElabError::new(
+                    span,
+                    format!("internal error declaring `{all_name}`: {e}"),
+                )
+            })?;
+
+        let all_view = self
+            .kernel
+            .inductive_view(&all_name)
+            .expect("declared All");
+        let all_decl_k = self.kernel.declaration(&all_name).expect("All decl");
+        self.sigs.insert(
+            all_name.clone(),
+            Sig {
+                universe_params,
+                height: self.sigs.len(),
+                ty: Rc::new(self.elab_term(all_decl_k.ty)),
+                body: None,
+                recursor: None,
+                constructor: None,
+            },
+        );
+        declared.push(all_name);
+
+        for (index, c) in ctors.iter().enumerate() {
+            let ck = self.kernel.declaration(&c.name).expect("All ctor");
+            self.sigs.insert(
+                c.name.clone(),
+                Sig {
+                    universe_params,
+                    height: self.sigs.len(),
+                    ty: Rc::new(self.elab_term(ck.ty)),
+                    body: None,
+                    recursor: None,
+                    constructor: Some(CtorMeta {
+                        index,
+                        num_fields: all_view.constructors[index].num_fields,
+                        recursive: all_view.constructors[index].recursive_fields.clone(),
+                        ih_builders: all_view.constructors[index]
+                            .ih_builders
+                            .iter()
+                            .map(|b| b.map(|t| Rc::new(self.elab_term(t))))
+                            .collect(),
+                    }),
+                },
+            );
+            declared.push(c.name.clone());
+        }
+
+        let rec = self
+            .kernel
+            .declaration(&all_view.recursor)
+            .expect("All rec");
+        let (p, k, m) = (
+            all_view.num_params,
+            all_view.num_indices,
+            all_view.constructors.len(),
+        );
+        let mut names = alloc::vec!["A".to_string(), "P".to_string(), "motive".to_string()];
+        names.extend(
+            ctors
+                .iter()
+                .map(|c| c.name.rsplit('.').next().unwrap_or("case").to_string()),
+        );
+        names.push("xs".to_string());
+        names.push("h".to_string());
+        let rec_ty = mark_binders(&self.elab_term(rec.ty), &names, &|position| {
+            if position < p + 1 || (position >= p + 1 + m && position < p + 1 + m + k) {
+                Icit::Implicit
+            } else {
+                Icit::Explicit
+            }
+        });
+        self.sigs.insert(
+            all_view.recursor.clone(),
+            Sig {
+                universe_params: rec.universe_params,
+                height: self.sigs.len(),
+                ty: Rc::new(rec_ty),
+                body: None,
+                recursor: Some(RecMeta {
+                    num_params: p,
+                    num_motives: 1,
+                    owner_motive: 0,
+                    num_indices: k,
+                    num_minors: m,
+                    constructors: all_view
+                        .constructors
+                        .iter()
+                        .map(|c| c.name.clone())
+                        .collect(),
+                }),
+                constructor: None,
+            },
+        );
+        declared.push(all_view.recursor);
+        Ok(())
+    }
+
+    fn kernel_lift(&mut self, term: klx_kernel::TermId, amount: usize, cutoff: usize) -> klx_kernel::TermId {
+        use klx_kernel::Term;
+        match self.kernel.term(term).cloned().expect("valid term") {
+            Term::Var(i) => self.kernel.alloc(Term::Var(if i >= cutoff { i + amount } else { i })),
+            Term::Sort(_) | Term::Const { .. } | Term::NatLit(_) => term,
+            Term::Pi { domain, codomain } => {
+                let d = self.kernel_lift(domain, amount, cutoff);
+                let c = self.kernel_lift(codomain, amount, cutoff + 1);
+                self.kernel.alloc(Term::Pi { domain: d, codomain: c })
+            }
+            Term::Lam { domain, body } => {
+                let d = self.kernel_lift(domain, amount, cutoff);
+                let b = self.kernel_lift(body, amount, cutoff + 1);
+                self.kernel.alloc(Term::Lam { domain: d, body: b })
+            }
+            Term::App { function, argument } => {
+                let f = self.kernel_lift(function, amount, cutoff);
+                let a = self.kernel_lift(argument, amount, cutoff);
+                self.kernel.alloc(Term::App { function: f, argument: a })
+            }
+            Term::Let { ty, value, body } => {
+                let t = self.kernel_lift(ty, amount, cutoff);
+                let v = self.kernel_lift(value, amount, cutoff);
+                let b = self.kernel_lift(body, amount, cutoff + 1);
+                self.kernel.alloc(Term::Let { ty: t, value: v, body: b })
+            }
+        }
+    }
+}
+
+fn collect_nested_containers(
+    expr: &Expr,
+    fam_names: &alloc::collections::BTreeSet<&str>,
+    out: &mut Vec<String>,
+) {
+    match expr {
+        Expr::Pi(binders, body, _) => {
+            for b in binders {
+                if let Some(ty) = &b.ty {
+                    collect_nested_containers(ty, fam_names, out);
+                }
+            }
+            collect_nested_containers(body, fam_names, out);
+        }
+        Expr::App(head, args, _) => {
+            if let Expr::Var(g, _) = &**head {
+                if !fam_names.contains(g.as_str())
+                    && args.iter().any(|a| expr_mentions_any(a, fam_names))
+                    && !out.contains(g)
+                {
+                    out.push(g.clone());
+                }
+            }
+            collect_nested_containers(head, fam_names, out);
+            for a in args {
+                collect_nested_containers(a, fam_names, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expr_mentions_any(expr: &Expr, names: &alloc::collections::BTreeSet<&str>) -> bool {
+    match expr {
+        Expr::Var(n, _) => names.contains(n.as_str()),
+        Expr::App(h, args, _) => {
+            expr_mentions_any(h, names) || args.iter().any(|a| expr_mentions_any(a, names))
+        }
+        Expr::Pi(bs, body, _) | Expr::Lam(bs, body, _) => {
+            bs.iter()
+                .any(|b| b.ty.as_ref().is_some_and(|ty| expr_mentions_any(ty, names)))
+                || expr_mentions_any(body, names)
+        }
+        _ => false,
     }
 }
 

@@ -192,20 +192,24 @@ impl Elab {
             // Columns are bound lazily: when they are matched, or at a leaf. A
             // column not yet bound stays in the expected type, so the recursor's
             // motive generalizes it (a hypothesis `h: P(t)` follows a split of `t`).
-            None => self.compile_rows(&mut compiler, &columns, rows, &scope, None, 0)?,
+            None => self
+                .compile_rows(&mut compiler, &columns, rows, &scope, None, 0)
+                .map_err(|e| e.into_elab_error(compiler.noun, compiler.span))?,
             Some(rec) => {
                 let outer: Vec<Column> = columns[..=rec.column].to_vec();
                 let inner_scope: Vec<String> =
                     scope[..scope.len() - (columns.len() - rec.column - 1)].to_vec();
-                let tree = self.split(
-                    &mut compiler,
-                    &columns,
-                    rows,
-                    rec.column,
-                    &inner_scope,
-                    Some(&rec),
-                    rec.column + 1,
-                )?;
+                let tree = self
+                    .split(
+                        &mut compiler,
+                        &columns,
+                        rows,
+                        rec.column,
+                        &inner_scope,
+                        Some(&rec),
+                        rec.column + 1,
+                    )
+                    .map_err(|e| e.into_elab_error(compiler.noun, compiler.span))?;
                 lambda(&outer, tree, d.span)
             }
         };
@@ -326,7 +330,9 @@ impl Elab {
             }
         }
         let bound = columns.len();
-        let tree = self.compile_rows(&mut compiler, &columns, rows, &scope, None, bound)?;
+        let tree = self
+            .compile_rows(&mut compiler, &columns, rows, &scope, None, bound)
+            .map_err(|e| e.into_elab_error(compiler.noun, compiler.span))?;
         for (row, arm) in arms.iter().enumerate() {
             if !compiler.used_rows.contains(&row) {
                 return Err(ElabError::new(
@@ -553,24 +559,24 @@ impl Elab {
         columns: &[Column],
         rows: Vec<Row>,
         scope: &[String],
-        missing: Option<&str>,
+        missing: Option<(usize, &str)>,
         bound: usize,
-    ) -> Result<Expr, ElabError> {
+    ) -> Result<Expr, MatchErr> {
         let Some(first) = rows.first() else {
-            return Err(ElabError::new(
-                compiler.span,
-                match missing {
-                    Some(c) => format!(
-                        "the {} do not cover every case: none matches `{c}` here",
-                        compiler.noun
-                    ),
-                    None => format!("the {} do not cover every case", compiler.noun),
+            return Err(match missing {
+                Some((col, pat)) => MatchErr::Missing {
+                    col: Some(col),
+                    pat: pat.to_string(),
                 },
-            ));
+                None => MatchErr::Missing {
+                    col: None,
+                    pat: "_".to_string(),
+                },
+            });
         };
         let mut split_at = None;
         for (c, (column, pattern)) in columns.iter().zip(&first.patterns).enumerate() {
-            if let Shape::Ctor(..) = self.shape(column, pattern)? {
+            if let Shape::Ctor(..) = self.shape(column, pattern).map_err(MatchErr::Elab)? {
                 split_at = Some(c);
                 break;
             }
@@ -586,7 +592,7 @@ impl Elab {
                 compiler.used_rows.insert(row.id);
                 let mut renames = row.renames.clone();
                 for (column, pattern) in columns.iter().zip(&row.patterns) {
-                    if let Shape::Var(v) = self.shape(column, pattern)? {
+                    if let Shape::Var(v) = self.shape(column, pattern).map_err(MatchErr::Elab)? {
                         renames.push((v, column.name.clone()));
                     }
                 }
@@ -610,13 +616,13 @@ impl Elab {
         scope: &[String],
         recursion: Option<&Recursion>,
         bound: usize,
-    ) -> Result<Expr, ElabError> {
+    ) -> Result<Expr, MatchErr> {
         let span = compiler.span;
         let inductive = columns[c].inductive.clone().ok_or_else(|| {
-            ElabError::new(
+            MatchErr::Elab(ElabError::new(
                 rows[0].patterns[c].span(),
                 "cannot match a constructor here: the argument's type is not an inductive type",
-            )
+            ))
         })?;
         let mut cases = Vec::new();
         for ctor in self.constructors_of(&inductive) {
@@ -660,17 +666,18 @@ impl Elab {
             // Specialize the rows to this constructor.
             let mut case_rows = Vec::new();
             for row in &rows {
-                let (field_patterns, rename_to) = match self.shape(&columns[c], &row.patterns[c])? {
+                let (field_patterns, rename_to) =
+                    match self.shape(&columns[c], &row.patterns[c]).map_err(MatchErr::Elab)? {
                     Shape::Ctor(name, args) if name == ctor => {
                         if args.len() != fields.len() {
-                            return Err(ElabError::new(
+                            return Err(MatchErr::Elab(ElabError::new(
                                 row.patterns[c].span(),
                                 format!(
                                     "`{ctor}` takes {} field(s), but the pattern has {}",
                                     fields.len(),
                                     args.len()
                                 ),
-                            ));
+                            )));
                         }
                         (args, None)
                     }
@@ -709,15 +716,15 @@ impl Elab {
             // The fields take the place of column `c`, which is bound; the
             // columns after the bound ones stay pending inside the case.
             let case_bound = bound - 1 + fields.len();
-            let inner = match recursion {
+            let inner_res = match recursion {
                 None => self.compile_rows(
                     compiler,
                     &case_columns,
                     case_rows,
                     &case_scope,
-                    Some(&ctor),
+                    Some((c, &ctor)),
                     case_bound,
-                )?,
+                ),
                 Some(_) => {
                     let mut later_scope = case_scope.clone();
                     later_scope.extend(columns[c + 1..].iter().map(|col| col.name.clone()));
@@ -726,10 +733,41 @@ impl Elab {
                         &case_columns,
                         case_rows,
                         &later_scope,
-                        Some(&ctor),
+                        Some((c, &ctor)),
                         case_bound,
-                    )?
+                    )
                 }
+            };
+            let inner = match inner_res {
+                Ok(expr) => expr,
+                Err(MatchErr::Missing { col: Some(sub_col), pat: sub_pat }) => {
+                    if fields.is_empty() || (sub_col == c && sub_pat == ctor) {
+                        return Err(MatchErr::Missing {
+                            col: Some(c),
+                            pat: if sub_col == c { sub_pat } else { ctor },
+                        });
+                    } else if sub_col >= c && sub_col < c + fields.len() {
+                        let field_idx = sub_col - c;
+                        let parts: Vec<&str> = (0..fields.len())
+                            .map(|i| if i == field_idx { sub_pat.as_str() } else { "_" })
+                            .collect();
+                        return Err(MatchErr::Missing {
+                            col: Some(c),
+                            pat: format!("{ctor}({})", parts.join(", ")),
+                        });
+                    } else {
+                        let adj_col = if sub_col > c {
+                            sub_col - fields.len() + 1
+                        } else {
+                            sub_col
+                        };
+                        return Err(MatchErr::Missing {
+                            col: Some(adj_col),
+                            pat: sub_pat,
+                        });
+                    }
+                }
+                Err(other) => return Err(other),
             };
             let mut binders: Vec<Column> = field_columns;
             binders.extend(ih_names.into_iter().map(|name| Column {
@@ -751,6 +789,26 @@ impl Elab {
             args,
             span,
         ))
+    }
+}
+
+enum MatchErr {
+    Missing { col: Option<usize>, pat: String },
+    Elab(ElabError),
+}
+
+impl MatchErr {
+    fn into_elab_error(self, noun: &str, span: Span) -> ElabError {
+        match self {
+            MatchErr::Missing { col: Some(_), pat } => ElabError::new(
+                span,
+                format!("the {noun} do not cover every case: none matches `{pat}` here"),
+            ),
+            MatchErr::Missing { col: None, .. } => {
+                ElabError::new(span, format!("the {noun} do not cover every case"))
+            }
+            MatchErr::Elab(e) => e,
+        }
     }
 }
 

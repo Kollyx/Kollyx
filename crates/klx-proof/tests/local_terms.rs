@@ -156,3 +156,35 @@ define inner(n: Nat): Nat => match n { | zero => let k => Nat.zero; k | succ(k) 
         error(r#"define out(n: Nat): Nat => Nat.succ(let k => n; k) ; define bad: Nat => k;"#);
     assert!(message.contains("unknown identifier `k`"), "{message}");
 }
+
+#[test]
+fn nested_match_patterns_and_nested_missing_witness() {
+    check(
+        r#"
+define two_or_more(xs: List(Nat)): Nat =>
+    match xs {
+        | nil => Nat.zero
+        | cons(x, nil) => x
+        | cons(x, cons(y, rest)) => y
+    };
+claim check_two: two_or_more(List.cons(Nat, Nat.zero, List.cons(Nat, Nat.succ(Nat.zero), List.nil(Nat)))) = Nat.succ(Nat.zero) {
+    reflexive;
+}
+"#,
+    )
+    .unwrap();
+
+    let missing_nested = error(
+        r#"
+define bad(xs: List(Nat)): Nat =>
+    match xs {
+        | nil => Nat.zero
+        | cons(x, cons(y, rest)) => y
+    };
+"#,
+    );
+    assert!(
+        missing_nested.contains("List.cons(_, List.nil)"),
+        "{missing_nested}"
+    );
+}

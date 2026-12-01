@@ -46,6 +46,26 @@ define Int.leb(a: Int, b: Int): Bool =>
         a
     );
 
+define Int.eqb(a: Int, b: Int): Bool =>
+    Bool.ifThenElse(Int.leb(a, b), Int.leb(b, a), Bool.false);
+
+define Int.div(a: Int, b: Int): Int =>
+    Int.rec(
+        fn(m) => Int.rec(
+            fn(n) => Int.nonneg(Nat.div(m, n)),
+            fn(n) => Int.neg(Int.nonneg(Nat.div(m, Nat.succ(n)))),
+            b
+        ),
+        fn(m) => Int.rec(
+            fn(n) => Int.neg(Int.nonneg(Nat.div(Nat.succ(m), n))),
+            fn(n) => Int.nonneg(Nat.div(Nat.succ(m), Nat.succ(n))),
+            b
+        ),
+        a
+    );
+
+define Int.mod(a: Int, b: Int): Nat => Nat.mod(Int.abs(a), Int.abs(b));
+
 define Int.Le(a: Int, b: Int): Prop => Int.leb(a, b) = Bool.true;
 define Int.Lt(a: Int, b: Int): Prop => Int.leb(b, a) = Bool.false;
 

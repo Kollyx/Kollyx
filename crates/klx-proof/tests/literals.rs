@@ -114,3 +114,44 @@ claim mod_zero: Nat.mod(1000000, 0) = 1000000 { reflexive; }
     klx_proof::check_file(&path).unwrap_or_else(|e| panic!("{e}"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn accelerated_int_arithmetic_on_large_literals() {
+    let source = r#"
+import "std:integers";
+
+claim int_add_big:
+    Int.add(Int.nonneg(1000000000000), Int.negSucc(249999999999)) = Int.nonneg(750000000000)
+{ reflexive; }
+
+claim int_mul_big:
+    Int.mul(Int.nonneg(1000000), Int.negSucc(999999)) = Int.negSucc(999999999999)
+{ reflexive; }
+
+claim int_div_big:
+    Int.div(Int.negSucc(999999999999), Int.nonneg(7)) = Int.negSucc(142857142856)
+{ reflexive; }
+
+claim int_mod_big:
+    Int.mod(Int.negSucc(999999999999), Int.nonneg(7)) = 1
+{ reflexive; }
+
+claim int_eqb_big:
+    Int.eqb(Int.negSucc(999999999999), Int.negSucc(999999999999)) = Bool.true
+{ reflexive; }
+"#;
+    let dir = std::env::temp_dir().join(format!(
+        "klx_int_big_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("int_big.kxp");
+    std::fs::write(&path, source).unwrap();
+    klx_proof::check_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
