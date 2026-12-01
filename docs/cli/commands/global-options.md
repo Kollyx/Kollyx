@@ -41,7 +41,7 @@ error[E0242]: `-D nope=...` does not match any top-level `let` constant
   ╰─▸ help: declare it in `kollyx.klx`: `let nope = ...;`
 ```
 
-See [Constants and build variables](/docs/language/syntax-and-types.md#constants-let).
+See [Constants and build variables](/docs/language/variables-and-interpolation.md#constants-let).
 
 ### Finding `kollyx.klx`
 

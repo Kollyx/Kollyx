@@ -1310,3 +1310,159 @@ fn cli_prove_reuses_checked_standard_modules_from_the_cache() {
     assert!(snapshots(&other).is_empty());
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_pub_encapsulation_for_klx_and_kxp() {
+    let tmp = fresh_tmp("klx_cli_pub_encapsulation");
+    let pkg_dir = tmp.join(".kollyx/packages/privlib/0.1.0");
+    fs::create_dir_all(&pkg_dir).unwrap();
+
+    fs::write(
+        pkg_dir.join("kollyx.klx"),
+        r#"package privlib { version: "0.1.0"; }
+let secret_scale = 3;
+pub let public_factor = 2;
+
+fn helper(x: int) {
+    return x * secret_scale;
+}
+
+pub fn compute(x: int) {
+    return helper(x) + public_factor;
+}
+
+template internal_tpl(body: tex) ```tex
+\emph{{{body}}}
+```
+
+pub template public_tpl(body: tex) ```tex
+\textbf{{{body}}}
+```
+"#,
+    )
+    .unwrap();
+
+    // Public items work (including `pub fn` calling private `helper` and reading private `let`).
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import "privlib" as p;
+package consumer { version: "0.1.0"; kind: "package"; description: "pub test"; }
+let out_val = p.compute(4);
+@frag = p.public_tpl(body: "ok");
+/// ```klx
+/// assert_eq(14, 14);
+/// ```
+paper main {
+    title: "Result ${out_val}";
+    outputs: [pdf];
+}
+"#,
+    )
+    .unwrap();
+
+    let ok_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        ok_out.status.success(),
+        "public import failed: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+
+    // Private `fn` fails with E0270.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import "privlib" as p;
+let bad = p.helper(4);
+"#,
+    )
+    .unwrap();
+    let priv_fn = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!priv_fn.status.success());
+    let err_fn = String::from_utf8_lossy(&priv_fn.stderr);
+    assert!(err_fn.contains("E0270") && err_fn.contains("private"), "{err_fn}");
+
+    // Private `let` fails with E0270.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import "privlib" as p;
+let bad = p.secret_scale;
+"#,
+    )
+    .unwrap();
+    let priv_let = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!priv_let.status.success());
+    let err_let = String::from_utf8_lossy(&priv_let.stderr);
+    assert!(err_let.contains("E0270") && err_let.contains("private"), "{err_let}");
+
+    // Private `template` fails with E0270.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import "privlib" as p;
+@bad = p.internal_tpl(body: "x");
+"#,
+    )
+    .unwrap();
+    let priv_tpl = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!priv_tpl.status.success());
+    let err_tpl = String::from_utf8_lossy(&priv_tpl.stderr);
+    assert!(err_tpl.contains("E0270") && err_tpl.contains("private"), "{err_tpl}");
+
+    // `.kxp` `pub claim` vs private `claim`:
+    fs::write(
+        tmp.join("lemmas.kxp"),
+        r#"claim hidden_id(A: Prop): A -> A { take h; conclude h; }
+pub claim public_id(A: Prop): A -> A { conclude hidden_id(A); }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.join("use_pub.kxp"),
+        r#"import "./lemmas.kxp";
+claim ok(P: Prop): P -> P { conclude public_id(P); }
+"#,
+    )
+    .unwrap();
+    let kxp_ok = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "use_pub.kxp"])
+        .output()
+        .unwrap();
+    assert!(
+        kxp_ok.status.success(),
+        "pub claim import failed: {}",
+        String::from_utf8_lossy(&kxp_ok.stderr)
+    );
+
+    fs::write(
+        tmp.join("use_priv.kxp"),
+        r#"import "./lemmas.kxp";
+claim bad(P: Prop): P -> P { conclude hidden_id(P); }
+"#,
+    )
+    .unwrap();
+    let kxp_priv = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "use_priv.kxp"])
+        .output()
+        .unwrap();
+    assert!(!kxp_priv.status.success());
+    let kxp_err = String::from_utf8_lossy(&kxp_priv.stderr);
+    assert!(kxp_err.contains("is private to"), "{kxp_err}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

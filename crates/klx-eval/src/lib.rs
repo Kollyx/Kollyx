@@ -96,6 +96,12 @@ pub struct Evaluator {
     pub const_scope_start: usize,
     /// `-D name=value` overrides that matched a `let`.
     pub defines_used: std::collections::BTreeSet<String>,
+    /// Non-`pub` symbols from imported modules: `qualified_key -> (kind, origin_file, bare_name)`.
+    pub private_symbols: BTreeMap<String, (&'static str, String, String)>,
+    /// Origin `(module_ns, file)` for functions, macros, templates, and `let` constants.
+    pub symbol_origins: BTreeMap<String, (Option<String>, String)>,
+    /// Active module namespace while executing a function or macro from an imported module.
+    pub cur_module_ns: Option<String>,
 }
 
 impl Evaluator {
@@ -108,6 +114,9 @@ impl Evaluator {
             const_stack: Vec::new(),
             const_scope_start: 0,
             defines_used: std::collections::BTreeSet::new(),
+            private_symbols: BTreeMap::new(),
+            symbol_origins: BTreeMap::new(),
+            cur_module_ns: None,
             base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
@@ -347,7 +356,60 @@ impl Evaluator {
         Ok(out)
     }
 
+    fn check_visibility(&self, key: &str, span: Span) -> Result<(), Diagnostic> {
+        if let Some((kind, origin_file, bare)) = self.private_symbols.get(key) {
+            if self.cur_file != *origin_file {
+                let kw = match *kind {
+                    "function" => "fn",
+                    "template" => "template",
+                    "macro" => "macro",
+                    "constant" => "let",
+                    other => other,
+                };
+                return Err(Diagnostic::error(
+                    "E0270",
+                    &self.cur_file,
+                    span,
+                    format!("{} `{}` is private", kind, key),
+                )
+                .with_hint(format!(
+                    "mark it with `pub {} {}` in `{}` to export it",
+                    kw, bare, origin_file
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_var_key(&self, key: &str) -> String {
+        if !key.contains('.') {
+            if let Some(ns) = &self.cur_module_ns {
+                let q = format!("{}.{}", ns, key);
+                if self.vars.contains_key(&q) {
+                    return q;
+                }
+            }
+        }
+        key.to_string()
+    }
+
+    fn resolve_callable_key(&self, key: &str) -> String {
+        if !key.contains('.') {
+            if let Some(ns) = &self.cur_module_ns {
+                let q = format!("{}.{}", ns, key);
+                if self.fns.contains_key(&q)
+                    || self.templates.contains_key(&q)
+                    || self.macros.contains_key(&q)
+                {
+                    return q;
+                }
+            }
+        }
+        key.to_string()
+    }
+
     fn eval_template_call(&mut self, key: &str, args: &[Expr], span: Span) -> Result<Value, Diagnostic> {
+        self.check_visibility(key, span)?;
         let tpl = self.templates.get(key).cloned().ok_or_else(|| {
             Diagnostic::error("E0211", &self.cur_file, span, format!("undefined template `{}`", key))
         })?;
@@ -541,6 +603,18 @@ impl Evaluator {
                         },
                     );
                 }
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if v.is_const {
+                    if !self.import_stack.is_empty() && !v.is_pub {
+                        self.private_symbols.insert(
+                            key.clone(),
+                            ("constant", self.cur_file.clone(), v.name.clone()),
+                        );
+                    } else {
+                        self.private_symbols.remove(&key);
+                    }
+                }
                 self.vars.insert(key, val);
             }
             Stmt::Formal(f) => self.eval_formal(f)?,
@@ -557,6 +631,16 @@ impl Evaluator {
                     None => t.name.clone(),
                 };
                 let compiled = self.compile_template(t)?;
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !t.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("template", self.cur_file.clone(), t.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
                 self.templates.insert(key, compiled);
             }
             Stmt::FnDef(f) => {
@@ -565,6 +649,16 @@ impl Evaluator {
                     Some(prefix) => format!("{}.{}", prefix, f.name),
                     None => f.name.clone(),
                 };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !f.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("function", self.cur_file.clone(), f.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
                 self.fns.insert(key, f.clone());
             }
             Stmt::MacroDef(m) => {
@@ -573,6 +667,16 @@ impl Evaluator {
                     Some(prefix) => format!("{}.{}", prefix, m.name),
                     None => m.name.clone(),
                 };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !m.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("macro", self.cur_file.clone(), m.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
                 self.macros.insert(key, m.clone());
             }
             Stmt::Call(c) => {
@@ -1213,15 +1317,18 @@ impl Evaluator {
     }
 
     fn eval_call_stmt(&mut self, c: &CallStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
-        let key = c.name.join(".");
+        let raw_key = c.name.join(".");
+        let key = self.resolve_callable_key(&raw_key);
         if let Some(m) = self.macros.get(&key).cloned() {
-            return self.eval_macro_call(&m, &c.args, c.span, ns);
+            self.check_visibility(&key, c.span)?;
+            return self.eval_macro_call(&key, &m, &c.args, c.span, ns);
         }
         if self.fns.contains_key(&key) {
             let _ = self.eval_fn_call(&key, &c.args, c.span)?;
             return Ok(());
         }
         if self.templates.contains_key(&key) {
+            self.check_visibility(&key, c.span)?;
             return Err(Diagnostic::error(
                 "E0227",
                 &self.cur_file,
@@ -1293,6 +1400,7 @@ impl Evaluator {
 
     fn eval_macro_call(
         &mut self,
+        key: &str,
         m: &MacroDecl,
         args: &[Expr],
         span: Span,
@@ -1312,6 +1420,13 @@ impl Evaluator {
         for (param, val, _) in bound {
             saved.push((param.clone(), self.vars.insert(param, val)));
         }
+        let (mod_ns, mod_file) = self
+            .symbol_origins
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| (ns.map(str::to_string), self.cur_file.clone()));
+        let saved_ns = std::mem::replace(&mut self.cur_module_ns, mod_ns);
+        let saved_file = std::mem::replace(&mut self.cur_file, mod_file);
         self.call_depth += 1;
         let scope = self.enter_const_scope();
         let mut res = Ok(());
@@ -1328,6 +1443,8 @@ impl Evaluator {
         }
         self.exit_const_scope(scope);
         self.call_depth -= 1;
+        self.cur_file = saved_file;
+        self.cur_module_ns = saved_ns;
         for (param, old) in saved {
             if let Some(v) = old {
                 self.vars.insert(param, v);
@@ -1352,6 +1469,7 @@ impl Evaluator {
                 format!("maximum fn recursion depth exceeded in `{}`", key),
             ));
         }
+        self.check_visibility(key, span)?;
         let f = self.fns.get(key).cloned().ok_or_else(|| {
             Diagnostic::error(
                 "E0211",
@@ -1366,11 +1484,20 @@ impl Evaluator {
         for (param, val, _) in bound {
             saved.push((param.clone(), self.vars.insert(param, val)));
         }
+        let (mod_ns, mod_file) = self
+            .symbol_origins
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| (self.cur_module_ns.clone(), self.cur_file.clone()));
+        let saved_ns = std::mem::replace(&mut self.cur_module_ns, mod_ns);
+        let saved_file = std::mem::replace(&mut self.cur_file, mod_file);
         self.call_depth += 1;
         let scope = self.enter_const_scope();
         let ret = self.eval_fn_body(&f.body);
         self.exit_const_scope(scope);
         self.call_depth -= 1;
+        self.cur_file = saved_file;
+        self.cur_module_ns = saved_ns;
         for (param, old) in saved {
             if let Some(v) = old {
                 self.vars.insert(param, v);
@@ -2022,31 +2149,37 @@ impl Evaluator {
                 *span,
                 format!("named argument `{}:` is only allowed inside a call", name),
             )),
-            Expr::Ident(name, _) => {
-                if let Some(v) = self.vars.get(name) {
-                    Ok(v.clone())
+            Expr::Ident(name, span) => {
+                let resolved = self.resolve_var_key(name);
+                if let Some(v) = self.vars.get(&resolved).cloned() {
+                    self.check_visibility(&resolved, *span)?;
+                    Ok(v)
                 } else {
                     Ok(Value::String(name.clone()))
                 }
             }
             Expr::VarRef(path, span) => {
-                let key = path.join(".");
-                self.vars.get(&key).cloned().ok_or_else(|| {
+                let raw_key = path.join(".");
+                let key = self.resolve_var_key(&raw_key);
+                if let Some(v) = self.vars.get(&key).cloned() {
+                    self.check_visibility(&key, *span)?;
+                    Ok(v)
+                } else {
                     let mut diag = Diagnostic::error(
                         "E0203",
                         &self.file,
                         *span,
-                        format!("undefined variable `@{}`", key),
+                        format!("undefined variable `@{}`", raw_key),
                     )
                     .with_label("not found in scope");
-                    if let Some(closest) = suggest_closest(&key, self.vars.keys().map(String::as_str)) {
+                    if let Some(closest) = suggest_closest(&raw_key, self.vars.keys().map(String::as_str)) {
                         diag = diag.with_hint(format!("did you mean `@{}`?", closest));
                     } else if !self.vars.is_empty() {
                         let available: Vec<String> = self.vars.keys().map(|k| format!("@{}", k)).collect();
                         diag = diag.with_hint(format!("available variables: {}", available.join(", ")));
                     }
-                    diag
-                })
+                    Err(diag)
+                }
             }
             Expr::CliFlag(flag, _) => match flag.as_str() {
                 "anonymize" => Ok(Value::Bool(self.ctx.anonymize)),
@@ -2059,8 +2192,9 @@ impl Evaluator {
             },
             Expr::MemberAccess(parts, span) => {
                 let joined = parts.join(".");
-                if let Some(v) = self.vars.get(&joined) {
-                    Ok(v.clone())
+                if let Some(v) = self.vars.get(&joined).cloned() {
+                    self.check_visibility(&joined, *span)?;
+                    Ok(v)
                 } else if parts.len() == 2 && parts[0] == "build" {
                     self.build_var(&parts[1], *span)
                 } else {
@@ -2068,7 +2202,8 @@ impl Evaluator {
                 }
             }
             Expr::Call { name, args, span } => {
-                let key = name.join(".");
+                let raw_key = name.join(".");
+                let key = self.resolve_callable_key(&raw_key);
                 if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
                     return self.eval_template_call(&key, args, *span);
                 }

@@ -565,6 +565,12 @@ impl Elab {
         if let Some(level) = ctx.lookup(name) {
             return Ok((Tm::Var(ctx.depth() - 1 - level), ctx.types[level].clone()));
         }
+        if let Some(origin) = self.private_decls.get(name) {
+            return Err(ElabError::new(
+                span,
+                format!("declaration `{name}` is private to `{origin}`; mark it with `pub` to export it"),
+            ));
+        }
         let Some(sig) = self.sigs.get(name) else {
             return Err(ElabError::new(span, format!("unknown identifier `{name}`")));
         };
@@ -1158,6 +1164,7 @@ impl Elab {
                 equations: Vec::new(),
                 structure: None,
                 instance: false,
+                is_pub: d.is_pub,
                 attributes: Vec::new(),
                 span: field.span,
             };

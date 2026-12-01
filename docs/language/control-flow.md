@@ -1,8 +1,15 @@
 # Control Flow (`for` and `if`/`else`)
 
+Control-flow statements run while Kollyx evaluates a build file. They decide which declarations are
+added to the build plan and how many times repeated declarations are produced.
+
 ## Conditionals (`if` / `else`)
 
-Can be used at top-level or inside `paper`, `exam`, `fn`, and `macro` blocks:
+An `if` condition is evaluated as a value and converted to truth: booleans use their own value;
+integers and quantities are false at zero; strings and TeX are false when empty; lists and maps are
+false when empty. Prefer a `bool` condition for clarity. `if` blocks do not create a new scope.
+
+Conditionals can be used at top-level or inside target, function, and macro bodies:
 
 ```klx
 if cli.anonymize {
@@ -12,7 +19,7 @@ if cli.anonymize {
 }
 ```
 
-## CLI Flags Accessible in the DSL (`cli.*`)
+## CLI options (`cli.*`)
 
 - `cli.anonymize` — `true` when `--anonymize` is passed
 - `cli.solutions` — `true` when `--solutions` is passed
@@ -21,7 +28,9 @@ if cli.anonymize {
 
 ## Loops (`for`)
 
-Iterate over lists or ranges (`1..=N`):
+`for` iterates over a list or an integer range. Each iteration binds the current element to the loop
+variable. A range is inclusive with `..=` and exclusive with `..`; its bounds must be integers.
+Lists may contain any supported value type, including strings and quantities:
 
 ```klx
 for preset in @journals {
@@ -38,3 +47,7 @@ for v in 1..=3 {
     }
 }
 ```
+
+Each iteration has its own local scope for `let` constants. The loop variable is available inside
+that iteration and does not escape after the loop. A range whose end precedes its start produces no
+items. A value that is neither a list nor a range is rejected with a diagnostic.

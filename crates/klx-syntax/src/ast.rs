@@ -78,6 +78,7 @@ pub struct FnDecl {
     pub name: String,
     pub params: Vec<Param>,
     pub body: Vec<ScopedItem>,
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -86,6 +87,7 @@ pub struct MacroDecl {
     pub name: String,
     pub params: Vec<Param>,
     pub body: Vec<ScopedItem>,
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -96,6 +98,7 @@ pub struct TemplateDecl {
     pub params: Vec<Param>,
     pub body: String,
     pub body_span: Span,
+    pub is_pub: bool,
     pub span: Span,
 }
 
@@ -126,6 +129,7 @@ pub struct VarDecl {
     pub value: Expr,
     /// `let name = expr;` — an immutable build constant (overridable with `kollyx -D name=value`).
     pub is_const: bool,
+    pub is_pub: bool,
     pub span: Span,
 }
 

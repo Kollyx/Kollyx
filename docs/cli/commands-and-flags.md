@@ -6,7 +6,7 @@ One line per command. Each command has a full page in the [Command Reference](/d
 
 ## Building and Manuscripts
 
-- [`kollyx build`](/docs/cli/commands/build.md) `[--offline] [--locked] [--target <name>] [-D <name>=<value>]... [--dark] [--anonymize] [--solutions]` — Check everything, compile all targets, and update `kollyx.lock`. `-D` overrides a top-level `let` constant (type-checked, repeatable) and is accepted by every command that evaluates `kollyx.klx`. Set `SOURCE_DATE_EPOCH` to pin the `build.*` date variables. See [Constants and build variables](/docs/language/syntax-and-types.md#constants-let).
+- [`kollyx build`](/docs/cli/commands/build.md) `[--offline] [--locked] [--target <name>] [-D <name>=<value>]... [--dark] [--anonymize] [--solutions]` — Check everything, compile all targets, and update `kollyx.lock`. `-D` overrides a top-level `let` constant (type-checked, repeatable) and is accepted by every command that evaluates `kollyx.klx`. Set `SOURCE_DATE_EPOCH` to pin the `build.*` date variables. See [Constants and build variables](/docs/language/variables-and-interpolation.md#constants-let).
 - [`kollyx init`](/docs/cli/commands/init.md) `[paper|thesis|exam|slides] [<dir>] [--journal <preset>] [--title <text>] [--author <name>] [--force]` — Scaffold a new project. Alias: `new`.
 - [`kollyx watch`](/docs/cli/commands/watch.md) `[--serve] [--port 4000] [--once] [--target <name>]` — Rebuild on every change, with an optional live-reload server. Alias: `serve` (implies `--serve`).
 - [`kollyx pdf`](/docs/cli/commands/pdf.md) `<file.tex> [-o <output.pdf>] [--target <preset>] [--dark] [--anonymize]` — Render a standalone `.tex` file to PDF.

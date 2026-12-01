@@ -186,6 +186,8 @@ pub struct Elab {
     pub(crate) quoted_terms: Vec<Tm>,
     /// Definitions the kernel computes in binary on literals.
     pub(crate) nat_ops: BTreeMap<String, klx_kernel::NatOp>,
+    /// Non-`pub` declarations from imported modules that opted into visibility control.
+    pub private_decls: BTreeMap<String, String>,
 }
 
 impl Default for Elab {
@@ -211,6 +213,7 @@ impl Elab {
             local_values: BTreeMap::new(),
             quoted_terms: Vec::new(),
             nat_ops: BTreeMap::new(),
+            private_decls: BTreeMap::new(),
         }
     }
 

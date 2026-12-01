@@ -66,3 +66,11 @@ the alias.
 Without `@version`, the version pinned in `vellyum.lock` is used, otherwise the highest installed.
 Relative imports inside a module resolve against **that module's directory**, and circular imports
 are rejected with `E0202` (`circular import detected: a.klx -> b.klx -> a.klx`).
+
+### Visibility (`pub`)
+
+`fn`, `template`, `macro`, and `let` in an imported `.klx` module are **private** by default:
+mark exported items with `pub fn`, `pub template`, `pub macro`, or `pub let`. Accessing a private
+item from outside its module fails with `E0270`, while `pub` items in that module can still call
+its private helpers. In `.kxp` proof files, `pub claim`, `pub define`, and `pub assume` similarly
+encapsulate internal lemmas whenever a module uses `pub`.

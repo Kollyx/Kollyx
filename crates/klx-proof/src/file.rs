@@ -340,6 +340,7 @@ fn check_file_on_this_thread(
     session.set_stack_budget(stack_budget);
     let mut errors = Vec::new();
 
+    let total_modules = order.len();
     for (position, (_, mut module)) in order.into_iter().enumerate() {
         if restored && position < prefix.len() {
             result.sources.push(module.source);
@@ -347,6 +348,22 @@ fn check_file_on_this_thread(
         }
         let (declarations, elab_errors) =
             session.check_declarations_recovering(&module.declarations);
+        if position + 1 < total_modules && module.declarations.iter().any(|d| d.is_pub) {
+            let origin = module.display_path.display().to_string();
+            let public_roots: BTreeSet<&str> = module
+                .declarations
+                .iter()
+                .filter(|d| d.is_pub)
+                .map(|d| d.name.as_str())
+                .collect();
+            for checked in &declarations {
+                if !public_roots.contains(checked.name.as_str()) {
+                    for sym in &checked.declared {
+                        session.elab.private_decls.insert(sym.clone(), origin.clone());
+                    }
+                }
+            }
+        }
         let mut module_errors = core::mem::take(&mut module.parse_errors);
         module_errors.extend(elab_errors);
         module_errors.sort_by_key(|e| e.span.start);

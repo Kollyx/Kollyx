@@ -280,6 +280,8 @@ pub struct Decl {
     pub structure: Option<Structure>,
     /// `instance`: a definition that instance search may use.
     pub instance: bool,
+    /// `pub`: exported outside the defining module.
+    pub is_pub: bool,
     /// `@[simp]` and other attributes written before the declaration.
     pub attributes: Vec<String>,
     pub span: Span,
@@ -747,6 +749,12 @@ impl Parser {
 
     fn decl(&mut self) -> Result<Decl, ElabError> {
         let start = self.span();
+        let is_pub = if matches!(self.peek(), Tok::Ident(w) if w == "pub") {
+            self.bump();
+            true
+        } else {
+            false
+        };
         let kind = match self.peek() {
             Tok::Ident(w) if w == "define" => DeclKind::Def,
             Tok::Ident(w) if w == "claim" => DeclKind::Theorem,
@@ -757,7 +765,9 @@ impl Parser {
             Tok::Ident(w) if w == "structure" || w == "class" => {
                 let class = w == "class";
                 self.bump();
-                return self.structure(start, class);
+                let mut d = self.structure(start, class)?;
+                d.is_pub = is_pub;
+                return Ok(d);
             }
             _ => {
                 return Err(ElabError::new(
@@ -783,6 +793,7 @@ impl Parser {
                 equations: Vec::new(),
                 structure: None,
                 instance: false,
+                is_pub,
                 attributes: Vec::new(),
                 span: start.to(self.prev_span()),
             });
@@ -850,6 +861,7 @@ impl Parser {
                     equations,
                     structure: None,
                     instance: kind_is_instance,
+                    is_pub,
                     attributes: Vec::new(),
                     span: start.to(self.prev_span()),
                 });
@@ -872,6 +884,7 @@ impl Parser {
             equations: Vec::new(),
             structure: None,
             instance: kind_is_instance,
+            is_pub,
             attributes: Vec::new(),
             span: start.to(self.prev_span()),
         })
@@ -951,6 +964,7 @@ impl Parser {
             equations: Vec::new(),
             structure: Some(Structure { fields, class }),
             instance: false,
+            is_pub: false,
             attributes: Vec::new(),
             span,
         })

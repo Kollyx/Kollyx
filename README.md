@@ -84,7 +84,7 @@ error[E0220]: mismatched type for argument `title` of template `theorem_block`: 
    │            ^^ expected `string`, found `int` (42)
 ```
 
-See [docs/language/functions-and-macros.md](docs/language/functions-and-macros.md) for the full type list, placeholder syntax (`{{x}}`, `{{#if}}`, `{{#each}}`), and error codes.
+See the [language reference](docs/language/index.md), especially [parameter types](docs/language/functions.md#parameter-types) and [typed templates](docs/language/templates.md) for placeholder syntax (`{{x}}`, `{{#if}}`, `{{#each}}`) and validation errors.
 
 ## Constants and Build Variables
 
@@ -106,7 +106,7 @@ kollyx build -D year=2027 -D edition=3rd       # override constants (type-checke
 SOURCE_DATE_EPOCH=1796040000 kollyx build      # pin build.date for reproducible output
 ```
 
-`let` constants are immutable (`E0240`), `-D` values must match the constant's type (`E0241`) and name a declared constant (`E0242`), and `build.*` names are checked (`E0243`). See [docs/language/syntax-and-types.md](docs/language/syntax-and-types.md#constants-let).
+`let` constants are immutable (`E0240`), `-D` values must match the constant's type (`E0241`) and name a declared constant (`E0242`), and `build.*` names are checked (`E0243`). See [Variables and Interpolation](docs/language/variables-and-interpolation.md#constants-let).
 
 ## Quantities and Dimensional Analysis
 
@@ -132,7 +132,7 @@ error[E0423]: equation `E = m * v` in `physics.wrong` is not dimensionally homog
               left side is energy (m^2·kg·s^-2), right side is momentum (m·kg·s^-1)
 ```
 
-See [Quantities and Units](docs/language/syntax-and-types.md#quantities-and-units) and [Dimensional analysis of equations](docs/verification/symbolic-cas-and-lint.md#dimensional-analysis-of-equations).
+See [Quantities and Units](docs/language/quantities-and-units.md) and [Dimensional analysis of equations](docs/verification/symbolic-cas-and-lint.md#dimensional-analysis-of-equations).
 
 ## Workspace Crates
 

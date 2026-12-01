@@ -96,14 +96,15 @@ impl Parser {
             TokenKind::Ident(name) if name == "verify" || name == "check_eq" => {
                 self.parse_verify().map(Stmt::Verify)
             }
-            TokenKind::Ident(name) if name == "fn" => self.parse_fn_decl().map(Stmt::FnDef),
-            TokenKind::Ident(name) if name == "macro" => self.parse_macro_decl().map(Stmt::MacroDef),
+            TokenKind::Ident(name) if name == "pub" => self.parse_pub_stmt(),
+            TokenKind::Ident(name) if name == "fn" => self.parse_fn_decl(false).map(Stmt::FnDef),
+            TokenKind::Ident(name) if name == "macro" => self.parse_macro_decl(false).map(Stmt::MacroDef),
             TokenKind::Ident(name) if name == "template" && !self.is_call_stmt_ahead() => {
-                self.parse_template_decl().map(Stmt::TemplateDef)
+                self.parse_template_decl(false).map(Stmt::TemplateDef)
             }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
             TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
-                self.parse_let_decl().map(Stmt::VarDecl)
+                self.parse_let_decl(false).map(Stmt::VarDecl)
             }
             TokenKind::Ident(_) if self.is_call_stmt_ahead() => {
                 self.parse_call_stmt().map(Stmt::Call)
@@ -120,7 +121,7 @@ impl Parser {
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
                     "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
-                    "fn", "macro", "template", "let",
+                    "pub", "fn", "macro", "template", "let",
                 ];
                 let mut diag = self.error_here(format!(
                     "unexpected identifier `{}` at top level",
@@ -197,6 +198,7 @@ impl Parser {
             name,
             value,
             is_const: false,
+            is_pub: false,
             span: start.merge(end),
         })
     }
@@ -207,7 +209,7 @@ impl Parser {
     }
 
     /// `let name = expr;`
-    fn parse_let_decl(&mut self) -> Result<VarDecl, Diagnostic> {
+    fn parse_let_decl(&mut self, is_pub: bool) -> Result<VarDecl, Diagnostic> {
         let start = self.advance().span; // let
         let name = self.expect_ident("expected constant name after `let`")?;
         self.expect(&TokenKind::Assign, "expected `=` after constant name")?;
@@ -219,8 +221,38 @@ impl Parser {
             name,
             value,
             is_const: true,
+            is_pub,
             span: start.merge(end),
         })
+    }
+
+    fn parse_pub_stmt(&mut self) -> Result<Stmt, Diagnostic> {
+        let pub_span = self.advance().span;
+        match &self.current().kind {
+            TokenKind::Ident(name) if name == "fn" => {
+                let mut f = self.parse_fn_decl(true)?;
+                f.span = pub_span.merge(f.span);
+                Ok(Stmt::FnDef(f))
+            }
+            TokenKind::Ident(name) if name == "macro" => {
+                let mut m = self.parse_macro_decl(true)?;
+                m.span = pub_span.merge(m.span);
+                Ok(Stmt::MacroDef(m))
+            }
+            TokenKind::Ident(name) if name == "template" && !self.is_call_stmt_ahead() => {
+                let mut t = self.parse_template_decl(true)?;
+                t.span = pub_span.merge(t.span);
+                Ok(Stmt::TemplateDef(t))
+            }
+            TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
+                let mut v = self.parse_let_decl(true)?;
+                v.span = pub_span.merge(v.span);
+                Ok(Stmt::VarDecl(v))
+            }
+            _ => Err(self
+                .error_here("expected `fn`, `template`, `macro`, or `let` after `pub`")
+                .with_hint("example: `pub fn helper(x: int) { ... }` or `pub let version = \"1.0\";`")),
+        }
     }
 
     /// Parses the `${...}` pieces of an interpolated string into expressions.
@@ -1120,7 +1152,7 @@ impl Parser {
         Ok(args)
     }
 
-    fn parse_template_decl(&mut self) -> Result<TemplateDecl, Diagnostic> {
+    fn parse_template_decl(&mut self, is_pub: bool) -> Result<TemplateDecl, Diagnostic> {
         let start = self.advance().span; // template
         let name = self.expect_ident("expected template name after `template`")?;
         let params = self.parse_param_list()?;
@@ -1146,11 +1178,12 @@ impl Parser {
             params,
             body,
             body_span: tok.span,
+            is_pub,
             span: start.merge(end),
         })
     }
 
-    fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
+    fn parse_fn_decl(&mut self, is_pub: bool) -> Result<FnDecl, Diagnostic> {
         let start = self.advance().span;
         let name = self.expect_ident("expected function name after `fn`")?;
         let params = self.parse_param_list()?;
@@ -1164,11 +1197,12 @@ impl Parser {
             name,
             params,
             body,
+            is_pub,
             span: start.merge(end),
         })
     }
 
-    fn parse_macro_decl(&mut self) -> Result<MacroDecl, Diagnostic> {
+    fn parse_macro_decl(&mut self, is_pub: bool) -> Result<MacroDecl, Diagnostic> {
         let start = self.advance().span;
         let name = self.expect_ident("expected macro name after `macro`")?;
         let params = self.parse_param_list()?;
@@ -1182,6 +1216,7 @@ impl Parser {
             name,
             params,
             body,
+            is_pub,
             span: start.merge(end),
         })
     }
