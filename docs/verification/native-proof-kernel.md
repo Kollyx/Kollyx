@@ -51,7 +51,28 @@ with one induction hypothesis per recursive field. The generated type is **check
 
 **ι-reduction.** `I.rec params motive minors indices (c params fields)` reduces to `minor_c fields ihs`. Each induction hypothesis is the recursor applied to a recursive field, built **lazily**: it is reduced only if the case uses it (so `pred` on a large numeral does no recursion). Recursors applied to anything other than a constructor stay stuck.
 
-The kernel rejects nested inductives such as `List T` inside `T` and mutual inductives. Natural numbers use unary constructors, so arithmetic on large numerals is bounded by the depth limits.
+The kernel rejects nested inductives such as `List T` inside `T` and mutual inductives.
+
+## Natural number literals
+
+`Term::NatLit(n)` is the number `n` written in binary. It has type `Nat` once `Nat` is declared with exactly the shape `data Nat { zero: Nat; succ(n: Nat): Nat; }`: no parameters, those two constructors in that order, and type `Type`. Before that, or for a `Nat` of another shape, a literal is rejected (`nat_literals_available()` reports which).
+
+A literal is definitionally `Nat.succ` applied `n` times to `Nat.zero`. ι-reduction and conversion take one `Nat.succ` off a literal when they need a constructor, so `Nat.rec` computes on literals, `3 ≡ Nat.succ(2)`, and literals change the cost of checking, never which terms are equal.
+
+**Accelerated operations.** `register_nat_op(name)` makes a definition compute in binary when it is applied to two numbers (literals, or `Nat.zero` and `Nat.succ` of numbers). The kernel accepts the definition only if it is definitionally equal to one of its own reference definitions, built from `Nat.rec` and `Bool.rec`:
+
+| Operation | Reference definition |
+| --- | --- |
+| Addition | `Nat.rec(m, fn(k, ih) => succ(ih), n)` |
+| Truncated subtraction | `Nat.rec(m, fn(k, ih) => pred(ih), n)` |
+| Multiplication | `Nat.rec(zero, fn(k, ih) => add(ih, m), n)` |
+| Power | `Nat.rec(succ(zero), fn(k, ih) => mul(ih, m), n)` |
+| `≤` test | recursion on `m` producing a function of `n`, as `Nat.lebFrom` in `std:naturals` |
+| Equality test | `if leb(m, n) then leb(n, m) else false`, or recursion on `m` and then `n`, as `Nat.beq` in `std:decidable` |
+
+So a definition named `Nat.add` that computes something else is rejected, and a registered operation computes exactly what its definition would. The `≤` and equality tests also need `Bool` declared as `data Bool { false: Bool; true: Bool; }`. Applied to anything other than two numbers, a registered operation unfolds as an ordinary definition. Results that do not fit in 128 bits are not accelerated: the operation then unfolds, and a very large computation reaches the depth limits.
+
+In `.kxp`, `@[accelerate]` on a `define` registers it. The standard library marks `add`, `Nat.add`, `Nat.sub`, `Nat.mul`, `Nat.pow`, `Nat.leb`, `Nat.eqb`, and `Nat.beq`, so `decide` proves `1000 * 1000 = 1000000` and `reflexive` proves `Nat.pow(2, 64) = 18446744073709551616` without unary arithmetic.
 
 ### Functional recursive fields
 
@@ -170,8 +191,10 @@ Conversion tests cover η (one- and two-argument expansions, in both directions,
 
 Inductive tests check the type and computation of `Nat.rec`, proofs by induction, indexed vector families, and elimination from `Prop`. They check that functional hypotheses compute on tree branches and that negative and nested occurrences are rejected. Quotient tests check reduction on representatives and rollback when a primitive declaration fails.
 
+Literal tests check that literals equal their unary form and nothing else, that `Nat` with swapped or extra constructors has no literals, and that recursors compute on literals. They register the seven operations as the standard library defines them, compare each with an unregistered copy on all pairs below 5, check large results (`2^100`, `10^6 · 10^6`), check that operations still unfold on variables and under η, and check that impostors (a definition that adds two per step, a projection, a constant `true`, an axiom, and `≤` over a `Bool` with swapped constructors) are rejected.
+
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 
 ## Planned extensions
 
-Functional, nested and mutual inductives, structure η, and native numerals remain planned. Verified terms can use a new section of the existing `.vlypkg` container in a future release.
+Nested and mutual inductives and structure η remain planned. Literals larger than 128 bits are not accelerated. Verified terms can use a new section of the existing `.vlypkg` container in a future release.

@@ -1,7 +1,8 @@
 import "./nat.kxp";
 import "./eq.kxp";
 
-// Addition recurses on the second argument.
+// Addition recurses on the second argument. On literals the kernel computes it in binary.
+@[accelerate]
 define add(m: Nat, n: Nat): Nat =>
     Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
 

@@ -8,9 +8,13 @@ define Bool.ifThenElse levels(u)(implicit A: Type[u], b: Bool, yes: A, no: A): A
 
 define Nat.one: Nat => Nat.succ(Nat.zero);
 define Nat.pred(n: Nat): Nat => Nat.rec(Nat.zero, fn(k, ih) => k, n);
+@[accelerate]
 define Nat.add(m: Nat, n: Nat): Nat => add(m, n);
+@[accelerate]
 define Nat.sub(m: Nat, n: Nat): Nat => Nat.rec(m, fn(k, ih) => Nat.pred(ih), n);
+@[accelerate]
 define Nat.mul(m: Nat, n: Nat): Nat => Nat.rec(Nat.zero, fn(k, ih) => add(ih, m), n);
+@[accelerate]
 define Nat.pow(m: Nat, n: Nat): Nat => Nat.rec(Nat.one, fn(k, ih) => Nat.mul(ih, m), n);
 
 define Nat.isZero(n: Nat): Bool => Nat.rec(Bool.true, fn(k, ih) => Bool.false, n);
@@ -22,7 +26,9 @@ define Nat.lebFrom(m: Nat): Nat -> Bool =>
         m
     );
 
+@[accelerate]
 define Nat.leb(m: Nat, n: Nat): Bool => Nat.lebFrom(m)(n);
+@[accelerate]
 define Nat.eqb(m: Nat, n: Nat): Bool => Bool.ifThenElse(Nat.leb(m, n), Nat.leb(n, m), Bool.false);
 
 data Nat.Le: Nat -> Nat -> Prop {

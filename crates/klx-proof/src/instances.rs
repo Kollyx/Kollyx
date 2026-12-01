@@ -130,7 +130,7 @@ impl Elab {
     fn has_unsolved(&self, t: &Tm) -> bool {
         match t {
             Tm::Meta(m) => self.metas[*m].solution.is_none(),
-            Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) => false,
+            Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Lit(_) => false,
             Tm::Pi(_, _, a, b) | Tm::Lam(_, _, a, b) => {
                 self.has_unsolved(a) || self.has_unsolved(b)
             }

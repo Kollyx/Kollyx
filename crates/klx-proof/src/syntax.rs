@@ -71,7 +71,7 @@ pub enum Expr {
     By(Vec<Tactic>, Span),
     /// A numeral. With `std:classes` it means `Zero.zero`, `One.one` or
     /// `OfNat.ofNat(n)`; without the classes, the unary `Nat` value.
-    Num(u32, Span),
+    Num(u128, Span),
     /// `let x: T => v; body` or `have h: P => proof; body`.
     Let(Box<LetBinding>, Span),
     /// `match a, b { | p, q => e | … }`.
@@ -80,6 +80,10 @@ pub enum Expr {
     /// quoted terms. Proof steps that build proofs from parts of the goal
     /// (such as `ring`) use it; the parser never produces it.
     Term(usize, Span),
+    /// The natural number `n` itself: a kernel literal once `Nat` is declared,
+    /// `Nat.succ(…(Nat.zero))` otherwise. Numerals without the notation
+    /// classes, and the argument of `OfNat.ofNat`, are written this way.
+    NatLit(u128, Span),
 }
 
 /// A local definition in a term.
@@ -212,7 +216,8 @@ impl Expr {
             | Expr::Num(_, s)
             | Expr::Let(_, s)
             | Expr::Match(_, _, s)
-            | Expr::Term(_, s) => *s,
+            | Expr::Term(_, s)
+            | Expr::NatLit(_, s) => *s,
         }
     }
 }
@@ -292,7 +297,7 @@ pub struct Structure {
 enum Tok {
     Ident(String),
     String(String),
-    Num(u32),
+    Num(u128),
     LParen,
     RParen,
     LBrace,
@@ -626,10 +631,12 @@ impl Parser {
             self.expect(Tok::LBracket, "`[` after `@`")?;
             let names = self.list(Tok::RBracket, "`,` or `]` after an attribute", |p| {
                 let (name, span) = p.ident("an attribute name")?;
-                if name != "simp" {
+                if name != "simp" && name != "accelerate" {
                     return Err(ElabError::new(
                         span,
-                        format!("unknown attribute `{name}`; the attribute is `simp`"),
+                        format!(
+                            "unknown attribute `{name}`; the attributes are `simp` and `accelerate`"
+                        ),
                     ));
                 }
                 Ok(name)
@@ -1349,8 +1356,8 @@ impl Parser {
     fn level(&mut self) -> Result<LevelExpr, ElabError> {
         let base = match self.peek().clone() {
             Tok::Num(n) => {
-                self.bump();
-                LevelExpr::Num(n)
+                let span = self.bump();
+                LevelExpr::Num(level_number(n, span)?)
             }
             Tok::Ident(name) if name == "max" || name == "imax" => {
                 self.bump();
@@ -1380,8 +1387,8 @@ impl Parser {
             return Ok(base);
         }
         if let Tok::Num(n) = *self.peek() {
-            self.bump();
-            Ok(LevelExpr::Succ(Box::new(base), n))
+            let span = self.bump();
+            Ok(LevelExpr::Succ(Box::new(base), level_number(n, span)?))
         } else {
             Err(ElabError::new(self.span(), "expected a number after `+`"))
         }
@@ -1649,7 +1656,17 @@ fn call(head: &str, op: Span, args: Vec<Expr>) -> Expr {
 }
 
 /// `n` in unary: `Nat.succ(…(Nat.zero))`.
-pub(crate) fn unary(n: u32, span: Span) -> Expr {
+/// A universe level written as a number.
+fn level_number(n: u128, span: Span) -> Result<u32, ElabError> {
+    u32::try_from(n).map_err(|_| ElabError::new(span, "universe level is too large"))
+}
+
+pub(crate) fn unary(n: u128, span: Span) -> Expr {
+    Expr::NatLit(n, span)
+}
+
+/// `Nat.succ(…(Nat.zero))`, with `n` successors.
+pub(crate) fn successors(n: u128, span: Span) -> Expr {
     let mut nat = Expr::Var("Nat.zero".into(), span);
     for _ in 0..n {
         nat = Expr::App(
@@ -1663,7 +1680,7 @@ pub(crate) fn unary(n: u32, span: Span) -> Expr {
 
 /// With the notation classes, `0` is `Zero.zero`, `1` is `One.one`, and `n` is
 /// `OfNat.ofNat(n)`.
-pub(crate) fn numeral(n: u32, span: Span) -> Expr {
+pub(crate) fn numeral(n: u128, span: Span) -> Expr {
     match n {
         0 => Expr::Var("Zero.zero".into(), span),
         1 => Expr::Var("One.one".into(), span),

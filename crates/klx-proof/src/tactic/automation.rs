@@ -216,6 +216,7 @@ enum RingTerm {
 /// `Nat.succ(…(Nat.zero))` as a number.
 fn unary_value(t: &Tm) -> Option<u64> {
     match t {
+        Tm::Lit(n) => u64::try_from(*n).ok(),
         Tm::Const(n, _) if n == "Nat.zero" => Some(0),
         Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => unary_value(a).map(|k| k + 1),
         _ => None,
@@ -279,7 +280,7 @@ impl Elab {
         let call = |name: &str, args: Vec<Expr>| {
             Expr::App(Box::new(Expr::Var(format!("Ring.Expr.{name}"), span)), args, span)
         };
-        let nat = |n: u64| crate::syntax::unary(n as u32, span);
+        let nat = |n: u64| crate::syntax::unary(u128::from(n), span);
         match t {
             RingTerm::Atom(i) => call("atom", alloc::vec![nat(*i as u64)]),
             RingTerm::Lit(n) => call("lit", alloc::vec![nat(*n)]),
@@ -542,7 +543,7 @@ impl Elab {
             if *lambda == 0 {
                 continue;
             }
-            let k = crate::syntax::unary(*lambda as u32, span);
+            let k = crate::syntax::unary(*lambda as u128, span);
             let low_i = self.quoted(fact.low.clone(), span);
             let high_i = self.quoted(fact.high.clone(), span);
             let scaled = call("Nat.mul_le_mul_left", alloc::vec![fact.proof.clone(), k.clone()], span);
@@ -561,7 +562,7 @@ impl Elab {
         slack.retain(|_, v| *v != 0);
         let mut r = zero();
         for (key, coefficient) in slack.iter().rev() {
-            let mut monomial = crate::syntax::unary(*coefficient as u32, span);
+            let mut monomial = crate::syntax::unary(*coefficient as u128, span);
             for atom in key {
                 let a = self.quoted(atoms[*atom].clone(), span);
                 monomial = call("Nat.mul", alloc::vec![monomial, a], span);

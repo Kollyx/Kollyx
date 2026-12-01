@@ -80,6 +80,8 @@ pub enum Tm {
     App(Rc<Tm>, Rc<Tm>),
     Const(String, Vec<Lv>),
     Meta(usize),
+    /// A natural number literal (the kernel's `Term::NatLit`).
+    Lit(u128),
 }
 
 pub type V = Rc<Val>;
@@ -93,6 +95,8 @@ pub enum Val {
     Rigid(Head, Vec<V>),
     /// An unsolved metavariable applied to arguments.
     Flex(usize, Vec<V>),
+    /// A natural number literal.
+    Lit(u128),
 }
 
 #[derive(Clone)]
@@ -180,6 +184,8 @@ pub struct Elab {
     pub(crate) local_values: BTreeMap<usize, V>,
     /// Terms referred to by `Expr::Term`.
     pub(crate) quoted_terms: Vec<Tm>,
+    /// Definitions the kernel computes in binary on literals.
+    pub(crate) nat_ops: BTreeMap<String, klx_kernel::NatOp>,
 }
 
 impl Default for Elab {
@@ -204,6 +210,7 @@ impl Elab {
             simp_lemmas: Vec::new(),
             local_values: BTreeMap::new(),
             quoted_terms: Vec::new(),
+            nat_ops: BTreeMap::new(),
         }
     }
 
@@ -286,6 +293,7 @@ impl Elab {
                 Some(v) => v.clone(),
                 None => Rc::new(Val::Flex(*m, Vec::new())),
             },
+            Tm::Lit(n) => Rc::new(Val::Lit(*n)),
         }
     }
 
@@ -320,7 +328,7 @@ impl Elab {
             },
             // Ill-typed application: elaboration reports a type error before
             // such a value is ever inspected.
-            Val::Sort(_) | Val::Pi(..) => f.clone(),
+            Val::Sort(_) | Val::Pi(..) | Val::Lit(_) => f.clone(),
         }
     }
 
@@ -334,6 +342,14 @@ impl Elab {
                 value = self.apply(&value, a.clone());
             }
             return self.force(&value);
+        }
+        // A recursor on a literal left unreduced by `iota` (a deferred
+        // induction hypothesis): reduce it now that it is inspected.
+        if let Val::Rigid(Head::Const(..), spine) = &**v
+            && matches!(spine.last().map(|a| &**a), Some(Val::Lit(_)))
+            && let Some(reduced) = self.iota(v)
+        {
+            return self.force(&reduced);
         }
         v.clone()
     }
@@ -354,6 +370,9 @@ impl Elab {
         let Val::Rigid(Head::Const(name, levels), spine) = &**v else {
             return v.clone();
         };
+        if let Some(value) = self.accelerate(name, spine) {
+            return value;
+        }
         let Some(body) = self.sigs.get(name).and_then(|s| s.body.clone()) else {
             return v.clone();
         };
@@ -362,6 +381,65 @@ impl Elab {
             value = self.apply(&value, arg.clone());
         }
         value
+    }
+
+    /// An accelerated operation applied to two numbers, computed as the kernel
+    /// computes it (see `Kernel::register_nat_op`).
+    fn accelerate(&self, name: &str, spine: &[V]) -> Option<V> {
+        let op = self.nat_ops.get(name)?;
+        let [m, n] = spine else {
+            return None;
+        };
+        let (m, n) = (self.nat_value(m)?, self.nat_value(n)?);
+        Some(match op.compute(m, n)? {
+            klx_kernel::NatResult::Nat(value) => Rc::new(Val::Lit(value)),
+            klx_kernel::NatResult::Bool(value) => Rc::new(Val::Rigid(
+                Head::Const(
+                    if value { "Bool.true" } else { "Bool.false" }.into(),
+                    Vec::new(),
+                ),
+                Vec::new(),
+            )),
+        })
+    }
+
+    /// The number a value of type `Nat` denotes, if it is a literal, `Nat.zero`,
+    /// or `Nat.succ` of one of those.
+    pub(crate) fn nat_value(&self, v: &V) -> Option<u128> {
+        let mut successors: u128 = 0;
+        let mut v = self.whnf(v);
+        loop {
+            match &*v {
+                Val::Lit(n) => return n.checked_add(successors),
+                Val::Rigid(Head::Const(name, _), spine)
+                    if name == "Nat.zero" && spine.is_empty() =>
+                {
+                    return Some(successors);
+                }
+                Val::Rigid(Head::Const(name, _), spine)
+                    if name == "Nat.succ" && spine.len() == 1 =>
+                {
+                    successors = successors.checked_add(1)?;
+                    v = self.whnf(&spine[0]);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// A literal as the constructor it stands for: `Nat.zero`, or `Nat.succ`
+    /// of the literal below it.
+    pub(crate) fn nat_constructor(n: u128) -> V {
+        match n.checked_sub(1) {
+            None => Rc::new(Val::Rigid(
+                Head::Const("Nat.zero".into(), Vec::new()),
+                Vec::new(),
+            )),
+            Some(previous) => Rc::new(Val::Rigid(
+                Head::Const("Nat.succ".into(), Vec::new()),
+                alloc::vec![Rc::new(Val::Lit(previous))],
+            )),
+        }
     }
 
     /// Weak head normal form: solved metavariables and definitions at the
@@ -424,7 +502,10 @@ impl Elab {
         if args.len() != p + 1 + rec.num_minors + rec.num_indices + 1 {
             return None;
         }
-        let major = self.whnf(args.last()?);
+        let mut major = self.whnf(args.last()?);
+        if let Val::Lit(n) = &*major {
+            major = Self::nat_constructor(*n);
+        }
         let Val::Rigid(Head::Const(ctor, ctor_levels), ctor_args) = &*major else {
             return None;
         };
@@ -471,7 +552,14 @@ impl Elab {
                         Head::Const(name.clone(), levels.clone()),
                         ih_args,
                     ));
-                    self.iota(&ih).unwrap_or(ih)
+                    // On a literal, the hypothesis is reduced only if the case
+                    // inspects it (see `force`): eagerly, `pred(1000000)` would
+                    // recurse a million times, as the kernel avoids with laziness.
+                    if matches!(&*fields[*field], Val::Lit(_)) {
+                        ih
+                    } else {
+                        self.iota(&ih).unwrap_or(ih)
+                    }
                 }
                 Some(term) => {
                     // `λ binders, rec indices (field binders)`.
@@ -519,6 +607,7 @@ impl Elab {
             Val::Flex(m, spine) => spine.iter().fold(Tm::Meta(*m), |t, a| {
                 Tm::App(Rc::new(t), Rc::new(self.quote(depth, a)))
             }),
+            Val::Lit(n) => Tm::Lit(*n),
         }
     }
 
@@ -687,6 +776,21 @@ impl Elab {
         let (a, b) = (a.clone(), b.clone());
         match (&*a, &*b) {
             (Val::Sort(x), Val::Sort(y)) => self.unify_level(x, y),
+            (Val::Lit(x), Val::Lit(y)) => {
+                if x == y {
+                    Ok(())
+                } else {
+                    Err("different numbers".into())
+                }
+            }
+            (Val::Lit(n), Val::Rigid(..)) => {
+                let constructor = Self::nat_constructor(*n);
+                self.unify(depth, &constructor, &b)
+            }
+            (Val::Rigid(..), Val::Lit(n)) => {
+                let constructor = Self::nat_constructor(*n);
+                self.unify(depth, &a, &constructor)
+            }
             (Val::Pi(_, _, a1, c1), Val::Pi(_, _, a2, c2))
             | (Val::Lam(_, _, a1, c1), Val::Lam(_, _, a2, c2)) => {
                 self.unify(depth, a1, a2)?;
@@ -834,6 +938,7 @@ impl Elab {
             },
             Val::Rigid(Head::Const(n, ls), args) => spine(Tm::Const(n.clone(), ls.clone()), args),
             Val::Sort(l) => Ok(Tm::Sort(l.clone())),
+            Val::Lit(n) => Ok(Tm::Lit(*n)),
             Val::Pi(n, icit, a, clo) | Val::Lam(n, icit, a, clo) => {
                 let domain = self.rename(m, dom, cod, ren, a)?;
                 let mut inner = ren.clone();
@@ -895,6 +1000,10 @@ impl Elab {
                 Ok(self.eval(&[], &Some(ls.clone().into()), &sig.ty))
             }
             Tm::Meta(m) => Ok(self.metas[*m].ty.clone()),
+            Tm::Lit(_) => Ok(Rc::new(Val::Rigid(
+                Head::Const("Nat".into(), Vec::new()),
+                Vec::new(),
+            ))),
         }
     }
 
@@ -917,6 +1026,7 @@ impl Elab {
     pub fn zonk(&self, depth: usize, t: &Tm) -> Result<Tm, String> {
         Ok(match t {
             Tm::Var(i) => Tm::Var(*i),
+            Tm::Lit(n) => Tm::Lit(*n),
             Tm::Sort(l) => Tm::Sort(self.zonk_level_strict(l)?),
             Tm::Const(n, ls) => Tm::Const(
                 n.clone(),
@@ -998,6 +1108,7 @@ impl Elab {
                     .map(|l| to_kernel_level(l).expect("zonked level"))
                     .collect(),
             },
+            Tm::Lit(n) => Term::NatLit(*n),
             Tm::Meta(_) => unreachable!("zonked terms have no metavariables"),
         };
         self.kernel.alloc(term)
@@ -1032,6 +1143,7 @@ impl Elab {
             Term::Const { name, levels } => {
                 Tm::Const(name, levels.iter().map(from_kernel_level).collect())
             }
+            Term::NatLit(n) => Tm::Lit(n),
         }
     }
 }
@@ -1115,6 +1227,7 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
         Tm::Const(n, _) if n == "Nat.zero" => "0".into(),
         Tm::Const(n, _) => n.clone(),
         Tm::Meta(m) => format!("?m{m}"),
+        Tm::Lit(n) => n.to_string(),
         Tm::Pi(n, icit, a, b) => {
             let domain = show_prec(names, a, ARROW + 1);
             let name = fresh_name(names, n);
@@ -1184,9 +1297,10 @@ const PRODUCT: u8 = 8;
 const NEGATE: u8 = 9;
 const ATOM: u8 = 10;
 
-/// `Nat.succ(…(Nat.zero))` as a number.
-fn nat_literal(t: &Tm) -> Option<u64> {
+/// `Nat.succ(…(Nat.zero))` or a literal as a number.
+fn nat_literal(t: &Tm) -> Option<u128> {
     match t {
+        Tm::Lit(n) => Some(*n),
         Tm::Const(n, _) if n == "Nat.zero" => Some(0),
         Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => {
             nat_literal(a).map(|k| k + 1)
@@ -1254,7 +1368,7 @@ fn mentions_var0(t: &Tm) -> bool {
             Tm::Var(i) => *i == index,
             Tm::Pi(_, _, a, b) | Tm::Lam(_, _, a, b) => go(a, index) || go(b, index + 1),
             Tm::App(f, a) => go(f, index) || go(a, index),
-            Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => false,
+            Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) | Tm::Lit(_) => false,
         }
     }
     go(t, 0)

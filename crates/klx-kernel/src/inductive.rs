@@ -683,7 +683,7 @@ impl Kernel {
         }
         let shifted = match self.checked_term(term).clone() {
             Term::Var(index) => Term::Var(index + amount),
-            Term::Sort(_) | Term::Const { .. } => return term,
+            Term::Sort(_) | Term::Const { .. } | Term::NatLit(_) => return term,
             Term::Pi { domain, codomain } => Term::Pi {
                 domain: self.lift(domain, amount, cutoff),
                 codomain: self.lift(codomain, amount, cutoff + 1),
@@ -738,10 +738,13 @@ impl Kernel {
         let p = rec.num_params;
 
         let major = self.force(&args[rec.arity() - 1])?;
-        let ValueKind::Neutral(major) = major.as_ref() else {
-            return Ok(None);
+        let major = match major.as_ref() {
+            ValueKind::Neutral(major) => major.clone(),
+            // Literals only have type `Nat`, whose recursor this then is.
+            ValueKind::Lit(n) => self.nat_constructor(*n),
+            _ => return Ok(None),
         };
-        let Some((ctor, ctor_levels, ctor_args)) = spine_of(major) else {
+        let Some((ctor, ctor_levels, ctor_args)) = spine_of(&major) else {
             return Ok(None);
         };
         let Some(info) = self.constructors.get(ctor) else {
@@ -856,7 +859,7 @@ fn mentions(kernel: &Kernel, term: TermId, name: &str) -> bool {
             continue;
         }
         match kernel.checked_term(id) {
-            Term::Var(_) | Term::Sort(_) => {}
+            Term::Var(_) | Term::Sort(_) | Term::NatLit(_) => {}
             Term::Const { name: other, .. } => {
                 if other == name {
                     return true;

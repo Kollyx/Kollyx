@@ -11,6 +11,8 @@ pub(crate) enum ValueKind {
     Pi(Value, Closure),
     Lam(Value, Closure),
     Neutral(Rc<Neutral>),
+    /// A natural number literal (`Nat.succ` applied `n` times to `Nat.zero`).
+    Lit(u128),
     /// The value of `term` in `env`, computed on first use and then cached.
     /// Only ever produced by [`lazy`] and consumed through [`Kernel::force`],
     /// which never returns this variant.
@@ -216,6 +218,11 @@ impl Kernel {
 
     fn apply_neutral(&self, head: Rc<Neutral>, argument: Value) -> Result<Value, TooDeep> {
         let spine = Rc::new(Neutral::App(head, argument));
+        if !self.nat_ops.is_empty()
+            && let Some(reduced) = self.nat_reduce(&spine)?
+        {
+            return Ok(reduced);
+        }
         if self.quotient
             && let Some(reduced) = self.quot_reduce(&spine)?
         {
@@ -262,9 +269,16 @@ impl Kernel {
                 let env = env.push(value);
                 self.eval(*body, &env, universes)?
             }
+            Term::NatLit(n) => Rc::new(ValueKind::Lit(*n)),
             Term::Const { name, levels } => {
                 let levels = instantiate(levels, universes);
-                match self.globals[name].transparent_body() {
+                // Accelerated operations stay folded until applied (see `nat_reduce`).
+                let body = if self.nat_ops.contains_key(name) {
+                    None
+                } else {
+                    self.globals[name].transparent_body()
+                };
+                match body {
                     Some(body) => self.eval(body, &Env::default(), &Some(levels))?,
                     None => Rc::new(ValueKind::Neutral(Rc::new(Neutral::Const {
                         name: name.clone(),
@@ -302,6 +316,7 @@ impl Kernel {
                 }
             }
             ValueKind::Neutral(neutral) => return self.quote_neutral(neutral, binders),
+            ValueKind::Lit(n) => Term::NatLit(*n),
             ValueKind::Lazy(_) => unreachable!("forced values are never lazy"),
         };
         Ok(self.alloc(term))
@@ -380,10 +395,9 @@ impl Kernel {
             | (ValueKind::Neutral(function), ValueKind::Lam(domain, body)) => {
                 let var = fresh(types.len());
                 let applied_lam = body.apply(self, var.clone())?;
-                let applied_function = Rc::new(ValueKind::Neutral(Rc::new(Neutral::App(
-                    function.clone(),
-                    var,
-                ))));
+                // Applied as evaluation would: the application may now reduce
+                // (a recursor or an accelerated operation receiving its last argument).
+                let applied_function = self.apply_neutral(function.clone(), var)?;
                 types.under(domain.clone(), |types| {
                     self.convert(types, &applied_lam, &applied_function)
                 })
@@ -391,6 +405,13 @@ impl Kernel {
             (ValueKind::Neutral(left), ValueKind::Neutral(right)) => Ok(self
                 .convert_neutral(types, left, right)?
                 || self.proofs_of_same_proposition(types, left, right)?),
+            (ValueKind::Lit(left), ValueKind::Lit(right)) => Ok(left == right),
+            // A literal is `Nat.succ` of the literal below it (or `Nat.zero`).
+            (ValueKind::Lit(n), ValueKind::Neutral(other))
+            | (ValueKind::Neutral(other), ValueKind::Lit(n)) => {
+                let constructor = self.nat_constructor(*n);
+                self.convert_neutral(types, &constructor, other)
+            }
             _ => Ok(false),
         }
     }
@@ -507,8 +528,8 @@ impl Kernel {
     fn is_proposition_step(&self, types: &mut Types<'_>, ty: &Value) -> Result<bool, TooDeep> {
         let ty = self.force(ty)?;
         match ty.as_ref() {
-            // `Sort u : Sort (u + 1)`, never `Prop`; a λ is not a type.
-            ValueKind::Sort(_) | ValueKind::Lam(..) => Ok(false),
+            // `Sort u : Sort (u + 1)`, never `Prop`; a λ or a number is not a type.
+            ValueKind::Sort(_) | ValueKind::Lam(..) | ValueKind::Lit(_) => Ok(false),
             // `Π x : A, B` is a proposition exactly when `B` is (impredicativity).
             ValueKind::Pi(domain, codomain) => {
                 let body = codomain.apply(self, fresh(types.len()))?;

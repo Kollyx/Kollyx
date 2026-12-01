@@ -139,6 +139,7 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `a ≤ b`, `a < b`, `a ≥ b`, `a > b`, `a ≠ b` | Comparisons (ASCII `<=`, `>=`, `!=`). |
 | `P ∧ Q`, `P ∨ Q`, `¬P`, `P ↔ Q` | Connectives (ASCII `/\`, `\/`, `<->`). |
 | `@[simp] claim name: a = b …` | Mark an equation for the `simp` step. |
+| `@[accelerate] define name: Nat -> Nat -> Nat …` | Ask the kernel to compute an operation on `Nat` in binary on literals. The kernel accepts only addition, truncated subtraction, multiplication, power, and the `≤` and equality tests, defined as in the standard library. |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
@@ -329,7 +330,7 @@ claim order: (1 : Int) ≤ 2 { reflexive; }
 
 `a ≤ b` on `Nat` unfolds to `Nat.Le(a, b)` through the instance `Nat.instLE`, so lemmas stated with `Nat.Le` prove statements written with `≤`, and the other way around. The same holds for `Int.Le` and `Rat.Le`.
 
-**Numerals.** With the classes of `std:classes` loaded, `0` is `Zero.zero`, `1` is `One.one`, and any other numeral `n` is `OfNat.ofNat(n)` with `n` in unary. For `Nat`, the instance is the identity, so `3` is `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`. Without the classes, a numeral is that unary `Nat` directly, so `import "std:arith";` is enough for `add(2, 3) = 5`. A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3 = 5` is a statement about naturals and `reflexive` proves it. Write `(2 : Int)` for another type. The statement of a declaration is resolved before its body, so the defaults are fixed before proof steps run.
+**Numerals.** With the classes of `std:classes` loaded, `0` is `Zero.zero`, `1` is `One.one`, and any other numeral `n` is `OfNat.ofNat(n)` with `n` a natural number literal. For `Nat`, the instance is the identity, so `3` is the literal `3`. Without the classes, a numeral is that literal directly, so `import "std:arith";` is enough for `add(2, 3) = 5`. A literal is stored in binary and is definitionally `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`, so `split`, `match`, and recursors see its constructors. Operations marked `@[accelerate]` compute on literals in binary (see [natural number literals](/docs/verification/native-proof-kernel.md#natural-number-literals)), so `decide` proves `(1000 : Nat) * 1000 = 1000000`. Numerals go up to 2¹²⁸ − 1. A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3 = 5` is a statement about naturals and `reflexive` proves it. Write `(2 : Int)` for another type. The statement of a declaration is resolved before its body, so the defaults are fixed before proof steps run.
 
 **Display.** Goals and errors print the same notation: `Nat.succ(Nat.succ(Nat.zero))` and `OfNat.ofNat(Nat, _, 2)` print as `2`, `Add.add(Int, _, a, b)` as `a + b`, and `Not(a = b)` as `a ≠ b`, with parentheses only where precedence needs them:
 

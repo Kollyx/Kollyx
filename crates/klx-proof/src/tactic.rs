@@ -823,7 +823,10 @@ fn app(function: Tm, arg: Tm) -> Tm {
 fn same_head(left: &V, right: &V) -> bool {
     if matches!(
         (&**left, &**right),
-        (Val::Sort(_), Val::Sort(_)) | (Val::Pi(..), Val::Pi(..)) | (Val::Lam(..), Val::Lam(..))
+        (Val::Sort(_), Val::Sort(_))
+            | (Val::Pi(..), Val::Pi(..))
+            | (Val::Lam(..), Val::Lam(..))
+            | (Val::Lit(_), Val::Lit(_))
     ) {
         return true;
     }

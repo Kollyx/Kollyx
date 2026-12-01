@@ -22,11 +22,13 @@ extern crate alloc;
 mod check;
 mod inductive;
 mod level;
+mod nat;
 mod nbe;
 mod quot;
 
 pub use inductive::{ConstructorDecl, ConstructorView, InductiveDecl, InductiveView};
 pub use level::Level;
+pub use nat::{NatOp, NatResult};
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -74,6 +76,9 @@ pub enum Term {
         name: String,
         levels: Vec<Level>,
     },
+    /// The natural number literal `n`: `Nat.succ` applied `n` times to
+    /// `Nat.zero` (see [`Kernel::nat_literals_available`]).
+    NatLit(u128),
 }
 
 /// Default stack, in bytes, that one kernel call may use below its entry point.
@@ -106,6 +111,10 @@ pub struct Kernel {
     max_recursor_arity: usize,
     /// Whether `Quot` and its operations are declared (enables their reduction).
     quotient: bool,
+    /// Definitions computed in binary on literals (see [`Kernel::register_nat_op`]).
+    nat_ops: BTreeMap<String, NatOp>,
+    /// Whether `Nat` has been seen with the shape literals need.
+    nat_ready: Cell<bool>,
     max_depth: usize,
     stack_budget: usize,
     /// Nested kernel steps currently on the stack.
@@ -201,6 +210,8 @@ impl Kernel {
             recursors: BTreeMap::new(),
             max_recursor_arity: 0,
             quotient: false,
+            nat_ops: BTreeMap::new(),
+            nat_ready: Cell::new(false),
             max_depth: DEFAULT_MAX_DEPTH,
             stack_budget: DEFAULT_STACK_BUDGET,
             depth: Cell::new(0),
@@ -254,7 +265,7 @@ impl Kernel {
         let under_binder = |range: usize| range.saturating_sub(1);
         match term {
             Term::Var(index) => index.saturating_add(1),
-            Term::Sort(_) | Term::Const { .. } => 0,
+            Term::Sort(_) | Term::Const { .. } | Term::NatLit(_) => 0,
             Term::Pi { domain, codomain } => child(*domain).max(under_binder(child(*codomain))),
             Term::Lam { domain, body } => child(*domain).max(under_binder(child(*body))),
             Term::App { function, argument } => child(*function).max(child(*argument)),
@@ -436,7 +447,7 @@ impl Kernel {
                 continue;
             }
             match self.checked_term(id) {
-                Term::Var(_) | Term::Sort(_) => {}
+                Term::Var(_) | Term::Sort(_) | Term::NatLit(_) => {}
                 Term::Const { name, .. } => {
                     if let Some(decl) = self.globals.get(name) {
                         axioms.extend(decl.axioms.iter().cloned());
@@ -510,6 +521,13 @@ pub enum ErrorKind {
         name: String,
         reason: String,
     },
+    /// A natural number literal before `Nat` is declared with the expected shape.
+    NatLiteralsUnavailable,
+    /// A definition cannot be registered as an accelerated operation.
+    InvalidNatOperation {
+        name: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -555,6 +573,12 @@ impl fmt::Display for Error {
             )?,
             ErrorKind::InvalidInductive { name, reason } => {
                 write!(f, "invalid inductive `{name}`: {reason}")?
+            }
+            ErrorKind::NatLiteralsUnavailable => f.write_str(
+                "a natural number literal needs `data Nat { zero: Nat; succ(n: Nat): Nat; }`",
+            )?,
+            ErrorKind::InvalidNatOperation { name, reason } => {
+                write!(f, "cannot accelerate `{name}`: {reason}")?
             }
         }
         if !self.context.is_empty() {
@@ -608,6 +632,7 @@ impl fmt::Display for TermDisplay<'_> {
                 show(*value),
                 show(*body)
             ),
+            Some(Term::NatLit(n)) => write!(f, "{n}"),
             Some(Term::Const { name, levels }) => {
                 write!(f, "{name}")?;
                 if let Some((first, rest)) = levels.split_first() {

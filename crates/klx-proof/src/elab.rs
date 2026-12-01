@@ -74,7 +74,7 @@ pub(crate) fn lams(binders: &Telescope, body: Tm) -> Tm {
 pub(crate) fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
     match t {
         Tm::Var(i) if *i >= cutoff => Tm::Var(i + amount),
-        Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => t.clone(),
+        Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) | Tm::Lit(_) => t.clone(),
         Tm::Pi(n, icit, a, b) => Tm::Pi(
             n.clone(),
             *icit,
@@ -101,7 +101,7 @@ pub(crate) fn subst_top(t: &Tm, value: &Tm) -> Tm {
         match t {
             Tm::Var(i) if *i == k => lift(value, k, 0),
             Tm::Var(i) if *i > k => Tm::Var(i - 1),
-            Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => t.clone(),
+            Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) | Tm::Lit(_) => t.clone(),
             Tm::Pi(n, icit, a, b) => Tm::Pi(
                 n.clone(),
                 *icit,
@@ -201,13 +201,17 @@ impl Elab {
                     _ => None,
                 }
             }
+            Tm::Lit(_) => Some(Rc::new(Val::Rigid(
+                crate::engine::Head::Const("Nat".into(), Vec::new()),
+                Vec::new(),
+            ))),
             Tm::Sort(_) | Tm::Pi(..) | Tm::Lam(..) => None,
         }
     }
 
     /// A numeral as the expression it stands for: the notation classes when
     /// they are declared, the unary `Nat` otherwise.
-    fn numeral_expr(&self, n: u32, span: Span) -> Result<Expr, ElabError> {
+    fn numeral_expr(&self, n: u128, span: Span) -> Result<Expr, ElabError> {
         let class = match n {
             0 => "Zero",
             1 => "One",
@@ -426,6 +430,17 @@ impl Elab {
         match e {
             Expr::Num(n, span) => {
                 let e = self.numeral_expr(*n, *span)?;
+                self.infer(ctx, &e)
+            }
+            Expr::NatLit(n, span) => {
+                if self.kernel.nat_literals_available() {
+                    let nat = Rc::new(Val::Rigid(
+                        crate::engine::Head::Const("Nat".into(), Vec::new()),
+                        Vec::new(),
+                    ));
+                    return Ok((Tm::Lit(*n), nat));
+                }
+                let e = crate::syntax::successors(*n, *span);
                 self.infer(ctx, &e)
             }
             Expr::Term(index, span) => {
@@ -1001,6 +1016,19 @@ impl Elab {
                 constructor: None,
             },
         );
+        if d.attributes.iter().any(|a| a == "accelerate") {
+            if d.kind != DeclKind::Def {
+                return Err(ElabError::new(
+                    d.span,
+                    "`@[accelerate]` marks definitions (`define`) of operations on `Nat`",
+                ));
+            }
+            let op = self
+                .kernel
+                .register_nat_op(&d.name)
+                .map_err(|e| ElabError::new(d.span, format!("{e}")))?;
+            self.nat_ops.insert(d.name.clone(), op);
+        }
         if d.attributes.iter().any(|a| a == "simp") {
             if d.kind != DeclKind::Theorem && d.kind != DeclKind::Axiom {
                 return Err(ElabError::new(

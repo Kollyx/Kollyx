@@ -8,7 +8,7 @@ use core::cell::RefCell;
 
 use crate::{
     Error, ErrorKind, Kernel, Level, Term, TermId,
-    nbe::{Closure, Env, TooDeep, Types, Value, ValueKind, fresh, lazy},
+    nbe::{Closure, Env, Neutral, TooDeep, Types, Value, ValueKind, fresh, lazy, neutral},
 };
 
 pub(crate) struct Checker<'a> {
@@ -181,6 +181,15 @@ impl<'a> Checker<'a> {
             }
             Term::Let { ty, value, body } => {
                 self.with_let(ty, value, |checker| checker.infer(body))
+            }
+            Term::NatLit(_) => {
+                if !self.kernel.nat_literals_available() {
+                    return Err(self.error(term, ErrorKind::NatLiteralsUnavailable));
+                }
+                Ok(neutral(Rc::new(Neutral::Const {
+                    name: "Nat".into(),
+                    levels: Rc::from([]),
+                })))
             }
             Term::Const { .. } => unreachable!("constants are inferred in place"),
         }

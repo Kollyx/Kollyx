@@ -56,6 +56,7 @@ instance Bool.decEq(implicit a: Bool, implicit b: Bool): Decidable(a = b) =>
     Decidable.mk(a = b, Bool.beq(a, b), Bool.beq_iff_eq(a, b));
 
 // Natural numbers.
+@[accelerate]
 define Nat.beq: Nat -> Nat -> Bool
     | zero, zero => Bool.true
     | zero, succ(n) => Bool.false

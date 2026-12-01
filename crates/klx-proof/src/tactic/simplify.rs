@@ -30,6 +30,9 @@ impl<'a> Symbol<'a> {
             Val::Sort(_) => Self::Sort,
             Val::Pi(..) => Self::Product,
             Val::Lam(..) => Self::Lambda,
+            // A literal is the constructor it stands for.
+            Val::Lit(0) => Self::Constant(Cow::Borrowed("Nat.zero"), 0),
+            Val::Lit(_) => Self::Constant(Cow::Borrowed("Nat.succ"), 1),
             Val::Flex(..) => return None,
         })
     }

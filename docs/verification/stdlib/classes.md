@@ -35,7 +35,7 @@ Each class `C` has the constructor `C.mk(A, value)` and a projection, such as `A
 
 | Type | Instances | Defined in |
 | --- | --- | --- |
-| `Nat` | `Zero`, `One`, `Add` (`add`), `Mul` (`Nat.mul`), `Sub` (truncated `Nat.sub`), `OfNat` (a numeral is its own unary value), `LE` (`Nat.Le`), `LT` (`Nat.Lt`) | `std:classes` |
+| `Nat` | `Zero`, `One`, `Add` (`add`), `Mul` (`Nat.mul`), `Sub` (truncated `Nat.sub`), `OfNat` (a numeral is its own literal), `LE` (`Nat.Le`), `LT` (`Nat.Lt`) | `std:classes` |
 | `Int` | `CommRing`, and through it the arithmetic classes; `LE` (`Int.Le`), `LT` (`Int.Lt`) | [`std:int_ring`](/docs/verification/stdlib/integers.md) (`Int.commRing`) |
 | `Rat` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat`, `LE` (`Rat.Le`), `LT` (`Rat.Lt`) | `std:rat_ring` |
 | `Real` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat` | `std:real_ring` |

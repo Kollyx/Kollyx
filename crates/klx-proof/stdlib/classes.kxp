@@ -16,7 +16,7 @@ class OfNat levels(u)(A: Type[u]) { ofNat: Nat -> A; }
 class LE levels(u)(A: Type[u]) { le: A -> A -> Prop; }
 class LT levels(u)(A: Type[u]) { lt: A -> A -> Prop; }
 
-// The natural numbers. Numerals are their own unary value: `3` is `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`.
+// The natural numbers. A numeral is its own literal: `3` is definitionally `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`.
 instance Nat.instZero: Zero(Nat) => Zero.mk(Nat, Nat.zero);
 instance Nat.instOne: One(Nat) => One.mk(Nat, Nat.one);
 instance Nat.instAdd: Add(Nat) => Add.mk(Nat, add);

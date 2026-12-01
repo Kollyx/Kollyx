@@ -912,9 +912,8 @@ pub(crate) fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Ex
         | Expr::Sort(..)
         | Expr::Hole(..)
         | Expr::Num(..)
-        | Expr::Term(..) => {
-            e.clone()
-        }
+        | Expr::NatLit(..)
+        | Expr::Term(..) => e.clone(),
         Expr::App(head, args, s) => Expr::App(
             Box::new(map(head, bound, f)),
             args.iter().map(|a| map(a, bound, f)).collect(),
