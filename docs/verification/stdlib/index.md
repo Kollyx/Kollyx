@@ -55,43 +55,43 @@ all ─┬─ core ─┬─ logic ── eq
 
 ## Modules
 
-| Module              | Page                            | Contents                                                                                       |
-| ------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `std:eq`          | [eq.md](eq.md)                   | The equality type `Eq` and the `a = b` notation.                                           |
-| `std:nat`         | [nat.md](nat.md)                 | The natural numbers `Nat`.                                                                   |
-| `std:arith`       | [arith.md](arith.md)             | Addition on `Nat` and its first lemmas.                                                      |
-| `std:logic`       | [logic.md](logic.md)             | `True`, `False`, `And`, `Or`, `Exists`, `Not`, `Iff`, and the congruence lemmas. |
-| `std:classical`   | [classical.md](classical.md)     | The excluded middle and the classical reasoning built on it.                                   |
-| `std:function`    | [function.md](function.md)       | Identity, composition, injective, surjective, and bijective functions.                         |
-| `std:products`    | [products.md](products.md)       | `Unit`, `Empty`, `Prod`, `Sum`, `Sigma`, and `Subtype`.                            |
-| `std:naturals`    | [naturals.md](naturals.md)       | `Bool`, arithmetic, powers, subtraction, and the algebra of `Nat`.                         |
-| `std:bool`        | [bool.md](bool.md)               | Boolean operations, their laws, and the bridge to `Prop`.                                      |
-| `std:order`       | [order.md](order.md)             | The total order on `Nat`, `max`, `min`, and strong induction.                                  |
-| `std:divisibility` | [divisibility.md](divisibility.md) | Divisibility, parity, and primes.                                                           |
-| `std:integers`    | [integers.md](integers.md)       | The integers `Int`.                                                                          |
-| `std:rationals`   | [rationals.md](rationals.md)     | The rationals `Rat`.                                                                         |
-| `std:collections` | [collections.md](collections.md) | `Option`, `List`, `Fin`, and `Array`.                                                  |
-| `std:lists`       | [lists.md](lists.md)             | Reversal, membership, sums, `filter`, `take`, and `drop`.                                      |
-| `std:relations`   | [relations.md](relations.md)     | Properties of relations, equivalences, and the reflexive-transitive closure.                   |
-| `std:wellfounded` | [wellfounded.md](wellfounded.md) | Accessibility and well-founded induction and recursion. |
-| `std:algebra`     | [algebra.md](algebra.md)         | Monoids, groups, rings, fields, and modules.                                                   |
-| `std:groups`      | [groups.md](groups.md)           | Group and ring theory, semirings, and homomorphisms.                                           |
-| `std:classes`     | [classes.md](classes.md)         | Notation classes (`+`, `*`, `-`, `0`, `1`, numerals), `Nat` instances, and `CommRing`.          |
-| `std:decidable`   | [decidable.md](decidable.md)     | The `Decidable` class behind `decide`, for connectives, booleans, and naturals.               |
-| `std:int_ring` | [integers.md](integers.md) | Integer ring laws, and the instance `Int.commRing`. |
-| `std:ring`        | [ring.md](ring.md)               | Ring normalization by reflection, behind the `ring` and `omega` steps.                         |
-| `std:rat_ring` | [rationals.md](rationals.md) | Ring laws and congruence for rational fractions. |
-| `std:rat_value` | [Rational values](rationals.md#rational-values) | Quotient ring of rational fractions. |
-| `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds. |
-| `std:sets`        | [sets.md](sets.md)               | Predicate sets, finite sets, and orders.                                                       |
-| `std:real`        | [real.md](real.md)               | Cauchy reals as certified expressions.                                                         |
-| `std:real_ring`, `std:real_value` | [Ring laws](real.md#ring-laws) | Cauchy equivalence and arithmetic on real values. |
-| `std:analysis`    | [analysis.md](analysis.md)       | Constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), constant sequences, and Cauchy lemmas. |
-| `std:linalg`      | [linalg.md](linalg.md)           | Vectors, matrices, and vector spaces.                                                          |
-| `std:quot` | [quot.md](quot.md) | Quotient computation, induction, and `funext`. |
-| `std:extensionality` | [extensionality.md](extensionality.md) | `propext`, `funext`, and equality of sets.                                              |
-| `std:core`        | [core.md](core.md)               | The axiom-free bundle for everyday use.                                                        |
-| `std:all`         | [all.md](all.md)                 | Every module, including `std:classical` and `std:extensionality`.                            |
+| Module                                 | Page                                               | Contents                                                                                                  |
+| -------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `std:eq`                             | [eq.md](eq.md)                                      | The equality type `Eq` and the `a = b` notation.                                                      |
+| `std:nat`                            | [nat.md](nat.md)                                    | The natural numbers `Nat`.                                                                              |
+| `std:arith`                          | [arith.md](arith.md)                                | Addition on `Nat` and its first lemmas.                                                                 |
+| `std:logic`                          | [logic.md](logic.md)                                | `True`, `False`, `And`, `Or`, `Exists`, `Not`, `Iff`, and the congruence lemmas.            |
+| `std:classical`                      | [classical.md](classical.md)                        | The excluded middle and the classical reasoning built on it.                                              |
+| `std:function`                       | [function.md](function.md)                          | Identity, composition, injective, surjective, and bijective functions.                                    |
+| `std:products`                       | [products.md](products.md)                          | `Unit`, `Empty`, `Prod`, `Sum`, `Sigma`, and `Subtype`.                                       |
+| `std:naturals`                       | [naturals.md](naturals.md)                          | `Bool`, arithmetic, powers, subtraction, and the algebra of `Nat`.                                    |
+| `std:bool`                           | [bool.md](bool.md)                                  | Boolean operations, their laws, and the bridge to `Prop`.                                               |
+| `std:order`                          | [order.md](order.md)                                | The total order on `Nat`, `max`, `min`, and strong induction.                                       |
+| `std:divisibility`                   | [divisibility.md](divisibility.md)                  | Divisibility, parity, and primes.                                                                         |
+| `std:integers`                       | [integers.md](integers.md)                          | The integers `Int`.                                                                                     |
+| `std:rationals`                      | [rationals.md](rationals.md)                        | The rationals `Rat`.                                                                                    |
+| `std:collections`                    | [collections.md](collections.md)                    | `Option`, `List`, `Fin`, and `Array`.                                                             |
+| `std:lists`                          | [lists.md](lists.md)                                | Reversal, membership, sums, `filter`, `take`, and `drop`.                                           |
+| `std:relations`                      | [relations.md](relations.md)                        | Properties of relations, equivalences, and the reflexive-transitive closure.                              |
+| `std:wellfounded`                    | [wellfounded.md](wellfounded.md)                    | Accessibility and well-founded induction and recursion.                                                   |
+| `std:algebra`                        | [algebra.md](algebra.md)                            | Monoids, groups, rings, fields, and modules.                                                              |
+| `std:groups`                         | [groups.md](groups.md)                              | Group and ring theory, semirings, and homomorphisms.                                                      |
+| `std:classes`                        | [classes.md](classes.md)                            | Notation classes (`+`, `*`, `-`, `0`, `1`, numerals), `Nat` instances, and `CommRing`.      |
+| `std:decidable`                      | [decidable.md](decidable.md)                        | The `Decidable` class behind `decide`, for connectives, booleans, and naturals.                       |
+| `std:int_ring`                       | [integers.md](integers.md)                          | Integer ring laws, and the instance `Int.commRing`.                                                     |
+| `std:ring`                           | [ring.md](ring.md)                                  | Ring normalization by reflection, behind the `ring` and `omega` steps.                                |
+| `std:rat_ring`                       | [rationals.md](rationals.md)                        | Ring laws and congruence for rational fractions.                                                          |
+| `std:rat_value`                      | [Rational values](rationals.md#rational-values)     | Quotient ring of rational fractions.                                                                      |
+| `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds.                                                                   |
+| `std:sets`                           | [sets.md](sets.md)                                  | Predicate sets, finite sets, and orders.                                                                  |
+| `std:real`                           | [real.md](real.md)                                  | Cauchy reals as certified expressions.                                                                    |
+| `std:real_ring`, `std:real_value`  | [Ring laws](real.md#ring-laws)                      | Cauchy equivalence and arithmetic on real values.                                                         |
+| `std:analysis`                       | [analysis.md](analysis.md)                          | Constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), constant sequences, and Cauchy lemmas. |
+| `std:linalg`                         | [linalg.md](linalg.md)                              | Vectors, matrices, and vector spaces.                                                                     |
+| `std:quot`                           | [quot.md](quot.md)                                  | Quotient computation, induction, and `funext`.                                                          |
+| `std:extensionality`                 | [extensionality.md](extensionality.md)              | `propext`, `funext`, and equality of sets.                                                            |
+| `std:core`                           | [core.md](core.md)                                  | The axiom-free bundle for everyday use.                                                                   |
+| `std:all`                            | [all.md](all.md)                                    | Every module, including `std:classical` and `std:extensionality`.                                     |
 
 ## Naming conventions
 
@@ -105,11 +105,11 @@ all ─┬─ core ─┬─ logic ── eq
 
 The kernel's `=` is the right equality for `Nat`, `Int`, `List`, and other inductive values with a unique representation. Some types instead provide their own equivalence, because equal values can have different representations or because equality of functions is not provable without an extensionality axiom:
 
-| Type                | Use                                      |
-| ------------------- | ---------------------------------------- |
-| `Rat`             | `Rat.Equiv` on fractions, or `=` on `Rat.Value` |
-| `Real`            | `Real.Equiv` on expressions, or `=` on `Real.Value` |
+| Type                | Use                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| `Rat`             | `Rat.Equiv` on fractions, or `=` on `Rat.Value`                                |
+| `Real`            | `Real.Equiv` on expressions, or `=` on `Real.Value`                            |
 | `Set(A)`          | `Set.Equiv` (same members), or `=` through `Set.ext` in `std:extensionality` |
-| `FinSet(A)`       | `FinSet.Equiv` (same members)          |
-| `Vector(A, n)`    | `Vector.Equiv` (pointwise)             |
-| `Matrix(A, r, c)` | `Matrix.Equiv` (pointwise)             |
+| `FinSet(A)`       | `FinSet.Equiv` (same members)                                                      |
+| `Vector(A, n)`    | `Vector.Equiv` (pointwise)                                                         |
+| `Matrix(A, r, c)` | `Matrix.Equiv` (pointwise)                                                         |
