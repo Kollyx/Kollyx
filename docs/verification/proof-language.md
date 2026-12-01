@@ -63,7 +63,7 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `simplify h, j;` | Reapply the listed equations until no rule changes the goal, then try reflexivity. |
 | `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
 | `split n generalizing a, h { ... }` | Induction whose hypotheses quantify over `a` and `h`. See [Automation](#automation). |
-| `cases h { case left(p) { ... } }` | Case analysis on a hypothesis or variable: the same step as `split`, read as cases. |
+| `cases h { case left(p) { ... } }` | Case analysis on a hypothesis or variable: the same step as `split` (also written `induction`), read as cases. |
 | `decide;` | Prove a decidable proposition by computation. |
 | `simp;`, `simp [h, lemma];` | Rewrite with every `@[simp]` lemma and the listed rules until nothing changes, then try reflexivity. |
 
@@ -127,7 +127,7 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 
 | Form | Meaning |
 | --- | --- |
-| `data Nat { zero: Nat; succ(n: Nat): Nat; }` | Define an inductive family and generate its recursor. Constructors are qualified, such as `Nat.succ`. The type defaults to `Type`. |
+| `data Nat { zero: Nat; succ(n: Nat): Nat; }` | Define an inductive family (also written `inductive Nat { ... }`) and generate its recursor. Constructors are qualified, such as `Nat.succ`. The type defaults to `Type`. |
 | `define name(x: A): T => term;` | Define a transparent constant. |
 | `define name: A -> B -> C \| p, q => term \| …;` | Define a function by pattern matching and structural recursion. See [Definitions by equations](#definitions-by-equations). `claim` accepts equations too. |
 | `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |

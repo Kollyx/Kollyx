@@ -759,7 +759,7 @@ impl Parser {
             Tok::Ident(w) if w == "define" => DeclKind::Def,
             Tok::Ident(w) if w == "claim" => DeclKind::Theorem,
             Tok::Ident(w) if w == "assume" => DeclKind::Axiom,
-            Tok::Ident(w) if w == "data" => DeclKind::Inductive,
+            Tok::Ident(w) if w == "data" || w == "inductive" => DeclKind::Inductive,
             Tok::Ident(w) if w == "primitive" => DeclKind::Primitive,
             Tok::Ident(w) if w == "instance" => DeclKind::Def,
             Tok::Ident(w) if w == "structure" || w == "class" => {
@@ -772,7 +772,7 @@ impl Parser {
             _ => {
                 return Err(ElabError::new(
                     start,
-                    "expected a declaration (`data`, `structure`, `class`, `define`, `instance`, `claim`, \
+                    "expected a declaration (`data`, `inductive`, `structure`, `class`, `define`, `instance`, `claim`, \
                      `assume`, or `primitive`)",
                 ));
             }
@@ -1549,7 +1549,7 @@ impl Parser {
                     Tactic::Simplify(rules, span)
                 }
             }
-            "split" | "cases" => {
+            "split" | "cases" | "induction" => {
                 let (var, var_span) = self.ident(&format!("a variable after `{name}`"))?;
                 let mut generalizing = Vec::new();
                 if self.keyword("generalizing") {

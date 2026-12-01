@@ -1687,3 +1687,52 @@ claim dead_derive(P: Prop): P -> P {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_inductive_and_induction_tactic_check_structural_recursion() {
+    let tmp = fresh_tmp("klx_cli_inductive_kw");
+    let file = tmp.join("ind.kxp");
+
+    fs::write(
+        &file,
+        r#"import "std:core";
+
+inductive MyNat: Type {
+    zero: MyNat;
+    succ(n: MyNat): MyNat;
+}
+
+define plus: MyNat -> MyNat -> MyNat
+    | MyNat.zero, m => m
+    | MyNat.succ(k), m => MyNat.succ(plus(k, m));
+
+claim plus_zero_right(n: MyNat): plus(n, MyNat.zero) = n {
+    induction n {
+        case zero {
+            reflexive;
+        }
+        case succ(k, ih) {
+            rewrite ih;
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "ind.kxp"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "kollyx prove with inductive/induction failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("MyNat") && stdout.contains("plus_zero_right"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
