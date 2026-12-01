@@ -1,0 +1,49 @@
+import "std:collections";
+
+define plus: Nat -> Nat -> Nat
+    | m, zero => m
+    | m, succ(n) => Nat.succ(plus(m, n));
+
+claim plus_two_three: plus(Nat.two, Nat.succ(Nat.two)) = Nat.succ(Nat.succ(Nat.succ(Nat.two))) { reflexive; }
+
+// Recursion on the first argument, with the second generalized.
+define times: Nat -> Nat -> Nat
+    | zero, n => Nat.zero
+    | succ(m), n => plus(times(m, n), n);
+
+claim times_two_three: times(Nat.two, Nat.succ(Nat.two)) = plus(Nat.succ(Nat.two), Nat.succ(Nat.two)) { reflexive; }
+
+// Nested patterns and wildcards, without recursion.
+define isTwo: Nat -> Bool
+    | succ(succ(zero)) => Bool.true
+    | _ => Bool.false;
+
+claim two_is_two: isTwo(Nat.two) = Bool.true { reflexive; }
+claim three_is_not: isTwo(Nat.succ(Nat.two)) = Bool.false { reflexive; }
+
+// Parameters before the colon, and constructors with parameters.
+define len levels(u)(implicit A: Type[u]): List(A) -> Nat
+    | nil => Nat.zero
+    | cons(head, tail) => Nat.succ(len(tail));
+
+define mapList levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B): List(A) -> List(B)
+    | nil => List.nil(B)
+    | cons(x, xs) => List.cons(B, f(x), mapList(f, xs));
+
+claim len_map(xs: List(Nat)): len(mapList(Nat.succ, xs)) = len(xs) {
+    split xs {
+        case nil { reflexive; }
+        case cons(h, t, ih) { rewrite ih; }
+    }
+}
+
+// Two arguments matched together.
+define both: Bool -> Bool -> Bool
+    | true, true => Bool.true
+    | _, _ => Bool.false;
+claim both_tf: both(Bool.true, Bool.false) = Bool.false { reflexive; }
+
+// Theorems by equations: proof by structural induction.
+claim plus_zero_left: given(n: Nat) -> plus(Nat.zero, n) = n
+    | zero => Eq.refl(Nat.zero)
+    | succ(k) => congr_succ(plus_zero_left(k));

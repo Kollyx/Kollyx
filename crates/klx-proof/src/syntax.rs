@@ -185,6 +185,32 @@ pub struct Constructor {
     pub span: Span,
 }
 
+/// A pattern on the left of an equation: `_`, a variable, or a constructor
+/// applied to patterns. A bare name is a constructor when the matched type
+/// has a constructor of that name, and a variable otherwise.
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    Wild(Span),
+    Name(String, Span),
+    Ctor(String, Vec<Pattern>, Span),
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Wild(s) | Pattern::Name(_, s) | Pattern::Ctor(_, _, s) => *s,
+        }
+    }
+}
+
+/// `| patterns => body` in a definition by equations.
+#[derive(Clone, Debug)]
+pub struct Equation {
+    pub patterns: Vec<Pattern>,
+    pub body: Expr,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct Decl {
     pub kind: DeclKind,
@@ -194,6 +220,8 @@ pub struct Decl {
     pub ty: Expr,
     pub body: Option<Expr>,
     pub constructors: Vec<Constructor>,
+    /// Equations of a definition by pattern matching; empty otherwise.
+    pub equations: Vec<Equation>,
     pub span: Span,
 }
 
@@ -218,6 +246,7 @@ enum Tok {
     Eq,
     Plus,
     Semicolon,
+    Bar,
     Eof,
 }
 
@@ -305,6 +334,7 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             ',' => (Tok::Comma, 1),
             '+' => (Tok::Plus, 1),
             ';' => (Tok::Semicolon, 1),
+            '|' => (Tok::Bar, 1),
             ':' => (Tok::Colon, 1),
             '=' if at(i + 1) == Some('>') => (Tok::FatArrow, 2),
             '=' => (Tok::Eq, 1),
@@ -554,6 +584,7 @@ impl Parser {
                 ty: Expr::Sort(LevelExpr::Num(0), start),
                 body: None,
                 constructors: Vec::new(),
+                equations: Vec::new(),
                 span: start.to(self.prev_span()),
             });
         }
@@ -591,8 +622,38 @@ impl Parser {
                 )
             }
             DeclKind::Primitive => unreachable!("handled above"),
+            DeclKind::Def | DeclKind::Theorem if self.peek() == &Tok::Bar => {
+                let mut equations = Vec::new();
+                while self.peek() == &Tok::Bar {
+                    let eq_start = self.bump();
+                    let mut patterns = alloc::vec![self.pattern()?];
+                    while self.eat(&Tok::Comma) {
+                        patterns.push(self.pattern()?);
+                    }
+                    self.expect(Tok::FatArrow, "`=>` after the patterns")?;
+                    let body = self.expr()?;
+                    let span = eq_start.to(body.span());
+                    equations.push(Equation {
+                        patterns,
+                        body,
+                        span,
+                    });
+                }
+                self.expect(Tok::Semicolon, "`;` after the last equation")?;
+                return Ok(Decl {
+                    kind,
+                    name,
+                    universe_params,
+                    binders,
+                    ty,
+                    body: None,
+                    constructors: Vec::new(),
+                    equations,
+                    span: start.to(self.prev_span()),
+                });
+            }
             DeclKind::Def | DeclKind::Theorem => {
-                self.expect(Tok::FatArrow, "`=>` and a body")?;
+                self.expect(Tok::FatArrow, "`=>`, or `|` and equations, after the type")?;
                 let body = self.expr()?;
                 self.expect(Tok::Semicolon, "`;` after the declaration body")?;
                 (Some(body), Vec::new())
@@ -606,8 +667,22 @@ impl Parser {
             ty,
             body,
             constructors,
+            equations: Vec::new(),
             span: start.to(self.prev_span()),
         })
+    }
+
+    /// `_`, `name`, or `Name(pattern, …)`.
+    fn pattern(&mut self) -> Result<Pattern, ElabError> {
+        if self.peek() == &Tok::Underscore {
+            return Ok(Pattern::Wild(self.bump()));
+        }
+        let (name, span) = self.ident("a pattern (`_`, a variable, or a constructor)")?;
+        if !self.eat(&Tok::LParen) {
+            return Ok(Pattern::Name(name, span));
+        }
+        let args = self.list(Tok::RParen, "`,` or `)` after a pattern", |p| p.pattern())?;
+        Ok(Pattern::Ctor(name, args, span.to(self.prev_span())))
     }
 
     fn constructors(&mut self, family: &str) -> Result<Vec<Constructor>, ElabError> {

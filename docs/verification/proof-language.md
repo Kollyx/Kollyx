@@ -125,6 +125,7 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | --- | --- |
 | `data Nat { zero: Nat; succ(n: Nat): Nat; }` | Define an inductive family and generate its recursor. Constructors are qualified, such as `Nat.succ`. The type defaults to `Type`. |
 | `define name(x: A): T => term;` | Define a transparent constant. |
+| `define name: A -> B -> C \| p, q => term \| …;` | Define a function by pattern matching and structural recursion. See [Definitions by equations](#definitions-by-equations). `claim` accepts equations too. |
 | `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
@@ -140,6 +141,67 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `// comment` or `/* comment */` | Write a line comment or a nestable block comment. |
 
 Earlier `.kxp` files need to be migrated to this grammar. The `.klx` build language continues to use its own grammar.
+
+## Definitions by equations
+
+A `define` or `claim` can list equations instead of a single body. Each equation starts with `|`, gives one pattern per argument, and ends with `=>` and the value for that case. A `;` ends the last equation.
+
+```kxp
+import "std:collections";
+
+define plus: Nat -> Nat -> Nat
+    | m, zero => m
+    | m, succ(n) => Nat.succ(plus(m, n));
+
+define times: Nat -> Nat -> Nat
+    | zero, n => Nat.zero
+    | succ(m), n => plus(times(m, n), n);
+
+define isTwo: Nat -> Bool
+    | succ(succ(zero)) => Bool.true
+    | _ => Bool.false;
+
+claim two_times_two: times(Nat.two, Nat.two) = plus(Nat.two, Nat.two) { reflexive; }
+claim two_is_two: isTwo(Nat.two) = Bool.true { reflexive; }
+```
+
+**Patterns.** A pattern is `_`, a variable, or a constructor applied to patterns. Constructors are written unqualified (`succ(n)`, `nil`) or qualified (`Nat.succ(n)`). A bare name is a constructor when the argument's type has a constructor with that name, and a variable otherwise. Constructor patterns list the constructor's fields only, without its parameters: `cons(head, tail)` for `List.cons(A, head, tail)`. Patterns nest, as in `succ(succ(zero))`, and a variable may appear only once per equation.
+
+**Arguments.** The equations match the first explicit arguments of the declared type, one column per pattern. Parameters written before `:` are fixed: they are in scope in every equation and are not matched.
+
+```kxp
+import "std:collections";
+
+define len levels(u)(implicit A: Type[u]): List(A) -> Nat
+    | nil => Nat.zero
+    | cons(head, tail) => Nat.succ(len(tail));
+
+define mapList levels(u, v)(implicit A: Type[u], implicit B: Type[v], f: A -> B): List(A) -> List(B)
+    | nil => List.nil(B)
+    | cons(x, xs) => List.cons(B, f(x), mapList(f, xs));
+```
+
+**Order and coverage.** The first equation that matches wins, so a later equation may use `_` for what the earlier ones left. The elaborator reports a case that no equation covers (`none matches Nat.succ here`) and an equation that can never be reached (`this equation is never used`).
+
+**Structural recursion.** A definition can call itself on a structurally smaller argument. Each recursive call must pass, at one argument position, a variable bound by a recursive field of the constructor matched there, such as `n` in `succ(n)` or `tail` in `cons(head, tail)`, and must pass the arguments before that position unchanged. Arguments after it may change: `times` above recurses on its first argument while keeping `n`. The elaborator picks the first argument position that satisfies every call. Recursion through a nested pattern (`succ(succ(n)) => f(n)`) or on a value that is not a field is rejected. For such definitions, use `WellFounded.fix` and `WellFounded.measure` from [`std:wellfounded`](stdlib/wellfounded.md).
+
+**Proofs by equations.** In a `claim`, the equations are a proof by cases, and a recursive call is the induction hypothesis:
+
+```kxp
+import "std:arith";
+
+claim zero_plus: given(n: Nat) -> add(Nat.zero, n) = n
+    | zero => Eq.refl(Nat.zero)
+    | succ(k) => congr_succ(zero_plus(k));
+```
+
+**What it compiles to.** The equations become an ordinary term before elaboration, and the elaborator and the kernel check that term as usual. Matching on an argument becomes a call of its type's recursor, `I.rec(fn(fields, hypotheses) => …, x)`, with the motive inferred from the expected type. In the recursive split, the arguments after the recursion argument are bound inside each case, so each induction hypothesis is a function of them, and a recursive call becomes that hypothesis applied to its later arguments. `plus` above compiles to:
+
+```text
+fn(m, x) => Nat.rec(m, fn(n, ih_n) => Nat.succ(ih_n), x)
+```
+
+Because the result is built from recursors, a definition by equations computes by ι-reduction, so `reflexive` proves `plus(Nat.two, Nat.one) = Nat.succ(Nat.two)`. Its equations hold definitionally on constructors. Equations on indexed families (such as `Fin(n)` or vectors) may need the motive written by hand when a case changes an index.
 
 ## What the elaborator infers
 
@@ -165,6 +227,6 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 
 - Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.
 - `rewrite` works on the goal. `split` keeps the surrounding context and does not generalize hypotheses that depend on the variable being eliminated.
-- User-defined notation, pattern matching in terms, local definitions, structures, and type classes are outside the current grammar.
+- Pattern matching works in definitions by equations, with structural recursion. `match` expressions inside terms, recursion through nested patterns, well-founded recursion by equations, user-defined notation, local definitions, structures, and type classes are outside the current grammar.
 - The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.

@@ -726,7 +726,12 @@ impl Elab {
         let mut ctx = Ctx::new();
         let telescope = self.binders(&mut ctx, &d.binders)?;
         let (ret, _) = self.check_type(&mut ctx, &d.ty)?;
-        let body = match &d.body {
+        let compiled = if d.equations.is_empty() {
+            None
+        } else {
+            Some(self.compile_equations(&ctx, d, &ret)?)
+        };
+        let body = match compiled.as_ref().or(d.body.as_ref()) {
             Some(body) => {
                 let ret_v = self.eval_in(&ctx, &ret);
                 Some((self.check(&mut ctx, body, &ret_v)?, body.span()))
