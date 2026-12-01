@@ -88,6 +88,12 @@ pub enum Tactic {
     },
     /// `focus { ... }`: solve the current goal and its subgoals in a block.
     Focus(Vec<Tactic>, Span),
+    /// `choose { ... } or { ... }`: try complete proofs of the current goal.
+    Choose(Vec<Vec<Tactic>>, Span),
+    /// `chain { to b => h; to c { ... } }`: compose equalities from the goal's left side.
+    Chain(Vec<ChainStep>, Span),
+    /// `contradict;`: derive the goal from contradictory hypotheses.
+    Contradict(Span),
     /// `rewrite h, reverse h';`: rewrite with equations, then try reflexivity.
     Rw(Vec<RwRule>, Span),
     /// `simplify h, j;`: repeatedly apply the listed equations.
@@ -99,6 +105,12 @@ pub enum Tactic {
         cases: Vec<Case>,
         span: Span,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct ChainStep {
+    pub endpoint: Expr,
+    pub proof: Expr,
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +140,9 @@ impl Tactic {
             | Tactic::Construct(s)
             | Tactic::Reshape(_, s)
             | Tactic::Focus(_, s)
+            | Tactic::Choose(_, s)
+            | Tactic::Chain(_, s)
+            | Tactic::Contradict(s)
             | Tactic::Derive { span: s, .. }
             | Tactic::Rw(_, s)
             | Tactic::Simplify(_, s)
@@ -895,19 +910,10 @@ impl Parser {
                 let (name, _) = self.ident("a name after `derive`")?;
                 self.expect(Tok::Colon, "`:` and the intermediate statement")?;
                 let ty = self.expr()?;
-                let body_start = self.span();
-                let proof = if self.peek() == &Tok::LBrace {
-                    let steps = self.proof_block()?;
-                    Expr::By(steps, body_start.to(self.prev_span()))
-                } else {
-                    self.expect(
-                        Tok::FatArrow,
-                        "`=>` or a proof block after the intermediate statement",
-                    )?;
-                    let proof = self.expr()?;
-                    self.expect(Tok::Semicolon, "`;` after the intermediate proof")?;
-                    proof
-                };
+                let proof = self.proof_evidence(
+                    "`=>` or a proof block after the intermediate statement",
+                    "`;` after the intermediate proof",
+                )?;
                 Tactic::Derive {
                     name,
                     ty,
@@ -918,6 +924,51 @@ impl Parser {
             "focus" => {
                 let steps = self.proof_block()?;
                 Tactic::Focus(steps, start.to(self.prev_span()))
+            }
+            "choose" => {
+                let mut branches = alloc::vec![self.proof_block()?];
+                if !self.keyword("or") {
+                    return Err(ElabError::new(
+                        self.span(),
+                        "expected `or` and another `choose` branch",
+                    ));
+                }
+                loop {
+                    branches.push(self.proof_block()?);
+                    if !self.keyword("or") {
+                        break;
+                    }
+                }
+                Tactic::Choose(branches, start.to(self.prev_span()))
+            }
+            "chain" => {
+                self.expect(Tok::LBrace, "`{` and the equality steps")?;
+                let mut links = Vec::new();
+                while !self.eat(&Tok::RBrace) {
+                    if !self.keyword("to") {
+                        return Err(ElabError::new(
+                            self.span(),
+                            "expected `to` or `}` in `chain`",
+                        ));
+                    }
+                    let endpoint = self.expr()?;
+                    let proof = self.proof_evidence(
+                        "`=>` or a proof block after the endpoint",
+                        "`;` after the equality proof",
+                    )?;
+                    links.push(ChainStep { endpoint, proof });
+                }
+                if links.is_empty() {
+                    return Err(ElabError::new(
+                        start,
+                        "`chain` needs at least one `to` step",
+                    ));
+                }
+                Tactic::Chain(links, start.to(self.prev_span()))
+            }
+            "contradict" => {
+                let end = self.expect(Tok::Semicolon, "`;` after `contradict`")?;
+                Tactic::Contradict(start.to(end))
             }
             "rewrite" | "simplify" => {
                 let rules = self.list(Tok::Semicolon, "`,` or `;` after a rewrite rule", |p| {
@@ -961,6 +1012,18 @@ impl Parser {
                 ));
             }
         })
+    }
+
+    fn proof_evidence(&mut self, statement: &str, evidence: &str) -> Result<Expr, ElabError> {
+        if self.peek() == &Tok::LBrace {
+            let start = self.span();
+            let steps = self.proof_block()?;
+            return Ok(Expr::By(steps, start.to(self.prev_span())));
+        }
+        self.expect(Tok::FatArrow, statement)?;
+        let proof = self.expr()?;
+        self.expect(Tok::Semicolon, evidence)?;
+        Ok(proof)
     }
 
     fn cases(&mut self) -> Result<Vec<Case>, ElabError> {

@@ -43,7 +43,7 @@ Imports starting with `std:` load modules embedded in Kollyx. For example, `impo
 
 ## Proof steps
 
-A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to put the same steps inside an expression with a known expected type. Semicolons terminate individual steps. Braces delimit `split` and `case` blocks, and indentation is optional.
+A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to put the same steps inside an expression with a known expected type. Semicolons terminate simple steps. Braces delimit proof blocks, and indentation is optional.
 
 | Step | Effect |
 | --- | --- |
@@ -56,6 +56,9 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `reshape T;` | Change the written goal to a definitionally equal type. |
 | `derive h: P { ... }` | Prove an intermediate statement and bind the checked proof as `h` in the following steps. Use `derive h: P => term;` to supply a proof term. Its unresolved holes are queued before the continuation. |
 | `focus { ... }` | Solve the current goal and its subgoals inside the block, then resume the remaining goals. |
+| `choose { ... } or { ... }` | Run the branches in order and keep the first one that completely solves the current goal. |
+| `chain { to b => h; to c { ... } }` | Start at the left side of an equality and prove each link up to its right side. |
+| `contradict;` | Close the goal using a local proof of `False` or a hypothesis that yields `False` when applied to another hypothesis. |
 | `rewrite h, reverse j;` | Rewrite the first matching occurrence for each rule, in order. `reverse` uses the equality from right to left. The step then tries reflexivity. |
 | `simplify h, j;` | Reapply the listed equations until no rule changes the goal, then try reflexivity. |
 | `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
@@ -92,6 +95,27 @@ claim add_zero_both(n: Nat): Both(add(n, Nat.zero) = n, n = add(n, Nat.zero)) {
     construct;
     focus { recall; }
     focus { conclude eq_symm(normalized); }
+}
+```
+
+## Equality chains and alternative proofs
+
+In `chain`, each `to` step proves equality from the preceding term to the stated endpoint. Supply a proof term with `=>` or a block of steps in braces. The final endpoint must be definitionally equal to the right side of the goal. Multiple links use `Eq.trans`, which `std:logic` provides. An explicit `_` in a link proof leaves a subgoal for the next proof step.
+
+`choose` restores the goal and its metavariables when a branch fails or leaves unfinished subgoals. Follow it with more steps when the surrounding proof has other goals. `contradict` uses `False.rec` from `std:logic` and works for proposition and data goals. A pair of hypotheses `h: P` and `k: Not(P)` supplies `False` by application.
+
+```kxp
+import "std:naturals";
+
+claim reorder_sum(m: Nat, n: Nat): add(m, add(n, Nat.zero)) = add(n, m) {
+    chain {
+        to add(m, n) => congrArg(fn(k: Nat) => add(m, k), add_zero(n));
+        to add(n, m) { conclude Nat.add_comm(m, n); }
+    }
+}
+
+claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
+    choose { recall; } or { contradict; }
 }
 ```
 

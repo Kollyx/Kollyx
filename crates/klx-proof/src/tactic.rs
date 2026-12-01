@@ -1,5 +1,6 @@
 //! Tactics build proof terms by assigning metavariables in their local contexts.
 
+mod reasoning;
 mod simplify;
 
 use alloc::{
@@ -96,6 +97,9 @@ impl Elab {
                     .intermediate(&mut ctx, &target, name, ty, proof)
                     .and_then(|term| self.assign_goal(&ctx, id, &term, span)),
                 Tactic::Focus(steps, _) => self.finish_tactics(id, steps, span),
+                Tactic::Choose(branches, _) => self.choose(id, branches, span),
+                Tactic::Chain(steps, _) => self.chain(&mut ctx, id, &target, steps, span),
+                Tactic::Contradict(_) => self.contradict(&mut ctx, id, &target, span),
                 Tactic::Rw(rules, _) => self.rewrite_goal(&mut ctx, id, &target, rules, span),
                 Tactic::Simplify(rules, _) => self
                     .simplify_goal(&mut ctx, id, target, rules, span)
@@ -631,8 +635,8 @@ impl Elab {
         }
         let depth = ctx.depth();
         let (mut term, mut ty) = self.infer_name(&Ctx::new(), "Eq.rec", span)?;
-        self.transport_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.carrier), span)?;
-        self.transport_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.left), span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.carrier), span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.left), span)?;
 
         let motive_ty = self.pi_domain(&ty, span)?;
         let Val::Pi(_, _, index_ty, rest) = &*self.whnf(&motive_ty) else {
@@ -667,7 +671,7 @@ impl Elab {
             ],
             body,
         );
-        self.transport_arg(ctx, &mut term, &mut ty, motive, span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, motive, span)?;
         let base = if rule.reverse {
             hole.clone()
         } else {
@@ -678,11 +682,11 @@ impl Elab {
                 Rc::new(Tm::Var(0)),
             )
         };
-        self.transport_arg(ctx, &mut term, &mut ty, base, span)?;
-        self.transport_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.right), span)?;
-        self.transport_arg(ctx, &mut term, &mut ty, proof, span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, base, span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, self.quote(depth, eq.right), span)?;
+        self.apply_core_arg(ctx, &mut term, &mut ty, proof, span)?;
         if !rule.reverse {
-            self.transport_arg(ctx, &mut term, &mut ty, hole, span)?;
+            self.apply_core_arg(ctx, &mut term, &mut ty, hole, span)?;
         }
         self.unify_at(ctx, span, &ty, target)?;
         Ok(term)
@@ -698,7 +702,7 @@ impl Elab {
         }
     }
 
-    fn transport_arg(
+    fn apply_core_arg(
         &mut self,
         ctx: &mut Ctx,
         term: &mut Tm,
@@ -710,7 +714,7 @@ impl Elab {
         let Val::Pi(_, _, domain, body) = &*forced else {
             return Err(ElabError::new(
                 span,
-                "`rewrite` expected a function type in `Eq.rec`",
+                "expected a function type while applying a proof rule",
             ));
         };
         let found = self
