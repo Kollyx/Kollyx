@@ -666,6 +666,27 @@ fn cli_prove_checks_kxp_files_with_the_native_kernel() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains(":4:17: error: unknown identifier `missing`"), "{stderr}");
+
+    // Every error is reported, each with its position, and checking continues.
+    fs::write(
+        &bad,
+        "data Nat {
+    zero: Nat;
+}
+claim a: Nat => missing;
+claim b: Nat => (;
+claim c: Nat => other;
+define d: Nat => Nat.zero;
+",
+    )
+    .unwrap();
+    let out = Command::new(kollyx_bin()).arg(&bad).output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(":4:17: error: unknown identifier `missing`"), "{stderr}");
+    assert!(stderr.contains(":5:"), "{stderr}");
+    assert!(stderr.contains(":6:17: error: unknown identifier `other`"), "{stderr}");
+    assert!(stderr.contains("3 error(s)"), "{stderr}");
     let _ = fs::remove_dir_all(&tmp);
 }
 

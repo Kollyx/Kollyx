@@ -312,6 +312,8 @@ arith.kxp:4:17: error: unknown identifier `missing`
 
 An incomplete proof block reports `unsolved goals` and shows the context and target of each goal. Omitting `conclude h;` from the `step` example leaves the goal `⊢ a = b`. Declarations rejected by the kernel, such as a data family with a non-positive constructor, include the kernel's reason.
 
+`kollyx prove` reports every error of a file, not only the first. After a syntax error, parsing resumes at the next line that starts a declaration; after a rejected declaration, its statement stands in for it, so later declarations are still checked. See [`kollyx prove`](../cli/commands/prove.md#errors) for an example. The library API offers both: `check_source` and `Session::check` stop at the first error, and `Session::check_all` returns the declarations that passed and every error.
+
 ## Current limits
 
 - Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.

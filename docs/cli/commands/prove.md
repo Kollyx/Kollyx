@@ -29,17 +29,40 @@ kollyx <file.kxp>
 ✓ kollyx prove: 5 declaration(s) in `notes.kxp` checked by the native kernel
 ```
 
-The kinds are `data`, `define`, `claim`, and `assume`. Declarations from imported files are listed too, so the count includes the standard library modules that were loaded.
+The kinds are `data`, `define`, `claim`, `assume`, and `primitive`. Declarations from imported files are listed too, so the count includes the standard library modules that were loaded.
 
 ## Errors
 
-The first error stops the check. It shows the file, line, and column, the source, and, for a type mismatch, the expected and found types. An incomplete proof reports `unsolved goals` with the context and target of each goal:
+An error does not stop the check: `prove` reports every error in the file and its imports, in source order, and then a summary line. Each error shows the file, line, and column, the source line with the error underlined, and, for a type mismatch, the expected and found types. An incomplete proof reports `unsolved goals` with the context and target of each goal that is left:
 
 ```text
-notes.kxp:4:17: error: unknown identifier `missing`
-    4 | claim t: Nat => missing;
-      |                 ^^^^^^^
+notes.kxp:3:40: error: unknown identifier `Nat.one`
+    3 | claim first: add(0, 0) = Nat.one { reflexive; }
+      |                                        ^^^^^^^
+
+notes.kxp:5:37: error: expected an expression
+    5 | claim broken(n: Nat): add(n, = n { reflexive; }
+      |                              ^
+
+notes.kxp:7:57: error: unsolved goals (1)
+
+goal 1
+  a : Nat
+  b : Nat
+  ⊢ given(x: Nat) -> add(a, x) = add(x, a) -> add(a, Nat.succ(x)) = add(Nat.succ(x), a)
+    7 | claim incomplete(a: Nat, b: Nat): add(a, b) = add(b, a) {
+      |                                                         ^
+
+✗ kollyx prove: 3 error(s) in `notes.kxp`; 10 declaration(s) checked
 ```
+
+Checking continues as Lean does:
+
+- **Syntax errors.** The parser skips to the next line that starts with a declaration keyword (`data`, `structure`, `class`, `define`, `instance`, `claim`, `assume`, `primitive`) and resumes there.
+- **Rejected declarations.** When a declaration fails but its statement elaborates, the statement is added as an assumption under the declaration's name, as Lean adds a proof by `sorry`. The declarations after it that use it are checked against that statement, so one broken proof does not cause a cascade of `unknown identifier` errors. Such declarations are never reported as accepted: the run still fails.
+- **Data families** that fail are left out, and the declarations that mention them report their own errors.
+
+An error in the imports (a missing file, a cycle, an unknown standard module) still stops the check, because nothing after it can be resolved.
 
 ## Exit status
 
