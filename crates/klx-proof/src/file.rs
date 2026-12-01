@@ -283,15 +283,28 @@ pub fn check_file_with(path: &Path, options: ProveOptions) -> Result<CheckedFile
     let worker = std::thread::Builder::new()
         .name("kollyx-prove".into())
         .stack_size(PROOF_THREAD_STACK)
-        .spawn(move || check_file_on_this_thread(&owned, PROOF_STACK_BUDGET, &thread_options));
+        .spawn(move || {
+            check_file_on_this_thread(&owned, PROOF_STACK_BUDGET, &thread_options)
+                .map(|(checked, _)| checked)
+        });
     match worker {
         Ok(handle) => match handle.join() {
             Ok(result) => result,
             Err(panic) => std::panic::resume_unwind(panic),
         },
         // No thread available: check here, with the default budget.
-        Err(_) => check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET, &options),
+        Err(_) => check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET, &options)
+            .map(|(checked, _)| checked),
     }
+}
+
+/// Checks a local proof file and returns both the checked summary and the
+/// elaborated [`Session`] so callers can inspect types or evaluate pure definitions.
+pub fn check_file_with_session(
+    path: &Path,
+    options: ProveOptions,
+) -> Result<(CheckedFile, Session), FileError> {
+    check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET, &options)
 }
 
 /// Every module the file needs, in the order they are checked: each after
@@ -343,7 +356,7 @@ fn check_file_on_this_thread(
     path: &Path,
     stack_budget: usize,
     options: &ProveOptions,
-) -> Result<CheckedFile, FileError> {
+) -> Result<(CheckedFile, Session), FileError> {
     let order = modules_in_check_order(path)?;
     // Standard modules checked before any local one: their result depends
     // only on their sources, so a snapshot of it can be reused.
@@ -423,7 +436,7 @@ fn check_file_on_this_thread(
     }
     if errors.is_empty() {
         result.snapshot = session.write_snapshot(&result.declarations).ok();
-        Ok(result)
+        Ok((result, session))
     } else {
         Err(FileError {
             errors,

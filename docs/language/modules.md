@@ -47,6 +47,29 @@ import "pkg:comm-alg@0.2.0" as ca;
 The package must be declared as a project dependency and installed in `.kollyx/packages/`. Package
 imports use the same alias-based access model as local files. See the [Vellyum package guide](../vellyum/index.md) for dependency setup and versioning.
 
+## Typed proof imports (`.kxp` bridge)
+
+You can also import verified declarations directly from a `.kxp` proof file into `.klx` (with an alias or selective import):
+
+```klx
+import { add_zero, add } from "./proofs.kxp";
+
+@stmt = add_zero;          // formatted LaTeX theorem fragment (\klxuse{add_zero})
+@total = add(2, 3);        // evaluates the kernel-verified definition (`5`)
+
+@check_eq sum_check {
+    lhs: "${add(2, 3)}";
+    rhs: "5";
+}
+```
+
+When a `.kxp` module is imported, Kollyx checks it with the proof kernel and binds every exported declaration:
+
+- **Theorems, axioms, and definitions** are bound as formatted LaTeX fragments (`Value::Tex` and `\klxuse{...}` targets) directly from the kernel-elaborated statement so manuscript text cannot diverge from the proof.
+- **Computable definitions (`define`)** can be called directly in `.klx` expressions, templates, and `verify` blocks via kernel normalization (`Nat`, `Bool`, and symbolic expressions).
+
+See the [Typed Proof Bridge guide](../proof-bridge/index.md) for the full lifecycle, LaTeX extraction rules, NbE marshaling, and diagnostics.
+
 ## Module documentation
 
 Use `//!` at the start of a file for a module docstring and `///` before an exported declaration for

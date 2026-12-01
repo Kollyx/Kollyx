@@ -171,6 +171,22 @@ pub struct Evaluator {
     pub module_cache: BTreeMap<PathBuf, CachedModule>,
     /// Number of times each canonical module path was evaluated (1 for cached modules).
     pub module_eval_counts: BTreeMap<PathBuf, usize>,
+    /// Verified `.kxp` definitions imported into this evaluator for direct execution.
+    pub kxp_fns: BTreeMap<String, KxpBridgeFn>,
+}
+
+#[derive(Clone)]
+pub struct KxpBridgeFn {
+    pub session: std::rc::Rc<klx_proof::Session>,
+    pub decl_name: String,
+}
+
+impl std::fmt::Debug for KxpBridgeFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KxpBridgeFn")
+            .field("decl_name", &self.decl_name)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -197,6 +213,7 @@ impl Evaluator {
             enum_defs: BTreeMap::new(),
             module_cache: BTreeMap::new(),
             module_eval_counts: BTreeMap::new(),
+            kxp_fns: BTreeMap::new(),
             base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
@@ -636,6 +653,14 @@ impl Evaluator {
         for (dk, v) in fns {
             self.fns.insert(dk, v);
         }
+        let kxp_fns: Vec<_> = self
+            .kxp_fns
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in kxp_fns {
+            self.kxp_fns.insert(dk, v);
+        }
         let sdefs: Vec<_> = self
             .struct_defs
             .iter()
@@ -721,6 +746,10 @@ impl Evaluator {
             self.fns.insert(dst_key.to_string(), f);
             found = true;
         }
+        if let Some(kf) = self.kxp_fns.get(src_key).cloned() {
+            self.kxp_fns.insert(dst_key.to_string(), kf);
+            found = true;
+        }
         if let Some(sd) = self.struct_defs.get(src_key).cloned() {
             self.struct_defs.insert(dst_key.to_string(), sd);
             found = true;
@@ -757,6 +786,150 @@ impl Evaluator {
         found
     }
 
+    fn import_kxp_module(
+        &mut self,
+        resolved_path: &Path,
+        canonical: &PathBuf,
+        imp: &klx_syntax::ImportStmt,
+    ) -> Result<CachedModule, Diagnostic> {
+        let (checked, session) =
+            klx_proof::check_file_with_session(resolved_path, klx_proof::ProveOptions::default())
+                .map_err(|e| {
+                    Diagnostic::error(
+                        "E0201",
+                        &self.cur_file,
+                        imp.span,
+                        format!("failed to verify `{}`: {}", imp.path, e),
+                    )
+                    .with_label("proof module failed kernel verification")
+                    .with_note(format!("resolved path: `{}`", resolved_path.display()))
+                })?;
+
+        self.plan
+            .native_proofs
+            .entry(canonical.clone())
+            .or_insert_with(|| checked.clone());
+
+        let session = std::rc::Rc::new(session);
+        let imported_file = resolved_path.to_string_lossy().to_string();
+        let mod_ns = format!("__mod_{}", self.next_import_id);
+        self.next_import_id += 1;
+
+        for decl in &checked.declarations {
+            if session.is_private(&decl.name) {
+                continue;
+            }
+            let qualified_key = format!("{}.{}", mod_ns, decl.name);
+            let ty_text = session.decl_type_text(&decl.name);
+            let tex = format_kxp_decl_tex(decl, ty_text.as_deref());
+            self.vars
+                .insert(qualified_key.clone(), Value::Tex(tex.clone()));
+            self.plan.fragments.insert(
+                qualified_key.clone(),
+                FragmentIr {
+                    name: qualified_key.clone(),
+                    tex,
+                    file: imported_file.clone(),
+                    span: imp.span,
+                },
+            );
+            if session.is_definitional(&decl.name) {
+                self.kxp_fns.insert(
+                    qualified_key,
+                    KxpBridgeFn {
+                        session: session.clone(),
+                        decl_name: decl.name.clone(),
+                    },
+                );
+            }
+        }
+
+        Ok(CachedModule {
+            mod_ns,
+            origin_file: imported_file,
+        })
+    }
+
+    fn eval_kxp_call(
+        &mut self,
+        kxp_fn: &KxpBridgeFn,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let mut bridge_args = Vec::with_capacity(args.len());
+        for arg in args {
+            if let Expr::NamedArg { name, .. } = arg {
+                return Err(Diagnostic::error(
+                    "E0220",
+                    &self.cur_file,
+                    span,
+                    format!(
+                        "named argument `{}` is not supported when calling verified `.kxp` definition `{}`",
+                        name, kxp_fn.decl_name
+                    ),
+                ));
+            }
+            let val = self.eval_expr(arg)?;
+            let bv = match val {
+                Value::Int(n) if n >= 0 => klx_proof::BridgeValue::Nat(n as u128),
+                Value::Int(n) => {
+                    return Err(Diagnostic::error(
+                        "E0221",
+                        &self.cur_file,
+                        span,
+                        format!(
+                            "verified `.kxp` definition `{}` expects non-negative `Nat`, got `{}`",
+                            kxp_fn.decl_name, n
+                        ),
+                    ));
+                }
+                Value::Bool(b) => klx_proof::BridgeValue::Bool(b),
+                Value::String(s) | Value::Tex(s) => klx_proof::BridgeValue::Expr(s),
+                other => {
+                    return Err(Diagnostic::error(
+                        "E0221",
+                        &self.cur_file,
+                        span,
+                        format!(
+                            "cannot pass `{}` to verified `.kxp` definition `{}`",
+                            other.as_string(),
+                            kxp_fn.decl_name
+                        ),
+                    ));
+                }
+            };
+            bridge_args.push(bv);
+        }
+
+        let res = kxp_fn
+            .session
+            .eval_call(&kxp_fn.decl_name, &bridge_args)
+            .map_err(|msg| {
+                Diagnostic::error(
+                    "E0222",
+                    &self.cur_file,
+                    span,
+                    format!("failed to evaluate `.kxp` definition `{}`: {}", kxp_fn.decl_name, msg),
+                )
+            })?;
+
+        match res {
+            klx_proof::BridgeValue::Nat(n) => i64::try_from(n).map(Value::Int).map_err(|_| {
+                Diagnostic::error(
+                    "E0222",
+                    &self.cur_file,
+                    span,
+                    format!(
+                        "`.kxp` definition `{}` returned `{}` which overflows 64-bit `Int`",
+                        kxp_fn.decl_name, n
+                    ),
+                )
+            }),
+            klx_proof::BridgeValue::Bool(b) => Ok(Value::Bool(b)),
+            klx_proof::BridgeValue::Expr(s) => Ok(Value::Tex(format!("${}$", kxp_math_to_tex(&s)))),
+        }
+    }
+
     fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
         self.record_doc_for_stmt(stmt, ns);
         match stmt {
@@ -787,6 +960,15 @@ impl Evaluator {
                 }
                 let cached = if let Some(existing) = self.module_cache.get(&canonical).cloned() {
                     existing
+                } else if resolved_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    == Some("kxp")
+                {
+                    let entry = self.import_kxp_module(&resolved_path, &canonical, imp)?;
+                    *self.module_eval_counts.entry(canonical.clone()).or_insert(0) += 1;
+                    self.module_cache.insert(canonical, entry.clone());
+                    entry
                 } else {
                     let src = fs::read_to_string(&resolved_path).map_err(|e| {
                         Diagnostic::error(
@@ -2066,6 +2248,10 @@ impl Evaluator {
             self.check_visibility(&key, c.span)?;
             return self.eval_macro_call(&key, &m, &c.args, c.span, ns);
         }
+        if let Some(kf) = self.kxp_fns.get(&key).cloned() {
+            let _ = self.eval_kxp_call(&kf, &c.args, c.span)?;
+            return Ok(());
+        }
         if self.fns.contains_key(&key) {
             let _ = self.eval_fn_call(&key, &c.args, c.span)?;
             return Ok(());
@@ -3172,6 +3358,9 @@ impl Evaluator {
                 if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
                     return self.eval_template_call(&key, args, *span);
                 }
+                if let Some(kf) = self.kxp_fns.get(&key).cloned() {
+                    return self.eval_kxp_call(&kf, args, *span);
+                }
                 if !self.fns.contains_key(&key) {
                     if let Some(res) = self.eval_builtin(&key, args, *span) {
                         return res;
@@ -3815,6 +4004,51 @@ fn render_compute_chart(
     }
     out.push_str("\\end{figure}\n");
     out
+}
+
+fn kxp_math_to_tex(expr: &str) -> String {
+    expr.replace("∀", "\\forall ")
+        .replace("∃", "\\exists ")
+        .replace("→", "\\to ")
+        .replace("↔", "\\leftrightarrow ")
+        .replace("∧", "\\land ")
+        .replace("∨", "\\lor ")
+        .replace("¬", "\\neg ")
+        .replace("≤", "\\le ")
+        .replace("≥", "\\ge ")
+        .replace("≠", "\\neq ")
+        .replace("×", "\\times ")
+        .replace("ℕ", "\\mathbb{N}")
+        .replace("ℤ", "\\mathbb{Z}")
+        .replace("𝔹", "\\mathbb{B}")
+}
+
+fn format_kxp_decl_tex(decl: &klx_proof::Checked, ty_text: Option<&str>) -> String {
+    let env = match decl.kind {
+        klx_proof::DeclKind::Theorem => "theorem",
+        klx_proof::DeclKind::Axiom => "axiom",
+        klx_proof::DeclKind::Def => "definition",
+        klx_proof::DeclKind::Inductive | klx_proof::DeclKind::Primitive => "definition",
+    };
+    let name = escape_tex_cell(&decl.name);
+    let body = match ty_text {
+        Some(ty) => format!("${}$", kxp_math_to_tex(ty)),
+        None => format!("\\texttt{{{}}}", name),
+    };
+    let axioms_note = if decl.axioms.is_empty() {
+        String::new()
+    } else {
+        let list = decl
+            .axioms
+            .iter()
+            .map(|a| escape_tex_cell(a))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("\\quad \\text{{(axioms: {})}}", list)
+    };
+    format!(
+        "\\begin{{{env}}}[{name}]\n{body}{axioms_note}\n\\end{{{env}}}\n"
+    )
 }
 
 #[cfg(test)]
@@ -4615,5 +4849,67 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         assert_eq!(ev.vars["out"].as_string(), "Ada:0000-0001");
         assert_eq!(ev.vars["pages"], Value::Int(6));
         assert_eq!(ev.vars["combo"].as_string(), "ok");
+    }
+
+    #[test]
+    fn imports_kxp_declarations_and_evaluates_verified_definitions() {
+        let tmp = std::env::temp_dir().join(format!(
+            "klx_kxp_bridge_test_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let kxp_path = tmp.join("proofs.kxp");
+        std::fs::write(
+            &kxp_path,
+            r#"
+import "std:eq";
+
+data Nat {
+    zero: Nat;
+    succ(n: Nat): Nat;
+}
+
+define add(m: Nat, n: Nat): Nat =>
+    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
+
+claim add_zero(n: Nat): add(n, Nat.zero) = n =>
+    Eq.refl(n);
+"#,
+        )
+        .unwrap();
+
+        let klx_src = r#"
+import { add_zero, add } from "./proofs.kxp";
+
+@sum = add(2, 3);
+@stmt = add_zero;
+
+@check_eq sum_check {
+    lhs: "${add(2, 3)}";
+    rhs: "5";
+}
+"#;
+        let tokens = klx_syntax::Lexer::new(klx_src, "main.klx")
+            .tokenize()
+            .unwrap();
+        let program = klx_syntax::Parser::new(tokens, "main.klx")
+            .with_source(klx_src)
+            .parse_program()
+            .unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), &tmp, "main.klx");
+        for s in &program.statements {
+            ev.eval_stmt(s, None).unwrap();
+        }
+        assert_eq!(ev.vars["sum"], Value::Int(5));
+        let stmt_tex = ev.vars["stmt"].as_string();
+        assert!(stmt_tex.contains("\\begin{theorem}[add\\_zero]"));
+        assert!(stmt_tex.contains("\\end{theorem}"));
+        assert!(ev.plan.fragments.contains_key("add_zero"));
+        assert!(!ev.plan.native_proofs.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

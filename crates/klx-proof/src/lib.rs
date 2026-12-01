@@ -42,7 +42,7 @@ use klx_kernel::Kernel;
 #[cfg(feature = "std")]
 pub use file::{
     CheckedFile, FileError, Located, LocatedWarning, ProofSource, ProveOptions, check_file,
-    check_file_with, proof_cache_dir,
+    check_file_with, check_file_with_session, proof_cache_dir,
 };
 pub use klx_kernel::snapshot::SnapshotError;
 pub use syntax::{DeclKind, Span};
@@ -248,6 +248,83 @@ impl Session {
     /// The kernel holding every declaration checked so far.
     pub fn kernel(&self) -> &Kernel {
         &self.elab.kernel
+    }
+
+    /// Returns the pretty-printed elaborated type/statement of a checked declaration.
+    pub fn decl_type_text(&self, name: &str) -> Option<String> {
+        self.elab.sigs.get(name).map(|sig| engine::show(&[], &sig.ty))
+    }
+
+    /// Whether `name` is a computable definition (has an unfolding body).
+    pub fn is_definitional(&self, name: &str) -> bool {
+        self.elab.sigs.get(name).is_some_and(|sig| sig.body.is_some())
+    }
+
+    /// Whether `name` was marked non-`pub` in an imported `.kxp` module.
+    pub fn is_private(&self, name: &str) -> bool {
+        self.elab.private_decls.contains_key(name)
+    }
+
+    /// Evaluates a verified `.kxp` definition on literal bridge arguments via NbE.
+    pub fn eval_call(&self, name: &str, args: &[BridgeValue]) -> Result<BridgeValue, String> {
+        let sig = self
+            .elab
+            .sigs
+            .get(name)
+            .ok_or_else(|| format!("unknown `.kxp` declaration `{name}`"))?;
+        if sig.body.is_none() {
+            return Err(format!("`{name}` is not a computable definition"));
+        }
+        let levels = alloc::vec![engine::Lv::Zero; sig.universe_params];
+        let mut val = self.elab.eval(
+            &[],
+            &None,
+            &engine::Tm::Const(name.into(), levels),
+        );
+        for arg in args {
+            let arg_v = match arg {
+                BridgeValue::Nat(n) => alloc::rc::Rc::new(engine::Val::Lit(*n)),
+                BridgeValue::Bool(b) => alloc::rc::Rc::new(engine::Val::Rigid(
+                    engine::Head::Const(
+                        if *b { "Bool.true" } else { "Bool.false" }.into(),
+                        Vec::new(),
+                    ),
+                    Vec::new(),
+                )),
+                BridgeValue::Expr(sym) => alloc::rc::Rc::new(engine::Val::Rigid(
+                    engine::Head::Const(sym.clone(), Vec::new()),
+                    Vec::new(),
+                )),
+            };
+            val = self.elab.apply(&val, arg_v);
+        }
+        Ok(val_to_bridge(&self.elab, &val, 0))
+    }
+}
+
+/// Value exchanged between `.kxp` verified definitions and `.klx` evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BridgeValue {
+    Nat(u128),
+    Bool(bool),
+    Expr(String),
+}
+
+fn val_to_bridge(elab: &engine::Elab, val: &engine::V, depth: usize) -> BridgeValue {
+    let w = elab.whnf(val);
+    match &*w {
+        engine::Val::Lit(n) => BridgeValue::Nat(*n),
+        engine::Val::Rigid(engine::Head::Const(name, _), args) => match (name.as_str(), args.as_slice()) {
+            ("Nat.zero", []) => BridgeValue::Nat(0),
+            ("Nat.succ", [inner]) if depth < 4096 => match val_to_bridge(elab, inner, depth + 1) {
+                BridgeValue::Nat(k) => BridgeValue::Nat(k.saturating_add(1)),
+                _ => BridgeValue::Expr(engine::show(&[], &elab.quote(0, &w))),
+            },
+            ("Bool.true", []) => BridgeValue::Bool(true),
+            ("Bool.false", []) => BridgeValue::Bool(false),
+            _ => BridgeValue::Expr(engine::show(&[], &elab.quote(0, &w))),
+        },
+        _ => BridgeValue::Expr(engine::show(&[], &elab.quote(0, &w))),
     }
 }
 
