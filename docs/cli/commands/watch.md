@@ -5,7 +5,7 @@ Builds the project, then watches its source files and rebuilds whenever one chan
 ## Usage
 
 ```bash
-kollyx watch [--serve] [--port <n>] [--once] [--target <name>] [-D <name>=<value>]...
+kollyx watch [--serve] [--port <n>] [--once] [--test] [--target <name>] [-D <name>=<value>]...
              [--anonymize] [--solutions] [--file <kollyx.klx>]
 ```
 
@@ -16,6 +16,7 @@ kollyx watch [--serve] [--port <n>] [--once] [--target <name>] [-D <name>=<value
 | `--serve` | off | Serve the outputs with live reload. |
 | `-p`, `--port <n>` | `4000` | Port of the server. |
 | `--once` | off | Build once and exit without watching. Useful to check that the watch configuration builds. |
+| `--test` | off | Run incremental `kollyx test` checks (`lint` on changed files, `@verify` CAS, and `@formal` proofs) on each cycle. |
 | `-t`, `--target <name>` | all | Rebuild only this target. |
 | `-D`, `--define <name>=<value>` | | Override `let` constants for every rebuild. |
 | `--anonymize`, `--solutions` | off | As in [`build`](/docs/cli/commands/build.md). |

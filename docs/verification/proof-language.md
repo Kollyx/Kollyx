@@ -130,6 +130,7 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | Form | Meaning |
 | --- | --- |
 | `data Nat { zero: Nat; succ(n: Nat): Nat; }` | Define an inductive family (also written `inductive Nat { ... }`) and generate its recursor. Constructors are qualified, such as `Nat.succ`. The type defaults to `Type`. |
+| `mutual { data Even ...; data Odd ...; }` | Define mutually recursive inductive families with mutual recursors (`Even.rec`, `Odd.rec`). Strictly positive nested inductives (e.g. `Rose` using `List(Rose(A))`) also auto-generate `{Container}.All` (e.g. `List.All`) for structural induction. |
 | `define name(x: A): T => term;` | Define a transparent constant. |
 | `define name: A -> B -> C \| p, q => term \| …;` | Define a function by pattern matching and structural recursion. See [Definitions by equations](#definitions-by-equations). `claim` accepts equations too. |
 | `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |

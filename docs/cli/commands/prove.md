@@ -15,6 +15,8 @@ kollyx <file.kxp>
 | --- | --- |
 | `--strict` | Fail with exit code `1` if any proof-time warning (`PW001`–`PW003`) is emitted. |
 | `--no-cache` | Check the standard library modules from source instead of reusing a cached result. |
+| `-A`, `--allow <code>` | Suppress a proof-time warning code (e.g. `-A PW001`). |
+| `--format <fmt>` | Output format: `text` (default), `json`, or `sarif` (SARIF v2.1.0). |
 
 ### Proof-time warnings (`PW001`–`PW003`)
 

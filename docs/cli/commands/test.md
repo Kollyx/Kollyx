@@ -5,8 +5,21 @@ Run all verification suites for a Kollyx project in a single CI-friendly pass:
 ```bash
 kollyx test
 kollyx test --online --locked --strict
+kollyx test --watch
+kollyx test --format sarif
 kollyx test --no-test
 ```
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `--online` | Probe URLs in `sources`, `@formal` repositories, and manuscripts. |
+| `--locked` | Require `kollyx.lock` to be up to date. |
+| `--strict` | Fail if any linter warning is emitted. |
+| `--no-test` | Skip docstring doctests. |
+| `--watch` | Run incrementally in watch mode (lints changed files, `@verify`, and `@formal`). |
+| `--format <fmt>` | Output format: `text` (default), `json`, or `sarif` (SARIF v2.1.0). |
 
 ## Suites executed
 

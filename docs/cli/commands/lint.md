@@ -17,12 +17,15 @@ kollyx lint --explain <code>
 | `--fix` | Apply every automatic fix to the manuscript files, then lint again and report what remains. |
 | `--strict` | Treat warnings as errors for the exit status. `--deny-warnings` is an alias. |
 | `-A`, `--allow <code>` | Disable a rule, such as `-A L101`. Repeatable; case-insensitive. |
+| `--format <fmt>` | Output format: `text` (default), `json`, or `sarif` (SARIF v2.1.0 for GitHub Actions and editors). |
 | `--rules` | Print the table of rules and exit. |
 | `--explain <code>` | Print the documentation of one rule, with bad and good examples, and exit. |
 
 `--rules` and `--explain` work with any command name (`kollyx --rules`) and do not need a project.
 
-To silence a warning inline in a `.klx` file without `-A`, place `@allow(CODE)` (or `@allow(CODE1, CODE2)`) directly above the target block (`sources`, `paper`, `template`, `@var = ...;`, etc.).
+To silence a warning inline without `-A`:
+- In `.klx`, place `@allow(CODE)` (or `@allow(CODE1, CODE2)`) directly above the target block (`sources`, `paper`, `template`, `@var = ...;`, etc.).
+- In `.tex` or `.md`, place `% @allow(CODE)` or `<!-- @allow(CODE) -->` directly above the equation, environment, or paragraph, or `% @allow-file(CODE)` anywhere in the file.
 
 ## Rules
 

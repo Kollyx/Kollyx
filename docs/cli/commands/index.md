@@ -31,6 +31,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`fmt`](fmt.md) | `format` | Format `.klx`, `.tex`, and `.bib` files. |
 | [`prove`](prove.md) | | Check a `.kxp` proof file with the native kernel. |
 | [`graph`](graph.md) | | Print the theorem dependency graph. |
+| [`doctor`](doctor.md) | | Check project spec, native proof cache, and external tools on `PATH`. |
 
 ## Sources and reproducibility
 
@@ -39,6 +40,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`cite`](cite.md) | | Fetch metadata for a DOI, arXiv ID, or ISBN and add it to `sources`. |
 | [`urls`](urls.md) | `ping` | Probe every URL and provider of the project. |
 | [`lock`](lock.md) | | Resolve sources and proofs and write `kollyx.lock`. |
+| [`data lock`](/docs/language/data-compute.md#updating-data-hashes) | | Recompute and update `!blake3("...")` digests in `data` blocks. |
 
 ## Vellyum packages and security
 

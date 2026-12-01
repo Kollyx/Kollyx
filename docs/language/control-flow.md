@@ -101,4 +101,7 @@ paper main {
 - Or-patterns (`"ieee" | "acm"`) match if any pattern in the arm matches.
 - Wildcard (`_`) or identifier patterns match any value (an identifier binds the matched value
   within the arm's scope).
+- Struct and enum patterns (`Author { name: n, orcid: o }`, `Track.Short(p)`) destructure and bind
+  fields inside the arm's scope.
+- Multi-key patterns (`match variant, journal { "arxiv", "ieee" => ... }`) match multiple values at once.
 

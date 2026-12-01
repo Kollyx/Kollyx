@@ -41,4 +41,23 @@ Supported `kind` values:
 - `"table"`: generates a LaTeX `table`/`tabular` environment from CSV/TSV.
 - `"chart"`, `"plot"`, `"bar"`, `"line"`: generates a PGFPlots `figure`/`tikzpicture` axis plot.
 
-Outputs are cached under `.kollyx/cache/compute/<blake3_key>.tex` using the BLAKE3 hash of the compute parameters and input data digests.
+For custom generators, use `run:` instead of `kind:`:
+
+```kollyx
+compute custom_plot {
+    from: bench.results;
+    run: "python scripts/plot.py";
+}
+```
+
+The command runs in a fixed deterministic environment (`LC_ALL=C`, `LANG=C`, `TZ=UTC`, `SOURCE_DATE_EPOCH=0`, `PYTHONHASHSEED=0`, `KOLLYX_COMPUTE=1`, `KOLLYX_INPUT`, `KOLLYX_INPUTS`), and its stdout is cached under `.kollyx/cache/compute/<blake3_key>.tex`.
+
+## Updating Data Hashes
+
+When a data file changes intentionally, recompute and update `!blake3("...")` digests in `data` blocks with:
+
+```bash
+kollyx data lock
+# or update hashes before running a command:
+kollyx build --update-hashes
+```
