@@ -1717,6 +1717,7 @@ impl Evaluator {
         let mut label: Option<String> = None;
         let mut x_col: Option<String> = None;
         let mut y_col: Option<String> = None;
+        let mut run_cmd: Option<String> = None;
         let mut output_name = c.name.clone();
         let mut columns: Vec<String> = Vec::new();
         let mut input_refs: Vec<String> = Vec::new();
@@ -1737,6 +1738,7 @@ impl Evaluator {
                 "label" => label = Some(val.as_string()),
                 "x" => x_col = Some(val.as_string()),
                 "y" => y_col = Some(val.as_string()),
+                "run" => run_cmd = Some(val.as_string()),
                 "output" => output_name = val.as_string(),
                 "columns" => match val {
                     Value::List(vs) => columns = vs.into_iter().map(|v| v.as_string()).collect(),
@@ -1765,8 +1767,9 @@ impl Evaluator {
 
         let mut resolved_inputs = Vec::new();
         let mut key_material = format!(
-            "v1|{}|{}|{}|{}|{}|{}|",
+            "v2|{}|{}|{}|{}|{}|{}|{}|",
             kind,
+            run_cmd.as_deref().unwrap_or(""),
             caption.as_deref().unwrap_or(""),
             label.as_deref().unwrap_or(""),
             x_col.as_deref().unwrap_or(""),
@@ -1786,35 +1789,39 @@ impl Evaluator {
         let (tex, cache_hit) = if let Ok(cached) = fs::read_to_string(&cache_path) {
             (cached, true)
         } else {
-            let raw_text = String::from_utf8_lossy(&resolved_inputs[0].1);
-            let (headers, rows) = parse_delimited_rows(&raw_text);
-            let rendered = match kind.as_str() {
-                "table" => render_compute_table(
-                    &headers,
-                    &rows,
-                    &columns,
-                    caption.as_deref(),
-                    label.as_deref(),
-                ),
-                "chart" | "plot" | "bar" | "line" => render_compute_chart(
-                    &headers,
-                    &rows,
-                    x_col.as_deref(),
-                    y_col.as_deref(),
-                    &kind,
-                    caption.as_deref(),
-                    label.as_deref(),
-                ),
-                other => {
-                    return Err(Diagnostic::error(
-                        "E0506",
-                        &self.cur_file,
-                        c.span,
-                        format!(
-                            "unknown `compute` kind `{}` (expected `table`, `chart`, `plot`, `bar`, or `line`)",
-                            other
-                        ),
-                    ));
+            let rendered = if let Some(cmd_str) = &run_cmd {
+                run_compute_command(&self.base_dir, cmd_str, &resolved_inputs, &self.cur_file, c.span)?
+            } else {
+                let raw_text = String::from_utf8_lossy(&resolved_inputs[0].1);
+                let (headers, rows) = parse_delimited_rows(&raw_text);
+                match kind.as_str() {
+                    "table" => render_compute_table(
+                        &headers,
+                        &rows,
+                        &columns,
+                        caption.as_deref(),
+                        label.as_deref(),
+                    ),
+                    "chart" | "plot" | "bar" | "line" => render_compute_chart(
+                        &headers,
+                        &rows,
+                        x_col.as_deref(),
+                        y_col.as_deref(),
+                        &kind,
+                        caption.as_deref(),
+                        label.as_deref(),
+                    ),
+                    other => {
+                        return Err(Diagnostic::error(
+                            "E0506",
+                            &self.cur_file,
+                            c.span,
+                            format!(
+                                "unknown `compute` kind `{}` (expected `table`, `chart`, `plot`, `bar`, or `line`)",
+                                other
+                            ),
+                        ));
+                    }
                 }
             };
             let _ = fs::create_dir_all(&cache_dir);
@@ -1898,41 +1905,158 @@ impl Evaluator {
     ) -> Result<(), Diagnostic> {
         let val = self.eval_expr(&m.expr)?;
         for arm in &m.arms {
-            if self.match_arm_matches(&val, &arm.patterns)? {
-                for scoped in &arm.body {
-                    match scoped {
-                        ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
-                        ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
-                        ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
-                            self.eval_top_if(inner_i, ns)?
+            if let Some(bindings) = self.match_arm_matches(&val, &arm.patterns)? {
+                let saved = self.bind_match_scope(bindings);
+                let res = (|| -> Result<(), Diagnostic> {
+                    for scoped in &arm.body {
+                        match scoped {
+                            ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
+                            ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
+                            ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
+                                self.eval_top_if(inner_i, ns)?
+                            }
+                            ScopedItem::Body(BodyItem::Match(inner_m)) => {
+                                self.eval_top_match(inner_m, ns)?
+                            }
+                            ScopedItem::Body(_) => {}
                         }
-                        ScopedItem::Body(BodyItem::Match(inner_m)) => {
-                            self.eval_top_match(inner_m, ns)?
-                        }
-                        ScopedItem::Body(_) => {}
                     }
-                }
+                    Ok(())
+                })();
+                self.exit_const_scope(saved);
+                res?;
                 break;
             }
         }
         Ok(())
     }
 
+    fn bind_match_scope(&mut self, bindings: Vec<(String, Value)>) -> (usize, usize) {
+        let saved = self.enter_const_scope();
+        for (name, v) in bindings {
+            let shadowed = self.vars.get(&name).cloned();
+            self.const_stack.push((name.clone(), shadowed));
+            self.vars.insert(name, v);
+        }
+        saved
+    }
+
     fn match_arm_matches(
         &mut self,
         val: &Value,
         patterns: &[Option<Expr>],
-    ) -> Result<bool, Diagnostic> {
+    ) -> Result<Option<Vec<(String, Value)>>, Diagnostic> {
         for pat in patterns {
             let Some(pexpr) = pat else {
-                return Ok(true); // `_` wildcard
+                return Ok(Some(Vec::new())); // `_` wildcard
             };
-            let pv = self.eval_expr(pexpr)?;
-            if *val == pv || val.as_string() == pv.as_string() {
-                return Ok(true);
+            let mut bindings = Vec::new();
+            if self.match_pattern(val, pexpr, false, &mut bindings)? {
+                return Ok(Some(bindings));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    fn match_pattern(
+        &mut self,
+        val: &Value,
+        pexpr: &Expr,
+        bind_bare_ident: bool,
+        bindings: &mut Vec<(String, Value)>,
+    ) -> Result<bool, Diagnostic> {
+        match pexpr {
+            Expr::Ident(name, _) if name == "_" => Ok(true),
+            Expr::Ident(name, _) => {
+                if !bind_bare_ident && let Some(existing) = self.vars.get(name) {
+                    return Ok(*val == *existing || val.as_string() == existing.as_string());
+                }
+                bindings.push((name.clone(), val.clone()));
+                Ok(true)
+            }
+            Expr::List(pats, _) => {
+                let Value::List(vals) = val else {
+                    return Ok(false);
+                };
+                if pats.len() != vals.len() {
+                    return Ok(false);
+                }
+                for (v, p) in vals.iter().zip(pats) {
+                    if !self.match_pattern(v, p, true, bindings)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Expr::StructInit {
+                name: pat_name,
+                fields: pat_fields,
+                ..
+            } => {
+                let Value::Struct {
+                    type_name: vtype,
+                    fields: vfields,
+                } = val
+                else {
+                    return Ok(false);
+                };
+                let pat_type = pat_name.last().map(String::as_str).unwrap_or("");
+                if pat_type != vtype && pat_name.join(".") != *vtype {
+                    return Ok(false);
+                }
+                for kv in pat_fields {
+                    let Some(fval) = vfields.get(&kv.key) else {
+                        return Ok(false);
+                    };
+                    if !self.match_pattern(fval, &kv.value, true, bindings)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Expr::Call { name, args, .. } => {
+                let Value::Enum {
+                    type_name,
+                    variant,
+                    fields,
+                } = val
+                else {
+                    let pv = self.eval_expr(pexpr)?;
+                    return Ok(*val == pv || val.as_string() == pv.as_string());
+                };
+                let name_matches = (name.len() == 2 && name[0] == *type_name && name[1] == *variant)
+                    || (name.len() == 1 && name[0] == *variant);
+                if !name_matches {
+                    return Ok(false);
+                }
+                let param_order: Vec<String> = self
+                    .enum_defs
+                    .get(type_name)
+                    .and_then(|vs| vs.get(variant))
+                    .map(|ps| ps.iter().map(|p| p.name.clone()).collect())
+                    .unwrap_or_else(|| fields.keys().cloned().collect());
+                for (idx, arg) in args.iter().enumerate() {
+                    let (fname, val_expr): (&str, &Expr) = match arg {
+                        Expr::NamedArg { name: n, value, .. } => (n.as_str(), value.as_ref()),
+                        other => match param_order.get(idx) {
+                            Some(n) => (n.as_str(), other),
+                            None => return Ok(false),
+                        },
+                    };
+                    let Some(fval) = fields.get(fname) else {
+                        return Ok(false);
+                    };
+                    if !self.match_pattern(fval, val_expr, true, bindings)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => {
+                let pv = self.eval_expr(pexpr)?;
+                Ok(*val == pv || val.as_string() == pv.as_string())
+            }
+        }
     }
 
     fn eval_call_stmt(&mut self, c: &CallStmt, ns: Option<&str>) -> Result<(), Diagnostic> {
@@ -2183,8 +2307,11 @@ impl Evaluator {
                 ScopedItem::Body(BodyItem::Match(m)) => {
                     let val = self.eval_expr(&m.expr)?;
                     for arm in &m.arms {
-                        if self.match_arm_matches(&val, &arm.patterns)? {
-                            if let Some(ret) = self.eval_fn_body(&arm.body)? {
+                        if let Some(bindings) = self.match_arm_matches(&val, &arm.patterns)? {
+                            let saved = self.bind_match_scope(bindings);
+                            let res = self.eval_fn_body(&arm.body);
+                            self.exit_const_scope(saved);
+                            if let Some(ret) = res? {
                                 return Ok(Some(ret));
                             }
                             break;
@@ -2843,15 +2970,18 @@ impl Evaluator {
                     if variant_ctx.is_some() {
                         let val = self.eval_expr(&m.expr)?;
                         for arm in &m.arms {
-                            if self.match_arm_matches(&val, &arm.patterns)? {
+                            if let Some(bindings) = self.match_arm_matches(&val, &arm.patterns)? {
+                                let saved = self.bind_match_scope(bindings);
                                 let body_only = scoped_to_body_items(&arm.body);
-                                self.collect_body_items_inner(
+                                let res = self.collect_body_items_inner(
                                     &body_only,
                                     props,
                                     prop_spans,
                                     blocks,
                                     variant_ctx,
-                                )?;
+                                );
+                                self.exit_const_scope(saved);
+                                res?;
                                 break;
                             }
                         }
@@ -3505,6 +3635,66 @@ fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String
     }
 
     (s, status, prover)
+}
+
+fn run_compute_command(
+    base_dir: &Path,
+    cmd_str: &str,
+    inputs: &[(String, Vec<u8>)],
+    file: &str,
+    span: Span,
+) -> Result<String, Diagnostic> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", cmd_str]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd_str]);
+        c
+    };
+    cmd.current_dir(base_dir);
+    cmd.env_clear();
+    for var in ["PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "HOME"] {
+        if let Ok(val) = std::env::var(var) {
+            cmd.env(var, val);
+        }
+    }
+    cmd.env("LC_ALL", "C");
+    cmd.env("LANG", "C");
+    cmd.env("TZ", "UTC");
+    cmd.env("SOURCE_DATE_EPOCH", "0");
+    cmd.env("PYTHONHASHSEED", "0");
+    cmd.env("KOLLYX_COMPUTE", "1");
+    if let Some((first, _)) = inputs.first() {
+        cmd.env("KOLLYX_INPUT", first);
+    }
+    let joined: Vec<&str> = inputs.iter().map(|(p, _)| p.as_str()).collect();
+    cmd.env("KOLLYX_INPUTS", joined.join(";"));
+
+    let output = cmd.output().map_err(|e| {
+        Diagnostic::error(
+            "E0507",
+            file,
+            span,
+            format!("failed to execute `compute` command `{}`: {}", cmd_str, e),
+        )
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Diagnostic::error(
+            "E0507",
+            file,
+            span,
+            format!(
+                "`compute` command `{}` exited with {}: {}",
+                cmd_str,
+                output.status,
+                stderr.trim()
+            ),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 fn parse_delimited_rows(raw: &str) -> (Vec<String>, Vec<Vec<String>>) {
@@ -4321,5 +4511,109 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         assert_eq!(err.code, "E0502");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compute_run_executes_and_caches_with_blake3_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "klx_compute_run_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let bytes = b"x,y\n1,2\n";
+        fs::write(dir.join("vals.csv"), bytes).unwrap();
+        let hash = blake3::blake3_hex(bytes);
+
+        let cmd = if cfg!(windows) {
+            "echo %KOLLYX_INPUT%-%KOLLYX_COMPUTE%"
+        } else {
+            "printf '%s-%s' \"$KOLLYX_INPUT\" \"$KOLLYX_COMPUTE\""
+        };
+        let src = format!(
+            r#"
+            data d {{
+                vals = "vals.csv" !blake3("{hash}");
+            }}
+            compute custom {{
+                from: d.vals;
+                run: "{cmd}";
+            }}
+        "#
+        );
+        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
+            .with_source(&src)
+            .parse_program()
+            .unwrap();
+
+        let plan1 = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        assert!(!plan1.compute_artifacts["custom"].cache_hit);
+        assert!(plan1.fragments["custom"].tex.contains("vals.csv-1"));
+
+        let plan2 = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        assert!(plan2.compute_artifacts["custom"].cache_hit);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn match_supports_struct_enum_and_multi_key_patterns() {
+        let src = r#"
+            struct Author { name: string; orcid: string; }
+            enum Track { Research, Short(pages: int) }
+
+            let a = Author { name: "Ada", orcid: "0000-0001" };
+            let t = Track.Short(pages: 6);
+            @out = "";
+
+            match a {
+                Author { name: n, orcid: o } => {
+                    @out = "${n}:${o}";
+                }
+                _ => {}
+            }
+
+            match t {
+                Track.Short(p) => {
+                    @pages = p;
+                }
+                Track.Research => {
+                    @pages = 0;
+                }
+            }
+
+            let v = "arxiv";
+            let j = "ieee";
+            match v, j {
+                "arxiv", "ieee" => {
+                    @combo = "ok";
+                }
+                _ => {
+                    @combo = "no";
+                }
+            }
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        let _ = plan;
+        let tokens = klx_syntax::Lexer::new(src, "consts.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "consts.klx")
+            .with_source(src)
+            .parse_program()
+            .unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), ".", "consts.klx");
+        for s in &program.statements {
+            ev.eval_stmt(s, None).unwrap();
+        }
+        assert_eq!(ev.vars["out"].as_string(), "Ada:0000-0001");
+        assert_eq!(ev.vars["pages"], Value::Int(6));
+        assert_eq!(ev.vars["combo"].as_string(), "ok");
     }
 }

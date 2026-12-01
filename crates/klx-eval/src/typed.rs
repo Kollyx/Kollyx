@@ -1068,11 +1068,30 @@ impl StaticChecker<'_> {
         self.expr(&m.expr)?;
         for arm in &m.arms {
             for pat in arm.patterns.iter().flatten() {
-                self.expr(pat)?;
+                self.match_pattern(pat)?;
             }
             arm.body.iter().try_for_each(|s| self.scoped(s))?;
         }
         Ok(())
+    }
+
+    fn match_pattern(&mut self, pat: &klx_syntax::Expr) -> Result<(), Diagnostic> {
+        match pat {
+            klx_syntax::Expr::Ident(_, _) => Ok(()),
+            klx_syntax::Expr::List(items, _) => {
+                items.iter().try_for_each(|i| self.match_pattern(i))
+            }
+            klx_syntax::Expr::StructInit { fields, .. } => {
+                fields.iter().try_for_each(|kv| self.match_pattern(&kv.value))
+            }
+            klx_syntax::Expr::Call { args, .. } => {
+                args.iter().try_for_each(|a| match a {
+                    klx_syntax::Expr::NamedArg { value, .. } => self.match_pattern(value),
+                    other => self.match_pattern(other),
+                })
+            }
+            other => self.expr(other),
+        }
     }
 
     fn scoped(&mut self, s: &klx_syntax::ScopedItem) -> Result<(), Diagnostic> {

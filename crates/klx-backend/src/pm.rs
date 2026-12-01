@@ -796,6 +796,30 @@ pub fn publish_project(
         }
     }
 
+    // Bundle pre-checked `.kxp` kernel snapshots so consumers can restore without rechecking
+    let mut snapshot_index_lines = Vec::new();
+    for (proof_path, checked) in &plan.native_proofs {
+        if let Some(snap_bytes) = &checked.snapshot {
+            let rel = proof_path
+                .strip_prefix(base_dir)
+                .unwrap_or(proof_path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            let snap_archive_path = format!("snapshots/{}.snapshot", rel.trim_start_matches("./"));
+            let digest = blake3_hex(&blake3_bytes(snap_bytes));
+            snapshot_index_lines.push(format!("{rel}\t{snap_archive_path}\t{digest}"));
+            if !payload.iter().any(|(p, _)| p == &snap_archive_path) {
+                payload.push((snap_archive_path, snap_bytes.clone()));
+            }
+        }
+    }
+    if !snapshot_index_lines.is_empty() {
+        let index_path = "snapshots/index.tsv".to_string();
+        if !payload.iter().any(|(p, _)| p == &index_path) {
+            payload.push((index_path, snapshot_index_lines.join("\n").into_bytes()));
+        }
+    }
+
     // Add `kpm.json` manifest as the first entry
     let manifest_json = render_kpm_entry_json(&entry);
     payload.insert(0, ("kpm.json".to_string(), manifest_json.into_bytes()));

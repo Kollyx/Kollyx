@@ -927,23 +927,57 @@ impl Parser {
     fn parse_match(&mut self) -> Result<MatchStmt, Diagnostic> {
         let start = self.advance().span; // match
         let prev = std::mem::replace(&mut self.allow_struct_lit, false);
-        let expr_res = self.parse_expr();
+        let first_expr_res = self.parse_expr();
         self.allow_struct_lit = prev;
-        let expr = expr_res?;
+        let first_expr = first_expr_res?;
+        let expr = if self.eat(&TokenKind::Comma) {
+            let mut items = vec![first_expr];
+            loop {
+                let prev_i = std::mem::replace(&mut self.allow_struct_lit, false);
+                let next_res = self.parse_expr();
+                self.allow_struct_lit = prev_i;
+                items.push(next_res?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            let end = self.tokens[self.pos.saturating_sub(1)].span;
+            Expr::List(items, start.merge(end))
+        } else {
+            first_expr
+        };
         self.expect(&TokenKind::LBrace, "expected `{` after `match` expression")?;
         let mut arms = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             let astart = self.current().span;
             let mut patterns = Vec::new();
             loop {
-                if matches!(&self.current().kind, TokenKind::Ident(w) if w == "_") {
+                if matches!(&self.current().kind, TokenKind::Ident(w) if w == "_")
+                    && self.peek_kind(1) != Some(&TokenKind::Comma)
+                {
                     self.advance();
                     patterns.push(None);
                 } else {
-                    let prev_pat = std::mem::replace(&mut self.allow_struct_lit, false);
-                    let pat_res = self.parse_expr();
+                    let prev_pat = std::mem::replace(&mut self.allow_struct_lit, true);
+                    let first_pat_res = self.parse_expr();
                     self.allow_struct_lit = prev_pat;
-                    patterns.push(Some(pat_res?));
+                    let first_pat = first_pat_res?;
+                    if self.eat(&TokenKind::Comma) {
+                        let mut pitems = vec![first_pat];
+                        loop {
+                            let prev_p = std::mem::replace(&mut self.allow_struct_lit, true);
+                            let next_p = self.parse_expr();
+                            self.allow_struct_lit = prev_p;
+                            pitems.push(next_p?);
+                            if !self.eat(&TokenKind::Comma) {
+                                break;
+                            }
+                        }
+                        let end = self.tokens[self.pos.saturating_sub(1)].span;
+                        patterns.push(Some(Expr::List(pitems, astart.merge(end))));
+                    } else {
+                        patterns.push(Some(first_pat));
+                    }
                 }
                 if !self.eat(&TokenKind::Pipe) {
                     break;

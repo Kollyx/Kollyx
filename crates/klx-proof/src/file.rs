@@ -39,6 +39,8 @@ pub struct CheckedFile {
     pub sources: Vec<ProofSource>,
     /// Proof-time warnings (`PW001`–`PW003`) from local modules.
     pub warnings: Vec<LocatedWarning>,
+    /// Pre-checked kernel+elaborator snapshot bytes for `.vlypkg` export.
+    pub snapshot: Option<Vec<u8>>,
 }
 
 /// One proof warning, with the file it belongs to.
@@ -360,6 +362,7 @@ fn check_file_on_this_thread(
         declarations: Vec::new(),
         sources: Vec::new(),
         warnings: Vec::new(),
+        snapshot: None,
     };
     let mut session = Session::new();
     let mut restored = false;
@@ -419,6 +422,7 @@ fn check_file_on_this_thread(
         }
     }
     if errors.is_empty() {
+        result.snapshot = session.write_snapshot(&result.declarations).ok();
         Ok(result)
     } else {
         Err(FileError {

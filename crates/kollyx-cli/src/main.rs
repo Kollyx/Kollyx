@@ -57,6 +57,7 @@ enum Command {
     Urls,
     Graph,
     Lock,
+    DataLock,
     Pdf,
     Prove,
     Login,
@@ -113,6 +114,7 @@ struct CliArgs {
     /// `prove --no-cache`: check the standard library from source.
     no_cache: bool,
     locked: bool,
+    update_hashes: bool,
     online: bool,
     fix: bool,
     strict: bool,
@@ -174,6 +176,7 @@ impl Default for CliArgs {
             solutions: false,
             no_cache: false,
             locked: false,
+            update_hashes: false,
             online: true,
             fix: false,
             strict: false,
@@ -303,6 +306,22 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             }
             "graph" => cfg.command = Command::Graph,
             "lock" => cfg.command = Command::Lock,
+            "data" => {
+                match args.next().as_deref() {
+                    Some("lock") => cfg.command = Command::DataLock,
+                    other => {
+                        return Err(Diagnostic::error(
+                            "E0010",
+                            "cli",
+                            Span::NONE,
+                            format!(
+                                "unknown `data` subcommand `{}` (expected `kollyx data lock`)",
+                                other.unwrap_or("")
+                            ),
+                        ));
+                    }
+                }
+            }
             "pdf" => cfg.command = Command::Pdf,
             "prove" => {
                 cfg.command = Command::Prove;
@@ -518,6 +537,7 @@ fn apply_flag(
         "--solutions" => cfg.solutions = true,
         "--no-cache" => cfg.no_cache = true,
         "--locked" => cfg.locked = true,
+        "--update-hashes" => cfg.update_hashes = true,
         "--online" => cfg.online = true,
         "--offline" => cfg.online = false,
         "--fix" => cfg.fix = true,
@@ -817,6 +837,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Urls => "urls",
             Command::Graph => "graph",
             Command::Lock => "lock",
+            Command::DataLock => "data lock",
             Command::Pdf => "pdf",
             Command::Prove => "prove",
             Command::Login => "login",
@@ -1356,14 +1377,25 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
 
     let file_str = args.file.to_string_lossy().to_string();
-    let dsl_source = fs::read_to_string(&args.file).map_err(|e| {
+    let mut dsl_source = fs::read_to_string(&args.file).map_err(|e| {
         (
             Diagnostic::file_error("E0000", &args.file, &e),
             String::new(),
         )
     })?;
 
-    let program = parse_str(&dsl_source, &file_str).map_err(|d| (d, dsl_source.clone()))?;
+    let mut program = parse_str(&dsl_source, &file_str).map_err(|d| (d, dsl_source.clone()))?;
+
+    if args.command == Command::DataLock || args.update_hashes {
+        let updated = run_data_lock(&program, &dsl_source, &args.file, &file_str, base_dir)?;
+        if args.command == Command::DataLock {
+            return Ok(false);
+        }
+        if let Some(new_src) = updated {
+            dsl_source = new_src;
+            program = parse_str(&dsl_source, &file_str).map_err(|d| (d, dsl_source.clone()))?;
+        }
+    }
 
     let eval_ctx = EvalContext {
         anonymize: args.anonymize,
@@ -2032,6 +2064,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Trust
         | Command::Login
         | Command::Logout
+        | Command::DataLock
         | Command::Cite => unreachable!(),
     }
 
@@ -2040,6 +2073,92 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
 /// `kollyx prove file.kxp`: elaborates every declaration and re-checks it in
 /// the native kernel; prints what was checked and the axioms each one uses.
+fn run_data_lock(
+    program: &klx_syntax::Program,
+    dsl_source: &str,
+    klx_path: &Path,
+    file_str: &str,
+    base_dir: &Path,
+) -> Result<Option<String>, (Diagnostic, String)> {
+    let mut eval = Evaluator::new(EvalContext::default(), base_dir, file_str);
+    let mut edits: Vec<(usize, usize, String, String, String)> = Vec::new();
+
+    for stmt in &program.statements {
+        if let klx_syntax::Stmt::Data(db) = stmt {
+            for entry in &db.entries {
+                let rel_path = eval
+                    .eval_expr(&entry.path)
+                    .map_err(|d| (d, dsl_source.to_string()))?
+                    .as_string();
+                let full_path = base_dir.join(&rel_path);
+                let bytes = fs::read(&full_path).map_err(|e| {
+                    (
+                        Diagnostic::error(
+                            "E0501",
+                            file_str,
+                            entry.span,
+                            format!(
+                                "data entry `{}.{}` could not read `{}`: {}",
+                                db.name, entry.id, rel_path, e
+                            ),
+                        ),
+                        dsl_source.to_string(),
+                    )
+                })?;
+                let actual = klx_eval::blake3::blake3_hex(&bytes);
+                let slice = &dsl_source[entry.span.start..entry.span.end];
+                if let Some(pos) = slice.find("!blake3(") {
+                    let after = &slice[pos + "!blake3(".len()..];
+                    if let Some(q1) = after.find('"') {
+                        let rest = &after[q1 + 1..];
+                        if let Some(q2) = rest.find('"') {
+                            let abs_start = entry.span.start + pos + "!blake3(".len() + q1 + 1;
+                            let abs_end = abs_start + q2;
+                            if &dsl_source[abs_start..abs_end] != actual {
+                                edits.push((
+                                    abs_start,
+                                    abs_end,
+                                    actual.clone(),
+                                    format!("{}.{}", db.name, entry.id),
+                                    rel_path,
+                                ));
+                            }
+                        }
+                    }
+                } else if let Some(semi) = slice.rfind(';') {
+                    let abs_pos = entry.span.start + semi;
+                    edits.push((
+                        abs_pos,
+                        abs_pos,
+                        format!(" !blake3(\"{actual}\")"),
+                        format!("{}.{}", db.name, entry.id),
+                        rel_path,
+                    ));
+                }
+            }
+        }
+    }
+
+    if edits.is_empty() {
+        println!("✓ All `data` BLAKE3 hashes in `{file_str}` are up to date.");
+        return Ok(None);
+    }
+
+    edits.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut updated = dsl_source.to_string();
+    for (start, end, rep, qualified, rel_path) in &edits {
+        updated.replace_range(*start..*end, rep);
+        println!("✓ updated `{qualified}` (`{rel_path}`)");
+    }
+    fs::write(klx_path, &updated).map_err(|e| {
+        (
+            Diagnostic::file_error("E0000", klx_path, &e),
+            dsl_source.to_string(),
+        )
+    })?;
+    Ok(Some(updated))
+}
+
 fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     let file = args.file.display().to_string();
     let mut options = klx_proof::ProveOptions::default();
