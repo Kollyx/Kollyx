@@ -69,4 +69,4 @@ paper my_paper use blind_review {
 }
 ```
 
-Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`) override earlier profiles, and the target's own properties take highest precedence.
+Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`, `style`) override earlier profiles, and the target's own properties take highest precedence. See the full [Composable Publication Profiles guide](profiles.md).
