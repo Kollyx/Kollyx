@@ -446,6 +446,11 @@ pub fn enforce_trust_store(
                     },
                 );
                 let _ = save_trust_store(store_path, store);
+            } else {
+                return Err(format!(
+                    "TRUST STORE UNPINNED for `{}`: SLH-DSA key `{}` is not pinned in trust store (rejected under `--no-tofu`)",
+                    entry.name, kid
+                ));
             }
             Ok((true, Some(kid)))
         }

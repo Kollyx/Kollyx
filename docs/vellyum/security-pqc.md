@@ -33,6 +33,8 @@ kollyx trust --list
 kollyx trust comm-alg --remove
 ```
 - `--require-pqc` on `kollyx install` rejects any package without a valid `SLH-DSA` signature.
+- `--no-tofu` disables automatic Trust-On-First-Use pinning so only pre-approved keys in the trust store are accepted.
+- See the [Security](../security/index.md) section for full details on `.vlypkg` archive hardening (Zip-Slip, Gzip-bomb, and executable blocking), `compute.run` sandboxing (`--disable-compute`, `--safe`), and credential protection.
 
 ## Reproducibility Capsule (`kollyx capsule`)
 

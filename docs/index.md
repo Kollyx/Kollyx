@@ -11,4 +11,5 @@ Welcome to the official documentation for the **Kollyx** language (`.klx`) — a
 - [Formal and Symbolic Verification](verification/index.md) — Native proofs (`.kxp`, `kollyx prove`) and their standard library, `@formal` (native kernel, Lean 4, Coq), `@verify` (CAS), linter, and formatter
 - [Typed Proof Bridge (`.kxp` ↔ `.klx`)](proof-bridge/index.md) — Importing verified `.kxp` theorems as LaTeX fragments and executing `define` functions via NbE in `.klx`
 - [Vellyum (Package & Paper Manager)](vellyum/index.md) — Publishing, SemVer, mirrors, `.vlypkg`, PQC (`SLH-DSA` / `ML-KEM-768`), and capsules
+- [Security](security/index.md) — Execution sandboxing (`compute.run`), supply-chain flags (`--safe`, `--require-pqc`, `--no-tofu`), path/archive hardening, PQC, and credential safety
 - [CLI Reference (`kollyx`)](cli/index.md) — All command-line subcommands and flags

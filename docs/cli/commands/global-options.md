@@ -30,6 +30,10 @@ A plain argument (one that does not start with `-`) means:
 | `--solutions` | | Include solutions in exam variants. |
 | `--no-cache` | | `prove`: check the standard library from source instead of reusing a cached result. |
 | `--locked` | | Fail instead of updating `kollyx.lock` when it is out of date. |
+| `--require-pqc` | | `install`: reject `.vlypkg` packages without a valid `SLH-DSA-SHA2-128s` signature. |
+| `--no-tofu` | | `install`: disable Trust-On-First-Use; accept only keys already pinned in the trust store. |
+| `--disable-compute` | | Block `compute.run` shell execution (`E0507`) when checking/building untrusted projects (`--no-compute` is an alias). |
+| `--safe` | | Supply-chain safe mode: enables `--disable-compute`, `--require-pqc`, and `--no-tofu`. |
 | `-h`, `--help` | | Print the built-in help. |
 
 ### `-D` and `let` constants
@@ -58,6 +62,7 @@ Only `build`, `check`, `urls`, and `lock` contact the network by default, to pro
 | `KOLLYX_REGISTRY` | `publish`, `install`, `search`, `yank`, `registry sync` | Default registry, as a URL or a local directory. Without it, the default is `https://api.vellyum.com/packages`. |
 | `KOLLYX_MIRRORS` | `install`, `search` | Extra mirrors, separated by `,` or `;`, tried after `--mirror`. |
 | `KOLLYX_TRUST_STORE` | `install`, `trust` | Path of the trust store. Default: `~/.kollyx/trusted_keys.toml`. |
+| `KOLLYX_DISABLE_COMPUTE` | `build`, `check`, `test`, `watch`, `doc` | Set to `1` to block `compute.run` shell execution (`E0507`), as `--disable-compute` does. |
 | `KOLLYX_TOKEN` | `publish`, `yank` | Registry token for CI. `--token` takes precedence; it takes precedence over the token saved by [`login`](/docs/cli/commands/login.md). |
 | `KOLLYX_CACHE_DIR` | `prove` | Directory for cached results; `prove` uses its `proofs` subdirectory. Default: `~/.kollyx/cache`. |
 | `KOLLYX_PROOF_CACHE` | `prove` | `off` (or `0`, `false`, `no`) checks the standard library from source, as `--no-cache` does. |
