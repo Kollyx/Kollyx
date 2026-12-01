@@ -452,16 +452,28 @@ fn check_file_on_this_thread(
     }
 }
 
+fn sanitize_env_dir(raw: &std::ffi::OsStr) -> Option<PathBuf> {
+    let s = raw.to_string_lossy();
+    if s.trim().is_empty() || s.contains('\0') {
+        return None;
+    }
+    let p = Path::new(raw);
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    Some(p.components().collect())
+}
+
 /// Directory of the proof cache: `KOLLYX_CACHE_DIR`, or `.kollyx/cache` in the
 /// user's home directory, with a `proofs` subdirectory.
 pub fn proof_cache_dir() -> Option<PathBuf> {
-    let base = match std::env::var_os("KOLLYX_CACHE_DIR") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => {
+    let base = match std::env::var_os("KOLLYX_CACHE_DIR").and_then(|d| sanitize_env_dir(&d)) {
+        Some(dir) => dir,
+        None => {
             let home = std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))?;
-            PathBuf::from(home).join(".kollyx").join("cache")
+                .and_then(|h| sanitize_env_dir(&h))
+                .or_else(|| std::env::var_os("USERPROFILE").and_then(|h| sanitize_env_dir(&h)))?;
+            home.join(".kollyx").join("cache")
         }
     };
     Some(base.join("proofs"))
@@ -551,6 +563,9 @@ mod cache {
             let Some(dir) = self.file.parent() else {
                 return;
             };
+            if dir.components().any(|c| matches!(c, Component::ParentDir)) {
+                return;
+            }
             if fs::create_dir_all(dir).is_err() {
                 return;
             }

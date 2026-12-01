@@ -51,20 +51,46 @@ impl KpmRegistry {
     }
 }
 
+fn sanitize_env_path(raw: &std::ffi::OsStr) -> Option<PathBuf> {
+    let s = raw.to_string_lossy();
+    if s.trim().is_empty() || s.contains('\0') {
+        return None;
+    }
+    let p = Path::new(raw);
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    Some(p.components().collect())
+}
+
+fn ensure_no_parent_traversal(dir: &Path) -> Result<(), Diagnostic> {
+    if dir.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(Diagnostic::error(
+            "E0971",
+            dir.to_string_lossy(),
+            Span::NONE,
+            format!("refusing path with `..` traversal: `{}`", dir.display()),
+        ));
+    }
+    Ok(())
+}
+
 pub fn default_registry(_base_dir: &Path) -> KpmRegistry {
     if let Ok(custom) = env::var("KOLLYX_REGISTRY") {
         if custom.starts_with("http://") || custom.starts_with("https://") {
             return KpmRegistry::RemoteHttp(custom.trim_end_matches('/').to_string());
         }
-        return KpmRegistry::LocalDir(PathBuf::from(custom));
+        if let Some(clean) = sanitize_env_path(std::ffi::OsStr::new(&custom)) {
+            return KpmRegistry::LocalDir(clean);
+        }
     }
     KpmRegistry::RemoteHttp(DEFAULT_REMOTE_REGISTRY.to_string())
 }
 
 pub fn default_pqc_key_dir(base_dir: &Path) -> PathBuf {
     let home = env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from)
+        .and_then(|v| sanitize_env_path(&v))
+        .or_else(|| env::var_os("HOME").and_then(|v| sanitize_env_path(&v)))
         .unwrap_or_else(|| base_dir.to_path_buf());
     home.join(".kollyx").join("keys")
 }
@@ -72,6 +98,7 @@ pub fn default_pqc_key_dir(base_dir: &Path) -> PathBuf {
 pub fn generate_and_save_pqc_keypair(
     dir: &Path,
 ) -> Result<(SlhDsaKeyPair, PathBuf, PathBuf), Diagnostic> {
+    ensure_no_parent_traversal(dir)?;
     fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
     let kp = slh_keygen();
     let pub_path = dir.join("slh-dsa-128s.pub");
@@ -86,6 +113,7 @@ pub fn generate_and_save_pqc_keypair(
 pub fn generate_and_save_ml_kem_keypair(
     dir: &Path,
 ) -> Result<(MlKemKeyPair, PathBuf, PathBuf), Diagnostic> {
+    ensure_no_parent_traversal(dir)?;
     fs::create_dir_all(dir).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
     let kp = ml_kem_keygen();
     let pub_path = dir.join("ml-kem-768.pub");
@@ -207,13 +235,13 @@ pub fn decrypt_package_with_kem_key(
 
 pub fn default_trust_store_path(base_dir: &Path) -> PathBuf {
     if let Ok(custom) = env::var("KOLLYX_TRUST_STORE") {
-        if !custom.trim().is_empty() {
-            return PathBuf::from(custom);
+        if let Some(clean) = sanitize_env_path(std::ffi::OsStr::new(&custom)) {
+            return clean;
         }
     }
     let home = env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from)
+        .and_then(|v| sanitize_env_path(&v))
+        .or_else(|| env::var_os("HOME").and_then(|v| sanitize_env_path(&v)))
         .unwrap_or_else(|| base_dir.to_path_buf());
     home.join(".kollyx").join("trusted_keys.toml")
 }
@@ -285,6 +313,7 @@ pub fn load_trust_store(path: &Path) -> TrustStore {
 
 pub fn save_trust_store(path: &Path, store: &TrustStore) -> Result<(), Diagnostic> {
     if let Some(parent) = path.parent() {
+        ensure_no_parent_traversal(parent)?;
         fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0971", parent, &e))?;
     }
     let mut out = String::from("# Kollyx PQC Trust Store (SLH-DSA public keys)\nversion = 1\n\n");
