@@ -9,6 +9,7 @@ Kollyx (`.klx`) is designed to compile untrusted academic manuscripts, verify ma
 - [Filesystem & `.vlypkg` Archive Protections](filesystem-and-archives.md) — Symlink-aware path containment (`resolve_contained_path` / `resolve_contained_write_path`), `.vlypkg` streaming verification, Zip-Slip prevention, Gzip-bomb limits (`256 MiB`), and executable blocking (`E0979`)
 - [Post-Quantum Cryptography (PQC)](post-quantum-cryptography.md) — `SLH-DSA-SHA2-128s` signatures (`kollyx keygen`, `publish`, `yank`, `capsule`) and `ML-KEM-768` (`KLXENC1`) encrypted packages
 - [Trust Store & TOFU (Trust On First Use)](trust-store-and-tofu.md) — `~/.kollyx/trusted_keys.toml`, verification matrix, downgrade/mismatch rejection, `--no-tofu`, and `kollyx trust`
+- [Vellyum Security](vellyum-security.md) — End-to-end security architecture across Vellyum publishing, `.vlypkg` distribution, registries, and capsules
 - [Credentials, Privacy & Reproducibility](credentials-privacy-reproducibility.md) — OS credential store (`kollyx login`), token validation & `curl --config` argv protection, `--anonymize`, lockfiles, and signed capsules
 
 ## Quick Start: Auditing an Untrusted Project

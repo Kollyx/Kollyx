@@ -45,5 +45,5 @@ The `.vlypkg` header sets `FLAG_ENCRYPTED_ML_KEM`, while the manifest records `k
 ## See Also
 
 - [Trust Store & TOFU](trust-store-and-tofu.md)
-- [Vellyum PQC Overview](../vellyum/security-pqc.md)
+- [Vellyum Security](vellyum-security.md)
 - [`kollyx keygen`](../cli/commands/keygen.md)

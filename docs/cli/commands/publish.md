@@ -28,7 +28,7 @@ kollyx publish [--registry <url|dir>] [--mirror <url|dir>]... [--kind package]
 
 1. Runs every check offline, as [`build`](/docs/cli/commands/build.md) does. Any error aborts: a package is never published with failing checks.
 2. Collects the payload: the `.klx` sources, the manuscripts, the compiled outputs for papers, and Markdown documentation generated from the docstrings (as [`doc`](/docs/cli/commands/doc.md) writes it).
-3. Writes the [`.vlypkg` container](/docs/vellyum/security-pqc.md): a manifest readable without decompression, the TAR+GZIP payload (or its ML-KEM-encrypted envelope), and a trailer with the digests and the SLH-DSA signature.
+3. Writes the [`.vlypkg` container](/docs/security/filesystem-and-archives.md#2-vlypkg-container-verification): a manifest readable without decompression, the TAR+GZIP payload (or its ML-KEM-encrypted envelope), and a trailer with the digests and the SLH-DSA signature.
 4. Saves it as `dist/kpm/<name>-<version>.vlypkg`.
 5. Unless `--dry-run`, uploads it: to a local directory directly, or with `POST /publish` to an HTTP registry. Then to each mirror; a failed mirror is reported but does not fail the publish.
 

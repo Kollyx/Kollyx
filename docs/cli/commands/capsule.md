@@ -47,4 +47,4 @@ kollyx capsule --output dist/submission-capsule.tar.gz --key ~/keys/lab.key
 
 ## See also
 
-[`keygen`](/docs/cli/commands/keygen.md) · [`bundle`](/docs/cli/commands/bundle.md) · [Reproducibility capsule](/docs/vellyum/security-pqc.md#reproducibility-capsule-kollyx-capsule)
+[`keygen`](/docs/cli/commands/keygen.md) · [`bundle`](/docs/cli/commands/bundle.md) · [Vellyum Security](/docs/security/vellyum-security.md)

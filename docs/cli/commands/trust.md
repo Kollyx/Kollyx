@@ -69,4 +69,4 @@ kollyx trust --trust-store ./ci-trust.toml --list
 
 ## See also
 
-[Trust store, TOFU, and `--require-pqc`](/docs/vellyum/security-pqc.md#trust-store-tofu-and---require-pqc) · [`install`](/docs/cli/commands/install.md) · [`keygen`](/docs/cli/commands/keygen.md)
+[Trust Store & TOFU](/docs/security/trust-store-and-tofu.md) · [`install`](/docs/cli/commands/install.md) · [`keygen`](/docs/cli/commands/keygen.md)

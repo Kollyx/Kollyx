@@ -51,4 +51,4 @@ kollyx keygen --dir ~/lab-keys
 
 ## See also
 
-[Post-quantum security](/docs/vellyum/security-pqc.md) · [`trust`](/docs/cli/commands/trust.md) · [`publish`](/docs/cli/commands/publish.md)
+[Post-Quantum Cryptography](/docs/security/post-quantum-cryptography.md) · [`trust`](/docs/cli/commands/trust.md) · [`publish`](/docs/cli/commands/publish.md)

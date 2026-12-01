@@ -92,4 +92,4 @@ KOLLYX_TOKEN="$VELLYUM_TOKEN" kollyx publish
 
 ## See also
 
-[`publish`](/docs/cli/commands/publish.md) · [`yank`](/docs/cli/commands/yank.md) · [Global options](/docs/cli/commands/global-options.md) · [Post-quantum security](/docs/vellyum/security-pqc.md)
+[`publish`](/docs/cli/commands/publish.md) · [`yank`](/docs/cli/commands/yank.md) · [Global options](/docs/cli/commands/global-options.md) · [Vellyum Security](/docs/security/vellyum-security.md)
