@@ -451,24 +451,32 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                     if !scanned_files.insert(input_rel.clone()) {
                         continue;
                     }
-                    let mut full_path = base_dir.join(input_rel);
-                    if !full_path.exists() {
-                        let cwd_candidate = Path::new(".").join(input_rel);
-                        if cwd_candidate.exists() {
-                            full_path = cwd_candidate;
-                        }
-                    }
-                    match fs::read_to_string(&full_path) {
-                        Ok(content) => {
-                            index.file_sources.insert(input_rel.clone(), content.clone());
-                            diagnostics.extend(check_latex_syntax(&content, input_rel));
-                            scan_document(&content, input_rel, &formal_bindings, &mut index);
-                        }
-                        Err(err) => {
+                    let resolved_path = klx_syntax::resolve_contained_path(base_dir, input_rel)
+                        .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), input_rel));
+                    match resolved_path {
+                        Ok(full_path) => match fs::read_to_string(&full_path) {
+                            Ok(content) => {
+                                index.file_sources.insert(input_rel.clone(), content.clone());
+                                diagnostics.extend(check_latex_syntax(&content, input_rel));
+                                scan_document(&content, input_rel, &formal_bindings, &mut index);
+                            }
+                            Err(err) => {
+                                diagnostics.push(
+                                    Diagnostic::file_error("E0400", &full_path, &err)
+                                        .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name))
+                                        .with_hint(format!("create `{}` or remove it from `inputs: [...]`", input_rel)),
+                                );
+                            }
+                        },
+                        Err(reason) => {
                             diagnostics.push(
-                                Diagnostic::file_error("E0400", &full_path, &err)
-                                    .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name))
-                                    .with_hint(format!("create `{}` or remove it from `inputs: [...]`", input_rel)),
+                                Diagnostic::error(
+                                    "E0400",
+                                    input_rel,
+                                    Span::NONE,
+                                    format!("invalid input path `{}`: {}", input_rel, reason),
+                                )
+                                .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name)),
                             );
                         }
                     }
@@ -476,14 +484,10 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
             }
             TargetIr::Exam(exam) => {
                 if !exam.bank.is_empty() && scanned_files.insert(exam.bank.clone()) {
-                    let mut full_path = base_dir.join(&exam.bank);
-                    if !full_path.exists() {
-                        let cwd_candidate = Path::new(".").join(&exam.bank);
-                        if cwd_candidate.exists() {
-                            full_path = cwd_candidate;
-                        }
-                    }
-                    if let Ok(content) = fs::read_to_string(&full_path) {
+                    if let Ok(full_path) = klx_syntax::resolve_contained_path(base_dir, &exam.bank)
+                        .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), &exam.bank))
+                        && let Ok(content) = fs::read_to_string(&full_path)
+                    {
                         index.file_sources.insert(exam.bank.clone(), content.clone());
                         diagnostics.extend(check_latex_syntax(&content, &exam.bank));
                     }

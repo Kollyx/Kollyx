@@ -731,8 +731,9 @@ pub fn publish_project(
     // Include paper inputs if any exist in the package
     if let Some(paper) = first_paper {
         for inp in &paper.inputs {
-            let p = base_dir.join(inp);
-            if let Ok(bytes) = fs::read(&p) {
+            if let Ok(p) = klx_syntax::resolve_contained_path(base_dir, inp)
+                && let Ok(bytes) = fs::read(&p)
+            {
                 payload.push((inp.replace('\\', "/"), bytes));
             }
         }

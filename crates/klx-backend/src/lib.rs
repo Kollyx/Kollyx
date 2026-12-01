@@ -544,14 +544,11 @@ fn compile_exam(
     base_dir: &Path,
     artifacts: &mut Vec<EmittedArtifact>,
 ) -> Result<ExamVariantAnswerKey, Diagnostic> {
-    let mut bank_path = base_dir.join(&exam.bank);
-    if !bank_path.exists() {
-        let cwd_cand = Path::new(".").join(&exam.bank);
-        if cwd_cand.exists() {
-            bank_path = cwd_cand;
-        }
-    }
-    let raw_bank = fs::read_to_string(&bank_path).unwrap_or_else(|_| {
+    let raw_bank = klx_syntax::resolve_contained_path(base_dir, &exam.bank)
+        .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), &exam.bank))
+        .ok()
+        .and_then(|p| fs::read_to_string(&p).ok())
+        .unwrap_or_else(|| {
         r#"
 \begin{question}
 Prove that $\operatorname{Spec}(\mathbb{Z})$ is connected.
@@ -1211,13 +1208,16 @@ fn load_and_normalize_inputs(
 ) -> Result<String, Diagnostic> {
     let mut out = String::new();
     for input_rel in inputs {
-        let mut full = base_dir.join(input_rel);
-        if !full.exists() {
-            let cwd_candidate = Path::new(".").join(input_rel);
-            if cwd_candidate.exists() {
-                full = cwd_candidate;
-            }
-        }
+        let full = klx_syntax::resolve_contained_path(base_dir, input_rel)
+            .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), input_rel))
+            .map_err(|e| {
+                Diagnostic::error(
+                    "E0501",
+                    input_rel,
+                    klx_syntax::Span::NONE,
+                    format!("invalid input path `{}`: {}", input_rel, e),
+                )
+            })?;
         let raw = fs::read_to_string(&full).map_err(|e| {
             Diagnostic::file_error("E0501", &full, &e)
                 .with_hint(format!("check that `{}` exists in your project", input_rel))

@@ -311,13 +311,9 @@ pub fn apply_lint_fixes(fixes: &[TextFix], base_dir: &Path) -> Result<usize, Str
     let mut applied_count = 0usize;
 
     for (rel_file, mut file_fixes) in by_file {
-        let mut full_path = base_dir.join(&rel_file);
-        if !full_path.exists() {
-            let cwd_cand = Path::new(".").join(&rel_file);
-            if cwd_cand.exists() {
-                full_path = cwd_cand;
-            }
-        }
+        let full_path = klx_syntax::resolve_contained_path(base_dir, &rel_file)
+            .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), &rel_file))
+            .map_err(|e| format!("invalid path `{}`: {}", rel_file, e))?;
         let mut content = fs::read_to_string(&full_path)
             .map_err(|e| format!("failed to read `{}`: {}", full_path.display(), e))?;
 
