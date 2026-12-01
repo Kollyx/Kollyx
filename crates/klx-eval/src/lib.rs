@@ -173,6 +173,8 @@ pub struct Evaluator {
     pub type_methods: BTreeMap<String, BTreeMap<String, FnDecl>>,
     /// Trait implementations (`(trait_key, type_key) -> method_name -> FnDecl`).
     pub trait_impls: BTreeMap<(String, String), BTreeMap<String, FnDecl>>,
+    /// Composable publication/style profiles (`name -> ProfileDecl`).
+    pub profiles: BTreeMap<String, klx_syntax::ProfileDecl>,
     /// Import-once cache keyed by canonical module path (`A -> B, C` and `B, C -> D` evaluates `D` once).
     pub module_cache: BTreeMap<PathBuf, CachedModule>,
     /// Number of times each canonical module path was evaluated (1 for cached modules).
@@ -220,6 +222,7 @@ impl Evaluator {
             traits: BTreeMap::new(),
             type_methods: BTreeMap::new(),
             trait_impls: BTreeMap::new(),
+            profiles: BTreeMap::new(),
             module_cache: BTreeMap::new(),
             module_eval_counts: BTreeMap::new(),
             kxp_fns: BTreeMap::new(),
@@ -714,6 +717,14 @@ impl Evaluator {
         for (k, v) in timpls {
             self.trait_impls.insert(k, v);
         }
+        let profs: Vec<_> = self
+            .profiles
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in profs {
+            self.profiles.insert(dk, v);
+        }
         let tpls: Vec<_> = self
             .templates
             .iter()
@@ -804,6 +815,10 @@ impl Evaluator {
                 .entry(dst_key.to_string())
                 .or_default()
                 .extend(tm);
+            found = true;
+        }
+        if let Some(pr) = self.profiles.get(src_key).cloned() {
+            self.profiles.insert(dst_key.to_string(), pr);
             found = true;
         }
         if let Some(t) = self.templates.get(src_key).cloned() {
@@ -1274,6 +1289,23 @@ impl Evaluator {
             }
             Stmt::ImplDef(imp) => {
                 self.eval_impl_def(imp, ns)?;
+            }
+            Stmt::ProfileDef(p) => {
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, p.name),
+                    None => p.name.clone(),
+                };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !p.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("profile", self.cur_file.clone(), p.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
+                self.profiles.insert(key, p.clone());
             }
             Stmt::Call(c) => {
                 self.eval_call_stmt(c, ns)?;
@@ -2877,6 +2909,97 @@ impl Evaluator {
         Ok(None)
     }
 
+    fn merge_target_maps(
+        dst_props: &mut BTreeMap<String, Value>,
+        dst_spans: &mut BTreeMap<String, Span>,
+        dst_blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+        src_props: BTreeMap<String, Value>,
+        src_spans: BTreeMap<String, Span>,
+        src_blocks: Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+    ) {
+        for (k, v) in src_props {
+            if k == "prelude" {
+                let mut merged = dst_props
+                    .get("prelude")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_default();
+                for item in v.as_string_vec() {
+                    if !merged.contains(&item) {
+                        merged.push(item);
+                    }
+                }
+                dst_props.insert(
+                    k,
+                    Value::List(merged.into_iter().map(Value::String).collect()),
+                );
+            } else {
+                dst_props.insert(k, v);
+            }
+        }
+        for (k, sp) in src_spans {
+            dst_spans.insert(k, sp);
+        }
+        dst_blocks.extend(src_blocks);
+    }
+
+    fn expand_profile_into(
+        &mut self,
+        raw_name: &str,
+        props: &mut BTreeMap<String, Value>,
+        prop_spans: &mut BTreeMap<String, Span>,
+        blocks: &mut Vec<(String, Option<String>, BTreeMap<String, Value>, Span)>,
+        active: &mut Vec<String>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let key = self.resolve_type_key(raw_name);
+        self.check_visibility(&key, span)?;
+        let prof = self.profiles.get(&key).cloned().ok_or_else(|| {
+            Diagnostic::error(
+                "E0236",
+                &self.cur_file,
+                span,
+                format!("unknown profile `{}`", raw_name),
+            )
+            .with_hint("declare it with `profile name { ... }` or import it from another module")
+        })?;
+        if active.contains(&key) {
+            return Err(Diagnostic::error(
+                "E0202",
+                &self.cur_file,
+                span,
+                format!("cyclic profile inheritance involving `{}`", raw_name),
+            ));
+        }
+        active.push(key.clone());
+
+        for parent in &prof.parents {
+            let pname = parent.join(".");
+            self.expand_profile_into(&pname, props, prop_spans, blocks, active, span)?;
+        }
+
+        let mut p_props = BTreeMap::new();
+        let mut p_spans = BTreeMap::new();
+        let mut p_blocks = Vec::new();
+        self.collect_body_items_with_variant(
+            &prof.body,
+            &mut p_props,
+            &mut p_spans,
+            &mut p_blocks,
+            None,
+        )?;
+        for nested_key in ["profile", "use"] {
+            if let Some(val) = p_props.remove(nested_key) {
+                p_spans.remove(nested_key);
+                for pname in val.as_string_vec() {
+                    self.expand_profile_into(&pname, props, prop_spans, blocks, active, span)?;
+                }
+            }
+        }
+        Self::merge_target_maps(props, prop_spans, blocks, p_props, p_spans, p_blocks);
+        active.pop();
+        Ok(())
+    }
+
     fn eval_target(&mut self, t: &TargetBlock) -> Result<(), Diagnostic> {
         let resolved_name = match self.vars.get(&t.name) {
             Some(Value::String(s)) if !s.trim().is_empty() => s.clone(),
@@ -2886,21 +3009,73 @@ impl Evaluator {
         t_owned.name = resolved_name;
         let t = &t_owned;
 
+        let mut own_props = BTreeMap::new();
+        let mut own_spans = BTreeMap::new();
+        let mut own_blocks = Vec::new();
+        self.collect_body_items_with_variant(
+            &t.body,
+            &mut own_props,
+            &mut own_spans,
+            &mut own_blocks,
+            None,
+        )?;
+
+        let mut profile_refs: Vec<String> = t
+            .profiles
+            .iter()
+            .map(|parts| parts.join("."))
+            .collect();
+        for key in ["profile", "use"] {
+            if let Some(val) = own_props.remove(key) {
+                own_spans.remove(key);
+                profile_refs.extend(val.as_string_vec());
+            }
+        }
+
         let mut props = BTreeMap::new();
         let mut prop_spans = BTreeMap::new();
         let mut blocks = Vec::new();
-        self.collect_body_items_with_variant(&t.body, &mut props, &mut prop_spans, &mut blocks, None)?;
+        if !profile_refs.is_empty() {
+            let mut active = Vec::new();
+            for pref in &profile_refs {
+                self.expand_profile_into(
+                    pref,
+                    &mut props,
+                    &mut prop_spans,
+                    &mut blocks,
+                    &mut active,
+                    t.span,
+                )?;
+            }
+        }
+        Self::merge_target_maps(
+            &mut props,
+            &mut prop_spans,
+            &mut blocks,
+            own_props,
+            own_spans,
+            own_blocks,
+        );
+
         self.validate_target_schema(t.kind, &t.name, &props, &prop_spans, &blocks)?;
 
         match t.kind {
             TargetKind::Paper => {
                 let mut title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let anonymize = self.ctx.anonymize
+                    || props.get("anonymize").map(Value::as_bool).unwrap_or(false);
                 let mut authors = props
                     .get("authors")
                     .map(Value::as_string_vec)
                     .unwrap_or_else(|| vec!["Anonymous".to_string()]);
-                let acknowledgments = props.get("acknowledgments").map(Value::as_bool).unwrap_or(!self.ctx.anonymize);
-                let strip_git_metadata = props.get("strip_git_metadata").map(Value::as_bool).unwrap_or(self.ctx.anonymize);
+                let acknowledgments = props
+                    .get("acknowledgments")
+                    .map(Value::as_bool)
+                    .unwrap_or(!anonymize);
+                let strip_git_metadata = props
+                    .get("strip_git_metadata")
+                    .map(Value::as_bool)
+                    .unwrap_or(anonymize);
                 let mut inputs = props.get("inputs").map(Value::as_string_vec).unwrap_or_default();
                 let mut preludes = props.get("prelude").map(Value::as_string_vec).unwrap_or_default();
                 let bibliography = props.get("bibliography").map(Value::as_string);
@@ -3222,6 +3397,7 @@ impl Evaluator {
                 "journal",
                 "theme",
                 "dark",
+                "anonymize",
                 "outputs",
             ],
             TargetKind::Extract => &[
@@ -5401,5 +5577,47 @@ impl Paper {
             .try_for_each(|s| ev.eval_stmt(s, None))
             .unwrap_err();
         assert_eq!(err.code, "E0230");
+    }
+
+    #[test]
+    fn composable_profiles_merge_preludes_and_anonymization() {
+        let src = r#"
+prelude base_math ```tex \newcommand{\R}{\mathbb{R}} ```
+prelude arxiv_style ```tex \usepackage{microtype} ```
+
+profile base_math_prof {
+    prelude: [base_math];
+    outputs: [pdf];
+}
+
+pub profile arxiv use base_math_prof {
+    journal: "arxiv";
+    prelude: [arxiv_style];
+    outputs: [pdf, html];
+    acknowledgments: true;
+}
+
+profile blind_review use arxiv {
+    anonymize: true;
+    acknowledgments: false;
+    strip_git_metadata: true;
+}
+
+paper my_paper use blind_review {
+    title: "Composable Styles";
+    outputs: [pdf];
+}
+"#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(plan.targets.len(), 1);
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!("expected Paper target");
+        };
+        assert_eq!(p.title, "Composable Styles");
+        assert_eq!(p.journal, JournalPreset::Arxiv);
+        assert!(!p.acknowledgments);
+        assert!(p.strip_git_metadata);
+        assert_eq!(p.outputs, vec![OutputFormat::Pdf]);
+        assert_eq!(p.preludes, vec!["base_math", "arxiv_style"]);
     }
 }

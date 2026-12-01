@@ -1055,6 +1055,7 @@ impl StaticChecker<'_> {
             Stmt::Data(d) => d.entries.iter().try_for_each(|e| self.expr(&e.path)),
             Stmt::Compute(c) => c.body.iter().try_for_each(|b| self.body(b)),
             Stmt::Target(t) => t.body.iter().try_for_each(|b| self.body(b)),
+            Stmt::ProfileDef(p) => p.body.iter().try_for_each(|b| self.body(b)),
             Stmt::For(f) => self.for_stmt(f),
             Stmt::If(i) | Stmt::When(i) => self.if_stmt(i),
             Stmt::Match(m) => self.match_stmt(m),

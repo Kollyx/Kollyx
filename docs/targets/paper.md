@@ -38,4 +38,35 @@ Use `theme: "dark";` (or `dark: true;`) inside `paper`, or pass `--dark` on the 
 
 ## Double-Blind Review (`--anonymize`)
 
-With `--anonymize` or `strip_git_metadata: true`, the compiler masks authors and strips acknowledgments and identifying metadata.
+With `--anonymize`, `anonymize: true;`, or `strip_git_metadata: true`, the compiler masks authors and strips acknowledgments and identifying metadata.
+
+## Composable Publication Profiles (`profile` / `use`)
+
+Declare reusable, composable publication profiles at top level (with optional `pub` visibility for sharing across modules and Vellyum packages):
+
+```klx
+profile base_math {
+    prelude: [math_macros];
+    outputs: [pdf];
+}
+
+pub profile arxiv use base_math {
+    journal: "arxiv";
+    prelude: [arxiv_layout];
+    outputs: [pdf, html];
+    acknowledgments: true;
+}
+
+profile blind_review use arxiv {
+    anonymize: true;
+    acknowledgments: false;
+    strip_git_metadata: true;
+}
+
+paper my_paper use blind_review {
+    title: "Composable Styles";
+    outputs: [pdf];
+}
+```
+
+Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`) override earlier profiles, and the target's own properties take highest precedence.

@@ -190,6 +190,9 @@ impl Parser {
             TokenKind::Ident(name) if name == "impl" => {
                 self.parse_impl_decl(false).map(Stmt::ImplDef)
             }
+            TokenKind::Ident(name) if name == "profile" => {
+                self.parse_profile_decl(false).map(Stmt::ProfileDef)
+            }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
             TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
                 self.parse_let_decl(false).map(Stmt::VarDecl)
@@ -406,6 +409,11 @@ impl Parser {
                 let mut i = self.parse_impl_decl(true)?;
                 i.span = pub_span.merge(i.span);
                 Ok(Stmt::ImplDef(i))
+            }
+            TokenKind::Ident(name) if name == "profile" => {
+                let mut p = self.parse_profile_decl(true)?;
+                p.span = pub_span.merge(p.span);
+                Ok(Stmt::ProfileDef(p))
             }
             _ => Err(self
                 .error_here("expected `fn`, `template`, `macro`, `struct`, `enum`, or `let` after `pub`")
@@ -747,6 +755,7 @@ impl Parser {
             _ => unreachable!(),
         };
         let name = self.expect_ident("expected target identifier")?;
+        let profiles = self.parse_use_profiles()?;
         self.expect(&TokenKind::LBrace, "expected `{` to open target block")?;
         let mut body = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
@@ -756,7 +765,50 @@ impl Parser {
         Ok(TargetBlock {
             kind,
             name,
+            profiles,
             body,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_use_profiles(&mut self) -> Result<Vec<Vec<String>>, Diagnostic> {
+        match &self.current().kind {
+            TokenKind::Ident(kw) if kw == "use" => {
+                self.advance();
+            }
+            _ => return Ok(Vec::new()),
+        }
+        let mut profiles = Vec::new();
+        loop {
+            let mut parts = vec![self.expect_ident("expected profile name after `use`")?];
+            while self.eat(&TokenKind::Dot) {
+                parts.push(self.expect_ident("expected profile name after `.`")?);
+            }
+            profiles.push(parts);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        Ok(profiles)
+    }
+
+    fn parse_profile_decl(&mut self, is_pub: bool) -> Result<ProfileDecl, Diagnostic> {
+        let start = self.advance().span; // profile
+        let name = self.expect_ident("expected profile name after `profile`")?;
+        let parents = self.parse_use_profiles()?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `profile` body")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            body.push(self.parse_body_item()?);
+        }
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `profile` body")?
+            .span;
+        Ok(ProfileDecl {
+            name,
+            parents,
+            body,
+            is_pub,
             span: start.merge(end),
         })
     }

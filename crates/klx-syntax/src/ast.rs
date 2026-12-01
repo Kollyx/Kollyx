@@ -44,6 +44,7 @@ pub enum Stmt {
     EnumDef(EnumDecl),
     TraitDef(TraitDecl),
     ImplDef(ImplDecl),
+    ProfileDef(ProfileDecl),
     Call(CallStmt),
     Return(Option<Expr>, Span),
 }
@@ -165,6 +166,15 @@ pub struct ImplDecl {
     pub trait_name: Option<String>,
     pub target_type: String,
     pub methods: Vec<FnDecl>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileDecl {
+    pub name: String,
+    pub parents: Vec<Vec<String>>,
+    pub body: Vec<BodyItem>,
     pub is_pub: bool,
     pub span: Span,
 }
@@ -348,6 +358,7 @@ impl TargetKind {
 pub struct TargetBlock {
     pub kind: TargetKind,
     pub name: String,
+    pub profiles: Vec<Vec<String>>,
     pub body: Vec<BodyItem>,
     pub span: Span,
 }
