@@ -2133,6 +2133,17 @@ fn run_data_lock(
 ) -> Result<Option<String>, (Diagnostic, String)> {
     let mut eval = Evaluator::new(EvalContext::default(), base_dir, file_str);
     let mut edits: Vec<(usize, usize, String, String, String)> = Vec::new();
+    let canon_base = fs::canonicalize(base_dir).map_err(|e| {
+        (
+            Diagnostic::error(
+                "E0501",
+                file_str,
+                Span::NONE,
+                format!("cannot resolve base directory `{}`: {}", base_dir.display(), e),
+            ),
+            dsl_source.to_string(),
+        )
+    })?;
 
     for stmt in &program.statements {
         if let klx_syntax::Stmt::Data(db) = stmt {
@@ -2141,18 +2152,57 @@ fn run_data_lock(
                     .eval_expr(&entry.path)
                     .map_err(|d| (d, dsl_source.to_string()))?
                     .as_string();
-                let safe_path = klx_syntax::resolve_contained_path(base_dir, &rel_path).map_err(|e| {
+                let rel = Path::new(&rel_path);
+                if rel_path.trim().is_empty()
+                    || rel.is_absolute()
+                    || rel.components().any(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::ParentDir
+                                | std::path::Component::RootDir
+                                | std::path::Component::Prefix(_)
+                        )
+                    })
+                {
+                    return Err((
+                        Diagnostic::error(
+                            "E0501",
+                            file_str,
+                            entry.span,
+                            format!(
+                                "data entry `{}.{}` rejected escaping path `{}`",
+                                db.name, entry.id, rel_path
+                            ),
+                        ),
+                        dsl_source.to_string(),
+                    ));
+                }
+                let canon_full = fs::canonicalize(canon_base.join(rel)).map_err(|e| {
                     (
                         Diagnostic::error(
                             "E0501",
                             file_str,
                             entry.span,
-                            format!("data entry `{}.{}` rejected path: {}", db.name, entry.id, e),
+                            format!("data entry `{}.{}` could not resolve `{}`: {}", db.name, entry.id, rel_path, e),
                         ),
                         dsl_source.to_string(),
                     )
                 })?;
-                let bytes = fs::read(&safe_path).map_err(|e| {
+                if !canon_full.starts_with(&canon_base) {
+                    return Err((
+                        Diagnostic::error(
+                            "E0501",
+                            file_str,
+                            entry.span,
+                            format!(
+                                "data entry `{}.{}` path `{}` escapes project directory",
+                                db.name, entry.id, rel_path
+                            ),
+                        ),
+                        dsl_source.to_string(),
+                    ));
+                }
+                let bytes = fs::read(&canon_full).map_err(|e| {
                     (
                         Diagnostic::error(
                             "E0501",
