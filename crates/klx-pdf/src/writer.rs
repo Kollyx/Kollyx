@@ -65,6 +65,28 @@ impl PdfCanvas {
         let _ = writeln!(&mut self.stream, "0.900 0.930 0.950 rg 0.900 0.930 0.950 RG");
     }
 
+    /// Paints a custom page background and default foreground ink color from a `.kxs` stylesheet.
+    pub fn apply_page_theme(
+        &mut self,
+        bg: Option<(f64, f64, f64)>,
+        fg: Option<(f64, f64, f64)>,
+    ) {
+        if let Some((r, g, b)) = bg {
+            let _ = writeln!(
+                &mut self.stream,
+                "{:.3} {:.3} {:.3} rg 0.00 0.00 {:.2} {:.2} re f",
+                r, g, b, self.width_pt, self.height_pt
+            );
+        }
+        if let Some((r, g, b)) = fg {
+            let _ = writeln!(
+                &mut self.stream,
+                "{:.3} {:.3} {:.3} rg {:.3} {:.3} {:.3} RG",
+                r, g, b, r, g, b
+            );
+        }
+    }
+
     /// Registers a clickable link rectangle `[x1, y1, x2, y2]` on this page.
     pub fn add_link(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, target: PdfLinkTarget) {
         if x2 > x1 && y2 > y1 {

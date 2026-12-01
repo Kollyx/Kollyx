@@ -262,6 +262,7 @@ fn compile_paper(
                         journal,
                         &tex_source,
                         Some(resolution),
+                        paper.style_source.as_deref(),
                     );
                     write_file_checked(&pdf_path, &pdf_bytes)?;
                     artifacts.push(EmittedArtifact {
@@ -363,7 +364,7 @@ fn compile_extract(
         match fmt {
             OutputFormat::Pdf => {
                 let pdf_path = base_out.with_extension("pdf");
-                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None);
+                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None, None);
                 write_file_checked(&pdf_path, &pdf_bytes)?;
                 artifacts.push(EmittedArtifact {
                     target_name: extract.name.clone(),
@@ -486,6 +487,7 @@ fn compile_anthology(
                     anthology.journal,
                     &full_tex,
                     Some(resolution),
+                    None,
                 );
                 write_file_checked(&pdf_path, &pdf_bytes)?;
                 artifacts.push(EmittedArtifact {
@@ -658,6 +660,7 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
         anonymize: false,
         dark_mode: false,
         bib_entries: Vec::new(),
+        style: None,
     };
     let pdf_bytes = render_latex_to_pdf_with_extra_pages(&full_tex, &cfg, extra_pages);
     write_file_checked(&out_pdf, &pdf_bytes)?;
@@ -882,7 +885,13 @@ fn compile_slides(
             }
             OutputFormat::WebPaper => {
                 let html_path = base_out.with_extension("html");
-                let html = render_slides_html(&deck_spec);
+                let mut html = render_slides_html(&deck_spec);
+                if let Some(style_src) = &slides.style_source
+                    && let Ok(sheet) = klx_pdf::StyleSheet::parse(style_src)
+                {
+                    let extra_css = sheet.to_css(slides.theme.eq_ignore_ascii_case("dark"));
+                    html = html.replacen("</style>", &format!("{extra_css}\n  </style>"), 1);
+                }
                 write_file_checked(&html_path, html.as_bytes())?;
                 artifacts.push(EmittedArtifact {
                     target_name: slides.name.clone(),
@@ -1386,6 +1395,7 @@ fn synthesize_pdf_binary(
     journal: JournalPreset,
     tex_source: &str,
     resolution: Option<&ResolutionReport>,
+    style_src: Option<&str>,
 ) -> Vec<u8> {
     let mut bib_entries = Vec::new();
     if let Some(res) = resolution {
@@ -1403,6 +1413,7 @@ fn synthesize_pdf_binary(
         }
     }
 
+    let style = style_src.and_then(|s| klx_pdf::StyleSheet::parse(s).ok());
     let cfg = TypesetConfig {
         preset: LayoutPreset::from_str(journal.as_str()),
         title: title.to_string(),
@@ -1410,6 +1421,7 @@ fn synthesize_pdf_binary(
         anonymize,
         dark_mode,
         bib_entries,
+        style,
     };
 
     render_latex_to_pdf(tex_source, &cfg)

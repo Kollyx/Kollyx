@@ -3065,6 +3065,7 @@ fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         anonymize: args.anonymize,
         dark_mode: args.dark,
         bib_entries: Vec::new(),
+        style: None,
     };
 
     let pdf_bytes = render_latex_to_pdf(&tex_source, &cfg);

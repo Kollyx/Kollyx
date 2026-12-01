@@ -187,6 +187,7 @@ pub struct TypesetConfig {
     pub anonymize: bool,
     pub dark_mode: bool,
     pub bib_entries: Vec<BibEntrySummary>,
+    pub style: Option<crate::style::StyleSheet>,
 }
 
 pub fn render_latex_to_pdf(raw_tex: &str, cfg: &TypesetConfig) -> Vec<u8> {
@@ -1322,6 +1323,10 @@ impl<'a> PageEngine<'a> {
         let mut canvas = PdfCanvas::new(self.page_w, self.page_h);
         if self.cfg.dark_mode {
             canvas.enable_dark_mode();
+        }
+        if let Some(sheet) = &self.cfg.style {
+            let theme = sheet.resolved_pdf_theme(self.cfg.dark_mode);
+            canvas.apply_page_theme(theme.page_bg, theme.page_fg);
         }
         let expand_thepage = |s: &str| clean_tex_text(&s.replace("\\thepage", &page_no.to_string()));
 

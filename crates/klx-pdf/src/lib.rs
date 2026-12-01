@@ -5,6 +5,7 @@ pub mod math;
 pub mod omr;
 pub mod packages;
 pub mod slides;
+pub mod style;
 pub mod tikzcd;
 pub mod typesetter;
 pub mod writer;
@@ -18,6 +19,7 @@ pub use packages::{
     preprocess_packages, AcronymDef, CustomTheoremSpec, PackageContext, TheoremStyleKind,
 };
 pub use slides::{render_slides_to_pdf, SlideDeckSpec, SlideFrame};
+pub use style::{PdfStyleOverrides, StyleRule, StyleSelector, StyleSheet};
 pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
 pub use typesetter::{
     render_latex_to_pdf, render_latex_to_pdf_with_extra_pages, BibEntrySummary, LabelMetadata,
@@ -148,6 +150,7 @@ theorem etale_descent : IsExact CechComplex := by
             anonymize: false,
             dark_mode: false,
             bib_entries: Vec::new(),
+            style: None,
         };
 
         let pdf_bytes = render_latex_to_pdf(tex, &cfg);

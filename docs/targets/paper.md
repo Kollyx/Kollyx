@@ -34,7 +34,7 @@ paper main {
 
 ## Dark-Theme PDFs
 
-Use `theme: "dark";` (or `dark: true;`) inside `paper`, or pass `--dark` on the CLI (`kollyx build --dark` / `kollyx pdf file.tex --dark`) to render PDFs with a `#11151e` slate background and contrast-adapted colors.
+Use `theme: "dark";` (or `dark: true;`) inside `paper`, or pass `--dark` on the CLI (`kollyx build --dark` / `kollyx pdf file.tex --dark`) to render PDFs with a `#11151e` slate background and contrast-adapted colors. For custom colors, margins, and block styling across both PDF and HTML/slides, attach a `.kxs` stylesheet via `style: "theme.kxs";` (see [Stylesheets](styles.md)).
 
 ## Double-Blind Review (`--anonymize`)
 

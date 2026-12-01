@@ -392,6 +392,7 @@ pub struct PaperTarget {
     pub variants: Vec<PaperVariant>,
     pub glossary: Option<GlossaryConfig>,
     pub web: WebConfig,
+    pub style_source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -480,4 +481,5 @@ pub struct SlidesTarget {
     pub include_envs: Vec<String>,
     pub outputs: Vec<OutputFormat>,
     pub out_file: String,
+    pub style_source: Option<String>,
 }

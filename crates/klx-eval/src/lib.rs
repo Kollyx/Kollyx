@@ -3200,6 +3200,7 @@ impl Evaluator {
                     }
                 }
 
+                let style_source = self.resolve_style_source(&props, &prop_spans)?;
                 self.plan.targets.push(TargetIr::Paper(PaperTarget {
                     name: t.name.clone(),
                     title,
@@ -3221,6 +3222,7 @@ impl Evaluator {
                     variants,
                     glossary,
                     web,
+                    style_source,
                 }));
             }
             TargetKind::Extract => {
@@ -3361,6 +3363,7 @@ impl Evaluator {
                     .map(Value::as_string)
                     .unwrap_or_else(|| format!("dist/slides/{}", t.name));
 
+                let style_source = self.resolve_style_source(&props, &prop_spans)?;
                 self.plan.targets.push(TargetIr::Slides(SlidesTarget {
                     name: t.name.clone(),
                     from_target,
@@ -3370,10 +3373,36 @@ impl Evaluator {
                     include_envs,
                     outputs,
                     out_file,
+                    style_source,
                 }));
             }
         }
         Ok(())
+    }
+
+    fn resolve_style_source(
+        &self,
+        props: &BTreeMap<String, Value>,
+        spans: &BTreeMap<String, Span>,
+    ) -> Result<Option<String>, Diagnostic> {
+        let Some(val) = props.get("style") else {
+            return Ok(None);
+        };
+        let raw = val.as_string();
+        if raw.contains('{') {
+            return Ok(Some(raw));
+        }
+        let path = self.cur_dir.join(&raw);
+        let text = fs::read_to_string(&path).map_err(|e| {
+            Diagnostic::error(
+                "E0201",
+                &self.cur_file,
+                spans.get("style").copied().unwrap_or(Span::NONE),
+                format!("failed to read stylesheet `{}`: {}", raw, e),
+            )
+            .with_note(format!("resolved path: `{}`", path.display()))
+        })?;
+        Ok(Some(text))
     }
 
     fn validate_target_schema(
@@ -3398,6 +3427,7 @@ impl Evaluator {
                 "theme",
                 "dark",
                 "anonymize",
+                "style",
                 "outputs",
             ],
             TargetKind::Extract => &[
@@ -3435,6 +3465,7 @@ impl Evaluator {
                 "theme",
                 "aspect_ratio",
                 "include_envs",
+                "style",
                 "outputs",
                 "out_file",
             ],
