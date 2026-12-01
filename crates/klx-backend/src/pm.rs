@@ -57,10 +57,25 @@ fn sanitize_env_path(raw: &std::ffi::OsStr) -> Option<PathBuf> {
         return None;
     }
     let p = Path::new(raw);
-    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return None;
     }
-    Some(p.components().collect())
+    let mut existing = p;
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let name = existing.file_name()?;
+        tail.push(name.to_os_string());
+        existing = existing.parent()?;
+    }
+    let mut resolved = fs::canonicalize(existing).ok()?;
+    let canon_base = resolved.clone();
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    if !resolved.starts_with(&canon_base) {
+        return None;
+    }
+    Some(resolved)
 }
 
 fn ensure_no_parent_traversal(dir: &Path) -> Result<(), Diagnostic> {
@@ -551,8 +566,12 @@ pub fn build_registry_chain(
     if let Ok(env_mirrors) = env::var("KOLLYX_MIRRORS") {
         for part in env_mirrors.split(|c| c == ',' || c == ';') {
             let t = part.trim();
-            if !t.is_empty() {
+            if t.starts_with("http://") || t.starts_with("https://") {
                 push_unique(KpmRegistry::parse(Some(t), base_dir));
+            } else if !t.is_empty()
+                && let Some(clean) = sanitize_env_path(std::ffi::OsStr::new(t))
+            {
+                push_unique(KpmRegistry::LocalDir(clean));
             }
         }
     }
@@ -1799,6 +1818,7 @@ fn yank_over_http(
 
 /// Synchronizes all packages and papers from an upstream KPM registry into a local mirror directory.
 pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, Diagnostic> {
+    ensure_no_parent_traversal(dest_dir)?;
     let upstream_entries = fetch_registry_index(from)?;
     fs::create_dir_all(dest_dir).map_err(|e| Diagnostic::file_error("E0971", dest_dir, &e))?;
 
@@ -2029,6 +2049,7 @@ fn extract_toml_str(line: &str, key: &str) -> Option<String> {
 // ============================================================================
 
 pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), Diagnostic> {
+    ensure_no_parent_traversal(reg_dir)?;
     fs::create_dir_all(reg_dir).map_err(|e| Diagnostic::file_error("E0971", reg_dir, &e))?;
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| {

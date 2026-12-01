@@ -458,10 +458,25 @@ fn sanitize_env_dir(raw: &std::ffi::OsStr) -> Option<PathBuf> {
         return None;
     }
     let p = Path::new(raw);
-    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
-    Some(p.components().collect())
+    let mut existing = p;
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let name = existing.file_name()?;
+        tail.push(name.to_os_string());
+        existing = existing.parent()?;
+    }
+    let mut resolved = fs::canonicalize(existing).ok()?;
+    let canon_base = resolved.clone();
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    if !resolved.starts_with(&canon_base) {
+        return None;
+    }
+    Some(resolved)
 }
 
 /// Directory of the proof cache: `KOLLYX_CACHE_DIR`, or `.kollyx/cache` in the
@@ -563,7 +578,7 @@ mod cache {
             let Some(dir) = self.file.parent() else {
                 return;
             };
-            if dir.components().any(|c| matches!(c, Component::ParentDir)) {
+            if !dir.is_absolute() || dir.components().any(|c| matches!(c, Component::ParentDir)) {
                 return;
             }
             if fs::create_dir_all(dir).is_err() {
