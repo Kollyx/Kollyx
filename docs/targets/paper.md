@@ -34,7 +34,7 @@ paper main {
 
 ## Dark-Theme PDFs
 
-Use `theme: "dark";` (or `dark: true;`) inside `paper`, or pass `--dark` on the CLI (`kollyx build --dark` / `kollyx pdf file.tex --dark`) to render PDFs with a `#11151e` slate background and contrast-adapted colors. For custom colors, margins, and block styling across both PDF and HTML/slides, attach a `.kxs` stylesheet via `style: "theme.kxs";` (see [Stylesheets](styles.md)).
+Use `theme: "dark";` (or `dark: true;`) inside `paper`, or pass `--dark` on the CLI (`kollyx build --dark` / `kollyx pdf file.tex --dark`) to render PDFs with a `#11151e` slate background and contrast-adapted colors. For custom colors, margins, and block styling across both PDF and HTML/slides, attach a `.kxs` stylesheet via `style: "theme.kxs";` (see [Stylesheets](../extras/styles.md)).
 
 ## Double-Blind Review (`--anonymize`)
 
@@ -69,4 +69,4 @@ paper my_paper use blind_review {
 }
 ```
 
-Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`, `style`) override earlier profiles, and the target's own properties take highest precedence. See the full [Composable Publication Profiles guide](profiles.md).
+Profiles can inherit from one or more parent profiles via `use parent1, parent2` (or `profile: ...;` / `use: [...];` inside a target body). `prelude` lists are merged in order, while scalar properties (`journal`, `outputs`, `acknowledgments`, `strip_git_metadata`, `anonymize`, `style`) override earlier profiles, and the target's own properties take highest precedence. See the full [Composable Publication Profiles guide](../extras/profiles.md).
