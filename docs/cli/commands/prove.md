@@ -28,7 +28,7 @@ You can suppress proof-time warnings per declaration with `@allow(PW001)` (or `@
 
 ## What it does
 
-1. Parses the file and every file it imports, in dependency order. Relative imports (`import "./lemmas.kxp";`) are resolved from the importing file; `std:` imports load the [standard library](/docs/verification/standard-library.md) embedded in the executable. A file reached twice is checked once, and an import cycle is an error that shows the chain.
+1. Parses the file and every file it imports, in dependency order. Relative imports (`import "./lemmas.kxp";`) are resolved from the importing file; `std:` imports load the [standard library](/docs/verification/stdlib/index.md) embedded in the executable. A file reached twice is checked once, and an import cycle is an error that shows the chain.
 2. Elaborates each declaration: implicit arguments, recursor motives, universe levels, and proof steps.
 3. Sends the explicit term to the [native kernel](/docs/verification/native-proof-kernel.md), which checks it from scratch. The elaborator is not trusted; only the kernel decides.
 4. Prints one line per declaration with its kind and its axioms.

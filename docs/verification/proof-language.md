@@ -39,7 +39,7 @@ Put all `import "path.kxp";` statements before declarations. Each path is relati
 
 An entry point and its imports share a declaration environment. Give declarations distinct names and explicitly import the files that provide their dependencies.
 
-Imports starting with `std:` load modules embedded in Kollyx. For example, `import "std:core";` makes the basic data types and arithmetic available in any project. [Standard library](/docs/verification/standard-library.md)
+Imports starting with `std:` load modules embedded in Kollyx. For example, `import "std:core";` makes the basic data types and arithmetic available in any project. [Standard library](/docs/verification/stdlib/index.md)
 
 ## Proof steps
 

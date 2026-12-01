@@ -1,6 +1,6 @@
 # Command Reference
 
-One page per `kollyx` command. The one-line summary of every command and flag is in [Complete Commands and Flags Reference](../commands-and-flags.md). Options shared by all commands, environment variables, and exit codes are in [Global Options](global-options.md).
+One page per `kollyx` command. Options shared by all commands, environment variables, and exit codes are in [Global Options](global-options.md).
 
 ```bash
 kollyx <command> [arguments] [options]

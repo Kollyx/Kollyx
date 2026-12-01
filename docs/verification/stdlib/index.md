@@ -1,6 +1,6 @@
 # Standard Library Reference
 
-This reference documents the proof standard library and its checked examples. [Standard library overview](../standard-library.md) · [Proof language](../proof-language.md)
+This reference documents the proof standard library and its checked examples. [Proof language](../proof-language.md)
 
 The modules live in [`crates/klx-proof/stdlib/`](https://github.com/Kollyx/kollyx/tree/HEAD/crates/klx-proof/stdlib) and are embedded in the `kollyx` executable. An `import "std:name";` line loads a module and everything it depends on. The native kernel checks each declaration when it is loaded, so every lemma on these pages is a checked theorem, not an assumption. A module imported through several paths is checked once per run.
 
