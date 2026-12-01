@@ -1,13 +1,12 @@
-# Packages, Papers, SemVer, and Transitive Dependencies
+# Packages, SemVer, and Transitive Dependencies
 
 ## `package` Block
 
-Defines metadata for publishing a reusable package (`kind: "package"`) or paper (`kind: "paper"`) to the **Vellyum** registry:
+Defines metadata for publishing a reusable package to the **Vellyum** registry:
 
 ```klx
 package comm-alg {
     version: "0.2.0";
-    kind: "package"; // or "paper"
     description: "Commutative algebra macros and theorems";
     authors: ["C. Almeida", "E. Noether"];
     license: "MIT";

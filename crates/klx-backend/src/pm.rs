@@ -17,7 +17,6 @@ use klx_resolve::{
 use klx_syntax::{Diagnostic, Span};
 
 use crate::bundle::{build_ustar_archive, compress_gzip, crc32_ieee};
-use crate::compile_all_targets;
 use crate::docgen::generate_package_docs_markdown;
 use crate::vlypkg::{encode_vlypkg_container, has_vlypkg_magic, read_and_verify_stream};
 
@@ -642,7 +641,7 @@ pub fn publish_project(
     klx_file: &Path,
     plan: &BuildPlan,
     index: &DocumentIndex,
-    resolution: &ResolutionReport,
+    _resolution: &ResolutionReport,
     base_dir: &Path,
     opts: &PublishOptions,
 ) -> Result<PublishReport, Diagnostic> {
@@ -667,12 +666,12 @@ pub fn publish_project(
             (
                 sanitize_pkg_name(&paper.name),
                 "0.1.0".to_string(),
-                PackageKind::Paper,
+                PackageKind::Package,
                 paper.title.clone(),
                 paper.authors.clone(),
                 "MIT".to_string(),
                 None,
-                vec!["paper".to_string()],
+                Vec::new(),
             )
         } else {
             let fallback_name = klx_file
@@ -729,31 +728,12 @@ pub fn publish_project(
         }
     }
 
-    // Include paper inputs and compiled artifacts if publishing a `paper` (or if paper targets exist)
+    // Include paper inputs if any exist in the package
     if let Some(paper) = first_paper {
         for inp in &paper.inputs {
             let p = base_dir.join(inp);
             if let Ok(bytes) = fs::read(&p) {
                 payload.push((inp.replace('\\', "/"), bytes));
-            }
-        }
-        if kind == PackageKind::Paper {
-            let artifacts = compile_all_targets(plan, index, resolution, base_dir, Some(&paper.name))?;
-            let mut added_pdf = false;
-            let mut added_html = false;
-            for art in artifacts {
-                if art.kind == "pdf" && !added_pdf {
-                    if let Ok(bytes) = fs::read(&art.path) {
-                        payload.push(("paper.pdf".to_string(), bytes));
-                        added_pdf = true;
-                    }
-                }
-                if art.kind == "web-paper" && !added_html {
-                    if let Ok(bytes) = fs::read(&art.path) {
-                        payload.push(("paper.html".to_string(), bytes));
-                        added_html = true;
-                    }
-                }
             }
         }
     }
@@ -3671,7 +3651,7 @@ mod tests {
             &c_res,
             &consumer_dir,
             &PublishOptions {
-                kind_override: Some(PackageKind::Paper),
+                kind_override: Some(PackageKind::Package),
                 registry: registry.clone(),
                 mirrors: Vec::new(),
                 token: None,

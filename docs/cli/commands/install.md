@@ -1,6 +1,6 @@
 # `kollyx install`
 
-Installs packages and papers into the project: from a Vellyum registry (the default), from a Git repository, or from a `.vlypkg` file. Signatures are verified against the trust store, dependencies are installed transitively, and the dependency is recorded in `vellyum.toml`. `kollyx add` is an alias.
+Installs packages into the project: from a Vellyum registry (the default), from a Git repository, or from a `.vlypkg` file. Signatures are verified against the trust store, dependencies are installed transitively, and the dependency is recorded in `vellyum.toml`. `kollyx add` is an alias.
 
 ## Usage
 
@@ -99,4 +99,4 @@ kollyx install                      # everything the project declares
 
 ## See also
 
-[Dependency manifest and install sources](/docs/vellyum/dependencies.md) · [Packages and papers](/docs/vellyum/packages-and-papers.md) · [`trust`](/docs/cli/commands/trust.md) · [`search`](/docs/cli/commands/search.md)
+[Dependency manifest and install sources](/docs/vellyum/dependencies.md) · [Packages and SemVer](/docs/vellyum/packages.md) · [`trust`](/docs/cli/commands/trust.md) · [`search`](/docs/cli/commands/search.md)

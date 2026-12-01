@@ -18,22 +18,16 @@ pub struct EvalContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageKind {
     Package,
-    Paper,
 }
 
 impl PackageKind {
-    pub fn parse(s: &str) -> Self {
-        if s.trim().eq_ignore_ascii_case("paper") {
-            Self::Paper
-        } else {
-            Self::Package
-        }
+    pub fn parse(_s: &str) -> Self {
+        Self::Package
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Package => "package",
-            Self::Paper => "paper",
         }
     }
 }
