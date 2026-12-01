@@ -64,7 +64,10 @@ For pre-configured bundles of limits and isolation settings (`standard`, `restri
 Every limit can be tuned explicitly from the CLI:
 
 - **`--compute-timeout <MS>`**: Kills `compute.run` child processes that exceed the wall-clock timeout and returns `E0507`.
+- **`--eval-timeout <MS>`**: Aborts `.klx` evaluation/compilation if total wall-clock time exceeds `<MS>` (`E0255`).
 - **`--compute-max-output <BYTES>`**: Bounds stdout/stderr capture (`read_bounded_pipe`) to prevent OOM from noisy commands (`E0507`).
+- **`--max-file-bytes <BYTES>`**: Caps the size of any single file read during evaluation (`data`, `compute`, `import`, stylesheets), returning `E0257`.
+- **`--file-access <project|allowlist|disabled>` & `--allow-read <PATH>`**: Restricts file reads during evaluation to project-contained paths (`project`), an explicit allowlist (`allowlist`), or blocks file reads completely (`disabled`, `E0256`).
 - **`--max-recursion <N>`**: Caps `fn`/`macro` call depth (`E0212`).
 - **`--max-range <N>`**: Caps `Expr::Range` integer expansion (`E0253`) before `Vec` allocation.
 - **`--max-steps <N>`**: Caps total expression evaluation steps (`E0254`) to stop runaway loops.

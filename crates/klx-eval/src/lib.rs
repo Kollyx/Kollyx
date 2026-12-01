@@ -157,6 +157,7 @@ pub struct Evaluator {
     pub pending_cites: Vec<(String, String, Span)>,
     pub call_depth: usize,
     pub eval_steps: usize,
+    pub started_at: std::time::Instant,
     pub plan: BuildPlan,
     pub docs: BTreeMap<usize, String>,
     pub cur_file: String,
@@ -251,6 +252,7 @@ impl Evaluator {
             pending_cites: Vec::new(),
             call_depth: 0,
             eval_steps: 0,
+            started_at: std::time::Instant::now(),
             plan: BuildPlan::default(),
             docs: BTreeMap::new(),
             cur_file: String::new(),
@@ -1053,17 +1055,12 @@ impl Evaluator {
                     self.module_cache.insert(canonical, entry.clone());
                     entry
                 } else {
-                    let src = fs::read_to_string(&resolved_path).map_err(|e| {
-                        Diagnostic::error(
-                            "E0201",
-                            &self.file,
-                            imp.span,
-                            format!("failed to import `{}`: {}", imp.path, e),
-                        )
-                        .with_label("imported module could not be loaded")
-                        .with_note(format!("resolved path: `{}`", resolved_path.display()))
-                        .with_hint("check the relative path in `import \"...\"`")
-                    })?;
+                    let src = self.read_project_string(
+                        &resolved_path,
+                        imp.span,
+                        "E0201",
+                        &format!("failed to import `{}`", imp.path),
+                    )?;
                     let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
                     typed::static_check_program(&imported_prog, &resolved_path.to_string_lossy())?;
                     let imported_file = resolved_path.to_string_lossy().to_string();
@@ -1940,17 +1937,12 @@ impl Evaluator {
                     format!("data entry `{}.{}` rejected path: {}", d.name, entry.id, e),
                 )
             })?;
-            let bytes = fs::read(&full_path).map_err(|e| {
-                Diagnostic::error(
-                    "E0501",
-                    &self.cur_file,
-                    entry.span,
-                    format!(
-                        "data entry `{}.{}` could not read `{}`: {}",
-                        d.name, entry.id, rel_path, e
-                    ),
-                )
-            })?;
+            let bytes = self.read_project_bytes(
+                &full_path,
+                entry.span,
+                "E0501",
+                &format!("data entry `{}.{}` could not read `{}`", d.name, entry.id, rel_path),
+            )?;
             let actual_blake3 = blake3::blake3_hex(&bytes);
             if let Some(expected) = &entry.expected_blake3 {
                 if !actual_blake3.eq_ignore_ascii_case(expected) {
@@ -1986,6 +1978,102 @@ impl Evaluator {
         Ok(())
     }
 
+    fn check_file_read_policy(&self, resolved_path: &Path, span: Span) -> Result<(), Diagnostic> {
+        match self.ctx.file_access {
+            FileAccessPolicy::ProjectOnly => {}
+            FileAccessPolicy::Disabled => {
+                return Err(Diagnostic::error(
+                    "E0256",
+                    &self.cur_file,
+                    span,
+                    format!(
+                        "file read `{}` blocked: file access is disabled under current security policy",
+                        resolved_path.display()
+                    ),
+                ));
+            }
+            FileAccessPolicy::Allowlist => {
+                let canon_target = fs::canonicalize(resolved_path)
+                    .unwrap_or_else(|_| resolved_path.to_path_buf());
+                let allowed = self.ctx.allowed_read_paths.iter().any(|entry| {
+                    let p = Path::new(entry);
+                    let candidate = if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        self.base_dir.join(p)
+                    };
+                    let canon_allowed = fs::canonicalize(&candidate).unwrap_or(candidate);
+                    canon_target.starts_with(&canon_allowed)
+                });
+                if !allowed {
+                    return Err(Diagnostic::error(
+                        "E0256",
+                        &self.cur_file,
+                        span,
+                        format!(
+                            "file read `{}` blocked: path is not in `--allow-read` allowlist",
+                            resolved_path.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        if self.ctx.max_file_bytes > 0 {
+            if let Ok(meta) = fs::metadata(resolved_path) {
+                if meta.len() > self.ctx.max_file_bytes as u64 {
+                    return Err(Diagnostic::error(
+                        "E0257",
+                        &self.cur_file,
+                        span,
+                        format!(
+                            "file `{}` ({} bytes) exceeds `--max-file-bytes` limit ({} bytes)",
+                            resolved_path.display(),
+                            meta.len(),
+                            self.ctx.max_file_bytes
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_project_bytes(
+        &self,
+        resolved_path: &Path,
+        span: Span,
+        diag_code: &'static str,
+        context: &str,
+    ) -> Result<Vec<u8>, Diagnostic> {
+        self.check_file_read_policy(resolved_path, span)?;
+        fs::read(resolved_path).map_err(|e| {
+            Diagnostic::error(
+                diag_code,
+                &self.cur_file,
+                span,
+                format!("{}: {}", context, e),
+            )
+        })
+    }
+
+    fn read_project_string(
+        &self,
+        resolved_path: &Path,
+        span: Span,
+        diag_code: &'static str,
+        context: &str,
+    ) -> Result<String, Diagnostic> {
+        self.check_file_read_policy(resolved_path, span)?;
+        fs::read_to_string(resolved_path).map_err(|e| {
+            Diagnostic::error(
+                diag_code,
+                &self.cur_file,
+                span,
+                format!("{}: {}", context, e),
+            )
+        })
+    }
+
     fn resolve_compute_input(
         &self,
         raw: &str,
@@ -2005,14 +2093,12 @@ impl Evaluator {
                 format!("compute input `{}` rejected path: {}", rel_path, e),
             )
         })?;
-        let bytes = fs::read(&full_path).map_err(|e| {
-            Diagnostic::error(
-                "E0503",
-                &self.cur_file,
-                span,
-                format!("compute input `{}` could not be read: {}", rel_path, e),
-            )
-        })?;
+        let bytes = self.read_project_bytes(
+            &full_path,
+            span,
+            "E0503",
+            &format!("compute input `{}` could not be read", rel_path),
+        )?;
         let actual_hash = blake3::blake3_hex(&bytes);
         if let Some(exp) = expected_hash {
             if actual_hash != exp {
@@ -3463,15 +3549,12 @@ impl Evaluator {
                 format!("stylesheet `{}` rejected path: {}", raw, e),
             )
         })?;
-        let text = fs::read_to_string(&path).map_err(|e| {
-            Diagnostic::error(
-                "E0201",
-                &self.cur_file,
-                style_span,
-                format!("failed to read stylesheet `{}`: {}", raw, e),
-            )
-            .with_note(format!("resolved path: `{}`", path.display()))
-        })?;
+        let text = self.read_project_string(
+            &path,
+            style_span,
+            "E0201",
+            &format!("failed to read stylesheet `{}`", raw),
+        )?;
         Ok(Some(text))
     }
 
@@ -3836,6 +3919,19 @@ impl Evaluator {
     }
 
     pub fn eval_expr(&mut self, expr: &Expr) -> Result<Value, Diagnostic> {
+        if self.ctx.eval_timeout_ms > 0
+            && (self.started_at.elapsed().as_millis() as u64) > self.ctx.eval_timeout_ms
+        {
+            return Err(Diagnostic::error(
+                "E0255",
+                &self.cur_file,
+                Span::NONE,
+                format!(
+                    "evaluation time limit exceeded (>{} ms)",
+                    self.ctx.eval_timeout_ms
+                ),
+            ));
+        }
         self.eval_steps = self.eval_steps.saturating_add(1);
         if self.ctx.max_eval_steps > 0 && self.eval_steps > self.ctx.max_eval_steps {
             return Err(Diagnostic::error(
@@ -6243,6 +6339,35 @@ let a = 1 + 2 + 3 + 4 + 5;
             .unwrap_err();
         assert_eq!(err_to.code, "E0507");
         assert!(err_to.message.contains("timed out"), "{}", err_to.message);
+
+        // File access policy & max_file_bytes
+        let data_src = format!(
+            "data d {{ vals = \"in.txt\" !blake3(\"{}\"); }}",
+            blake3::blake3_hex(b"hello")
+        );
+        let prog_data = parse_str(&data_src, "data.klx").unwrap();
+
+        let mut ctx_disabled = EvalContext::from_profile(SecurityProfile::Untrusted);
+        ctx_disabled.file_access = FileAccessPolicy::Disabled;
+        let err_dis = Evaluator::new(ctx_disabled, &dir, "data.klx")
+            .eval_program(&prog_data)
+            .unwrap_err();
+        assert_eq!(err_dis.code, "E0256");
+
+        let mut ctx_allow = EvalContext::from_profile(SecurityProfile::Untrusted);
+        ctx_allow.file_access = FileAccessPolicy::Allowlist;
+        ctx_allow.allowed_read_paths = vec!["other.txt".to_string()];
+        let err_allow = Evaluator::new(ctx_allow, &dir, "data.klx")
+            .eval_program(&prog_data)
+            .unwrap_err();
+        assert_eq!(err_allow.code, "E0256");
+
+        let mut ctx_size = EvalContext::from_profile(SecurityProfile::Untrusted);
+        ctx_size.max_file_bytes = 2;
+        let err_size = Evaluator::new(ctx_size, &dir, "data.klx")
+            .eval_program(&prog_data)
+            .unwrap_err();
+        assert_eq!(err_size.code, "E0257");
 
         let _ = fs::remove_dir_all(&dir);
     }

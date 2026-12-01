@@ -15,6 +15,9 @@ Kollyx provides built-in **Security Profiles** (`SecurityProfile` in `klx-eval/s
 | `max_recursion_depth` | `64` | `32` | `32` |
 | `max_range_len` | `1_000_000` | `100_000` | `100_000` |
 | `max_eval_steps` | `5_000_000` | `500_000` | `500_000` |
+| `eval_timeout_ms` | `30_000` (30 s) | `10_000` (10 s) | `5_000` (5 s) |
+| `max_file_bytes` | `16 MiB` | `2 MiB` | `2 MiB` |
+| `file_access` | `project` | `project` | `project` |
 | CLI PQC policy (when set via `--security-profile untrusted` or `--safe`) | Optional | Optional | Enforces `--require-pqc` + `--no-tofu` |
 
 ---

@@ -60,6 +60,31 @@ impl ComputeIsolation {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileAccessPolicy {
+    /// Allow reading files contained inside the project `base_dir` (default).
+    #[default]
+    ProjectOnly,
+    /// Only allow reading files matching `allowed_read_paths` prefixes.
+    Allowlist,
+    /// Block reading project data/input/import files (`E0256`).
+    Disabled,
+}
+
+impl FileAccessPolicy {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "project" | "project-only" | "standard" => Ok(Self::ProjectOnly),
+            "allowlist" | "restricted" => Ok(Self::Allowlist),
+            "disabled" | "none" | "off" => Ok(Self::Disabled),
+            other => Err(format!(
+                "unknown file access policy `{}` (expected `project`, `allowlist`, or `disabled`)",
+                other
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalContext {
     pub anonymize: bool,
@@ -90,6 +115,14 @@ pub struct EvalContext {
     pub max_range_len: i128,
     /// Maximum expression evaluation steps before aborting (`E0254`).
     pub max_eval_steps: usize,
+    /// Maximum wall-clock duration (ms) for `.klx` evaluation/compilation (`0` = unlimited, `E0255`).
+    pub eval_timeout_ms: u64,
+    /// File-read policy during evaluation (`ProjectOnly`, `Allowlist`, or `Disabled`).
+    pub file_access: FileAccessPolicy,
+    /// Relative or absolute path prefixes permitted when `file_access == FileAccessPolicy::Allowlist`.
+    pub allowed_read_paths: Vec<String>,
+    /// Maximum size in bytes of any single file read during evaluation (`0` = unlimited, `E0257`).
+    pub max_file_bytes: usize,
 }
 
 impl Default for EvalContext {
@@ -118,6 +151,10 @@ impl EvalContext {
                 max_recursion_depth: 64,
                 max_range_len: 1_000_000,
                 max_eval_steps: 5_000_000,
+                eval_timeout_ms: 30_000,
+                file_access: FileAccessPolicy::ProjectOnly,
+                allowed_read_paths: Vec::new(),
+                max_file_bytes: 16 * 1024 * 1024,
             },
             SecurityProfile::Restricted => Self {
                 anonymize: false,
@@ -136,6 +173,10 @@ impl EvalContext {
                 max_recursion_depth: 32,
                 max_range_len: 100_000,
                 max_eval_steps: 500_000,
+                eval_timeout_ms: 10_000,
+                file_access: FileAccessPolicy::ProjectOnly,
+                allowed_read_paths: Vec::new(),
+                max_file_bytes: 2 * 1024 * 1024,
             },
             SecurityProfile::Untrusted => Self {
                 anonymize: false,
@@ -154,6 +195,10 @@ impl EvalContext {
                 max_recursion_depth: 32,
                 max_range_len: 100_000,
                 max_eval_steps: 500_000,
+                eval_timeout_ms: 5_000,
+                file_access: FileAccessPolicy::ProjectOnly,
+                allowed_read_paths: Vec::new(),
+                max_file_bytes: 2 * 1024 * 1024,
             },
         }
     }

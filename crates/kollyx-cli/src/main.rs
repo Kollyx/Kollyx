@@ -27,7 +27,7 @@ use klx_backend::{
     sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
     KpmRegistry, PublishOptions, WatchConfig, YankOptions,
 };
-use klx_eval::{ComputeIsolation, EvalContext, Evaluator, PackageKind, SecurityProfile};
+use klx_eval::{ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{
     check_urls_online, collect_plan_urls, describe_lockfile_drift, fetch_citation_metadata,
@@ -119,6 +119,10 @@ struct CliArgs {
     max_recursion_depth: Option<usize>,
     max_range_len: Option<i128>,
     max_eval_steps: Option<usize>,
+    eval_timeout_ms: Option<u64>,
+    file_access: Option<FileAccessPolicy>,
+    allowed_read_paths: Vec<String>,
+    max_file_bytes: Option<usize>,
     formal_report: Option<PathBuf>,
     unit_paths: Vec<PathBuf>,
     unit_filter: Option<String>,
@@ -200,6 +204,10 @@ impl Default for CliArgs {
             max_recursion_depth: None,
             max_range_len: None,
             max_eval_steps: None,
+            eval_timeout_ms: None,
+            file_access: None,
+            allowed_read_paths: Vec::new(),
+            max_file_bytes: None,
             formal_report: None,
             unit_paths: Vec::new(),
             unit_filter: None,
@@ -610,6 +618,39 @@ fn apply_flag(
             })?;
             cfg.max_eval_steps = Some(steps);
         }
+        "--eval-timeout" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0049", "cli", Span::NONE, "missing milliseconds after `--eval-timeout`")
+            })?;
+            let ms = val.parse::<u64>().map_err(|_| {
+                Diagnostic::error("E0049", "cli", Span::NONE, format!("invalid `--eval-timeout` value `{}`", val))
+            })?;
+            cfg.eval_timeout_ms = Some(ms);
+        }
+        "--file-access" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0050", "cli", Span::NONE, "missing policy (`project`, `allowlist`, `disabled`) after `--file-access`")
+            })?;
+            cfg.file_access = Some(
+                FileAccessPolicy::parse(&val)
+                    .map_err(|msg| Diagnostic::error("E0050", "cli", Span::NONE, msg))?,
+            );
+        }
+        "--allow-read" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0051", "cli", Span::NONE, "missing path after `--allow-read`")
+            })?;
+            cfg.allowed_read_paths.push(val);
+        }
+        "--max-file-bytes" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0052", "cli", Span::NONE, "missing bytes after `--max-file-bytes`")
+            })?;
+            let bytes = val.parse::<usize>().map_err(|_| {
+                Diagnostic::error("E0052", "cli", Span::NONE, format!("invalid `--max-file-bytes` value `{}`", val))
+            })?;
+            cfg.max_file_bytes = Some(bytes);
+        }
         "--formal-report" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0046", "cli", Span::NONE, "missing output path after `--formal-report`")
@@ -889,6 +930,10 @@ fn apply_flag(
                 "--max-recursion",
                 "--max-range",
                 "--max-steps",
+                "--eval-timeout",
+                "--file-access",
+                "--allow-read",
+                "--max-file-bytes",
                 "--formal-report",
                 "--filter",
                 "--trust-store",
@@ -983,6 +1028,10 @@ OPTIONS:\n  \
       --max-recursion <N> Max `fn`/`macro` call recursion depth [default: 64]\n  \
       --max-range <N>     Max elements in a single range expansion [default: 1000000]\n  \
       --max-steps <N>     Max expression evaluation steps [default: 5000000]\n  \
+      --eval-timeout <MS> Max evaluation wall-clock time in ms [default: 30000]\n  \
+      --file-access <M>   File-read policy: `project`, `allowlist`, or `disabled`\n  \
+      --allow-read <PATH> Permitted file/dir prefix when `--file-access allowlist` is set (repeatable)\n  \
+      --max-file-bytes <B> Max size in bytes per file read during evaluation [default: 16777216]\n  \
       --formal-report <P> Write formal verification report (.json or .md) linking claims, kernels, and axioms\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
@@ -1744,6 +1793,18 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
     if let Some(steps) = args.max_eval_steps {
         eval_ctx.max_eval_steps = steps;
+    }
+    if let Some(ms) = args.eval_timeout_ms {
+        eval_ctx.eval_timeout_ms = ms;
+    }
+    if let Some(policy) = args.file_access {
+        eval_ctx.file_access = policy;
+    }
+    if !args.allowed_read_paths.is_empty() {
+        eval_ctx.allowed_read_paths.extend(args.allowed_read_paths.clone());
+    }
+    if let Some(bytes) = args.max_file_bytes {
+        eval_ctx.max_file_bytes = bytes;
     }
 
     let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)
