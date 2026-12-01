@@ -32,7 +32,9 @@ pub fn make_title(topic: string) {
 
 Local imports may omit an alias when the module's names are intended to be used directly, subject
 to name conflicts. Imported modules undergo the same parsing, validation, and evaluation checks as
-the main file. Cyclic imports are detected and reported.
+the main file, and are **evaluated once per canonical path** (import-once caching) so diamond graphs
+(`A -> B, C` and `B, C -> D`) never duplicate targets or re-declare constants. Cyclic imports are
+detected and reported (`E0202`).
 
 ## Package imports
 

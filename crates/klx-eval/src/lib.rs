@@ -102,8 +102,18 @@ pub struct Evaluator {
     pub symbol_origins: BTreeMap<String, (Option<String>, String)>,
     /// Active module namespace while executing a function or macro from an imported module.
     pub cur_module_ns: Option<String>,
-    /// Counter for generating unique internal namespaces for selective imports.
+    /// Counter for generating unique internal namespaces for cached/selective imports.
     pub next_import_id: usize,
+    /// Import-once cache keyed by canonical module path (`A -> B, C` and `B, C -> D` evaluates `D` once).
+    pub module_cache: BTreeMap<PathBuf, CachedModule>,
+    /// Number of times each canonical module path was evaluated (1 for cached modules).
+    pub module_eval_counts: BTreeMap<PathBuf, usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedModule {
+    pub mod_ns: String,
+    pub origin_file: String,
 }
 
 impl Evaluator {
@@ -120,6 +130,8 @@ impl Evaluator {
             symbol_origins: BTreeMap::new(),
             cur_module_ns: None,
             next_import_id: 0,
+            module_cache: BTreeMap::new(),
+            module_eval_counts: BTreeMap::new(),
             base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
@@ -385,27 +397,23 @@ impl Evaluator {
     }
 
     fn resolve_var_key(&self, key: &str) -> String {
-        if !key.contains('.') {
-            if let Some(ns) = &self.cur_module_ns {
-                let q = format!("{}.{}", ns, key);
-                if self.vars.contains_key(&q) {
-                    return q;
-                }
+        if let Some(ns) = &self.cur_module_ns {
+            let q = format!("{}.{}", ns, key);
+            if self.vars.contains_key(&q) {
+                return q;
             }
         }
         key.to_string()
     }
 
     fn resolve_callable_key(&self, key: &str) -> String {
-        if !key.contains('.') {
-            if let Some(ns) = &self.cur_module_ns {
-                let q = format!("{}.{}", ns, key);
-                if self.fns.contains_key(&q)
-                    || self.templates.contains_key(&q)
-                    || self.macros.contains_key(&q)
-                {
-                    return q;
-                }
+        if let Some(ns) = &self.cur_module_ns {
+            let q = format!("{}.{}", ns, key);
+            if self.fns.contains_key(&q)
+                || self.templates.contains_key(&q)
+                || self.macros.contains_key(&q)
+            {
+                return q;
             }
         }
         key.to_string()
@@ -486,6 +494,153 @@ impl Evaluator {
         Ok(p)
     }
 
+    fn bind_cached_module(
+        &mut self,
+        cached: &CachedModule,
+        imp: &klx_syntax::ImportStmt,
+        ns: Option<&str>,
+    ) -> Result<(), Diagnostic> {
+        let prefix_dot = format!("{}.", cached.mod_ns);
+        if !imp.items.is_empty() {
+            for item in &imp.items {
+                let src_key = format!("{}.{}", cached.mod_ns, item.name);
+                self.check_visibility(&src_key, item.span)?;
+                let dst_local = item.alias.as_deref().unwrap_or(&item.name);
+                let dst_key = match ns {
+                    Some(p) => format!("{}.{}", p, dst_local),
+                    None => dst_local.to_string(),
+                };
+                if !self.copy_symbol(&src_key, &dst_key) {
+                    return Err(Diagnostic::error(
+                        "E0271",
+                        &self.cur_file,
+                        item.span,
+                        format!("symbol `{}` not found in `{}`", item.name, imp.path),
+                    )
+                    .with_hint(format!("check the exported names in `{}`", cached.origin_file)));
+                }
+            }
+            return Ok(());
+        }
+
+        let dst_prefix = match (ns, &imp.alias) {
+            (Some(p), Some(a)) => Some(format!("{}.{}", p, a)),
+            (Some(p), None) => Some(p.to_string()),
+            (None, a) => a.clone(),
+        };
+        let remap = |k: &str| -> Option<String> {
+            let rest = k.strip_prefix(&prefix_dot)?;
+            Some(match &dst_prefix {
+                Some(dp) => format!("{}.{}", dp, rest),
+                None => rest.to_string(),
+            })
+        };
+
+        let fns: Vec<_> = self
+            .fns
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in fns {
+            self.fns.insert(dk, v);
+        }
+        let tpls: Vec<_> = self
+            .templates
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in tpls {
+            self.templates.insert(dk, v);
+        }
+        let macros: Vec<_> = self
+            .macros
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in macros {
+            self.macros.insert(dk, v);
+        }
+        let vars: Vec<_> = self
+            .vars
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in vars {
+            self.vars.insert(dk, v);
+        }
+        let preludes: Vec<_> = self
+            .plan
+            .preludes
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, mut v) in preludes {
+            v.name = dk.clone();
+            self.plan.preludes.insert(dk, v);
+        }
+        let frags: Vec<_> = self
+            .plan
+            .fragments
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, mut v) in frags {
+            v.name = dk.clone();
+            self.plan.fragments.insert(dk, v);
+        }
+        let origins: Vec<_> = self
+            .symbol_origins
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in origins {
+            self.symbol_origins.insert(dk, v);
+        }
+        let privs: Vec<_> = self
+            .private_symbols
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in privs {
+            self.private_symbols.insert(dk, v);
+        }
+        Ok(())
+    }
+
+    fn copy_symbol(&mut self, src_key: &str, dst_key: &str) -> bool {
+        let mut found = false;
+        if let Some(f) = self.fns.get(src_key).cloned() {
+            self.fns.insert(dst_key.to_string(), f);
+            found = true;
+        }
+        if let Some(t) = self.templates.get(src_key).cloned() {
+            self.templates.insert(dst_key.to_string(), t);
+            found = true;
+        }
+        if let Some(m) = self.macros.get(src_key).cloned() {
+            self.macros.insert(dst_key.to_string(), m);
+            found = true;
+        }
+        if let Some(v) = self.vars.get(src_key).cloned() {
+            self.vars.insert(dst_key.to_string(), v);
+            found = true;
+        }
+        if let Some(mut p) = self.plan.preludes.get(src_key).cloned() {
+            p.name = dst_key.to_string();
+            self.plan.preludes.insert(dst_key.to_string(), p);
+            found = true;
+        }
+        if let Some(mut fr) = self.plan.fragments.get(src_key).cloned() {
+            fr.name = dst_key.to_string();
+            self.plan.fragments.insert(dst_key.to_string(), fr);
+            found = true;
+        }
+        if let Some(orig) = self.symbol_origins.get(src_key).cloned() {
+            self.symbol_origins.insert(dst_key.to_string(), orig);
+        }
+        found
+    }
+
     fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
         self.record_doc_for_stmt(stmt, ns);
         match stmt {
@@ -514,103 +669,60 @@ impl Evaluator {
                     )
                     .with_hint("break the cycle by moving shared declarations into a third module"));
                 }
-                let src = fs::read_to_string(&resolved_path).map_err(|e| {
-                    Diagnostic::error(
-                        "E0201",
-                        &self.file,
-                        imp.span,
-                        format!("failed to import `{}`: {}", imp.path, e),
-                    )
-                    .with_label("imported module could not be loaded")
-                    .with_note(format!("resolved path: `{}`", resolved_path.display()))
-                    .with_hint("check the relative path in `import \"...\"`")
-                })?;
-                let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
-                typed::static_check_program(&imported_prog, &resolved_path.to_string_lossy())?;
-                let imported_file = resolved_path.to_string_lossy().to_string();
-                let saved_docs = std::mem::replace(&mut self.docs, imported_prog.docs.clone());
-                let saved_file = std::mem::replace(&mut self.cur_file, imported_file.clone());
-                let saved_dir = std::mem::replace(
-                    &mut self.cur_dir,
-                    resolved_path
-                        .parent()
-                        .map(Path::to_path_buf)
-                        .unwrap_or_else(|| self.base_dir.clone()),
-                );
-                self.import_stack.push(canonical);
-
-                let selective_ns = if !imp.items.is_empty() {
-                    let id = self.next_import_id;
-                    self.next_import_id += 1;
-                    Some(match ns {
-                        Some(p) => format!("{}.__import_{}", p, id),
-                        None => format!("__import_{}", id),
-                    })
+                let cached = if let Some(existing) = self.module_cache.get(&canonical).cloned() {
+                    existing
                 } else {
-                    None
+                    let src = fs::read_to_string(&resolved_path).map_err(|e| {
+                        Diagnostic::error(
+                            "E0201",
+                            &self.file,
+                            imp.span,
+                            format!("failed to import `{}`: {}", imp.path, e),
+                        )
+                        .with_label("imported module could not be loaded")
+                        .with_note(format!("resolved path: `{}`", resolved_path.display()))
+                        .with_hint("check the relative path in `import \"...\"`")
+                    })?;
+                    let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
+                    typed::static_check_program(&imported_prog, &resolved_path.to_string_lossy())?;
+                    let imported_file = resolved_path.to_string_lossy().to_string();
+                    let mod_ns = format!("__mod_{}", self.next_import_id);
+                    self.next_import_id += 1;
+
+                    let saved_docs = std::mem::replace(&mut self.docs, imported_prog.docs.clone());
+                    let saved_file = std::mem::replace(&mut self.cur_file, imported_file.clone());
+                    let saved_dir = std::mem::replace(
+                        &mut self.cur_dir,
+                        resolved_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or_else(|| self.base_dir.clone()),
+                    );
+                    self.import_stack.push(canonical.clone());
+
+                    let mut result = Ok(());
+                    for sub_stmt in &imported_prog.statements {
+                        if let Err(e) = self.eval_stmt(sub_stmt, Some(&mod_ns)) {
+                            result = Err(e);
+                            break;
+                        }
+                    }
+                    self.import_stack.pop();
+                    self.docs = saved_docs;
+                    self.cur_file = saved_file;
+                    self.cur_dir = saved_dir;
+                    result?;
+
+                    *self.module_eval_counts.entry(canonical.clone()).or_insert(0) += 1;
+                    let entry = CachedModule {
+                        mod_ns,
+                        origin_file: imported_file,
+                    };
+                    self.module_cache.insert(canonical, entry.clone());
+                    entry
                 };
-                let effective_alias = selective_ns.as_deref().or(imp.alias.as_deref());
 
-                let mut result = Ok(());
-                for sub_stmt in &imported_prog.statements {
-                    if let Err(e) = self.eval_stmt(sub_stmt, effective_alias) {
-                        result = Err(e);
-                        break;
-                    }
-                }
-                self.import_stack.pop();
-                self.docs = saved_docs;
-                self.cur_file = saved_file;
-                self.cur_dir = saved_dir;
-                result?;
-
-                if let Some(mod_ns) = selective_ns {
-                    for item in &imp.items {
-                        let src_key = format!("{}.{}", mod_ns, item.name);
-                        self.check_visibility(&src_key, item.span)?;
-                        let dst_local = item.alias.as_deref().unwrap_or(&item.name);
-                        let dst_key = match ns {
-                            Some(p) => format!("{}.{}", p, dst_local),
-                            None => dst_local.to_string(),
-                        };
-                        let mut found = false;
-                        if let Some(f) = self.fns.get(&src_key).cloned() {
-                            self.fns.insert(dst_key.clone(), f);
-                            found = true;
-                        }
-                        if let Some(t) = self.templates.get(&src_key).cloned() {
-                            self.templates.insert(dst_key.clone(), t);
-                            found = true;
-                        }
-                        if let Some(m) = self.macros.get(&src_key).cloned() {
-                            self.macros.insert(dst_key.clone(), m);
-                            found = true;
-                        }
-                        if let Some(v) = self.vars.get(&src_key).cloned() {
-                            self.vars.insert(dst_key.clone(), v);
-                            found = true;
-                        }
-                        if let Some(p) = self.plan.preludes.get(&src_key).cloned() {
-                            self.plan.preludes.insert(dst_key.clone(), p);
-                            found = true;
-                        }
-                        if let Some(orig) = self.symbol_origins.get(&src_key).cloned() {
-                            self.symbol_origins.insert(dst_key.clone(), orig);
-                        }
-                        if !found {
-                            return Err(Diagnostic::error(
-                                "E0271",
-                                &self.cur_file,
-                                item.span,
-                                format!("symbol `{}` not found in `{}`", item.name, imp.path),
-                            )
-                            .with_hint(format!(
-                                "check the exported names in `{}`",
-                                imported_file
-                            )));
-                        }
-                    }
-                }
+                self.bind_cached_module(&cached, imp, ns)?;
             }
             Stmt::Prelude(p) => self.eval_prelude(p, ns),
             Stmt::VarDecl(v) => {
@@ -3152,5 +3264,62 @@ mod tests {
         assert_eq!(paper_titles(&eval_with(limit, &[("limit", "120")]).unwrap()), ["120 km/h"]);
         assert_eq!(paper_titles(&eval_with(limit, &[("limit", "30 m/s")]).unwrap()), ["30 m/s"]);
         assert_eq!(eval_with(limit, &[("limit", "120 s")]).unwrap_err().code, "E0241");
+    }
+
+    #[test]
+    fn diamond_import_evaluates_shared_module_once() {
+        let tmp = std::env::temp_dir().join("klx_eval_diamond_import_once");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        fs::write(
+            tmp.join("d.klx"),
+            r#"let secret = 2;
+pub let shared_const = 10;
+fn hidden_mul(x: int) { return x * secret; }
+pub fn calc(x: int) { return hidden_mul(x) + shared_const; }
+paper shared_paper { title: "Shared D"; }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("b.klx"),
+            r#"import "./d.klx" as d;
+pub fn from_b(x: int) { return d.calc(x) + 1; }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("c.klx"),
+            r#"import { calc, shared_const } from "./d.klx";
+pub fn from_c(x: int) { return calc(x) + shared_const; }
+"#,
+        )
+        .unwrap();
+
+        let root_src = r#"
+            import "./b.klx" as b;
+            import "./c.klx" as c;
+            let rb = b.from_b(3);
+            let rc = c.from_c(3);
+            paper root { title: "b=${rb}, c=${rc}"; }
+        "#;
+        let prog = parse_str(root_src, "a.klx").unwrap();
+        let mut ev = Evaluator::new(EvalContext::default(), &tmp, "a.klx");
+        ev.docs = prog.docs.clone();
+        ev.cur_file = "a.klx".to_string();
+        ev.plan.module_doc = prog.module_doc.clone();
+        for stmt in &prog.statements {
+            ev.eval_stmt(stmt, None).unwrap();
+        }
+
+        let canon_d = fs::canonicalize(tmp.join("d.klx")).unwrap();
+        assert_eq!(ev.module_eval_counts.get(&canon_d).copied(), Some(1));
+        assert_eq!(
+            paper_titles(&ev.plan),
+            ["Shared D", "b=17, c=26"]
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
