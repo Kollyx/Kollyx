@@ -1,5 +1,6 @@
 import "std:real_ring";
 import "std:quot";
+import "std:classes";
 
 // Cauchy expressions with the same limit define one real value.
 define Real.Value: Type => Quot(Real.Equiv);
@@ -93,3 +94,10 @@ claim Real.Value.ring: Ring(Real.Value, Real.Value.add, Real.Value.mul, Real.Val
 
 claim Real.Value.ofRat_sound(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Real.Value.ofRat(a) = Real.Value.ofRat(b) =>
     Real.Value.sound(Real.ofRat_equiv(h));
+
+define Real.Value.sub(a: Real.Value, b: Real.Value): Real.Value =>
+    Real.Value.add(a, Real.Value.neg(b));
+
+instance Real.Value.commRing: CommRing(Real.Value) =>
+    CommRing.mk(Real.Value, Real.Value.add, Real.Value.mul, Real.Value.zero, Real.Value.one, Real.Value.neg,
+        Real.Value.ring, Real.Value.mul_comm);

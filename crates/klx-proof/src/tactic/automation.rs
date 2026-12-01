@@ -256,13 +256,41 @@ impl Elab {
                         return RingTerm::Lit(n);
                     }
                 }
-                ("add", 2) if nat => return RingTerm::Add(b(args[0], atoms), b(args[1], atoms)),
+                ("add", 2) | ("Nat.add", 2) if nat => return RingTerm::Add(b(args[0], atoms), b(args[1], atoms)),
                 ("Nat.mul", 2) if nat => return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms)),
+                ("Nat.zero", 0) if nat => return RingTerm::Lit(0),
+                ("Nat.one", 0) if nat => return RingTerm::Lit(1),
                 ("Nat.succ", 1) if nat => return RingTerm::Add(b(args[0], atoms), Box::new(RingTerm::Lit(1))),
                 ("Int.add", 2) if !nat => return RingTerm::Add(b(args[0], atoms), b(args[1], atoms)),
                 ("Int.mul", 2) if !nat => return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms)),
                 ("Int.sub", 2) if !nat => return RingTerm::Sub(b(args[0], atoms), b(args[1], atoms)),
                 ("Int.neg", 1) if !nat => return RingTerm::Neg(b(args[0], atoms)),
+                ("Int.zero", 0) if !nat => return RingTerm::Lit(0),
+                ("Int.one", 0) if !nat => return RingTerm::Lit(1),
+                ("Int.ofNat", 1) | ("Int.nonneg", 1) if !nat => {
+                    if let Some(n) = unary_value(args[0]) {
+                        return RingTerm::Lit(n);
+                    }
+                }
+                ("Int.negSucc", 1) if !nat => {
+                    if let Some(n) = unary_value(args[0]) {
+                        return RingTerm::Neg(Box::new(RingTerm::Lit(n + 1)));
+                    }
+                }
+                ("Rat.Value.add", 2) | ("Real.Value.add", 2) if !nat => {
+                    return RingTerm::Add(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Rat.Value.mul", 2) | ("Real.Value.mul", 2) if !nat => {
+                    return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Rat.Value.sub", 2) | ("Real.Value.sub", 2) if !nat => {
+                    return RingTerm::Sub(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Rat.Value.neg", 1) | ("Real.Value.neg", 1) if !nat => {
+                    return RingTerm::Neg(b(args[0], atoms));
+                }
+                ("Rat.Value.zero", 0) | ("Real.Value.zero", 0) if !nat => return RingTerm::Lit(0),
+                ("Rat.Value.one", 0) | ("Real.Value.one", 0) if !nat => return RingTerm::Lit(1),
                 _ => {}
             }
         }
@@ -448,11 +476,32 @@ impl Elab {
         }
     }
 
-    /// `omega`: prove `a ≤ b`, `a < b`, `a = b`, or `False` over `Nat` from the
+    fn int_comparison(t: &Tm) -> Option<(Tm, Tm, bool)> {
+        let (head, args) = spine(t);
+        let Tm::Const(name, _) = head else { return None };
+        let is_int = |ty: &Tm| matches!(ty, Tm::Const(n, _) if n == "Int");
+        let add_one = |x: &Tm| {
+            Tm::App(
+                Rc::new(Tm::App(
+                    Rc::new(Tm::Const("Int.add".into(), Vec::new())),
+                    Rc::new(x.clone()),
+                )),
+                Rc::new(Tm::Const("Int.one".into(), Vec::new())),
+            )
+        };
+        match (name.as_str(), args.len()) {
+            ("Int.Le", 2) => Some((args[0].clone(), args[1].clone(), false)),
+            ("Int.Lt", 2) => Some((add_one(args[0]), args[1].clone(), true)),
+            ("LE.le", 4) if is_int(args[0]) => Some((args[2].clone(), args[3].clone(), false)),
+            ("LT.lt", 4) if is_int(args[0]) => Some((add_one(args[2]), args[3].clone(), true)),
+            _ => None,
+        }
+    }
+
+    /// `omega`: prove `a ≤ b`, `a < b`, `a = b`, or `False` over `Nat` or `Int` from the
     /// hypotheses in context. It looks for natural multipliers `λᵢ` with
-    /// `b - a - Σ λᵢ (highᵢ - lowᵢ)` a combination of monomials with
-    /// nonnegative coefficients (a Farkas certificate), and proves the goal
-    /// with the order lemmas of `std:order` and a `ring` identity.
+    /// `b - a - Σ λᵢ (highᵢ - lowᵢ)` a nonnegative slack (a Farkas certificate),
+    /// and proves the goal with the order lemmas of `std:order`/`std:int_ring` and a `ring` identity.
     pub(super) fn omega(&mut self, ctx: &mut Ctx, id: usize, target: V, span: Span) -> Result<(), ElabError> {
         for name in ["Ring.sound", "Nat.le_of_add_le_add_right", "Nat.le_antisymm"] {
             if !self.sigs.contains_key(name) {
@@ -462,6 +511,7 @@ impl Elab {
         let depth = ctx.depth();
         // Hypotheses.
         let mut facts = Vec::new();
+        let mut int_facts = Vec::new();
         for (level, hyp_ty) in ctx.types.clone().iter().enumerate().take(depth) {
             let ty = self.quote(level, hyp_ty);
             let index = depth - 1 - level;
@@ -472,12 +522,30 @@ impl Elab {
                 facts.push(Fact { low, high, proof: var });
                 continue;
             }
+            if let Some((low, high, is_lt)) = Self::int_comparison(&ty) {
+                let low = lift_tm(&low, depth - level);
+                let high = lift_tm(&high, depth - level);
+                let proof = if is_lt {
+                    call("Int.le_of_lt", alloc::vec![var], span)
+                } else {
+                    var
+                };
+                int_facts.push(Fact { low, high, proof });
+                continue;
+            }
             let (head, args) = spine(&ty);
-            if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 && matches!(args[0], Tm::Const(n, _) if n == "Nat") {
-                let (a, b) = (lift_tm(args[1], depth - level), lift_tm(args[2], depth - level));
-                let symm = call("Eq.symm", alloc::vec![var.clone()], span);
-                facts.push(Fact { low: a.clone(), high: b.clone(), proof: call("Nat.le_of_eq", alloc::vec![var], span) });
-                facts.push(Fact { low: b, high: a, proof: call("Nat.le_of_eq", alloc::vec![symm], span) });
+            if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 {
+                if matches!(args[0], Tm::Const(n, _) if n == "Nat") {
+                    let (a, b) = (lift_tm(args[1], depth - level), lift_tm(args[2], depth - level));
+                    let symm = call("Eq.symm", alloc::vec![var.clone()], span);
+                    facts.push(Fact { low: a.clone(), high: b.clone(), proof: call("Nat.le_of_eq", alloc::vec![var], span) });
+                    facts.push(Fact { low: b, high: a, proof: call("Nat.le_of_eq", alloc::vec![symm], span) });
+                } else if matches!(args[0], Tm::Const(n, _) if n == "Int") && self.sigs.contains_key("Int.le_of_eq") {
+                    let (a, b) = (lift_tm(args[1], depth - level), lift_tm(args[2], depth - level));
+                    let symm = call("Eq.symm", alloc::vec![var.clone()], span);
+                    int_facts.push(Fact { low: a.clone(), high: b.clone(), proof: call("Int.le_of_eq", alloc::vec![var], span) });
+                    int_facts.push(Fact { low: b, high: a, proof: call("Int.le_of_eq", alloc::vec![symm], span) });
+                }
             }
         }
         // The goal.
@@ -487,19 +555,45 @@ impl Elab {
         let (head, args) = spine(&goal);
         let proof = if let Some((low, high)) = Self::nat_comparison(&goal) {
             self.omega_le(ctx, &facts, &low, &high, span)?
+        } else if let Some((low, high, is_lt)) = Self::int_comparison(&goal) {
+            if !self.sigs.contains_key("Int.le_of_add_le_add_right") {
+                return Err(ElabError::new(span, "`omega` on `Int` needs `std:int_ring`"));
+            }
+            let le_proof = self.omega_int_le(ctx, &int_facts, &low, &high, span)?;
+            if is_lt {
+                call("Int.lt_of_add_one_le", alloc::vec![le_proof], span)
+            } else {
+                le_proof
+            }
         } else if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 && matches!(args[0], Tm::Const(n, _) if n == "Nat") {
             let (a, b) = (args[1].clone(), args[2].clone());
             let ab = self.omega_le(ctx, &facts, &a, &b, span)?;
             let ba = self.omega_le(ctx, &facts, &b, &a, span)?;
             call("Nat.le_antisymm", alloc::vec![ab, ba], span)
+        } else if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 && matches!(args[0], Tm::Const(n, _) if n == "Int") {
+            if !self.sigs.contains_key("Int.le_antisymm") {
+                return Err(ElabError::new(span, "`omega` on `Int` needs `std:int_ring`"));
+            }
+            let (a, b) = (args[1].clone(), args[2].clone());
+            let ab = self.omega_int_le(ctx, &int_facts, &a, &b, span)?;
+            let ba = self.omega_int_le(ctx, &int_facts, &b, &a, span)?;
+            call("Int.le_antisymm", alloc::vec![ab, ba], span)
         } else if matches!(head, Tm::Const(n, _) if n == "False") {
-            let contradiction = self.omega_le(ctx, &facts, &one(), &zero, span)?;
-            let zero_expr = Expr::Var("Nat.zero".into(), span);
-            call("Nat.not_succ_le_zero", alloc::vec![zero_expr, contradiction], span)
+            if let Ok(contradiction) = self.omega_le(ctx, &facts, &one(), &zero, span) {
+                let zero_expr = Expr::Var("Nat.zero".into(), span);
+                call("Nat.not_succ_le_zero", alloc::vec![zero_expr, contradiction], span)
+            } else if !int_facts.is_empty() && self.sigs.contains_key("Int.not_one_le_zero") {
+                let int_one = Tm::Const("Int.one".into(), Vec::new());
+                let int_zero = Tm::Const("Int.zero".into(), Vec::new());
+                let contradiction = self.omega_int_le(ctx, &int_facts, &int_one, &int_zero, span)?;
+                call("Int.not_one_le_zero", alloc::vec![contradiction], span)
+            } else {
+                self.omega_le(ctx, &facts, &one(), &zero, span)?
+            }
         } else {
             return Err(ElabError::new(
                 span,
-                "`omega` proves `a ≤ b`, `a < b`, `a = b` or `False` between natural numbers",
+                "`omega` proves `a ≤ b`, `a < b`, `a = b` or `False` over `Nat` or `Int`",
             ));
         };
         let result = self.attempt(|this| {
@@ -602,6 +696,109 @@ impl Elab {
         let value = self.eval_in(&ctx, &term);
         Ok(self.quote(ctx.depth(), &value))
     }
+
+    fn elab_closed_int(&mut self, ctx: &Ctx, e: &Expr) -> Result<Tm, ElabError> {
+        let int_ty = self.eval_in(ctx, &Tm::Const("Int".into(), Vec::new()));
+        let mut ctx = ctx.clone();
+        let term = self.check(&mut ctx, e, &int_ty)?;
+        let value = self.eval_in(&ctx, &term);
+        Ok(self.quote(ctx.depth(), &value))
+    }
+
+    /// A proof of `Int.Le(low, high)` from `Int` facts via Farkas certificate + `ring` on `Int`.
+    fn omega_int_le(&mut self, ctx: &Ctx, facts: &[Fact], low: &Tm, high: &Tm, span: Span) -> Result<Expr, ElabError> {
+        let mut atoms = Vec::new();
+        let goal = (self.reify(low, false, &mut atoms), self.reify(high, false, &mut atoms));
+        let goal_gap = difference(&linearize(&goal.1), &linearize(&goal.0));
+        let reified: Vec<Linear> = facts
+            .iter()
+            .map(|f| {
+                let (a, b) = (self.reify(&f.low, false, &mut atoms), self.reify(&f.high, false, &mut atoms));
+                difference(&linearize(&b), &linearize(&a))
+            })
+            .collect();
+        let facts_used = facts.len().min(OMEGA_MAX_FACTS);
+        let multipliers = search_int_certificate(&goal_gap, &reified[..facts_used]).ok_or_else(|| {
+            ElabError::new(
+                span,
+                format!(
+                    "`omega` could not prove `{} ≤ {}` over `Int` from the hypotheses",
+                    self.show_value(ctx, &self.eval_in(ctx, low)),
+                    self.show_value(ctx, &self.eval_in(ctx, high))
+                ),
+            )
+        })?;
+
+        let zero = || Expr::Var("Int.zero".into(), span);
+        let (mut s_low, mut s_high) = (zero(), zero());
+        let mut combined = call("Int.le_refl", alloc::vec![zero()], span);
+        for (fact, lambda) in facts[..facts_used].iter().zip(&multipliers).rev() {
+            if *lambda == 0 {
+                continue;
+            }
+            let k = crate::syntax::unary(*lambda as u128, span);
+            let k_int = call("Int.ofNat", alloc::vec![k.clone()], span);
+            let low_i = self.quoted(fact.low.clone(), span);
+            let high_i = self.quoted(fact.high.clone(), span);
+            let scaled = call("Int.mul_nonneg_le_mul_left", alloc::vec![fact.proof.clone(), k], span);
+            s_low = call("Int.add", alloc::vec![call("Int.mul", alloc::vec![k_int.clone(), low_i], span), s_low], span);
+            s_high = call("Int.add", alloc::vec![call("Int.mul", alloc::vec![k_int, high_i], span), s_high], span);
+            combined = call("Int.add_le_add", alloc::vec![scaled, combined], span);
+        }
+
+        let mut slack = goal_gap.clone();
+        for (gap, lambda) in reified[..facts_used].iter().zip(&multipliers) {
+            for (key, v) in gap {
+                *slack.entry(key.clone()).or_default() -= lambda * v;
+            }
+        }
+        let r_nat_val = *slack.get(&Vec::new()).unwrap_or(&0) as u128;
+        let r_nat = crate::syntax::unary(r_nat_val, span);
+        let r = call("Int.ofNat", alloc::vec![r_nat.clone()], span);
+
+        let low_e = self.quoted(low.clone(), span);
+        let high_e = self.quoted(high.clone(), span);
+        let step1 = call("Int.add_le_add_left", alloc::vec![combined, low_e.clone()], span);
+        let low_plus_high_sum = call("Int.add", alloc::vec![low_e, s_high], span);
+        let step2 = call("Int.le_add_of_nat", alloc::vec![low_plus_high_sum.clone(), r_nat], span);
+
+        let left_side = call("Int.add", alloc::vec![low_plus_high_sum, r], span);
+        let right_side = call("Int.add", alloc::vec![high_e, s_low.clone()], span);
+        let left_tm = self.elab_closed_int(ctx, &left_side)?;
+        let right_tm = self.elab_closed_int(ctx, &right_side)?;
+        let mut ring_atoms = Vec::new();
+        let (l, rr) = (self.reify(&left_tm, false, &mut ring_atoms), self.reify(&right_tm, false, &mut ring_atoms));
+        let int_ty = Tm::Const("Int".into(), Vec::new());
+        let identity = self.ring_proof(&l, &rr, &ring_atoms, Some(int_ty), span);
+        let chain = call(
+            "Int.le_trans",
+            alloc::vec![call("Int.le_trans", alloc::vec![step1, step2], span), call("Int.le_of_eq", alloc::vec![identity], span)],
+            span,
+        );
+        Ok(call("Int.le_of_add_le_add_right", alloc::vec![s_low, chain], span))
+    }
+}
+
+/// Multipliers `λ` for `Int`: every non-constant monomial must cancel (`== 0`),
+/// and the constant slack must be nonnegative (`>= 0`).
+fn search_int_certificate(gap: &Linear, facts: &[Linear]) -> Option<Vec<i64>> {
+    let mut lambda = alloc::vec![0i64; facts.len()];
+    let ok = |lambda: &[i64]| {
+        let mut rest = gap.clone();
+        for (f, l) in facts.iter().zip(lambda) {
+            for (k, v) in f {
+                *rest.entry(k.clone()).or_default() -= l * v;
+            }
+        }
+        rest.iter().all(|(k, v)| if k.is_empty() { *v >= 0 } else { *v == 0 })
+    };
+    let max_total = OMEGA_MAX_MULTIPLIER * facts.len() as i64;
+    for total in 0..=max_total {
+        if enumerate(&mut lambda, 0, total, &ok) {
+            return Some(lambda);
+        }
+    }
+    None
 }
 
 /// Multipliers `λ` (one per fact, at most `OMEGA_MAX_MULTIPLIER`) such that

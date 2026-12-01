@@ -143,10 +143,19 @@ impl Elab {
                         .collect();
                     rules.extend(extra.iter().cloned());
                     if rules.is_empty() {
-                        Err(ElabError::new(
-                            span,
-                            "`simp` has no rules: mark lemmas with `@[simp]` or list them as `simp [lemma];`",
-                        ))
+                        self.reflexivity(&ctx, id, &target, span)
+                            .or_else(|_| {
+                                self.attempt(|this| {
+                                    let term = this.check(&mut ctx, &Expr::Var("True.intro".into(), span), &target)?;
+                                    this.assign_goal(&ctx, id, &term, span)
+                                })
+                            })
+                            .map_err(|_| {
+                                ElabError::new(
+                                    span,
+                                    "`simp` has no rules: mark lemmas with `@[simp]` or list them as `simp [lemma];`",
+                                )
+                            })
                     } else {
                         self.simplify_goal(&mut ctx, id, target, &rules, span)
                             .map(|remaining| ordered_goals.extend(remaining))

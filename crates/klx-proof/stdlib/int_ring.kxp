@@ -268,3 +268,293 @@ instance Int.instLE: LE(Int) => LE.mk(Int, Int.Le);
 instance Int.instLT: LT(Int) => LT.mk(Int, Int.Lt);
 instance Int.commRing: CommRing(Int) =>
     CommRing.mk(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg, Int.ring, Int.mul_comm);
+
+// Linear order lemmas on `Int`, used by `omega`.
+claim Int.le_refl(a: Int): Int.Le(a, a) {
+    split a {
+        case nonneg(n) { conclude Nat.leb_of_le(Nat.le_refl(n)); }
+        case negSucc(n) { conclude Nat.leb_of_le(Nat.le_refl(n)); }
+    }
+}
+
+claim Int.le_of_eq(implicit a: Int, implicit b: Int, h: a = b): Int.Le(a, b) =>
+    Eq.rec(Int.le_refl(a), h);
+
+claim Int.not_one_le_zero: Not(Int.Le(Int.one, Int.zero)) =>
+    fn(h) => Bool.false_ne_true(h);
+
+claim Int.le_antisymm(implicit a: Int, implicit b: Int, h1: Int.Le(a, b), h2: Int.Le(b, a)): a = b =>
+    (Int.rec(
+        fn(m) => Int.rec(
+            fn(n) => fn(ha: Int.Le(Int.nonneg(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.nonneg(m))) =>
+                congrArg(Int.nonneg, Nat.le_antisymm(Nat.le_of_leb(m, n, ha), Nat.le_of_leb(n, m, hb))),
+            fn(n) => fn(ha: Int.Le(Int.nonneg(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.nonneg(m))) =>
+                False.elim(Bool.false_ne_true(ha)),
+            b
+        ),
+        fn(m) => Int.rec(
+            fn(n) => fn(ha: Int.Le(Int.negSucc(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.negSucc(m))) =>
+                False.elim(Bool.false_ne_true(hb)),
+            fn(n) => fn(ha: Int.Le(Int.negSucc(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.negSucc(m))) =>
+                Eq.symm(congrArg(Int.negSucc, Nat.le_antisymm(Nat.le_of_leb(n, m, ha), Nat.le_of_leb(m, n, hb)))),
+            b
+        ),
+        a
+    ) : Int.Le(a, b) -> Int.Le(b, a) -> a = b)(h1, h2);
+
+claim Int.le_trans(implicit a: Int, implicit b: Int, implicit c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)): Int.Le(a, c) =>
+    (Int.rec(
+        fn(m) => Int.rec(
+            fn(n) => Int.rec(
+                fn(k) => fn(ha: Int.Le(Int.nonneg(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.nonneg(k))) =>
+                    Nat.leb_of_le(Nat.le_trans(Nat.le_of_leb(m, n, ha), Nat.le_of_leb(n, k, hb))),
+                fn(k) => fn(ha: Int.Le(Int.nonneg(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.negSucc(k))) =>
+                    False.elim(Bool.false_ne_true(hb)),
+                c
+            ),
+            fn(n) => Int.rec(
+                fn(k) => fn(ha: Int.Le(Int.nonneg(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.nonneg(k))) =>
+                    False.elim(Bool.false_ne_true(ha)),
+                fn(k) => fn(ha: Int.Le(Int.nonneg(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.negSucc(k))) =>
+                    False.elim(Bool.false_ne_true(ha)),
+                c
+            ),
+            b
+        ),
+        fn(m) => Int.rec(
+            fn(n) => Int.rec(
+                fn(k) => fn(ha: Int.Le(Int.negSucc(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.nonneg(k))) =>
+                    Eq.refl(Bool.true),
+                fn(k) => fn(ha: Int.Le(Int.negSucc(m), Int.nonneg(n)), hb: Int.Le(Int.nonneg(n), Int.negSucc(k))) =>
+                    False.elim(Bool.false_ne_true(hb)),
+                c
+            ),
+            fn(n) => Int.rec(
+                fn(k) => fn(ha: Int.Le(Int.negSucc(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.nonneg(k))) =>
+                    Eq.refl(Bool.true),
+                fn(k) => fn(ha: Int.Le(Int.negSucc(m), Int.negSucc(n)), hb: Int.Le(Int.negSucc(n), Int.negSucc(k))) =>
+                    Nat.leb_of_le(Nat.le_trans(Nat.le_of_leb(k, n, hb), Nat.le_of_leb(n, m, ha))),
+                c
+            ),
+            b
+        ),
+        a
+    ) : Int.Le(a, b) -> Int.Le(b, c) -> Int.Le(a, c))(h1, h2);
+
+claim Int.le_of_lt(implicit a: Int, implicit b: Int, h: Int.Lt(a, b)): Int.Le(Int.add(a, Int.one), b) =>
+    (Int.rec(
+        fn(m) => Int.rec(
+            fn(n) => fn(hlt: Int.Lt(Int.nonneg(m), Int.nonneg(n))) =>
+                Nat.leb_of_le(Nat.lt_of_leb_false(hlt)),
+            fn(n) => fn(hlt: Int.Lt(Int.nonneg(m), Int.negSucc(n))) =>
+                False.elim(Bool.true_ne_false(hlt)),
+            b
+        ),
+        fn(m) => Nat.rec(
+            fn(hlt: Int.Lt(Int.negSucc(Nat.zero), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hlt2: Int.Lt(Int.negSucc(Nat.zero), Int.nonneg(n))) => Eq.refl(Nat.leb(Nat.zero, n)),
+                    fn(n) => fn(hlt2: Int.Lt(Int.negSucc(Nat.zero), Int.negSucc(n))) =>
+                        False.elim(Bool.true_ne_false(Eq.trans(Eq.symm(Nat.leb_of_le(Nat.Le.zero(n))), hlt2))),
+                    b
+                ) : Int.Lt(Int.negSucc(Nat.zero), b) -> Int.Le(Int.add(Int.negSucc(Nat.zero), Int.one), b))(hlt),
+            fn(k, ih) => fn(hlt: Int.Lt(Int.negSucc(Nat.succ(k)), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hlt2: Int.Lt(Int.negSucc(Nat.succ(k)), Int.nonneg(n))) => Eq.refl(Bool.true),
+                    fn(n) => fn(hlt2: Int.Lt(Int.negSucc(Nat.succ(k)), Int.negSucc(n))) =>
+                        Nat.leb_of_le(Nat.le_of_succ_le_succ(Nat.lt_of_leb_false(hlt2))),
+                    b
+                ) : Int.Lt(Int.negSucc(Nat.succ(k)), b) -> Int.Le(Int.add(Int.negSucc(Nat.succ(k)), Int.one), b))(hlt),
+            m
+        ),
+        a
+    ) : Int.Lt(a, b) -> Int.Le(Int.add(a, Int.one), b))(h);
+
+claim Int.le_add_one_step(implicit a: Int, implicit b: Int, h: Int.Le(a, b)):
+    Int.Le(Int.add(a, Int.one), Int.add(b, Int.one)) =>
+    (Int.rec(
+        fn(m) => Int.rec(
+            fn(n) => fn(hle: Int.Le(Int.nonneg(m), Int.nonneg(n))) =>
+                Nat.leb_of_le(Nat.Le.succ(Nat.le_of_leb(m, n, hle))),
+            fn(n) => fn(hle: Int.Le(Int.nonneg(m), Int.negSucc(n))) =>
+                False.elim(Bool.false_ne_true(hle)),
+            b
+        ),
+        fn(m) => Nat.rec(
+            fn(hle: Int.Le(Int.negSucc(Nat.zero), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hle2: Int.Le(Int.negSucc(Nat.zero), Int.nonneg(n))) =>
+                        Nat.leb_of_le(Nat.Le.zero(Nat.succ(n))),
+                    fn(n) => fn(hle2: Int.Le(Int.negSucc(Nat.zero), Int.negSucc(n))) =>
+                        Eq.rec(Eq.refl(Bool.true), Eq.symm(Nat.le_zero(Nat.le_of_leb(n, Nat.zero, hle2)))),
+                    b
+                ) : Int.Le(Int.negSucc(Nat.zero), b) -> Int.Le(Int.add(Int.negSucc(Nat.zero), Int.one), Int.add(b, Int.one)))(hle),
+            fn(k, ih) => fn(hle: Int.Le(Int.negSucc(Nat.succ(k)), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hle2: Int.Le(Int.negSucc(Nat.succ(k)), Int.nonneg(n))) => Eq.refl(Bool.true),
+                    fn(n) => fn(hle2: Int.Le(Int.negSucc(Nat.succ(k)), Int.negSucc(n))) =>
+                        (Nat.rec(
+                            fn(hle3: Int.Le(Int.negSucc(Nat.succ(k)), Int.negSucc(Nat.zero))) => Eq.refl(Bool.true),
+                            fn(j, ih2) => fn(hle3: Int.Le(Int.negSucc(Nat.succ(k)), Int.negSucc(Nat.succ(j)))) =>
+                                Nat.leb_of_le(Nat.le_of_succ_le_succ(Nat.le_of_leb(Nat.succ(j), Nat.succ(k), hle3))),
+                            n
+                        ) : Int.Le(Int.negSucc(Nat.succ(k)), Int.negSucc(n)) -> Int.Le(Int.add(Int.negSucc(Nat.succ(k)), Int.one), Int.add(Int.negSucc(n), Int.one)))(hle2),
+                    b
+                ) : Int.Le(Int.negSucc(Nat.succ(k)), b) -> Int.Le(Int.add(Int.negSucc(Nat.succ(k)), Int.one), Int.add(b, Int.one)))(hle),
+            m
+        ),
+        a
+    ) : Int.Le(a, b) -> Int.Le(Int.add(a, Int.one), Int.add(b, Int.one)))(h);
+
+claim Int.le_sub_one_step(implicit a: Int, implicit b: Int, h: Int.Le(a, b)):
+    Int.Le(Int.add(a, Int.neg(Int.one)), Int.add(b, Int.neg(Int.one))) =>
+    (Int.rec(
+        fn(m) => Nat.rec(
+            fn(hle: Int.Le(Int.nonneg(Nat.zero), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hle2: Int.Le(Int.nonneg(Nat.zero), Int.nonneg(n))) =>
+                        (Nat.rec(
+                            fn(hle3: Int.Le(Int.nonneg(Nat.zero), Int.nonneg(Nat.zero))) => Eq.refl(Bool.true),
+                            fn(j, ih2) => fn(hle3: Int.Le(Int.nonneg(Nat.zero), Int.nonneg(Nat.succ(j)))) => Eq.refl(Bool.true),
+                            n
+                        ) : Int.Le(Int.nonneg(Nat.zero), Int.nonneg(n)) -> Int.Le(Int.add(Int.nonneg(Nat.zero), Int.neg(Int.one)), Int.add(Int.nonneg(n), Int.neg(Int.one))))(hle2),
+                    fn(n) => fn(hle2: Int.Le(Int.nonneg(Nat.zero), Int.negSucc(n))) =>
+                        False.elim(Bool.false_ne_true(hle2)),
+                    b
+                ) : Int.Le(Int.nonneg(Nat.zero), b) -> Int.Le(Int.add(Int.nonneg(Nat.zero), Int.neg(Int.one)), Int.add(b, Int.neg(Int.one))))(hle),
+            fn(k, ih) => fn(hle: Int.Le(Int.nonneg(Nat.succ(k)), b)) =>
+                (Int.rec(
+                    fn(n) => fn(hle2: Int.Le(Int.nonneg(Nat.succ(k)), Int.nonneg(n))) =>
+                        (Nat.rec(
+                            fn(hle3: Int.Le(Int.nonneg(Nat.succ(k)), Int.nonneg(Nat.zero))) =>
+                                False.elim(Bool.false_ne_true(hle3)),
+                            fn(j, ih2) => fn(hle3: Int.Le(Int.nonneg(Nat.succ(k)), Int.nonneg(Nat.succ(j)))) =>
+                                Nat.leb_of_le(Nat.le_of_succ_le_succ(Nat.le_of_leb(Nat.succ(k), Nat.succ(j), hle3))),
+                            n
+                        ) : Int.Le(Int.nonneg(Nat.succ(k)), Int.nonneg(n)) -> Int.Le(Int.add(Int.nonneg(Nat.succ(k)), Int.neg(Int.one)), Int.add(Int.nonneg(n), Int.neg(Int.one))))(hle2),
+                    fn(n) => fn(hle2: Int.Le(Int.nonneg(Nat.succ(k)), Int.negSucc(n))) =>
+                        False.elim(Bool.false_ne_true(hle2)),
+                    b
+                ) : Int.Le(Int.nonneg(Nat.succ(k)), b) -> Int.Le(Int.add(Int.nonneg(Nat.succ(k)), Int.neg(Int.one)), Int.add(b, Int.neg(Int.one))))(hle),
+            m
+        ),
+        fn(m) => Int.rec(
+            fn(n) => fn(hle: Int.Le(Int.negSucc(m), Int.nonneg(n))) =>
+                (Nat.rec(
+                    fn(hle2: Int.Le(Int.negSucc(m), Int.nonneg(Nat.zero))) => Nat.leb_of_le(Nat.Le.zero(Nat.succ(m))),
+                    fn(j, ih2) => fn(hle2: Int.Le(Int.negSucc(m), Int.nonneg(Nat.succ(j)))) => Eq.refl(Bool.true),
+                    n
+                ) : Int.Le(Int.negSucc(m), Int.nonneg(n)) -> Int.Le(Int.add(Int.negSucc(m), Int.neg(Int.one)), Int.add(Int.nonneg(n), Int.neg(Int.one))))(hle),
+            fn(n) => fn(hle: Int.Le(Int.negSucc(m), Int.negSucc(n))) =>
+                Nat.leb_of_le(Nat.Le.succ(Nat.le_of_leb(n, m, hle))),
+            b
+        ),
+        a
+    ) : Int.Le(a, b) -> Int.Le(Int.add(a, Int.neg(Int.one)), Int.add(b, Int.neg(Int.one))))(h);
+
+claim Int.add_le_add_right(implicit a: Int, implicit b: Int, h: Int.Le(a, b), c: Int):
+    Int.Le(Int.add(a, c), Int.add(b, c)) {
+    split c {
+        case nonneg(k) {
+            split k {
+                case zero {
+                    rewrite Int.add_zero(a), Int.add_zero(b);
+                    conclude h;
+                }
+                case succ(j, ih) {
+                    derive sj_a: Int.add(a, Int.nonneg(Nat.succ(j))) = Int.add(Int.add(a, Int.nonneg(j)), Int.one) {
+                        rewrite reverse Nat.add_one(j);
+                        derive add1: Int.nonneg(add(j, Nat.one)) = Int.add(Int.nonneg(j), Int.one) => Eq.refl(Int.nonneg(add(j, Nat.one)));
+                        rewrite add1, Int.add_assoc(a, Int.nonneg(j), Int.one);
+                    }
+                    derive sj_b: Int.add(b, Int.nonneg(Nat.succ(j))) = Int.add(Int.add(b, Int.nonneg(j)), Int.one) {
+                        rewrite reverse Nat.add_one(j);
+                        derive add1: Int.nonneg(add(j, Nat.one)) = Int.add(Int.nonneg(j), Int.one) => Eq.refl(Int.nonneg(add(j, Nat.one)));
+                        rewrite add1, Int.add_assoc(b, Int.nonneg(j), Int.one);
+                    }
+                    rewrite sj_a, sj_b;
+                    conclude Int.le_add_one_step(ih);
+                }
+            }
+        }
+        case negSucc(k) {
+            split k {
+                case zero { conclude Int.le_sub_one_step(h); }
+                case succ(j, ih) {
+                    derive nsj_a: Int.add(a, Int.negSucc(Nat.succ(j))) = Int.add(Int.add(a, Int.negSucc(j)), Int.neg(Int.one)) {
+                        derive addm1: Int.negSucc(Nat.succ(j)) = Int.add(Int.negSucc(j), Int.neg(Int.one)) => Eq.refl(Int.negSucc(Nat.succ(j)));
+                        rewrite addm1, Int.add_assoc(a, Int.negSucc(j), Int.neg(Int.one));
+                    }
+                    derive nsj_b: Int.add(b, Int.negSucc(Nat.succ(j))) = Int.add(Int.add(b, Int.negSucc(j)), Int.neg(Int.one)) {
+                        derive addm1: Int.negSucc(Nat.succ(j)) = Int.add(Int.negSucc(j), Int.neg(Int.one)) => Eq.refl(Int.negSucc(Nat.succ(j)));
+                        rewrite addm1, Int.add_assoc(b, Int.negSucc(j), Int.neg(Int.one));
+                    }
+                    rewrite nsj_a, nsj_b;
+                    conclude Int.le_sub_one_step(ih);
+                }
+            }
+        }
+    }
+}
+
+claim Int.add_le_add_left(implicit a: Int, implicit b: Int, h: Int.Le(a, b), c: Int):
+    Int.Le(Int.add(c, a), Int.add(c, b)) {
+    rewrite Int.add_comm(c, a), Int.add_comm(c, b);
+    conclude Int.add_le_add_right(h, c);
+}
+
+claim Int.add_le_add(implicit a: Int, implicit b: Int, implicit c: Int, implicit d: Int,
+    h1: Int.Le(a, b), h2: Int.Le(c, d)): Int.Le(Int.add(a, c), Int.add(b, d)) =>
+    Int.le_trans(Int.add_le_add_right(h1, c), Int.add_le_add_left(h2, b));
+
+claim Int.le_of_add_le_add_right(implicit a: Int, implicit b: Int, c: Int,
+    h: Int.Le(Int.add(a, c), Int.add(b, c))): Int.Le(a, b) {
+    derive step: Int.Le(Int.add(Int.add(a, c), Int.neg(c)), Int.add(Int.add(b, c), Int.neg(c))) =>
+        Int.add_le_add_right(h, Int.neg(c));
+    rewrite reverse Int.add_zero(a), reverse Int.add_zero(b),
+        reverse Int.add_right_neg(c), reverse Int.add_right_neg(c),
+        reverse Int.add_assoc(a, c, Int.neg(c)),
+        reverse Int.add_assoc(b, c, Int.neg(c));
+    conclude step;
+}
+
+claim Int.mul_nonneg_le_mul_left(implicit a: Int, implicit b: Int, h: Int.Le(a, b), k: Nat):
+    Int.Le(Int.mul(Int.ofNat(k), a), Int.mul(Int.ofNat(k), b)) {
+    split k {
+        case zero {
+            rewrite Int.zero_mul(a), Int.zero_mul(b);
+        }
+        case succ(j, ih) {
+            derive sum_step: Int.Le(Int.add(Int.mul(Int.ofNat(j), a), a), Int.add(Int.mul(Int.ofNat(j), b), b)) =>
+                Int.add_le_add(ih, h);
+            derive eq_a: Int.mul(Int.ofNat(Nat.succ(j)), a) = Int.add(Int.mul(Int.ofNat(j), a), a) {
+                rewrite reverse Nat.add_one(j);
+                derive add1: Int.ofNat(add(j, Nat.one)) = Int.add(Int.ofNat(j), Int.one) => Eq.refl(Int.ofNat(add(j, Nat.one)));
+                rewrite add1, Int.right_distrib(Int.ofNat(j), Int.one, a), Int.one_mul(a);
+            }
+            derive eq_b: Int.mul(Int.ofNat(Nat.succ(j)), b) = Int.add(Int.mul(Int.ofNat(j), b), b) {
+                rewrite reverse Nat.add_one(j);
+                derive add1: Int.ofNat(add(j, Nat.one)) = Int.add(Int.ofNat(j), Int.one) => Eq.refl(Int.ofNat(add(j, Nat.one)));
+                rewrite add1, Int.right_distrib(Int.ofNat(j), Int.one, b), Int.one_mul(b);
+            }
+            rewrite eq_a, eq_b;
+            conclude sum_step;
+        }
+    }
+}
+
+claim Int.le_add_of_nat(a: Int, n: Nat): Int.Le(a, Int.add(a, Int.ofNat(n))) {
+    derive nonneg_n: Int.Le(Int.zero, Int.ofNat(n)) => Nat.leb_of_le(Nat.Le.zero(n));
+    rewrite reverse Int.add_zero(a);
+    conclude Int.add_le_add_left(nonneg_n, a);
+}
+
+claim Int.lt_of_add_one_le(implicit a: Int, implicit b: Int, h: Int.Le(Int.add(a, Int.one), b)): Int.Lt(a, b) =>
+    (fn(v) => Bool.rec(
+        fn(hf: Int.leb(b, a) = Bool.false) => hf,
+        fn(ht: Int.leb(b, a) = Bool.true) => False.elim(Int.not_one_le_zero(
+            Int.le_of_add_le_add_right(a, Eq.rec(
+                Eq.rec(Int.le_trans(h, ht), Int.add_comm(a, Int.one)),
+                Eq.symm(Int.zero_add(a)))))),
+        v
+    ) : given(v: Bool) -> Int.leb(b, a) = v -> Int.Lt(a, b))(Int.leb(b, a), Eq.refl(Int.leb(b, a)));

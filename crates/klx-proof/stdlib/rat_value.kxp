@@ -1,5 +1,6 @@
 import "std:rat_ring";
 import "std:quot";
+import "std:classes";
 
 // Rational values identify fractions that represent the same number.
 define Rat.Value: Type => Quot(Rat.Equiv);
@@ -84,3 +85,10 @@ claim Rat.Value.ring: Ring(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.ze
         Rat.Value.add_comm,
         Monoid.laws(Rat.Value, Rat.Value.mul, Rat.Value.one, Rat.Value.mul_assoc, Rat.Value.one_mul, Rat.Value.mul_one),
         Rat.Value.left_distrib, Rat.Value.right_distrib);
+
+define Rat.Value.sub(a: Rat.Value, b: Rat.Value): Rat.Value =>
+    Rat.Value.add(a, Rat.Value.neg(b));
+
+instance Rat.Value.commRing: CommRing(Rat.Value) =>
+    CommRing.mk(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.zero, Rat.Value.one, Rat.Value.neg,
+        Rat.Value.ring, Rat.Value.mul_comm);

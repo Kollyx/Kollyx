@@ -112,10 +112,22 @@ impl Elab {
             seen.push(shape);
             (id, target) = (next_id, next_target);
         }
-        Ok(self
+        if self
             .attempt(|this| this.reflexivity(ctx, id, &target, span))
-            .err()
-            .map(|_| id))
+            .is_ok()
+        {
+            return Ok(None);
+        }
+        if self
+            .attempt(|this| {
+                let term = this.check(ctx, &crate::syntax::Expr::Var("True.intro".into(), span), &target)?;
+                this.assign_goal(ctx, id, &term, span)
+            })
+            .is_ok()
+        {
+            return Ok(None);
+        }
+        Ok(Some(id))
     }
 
     fn simplify_candidates(

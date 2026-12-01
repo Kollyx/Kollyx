@@ -379,7 +379,7 @@ claim small: 2 + 3 = 5 ∧ ¬(4 = 5) ∧ (3 : Nat) ≤ 7 { decide; }
 
 When it fails, `decide` says why: there is no instance (`no instance of Decidable(P)`), the proposition is false (`… is false: its decision procedure evaluates to false`), or the computation is stuck on a variable or an opaque `claim`.
 
-**`simp`** rewrites the goal with every lemma marked `@[simp]` and with the rules listed in brackets, as many times as they apply, and then tries reflexivity. It uses the machinery of `simplify`, so each rule must be an equation whose left side has a fixed outer symbol. Mark lemmas with `@[simp]` on the line before `claim`:
+**`simp`** rewrites the goal with every lemma marked `@[simp]` and with the rules listed in brackets, as many times as they apply, and then tries reflexivity (`Eq.refl`) or `True.intro` (even when no `@[simp]` lemmas are in scope). It uses the machinery of `simplify`, so each rule must be an equation whose left side has a fixed outer symbol. Mark lemmas with `@[simp]` on the line before `claim`:
 
 ```kxp
 import "std:lists";
@@ -419,7 +419,7 @@ claim swap(P: Prop, Q: Prop, h: P ∨ Q): Q ∨ P {
 }
 ```
 
-**`ring`** proves an equation that holds in every commutative ring: both sides are equal polynomials once products are expanded, like terms are collected, and `x` cancels `-x`. It works on any type with a `CommRing` instance, such as `Int` (`Int.commRing`), and on `Nat`. It needs [`std:ring`](/docs/verification/stdlib/ring.md).
+**`ring`** proves an equation that holds in every commutative ring: both sides are equal polynomials once products are expanded, like terms are collected, and `x` cancels `-x`. It works on any type with a `CommRing` instance—such as `Int` (`Int.commRing`), `Rat.Value` (`Rat.Value.commRing` in `std:rat_value`), and `Real.Value` (`Real.Value.commRing` in `std:real_value`)—and on `Nat`. It needs [`std:ring`](/docs/verification/stdlib/ring.md).
 
 ```kxp
 import "std:ring";
@@ -435,7 +435,7 @@ claim square(n: Nat): (n + 1) * (n + 1) = n * n + 2 * n + 1 { ring; }
 arith.kxp:3:58: error: `ring` could not prove the equation: the two sides are different polynomials in the atoms a, b
 ```
 
-**`omega`** proves linear inequalities between natural numbers from the hypotheses in the context. The goal can be `a ≤ b`, `a < b`, `a = b`, or `False`. Hypotheses of the forms `a ≤ b`, `a < b`, and `a = b` on `Nat` are used. Terms are sums of numerals times monomials, so `2 * x + y * z` is linear in the monomials `x` and `y * z`. It needs [`std:ring`](/docs/verification/stdlib/ring.md).
+**`omega`** proves linear inequalities and equalities over **`Nat`** and **`Int`** from the hypotheses in the context. The goal can be `a ≤ b`, `a < b`, `a = b`, or `False`. Hypotheses of the forms `a ≤ b`, `a < b`, and `a = b` on `Nat` or `Int` are used. Terms are sums of numerals times monomials, so `2 * x + y * z` is linear in the monomials `x` and `y * z`. It needs [`std:ring`](/docs/verification/stdlib/ring.md) (and [`std:int_ring`](/docs/verification/stdlib/integers.md) for `Int`).
 
 ```kxp
 import "std:ring";
@@ -443,9 +443,11 @@ import "std:ring";
 claim bound(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
 claim strict(a: Nat, b: Nat, h: a = b + 3): b < a { omega; }
 claim impossible(a: Nat, h: a + 2 ≤ 1): False { omega; }
+claim int_bound(a: Int, b: Int, c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)): Int.Le(a, Int.add(c, Int.one)) { omega; }
+claim int_contra(a: Int, b: Int, h1: Int.Lt(a, b), h2: Int.Le(b, a)): False { omega; }
 ```
 
-`omega` searches for a certificate: nonnegative multipliers `λᵢ` such that the sum of `λᵢ · (highᵢ - lowᵢ)` over the hypotheses accounts for the goal, with a constant left over. The proof adds the scaled hypotheses with `Nat.add_le_add` and `Nat.mul_le_mul_left`, proves the rearrangement with `ring`, and cancels the common terms with `Nat.le_of_add_le_add_right`. An equation `a = b` is proved as `a ≤ b` and `b ≤ a`; `False` is proved by deriving `n + 1 ≤ 0`. The kernel checks the resulting term, not the search.
+`omega` searches for a certificate: nonnegative multipliers `λᵢ` such that the sum of `λᵢ · (highᵢ - lowᵢ)` over the hypotheses accounts for the goal, with a nonnegative slack left over (a nonnegative integer constant for `Int`, or a nonnegative polynomial for `Nat`). The proof adds the scaled hypotheses with `Nat.add_le_add` / `Nat.mul_le_mul_left` (or `Int.add_le_add` / `Int.mul_nonneg_le_mul_left` for `Int`), proves the rearrangement with `ring`, and cancels common terms with `Nat.le_of_add_le_add_right` (or `Int.le_of_add_le_add_right`). An equation `a = b` is proved as `a ≤ b` and `b ≤ a`; `False` is proved by deriving `n + 1 ≤ 0` (`Nat`) or `1 ≤ 0` (`Int`). The kernel checks the resulting term, not the search.
 
 ## What the elaborator infers
 
@@ -479,4 +481,4 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 - The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.
 - `ring` does not use hypotheses and has no exponents: write `x * x` for `x²`. It handles commutative rings and `Nat`, not fields, so it does not cancel division.
-- `omega` works on `Nat` only and uses the hypotheses that are comparisons, without case splits on `∨` or `¬`. Its search tries multipliers from 0 to 4 on at most 8 hypotheses, and it does not round: a goal that needs integer reasoning beyond a linear combination, such as `x < 5` from `2 * x + 3 * y ≤ 12` and `1 ≤ y`, is out of reach. Split such a goal with `have` steps.
+- `omega` works on `Nat` and `Int`, and uses the hypotheses that are comparisons or equalities, without case splits on `∨` or `¬`. Its search tries multipliers from 0 to 4 on at most 8 hypotheses, and it does not round: a goal that needs integer reasoning beyond a linear combination, such as `x < 5` from `2 * x + 3 * y ≤ 12` and `1 ≤ y`, is out of reach. Split such a goal with `have` steps.
