@@ -188,6 +188,11 @@ pub struct Elab {
     pub(crate) nat_ops: BTreeMap<String, klx_kernel::NatOp>,
     /// Non-`pub` declarations from imported modules that opted into visibility control.
     pub private_decls: BTreeMap<String, String>,
+    /// Proof-time warnings accumulated during declaration checking.
+    pub warnings: Vec<crate::ProofWarning>,
+    /// `derive` continuations awaiting unused-hypothesis (`PW003`) check after tactic completion:
+    /// `(name, span, meta_id, ctx_depth)`.
+    pub(crate) pending_derives: Vec<(String, crate::Span, usize, usize)>,
 }
 
 impl Default for Elab {
@@ -214,6 +219,8 @@ impl Elab {
             quoted_terms: Vec::new(),
             nat_ops: BTreeMap::new(),
             private_decls: BTreeMap::new(),
+            warnings: Vec::new(),
+            pending_derives: Vec::new(),
         }
     }
 

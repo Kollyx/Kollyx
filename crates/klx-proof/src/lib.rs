@@ -41,8 +41,8 @@ use klx_kernel::Kernel;
 
 #[cfg(feature = "std")]
 pub use file::{
-    CheckedFile, FileError, Located, ProofSource, ProveOptions, check_file, check_file_with,
-    proof_cache_dir,
+    CheckedFile, FileError, Located, LocatedWarning, ProofSource, ProveOptions, check_file,
+    check_file_with, proof_cache_dir,
 };
 pub use klx_kernel::snapshot::SnapshotError;
 pub use syntax::{DeclKind, Span};
@@ -93,6 +93,34 @@ impl fmt::Display for ElabError {
 }
 
 impl core::error::Error for ElabError {}
+
+/// A non-fatal diagnostic emitted while checking a proof declaration (`PW001`–`PW003`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofWarning {
+    pub code: &'static str,
+    pub span: Span,
+    pub message: String,
+}
+
+impl ProofWarning {
+    /// `file:line:col: warning[PWxxx]: message`, followed by the source line and a caret.
+    pub fn render(&self, src: &str, file: &str) -> String {
+        let before = &src[..self.span.start.min(src.len())];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        let text = src.lines().nth(line - 1).unwrap_or("");
+        let width = src.get(self.span.start..self.span.end).map_or(1, |s| {
+            s.lines().next().map_or(1, |l| l.chars().count().max(1))
+        });
+        format!(
+            "{file}:{line}:{col}: warning[{}]: {}\n{line:>5} | {text}\n      | {}{}",
+            self.code,
+            self.message,
+            " ".repeat(col.saturating_sub(1)),
+            "^".repeat(width)
+        )
+    }
+}
 
 /// One checked source declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +233,11 @@ impl Session {
             out.push(self.elab.declare(decl)?);
         }
         Ok(out)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_warnings(&mut self) -> Vec<ProofWarning> {
+        core::mem::take(&mut self.elab.warnings)
     }
 
     /// The kernel holding every declaration checked so far.

@@ -1613,3 +1613,77 @@ package test-demo { version: "0.1.0"; kind: "package"; description: "Unified tes
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_prove_emits_proof_time_warnings_and_respects_strict() {
+    let tmp = fresh_tmp("klx_cli_proof_warnings");
+    let file = tmp.join("warn.kxp");
+
+    fs::write(
+        &file,
+        r#"assume Ax: Prop;
+assume ax_witness: Ax;
+
+claim uses_axiom: Ax {
+    conclude ax_witness;
+}
+
+claim unused_ctx(P: Prop, unused_h: P, Q: Prop): P -> Q -> Q {
+    take unused_p;
+    take h;
+    conclude h;
+}
+
+claim dead_derive(P: Prop): P -> P {
+    derive dead_step: P -> P {
+        take x;
+        conclude x;
+    }
+    take p;
+    conclude p;
+}
+"#,
+    )
+    .unwrap();
+
+    // Without `--strict`: warnings are emitted to stderr, exit code is 0.
+    let ok_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "warn.kxp"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&ok_out.stderr);
+    assert!(ok_out.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("warning[PW001]"), "expected PW001 (axiom): {stderr}");
+    assert!(stderr.contains("warning[PW002]"), "expected PW002 (unused hypothesis): {stderr}");
+    assert!(stderr.contains("warning[PW003]"), "expected PW003 (dead derive step): {stderr}");
+
+    // With `--strict`: warnings fail with non-zero exit code.
+    let strict_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "--strict", "warn.kxp"])
+        .output()
+        .unwrap();
+    assert!(!strict_out.status.success());
+    let strict_err = String::from_utf8_lossy(&strict_out.stderr);
+    assert!(strict_err.contains("--strict"), "{strict_err}");
+
+    // Clean proof without axioms, unused hypotheses, or dead steps passes `--strict` cleanly.
+    fs::write(
+        &file,
+        "claim clean(P: Prop): P -> P { take p; conclude p; }\n",
+    )
+    .unwrap();
+    let clean_out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "--strict", "warn.kxp"])
+        .output()
+        .unwrap();
+    assert!(
+        clean_out.status.success(),
+        "clean proof failed under --strict: {}",
+        String::from_utf8_lossy(&clean_out.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}

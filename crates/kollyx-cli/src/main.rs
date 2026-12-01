@@ -2055,10 +2055,29 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                 };
                 println!("  ✓ {kind:<9} {:<24} ({axioms})", decl.name);
             }
-            println!(
-                "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel",
-                checked.declarations.len()
-            );
+            for w in &checked.warnings {
+                eprintln!("{w}\n");
+            }
+            if args.strict && !checked.warnings.is_empty() {
+                eprintln!(
+                    "✗ kollyx prove: {} declaration(s) in `{file}` checked, but aborted due to {} warning(s) under `--strict`",
+                    checked.declarations.len(),
+                    checked.warnings.len()
+                );
+                return Ok(true);
+            }
+            if checked.warnings.is_empty() {
+                println!(
+                    "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel",
+                    checked.declarations.len()
+                );
+            } else {
+                println!(
+                    "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel ({} warning(s))",
+                    checked.declarations.len(),
+                    checked.warnings.len()
+                );
+            }
             Ok(false)
         }
         Err(error) => {

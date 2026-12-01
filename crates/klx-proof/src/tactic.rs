@@ -95,7 +95,7 @@ impl Elab {
                 Tactic::Derive {
                     name, ty, proof, ..
                 } => self
-                    .intermediate(&mut ctx, &target, name, ty, proof)
+                    .intermediate(&mut ctx, &target, name, ty, proof, span)
                     .and_then(|term| self.assign_goal(&ctx, id, &term, span)),
                 Tactic::Focus(steps, _) => self.finish_tactics(id, steps, span),
                 Tactic::Choose(branches, _) => self.choose(id, branches, span),
@@ -318,6 +318,7 @@ impl Elab {
         name: &str,
         ty: &Expr,
         evidence: &Expr,
+        span: Span,
     ) -> Result<Tm, ElabError> {
         let (domain, _) = self.check_type(ctx, ty)?;
         let ty = self.eval_in(ctx, &domain);
@@ -325,7 +326,11 @@ impl Elab {
         // Check following steps against a variable. Its witness stays outside
         // the context until the checked continuation is applied to it.
         ctx.bind(name, ty);
+        let cont_id = self.metas.len();
+        let cont_depth = ctx.depth();
         let continuation = self.fresh_meta(&ctx.names, &ctx.types, target);
+        self.pending_derives
+            .push((name.to_string(), span, cont_id, cont_depth));
         ctx.pop();
         let bind = Tm::Lam(
             name.into(),

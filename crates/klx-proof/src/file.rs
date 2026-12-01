@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    Checked, ElabError, Session,
+    Checked, ElabError, ProofWarning, Session,
     syntax::{Decl, Import, parse_file},
 };
 
@@ -37,6 +37,36 @@ pub struct CheckedFile {
     /// Declarations and sources in dependency-first order.
     pub declarations: Vec<Checked>,
     pub sources: Vec<ProofSource>,
+    /// Proof-time warnings (`PW001`–`PW003`) from local modules.
+    pub warnings: Vec<LocatedWarning>,
+}
+
+/// One proof warning, with the file it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatedWarning {
+    pub path: PathBuf,
+    pub text: String,
+    pub warning: ProofWarning,
+}
+
+impl fmt::Display for LocatedWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.text.is_empty() {
+            write!(
+                f,
+                "{}: warning[{}]: {}",
+                self.path.display(),
+                self.warning.code,
+                self.warning.message
+            )
+        } else {
+            f.write_str(
+                &self
+                    .warning
+                    .render(&self.text, &self.path.to_string_lossy()),
+            )
+        }
+    }
 }
 
 /// One error, with the file it belongs to.
@@ -329,6 +359,7 @@ fn check_file_on_this_thread(
     let mut result = CheckedFile {
         declarations: Vec::new(),
         sources: Vec::new(),
+        warnings: Vec::new(),
     };
     let mut session = Session::new();
     let mut restored = false;
@@ -341,13 +372,23 @@ fn check_file_on_this_thread(
     let mut errors = Vec::new();
 
     let total_modules = order.len();
-    for (position, (_, mut module)) in order.into_iter().enumerate() {
+    for (position, (mod_id, mut module)) in order.into_iter().enumerate() {
         if restored && position < prefix.len() {
             result.sources.push(module.source);
             continue;
         }
         let (declarations, elab_errors) =
             session.check_declarations_recovering(&module.declarations);
+        let mod_warnings = session.take_warnings();
+        if !matches!(mod_id, ModuleId::Standard(_)) {
+            for w in mod_warnings {
+                result.warnings.push(LocatedWarning {
+                    path: module.display_path.clone(),
+                    text: module.source.text.clone(),
+                    warning: w,
+                });
+            }
+        }
         if position + 1 < total_modules && module.declarations.iter().any(|d| d.is_pub) {
             let origin = module.display_path.display().to_string();
             let public_roots: BTreeSet<&str> = module

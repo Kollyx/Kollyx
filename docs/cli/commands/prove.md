@@ -6,13 +6,21 @@ Elaborates a `.kxp` proof file and its imports, re-checks every declaration with
 
 ```bash
 kollyx prove <file.kxp>
+kollyx prove --strict <file.kxp>
 kollyx prove --no-cache <file.kxp>
 kollyx <file.kxp>
 ```
 
 | Option | Meaning |
 | --- | --- |
+| `--strict` | Fail with exit code `1` if any proof-time warning (`PW001`–`PW003`) is emitted. |
 | `--no-cache` | Check the standard library modules from source instead of reusing a cached result. |
+
+### Proof-time warnings (`PW001`–`PW003`)
+
+- `PW001`: a `claim` depends on `assume` axioms.
+- `PW002`: a hypothesis in the `claim` signature or proof context (`take h;`) is never used.
+- `PW003`: a `derive` step binds a hypothesis that is never used.
 
 `prove` does not need a project or `kollyx.klx`, and works offline.
 

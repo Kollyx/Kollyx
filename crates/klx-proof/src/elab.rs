@@ -17,6 +17,59 @@ use crate::{
     syntax::{Binder, Decl, DeclKind, Expr, Icit, LevelExpr, Span},
 };
 
+fn tm_uses_var(t: &Tm, target: usize) -> bool {
+    match t {
+        Tm::Var(i) => *i == target,
+        Tm::Sort(_) | Tm::Const(_, _) | Tm::Meta(_) | Tm::Lit(_) => false,
+        Tm::Pi(_, _, a, b) | Tm::Lam(_, _, a, b) => {
+            tm_uses_var(a, target) || tm_uses_var(b, target + 1)
+        }
+        Tm::App(f, a) => tm_uses_var(f, target) || tm_uses_var(a, target),
+    }
+}
+
+fn collect_body_proof_warnings(
+    t: &Tm,
+    decl_name: &str,
+    span: Span,
+    out: &mut Vec<crate::ProofWarning>,
+) {
+    match t {
+        Tm::App(f, a) => {
+            if let Tm::Lam(name, Icit::Explicit, _, lbody) = f.as_ref() {
+                if !name.is_empty() && !name.starts_with('_') && !tm_uses_var(lbody, 0) {
+                    out.push(crate::ProofWarning {
+                        code: "PW003",
+                        span,
+                        message: format!(
+                            "dead proof step: bound hypothesis `{name}` in `{decl_name}` is never used"
+                        ),
+                    });
+                }
+                collect_body_proof_warnings(lbody, decl_name, span, out);
+            } else {
+                collect_body_proof_warnings(f, decl_name, span, out);
+            }
+            collect_body_proof_warnings(a, decl_name, span, out);
+        }
+        Tm::Lam(name, Icit::Explicit, _, lbody) => {
+            if !name.is_empty() && !name.starts_with('_') && !tm_uses_var(lbody, 0) {
+                out.push(crate::ProofWarning {
+                    code: "PW002",
+                    span,
+                    message: format!("unused hypothesis `{name}` in proof context of `{decl_name}`"),
+                });
+            }
+            collect_body_proof_warnings(lbody, decl_name, span, out);
+        }
+        Tm::Pi(_, _, a, b) | Tm::Lam(_, _, a, b) => {
+            collect_body_proof_warnings(a, decl_name, span, out);
+            collect_body_proof_warnings(b, decl_name, span, out);
+        }
+        Tm::Var(_) | Tm::Sort(_) | Tm::Const(_, _) | Tm::Meta(_) | Tm::Lit(_) => {}
+    }
+}
+
 /// Names, types and values of the variables in scope (by de Bruijn level).
 #[derive(Clone)]
 pub(crate) struct Ctx {
@@ -943,6 +996,7 @@ impl Elab {
         self.metas.clear();
         self.level_metas.clear();
         self.pending_instances.clear();
+        self.pending_derives.clear();
         self.local_values.clear();
         if self.sigs.contains_key(&d.name) {
             return Err(ElabError::new(
@@ -1014,7 +1068,7 @@ impl Elab {
                 height: self.sigs.len(),
                 ty: Rc::new(ty),
                 body: if d.kind == DeclKind::Def {
-                    body.map(Rc::new)
+                    body.clone().map(Rc::new)
                 } else {
                     None
                 },
@@ -1055,6 +1109,76 @@ impl Elab {
                 ));
             }
             self.instances.push(d.name.clone());
+        }
+        if d.kind == DeclKind::Theorem {
+            let axioms = self
+                .kernel
+                .axioms_of(&d.name)
+                .map(|set| set.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            if !axioms.is_empty() {
+                self.warnings.push(crate::ProofWarning {
+                    code: "PW001",
+                    span: d.span,
+                    message: format!(
+                        "claim `{}` depends on axiom(s): {}",
+                        d.name,
+                        axioms.join(", ")
+                    ),
+                });
+            }
+            if let Some(ref body_tm) = body {
+                let mut inner_body = body_tm;
+                let mut inner_ty = self.sigs[&d.name].ty.as_ref();
+                for _ in 0..telescope.len() {
+                    if let Tm::Lam(_, _, _, next) = inner_body {
+                        inner_body = next;
+                    }
+                    if let Tm::Pi(_, _, _, next) = inner_ty {
+                        inner_ty = next;
+                    }
+                }
+                for (idx, binder) in d.binders.iter().enumerate() {
+                    if binder.icit == Icit::Explicit
+                        && !binder.name.is_empty()
+                        && !binder.name.starts_with('_')
+                    {
+                        let target_idx = telescope.len() - 1 - idx;
+                        if !tm_uses_var(inner_body, target_idx)
+                            && !tm_uses_var(inner_ty, target_idx)
+                        {
+                            self.warnings.push(crate::ProofWarning {
+                                code: "PW002",
+                                span: binder.span,
+                                message: format!(
+                                    "unused hypothesis `{}` in claim `{}`",
+                                    binder.name, d.name
+                                ),
+                            });
+                        }
+                    }
+                }
+                collect_body_proof_warnings(inner_body, &d.name, d.span, &mut self.warnings);
+                let pending_derives = core::mem::take(&mut self.pending_derives);
+                for (d_name, d_span, cont_id, cont_depth) in pending_derives {
+                    if !d_name.is_empty() && !d_name.starts_with('_') {
+                        if let Some(sol) = self.metas.get(cont_id).and_then(|m| m.solution.clone())
+                        {
+                            let cont_tm = self.quote(cont_depth, &sol);
+                            if !tm_uses_var(&cont_tm, 0) {
+                                self.warnings.push(crate::ProofWarning {
+                                    code: "PW003",
+                                    span: d_span,
+                                    message: format!(
+                                        "dead proof step: `derive {d_name}` in `{}` is never used",
+                                        d.name
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(self.checked(d, alloc::vec![d.name.clone()]))
     }
