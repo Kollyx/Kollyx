@@ -16,6 +16,7 @@ use crate::json_escape;
 #[derive(Default)]
 struct LspState {
     docs: BTreeMap<String, String>,
+    diag_cache: BTreeMap<String, (String, Vec<String>)>,
     shutdown_requested: bool,
 }
 
@@ -89,9 +90,10 @@ fn handle_rpc_message<W: Write>(
     match method {
         "initialize" => {
             let result = concat!(
-                r#"{"capabilities":{"textDocumentSync":1,"#,
+                r#"{"capabilities":{"textDocumentSync":2,"#,
                 r#""completionProvider":{"triggerCharacters":[".",":","@"]},"#,
                 r#""hoverProvider":true,"#,
+                r#""definitionProvider":true,"#,
                 r#""documentSymbolProvider":true,"#,
                 r#""documentFormattingProvider":true},"#,
                 r#""serverInfo":{"name":"kollyx-lsp","version":"0.1.0"}}"#
@@ -119,17 +121,18 @@ fn handle_rpc_message<W: Write>(
                     (td.get("uri").and_then(|v| v.as_str()), td.get("text").and_then(|v| v.as_str()))
             {
                 state.docs.insert(uri.to_string(), text.to_string());
-                publish_diagnostics(writer, uri, text);
+                publish_diagnostics_cached(state, writer, uri, text);
             }
         }
         "textDocument/didChange" => {
             if let Some(p) = params
                 && let Some(uri) = p.get("textDocument").and_then(|td| td.get("uri")).and_then(|v| v.as_str())
                 && let Some(changes) = p.get("contentChanges").and_then(|c| c.as_arr())
-                && let Some(text) = changes.last().and_then(|c| c.get("text")).and_then(|v| v.as_str())
             {
-                state.docs.insert(uri.to_string(), text.to_string());
-                publish_diagnostics(writer, uri, text);
+                let mut doc = state.docs.get(uri).cloned().unwrap_or_default();
+                apply_content_changes(&mut doc, changes);
+                state.docs.insert(uri.to_string(), doc.clone());
+                publish_diagnostics_cached(state, writer, uri, &doc);
             }
         }
         "textDocument/didClose" => {
@@ -139,6 +142,7 @@ fn handle_rpc_message<W: Write>(
                 .and_then(|v| v.as_str())
             {
                 state.docs.remove(uri);
+                state.diag_cache.remove(uri);
             }
         }
         "textDocument/completion" => {
@@ -169,6 +173,40 @@ fn handle_rpc_message<W: Write>(
                 let _ = write_lsp_message(
                     writer,
                     &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), hover_json),
+                );
+            }
+        }
+        "textDocument/definition" => {
+            let def_json = params
+                .and_then(|p| {
+                    let uri = p.get("textDocument")?.get("uri")?.as_str()?;
+                    let line = p.get("position")?.get("line")?.as_u64()? as usize;
+                    let ch = p.get("position")?.get("character")?.as_u64()? as usize;
+                    let text = state.docs.get(uri)?;
+                    goto_definition(uri, text, line, ch)
+                })
+                .unwrap_or_else(|| "null".to_string());
+            if let Some(id_val) = id {
+                let _ = write_lsp_message(
+                    writer,
+                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), def_json),
+                );
+            }
+        }
+        "kollyx/goal" | "$/kollyx/goal" => {
+            let goal_json = params
+                .and_then(|p| {
+                    let uri = p.get("textDocument")?.get("uri")?.as_str()?;
+                    let line = p.get("position")?.get("line")?.as_u64()? as usize;
+                    let ch = p.get("position")?.get("character")?.as_u64()? as usize;
+                    let text = state.docs.get(uri)?;
+                    goal_at_cursor(uri, text, line, ch)
+                })
+                .unwrap_or_else(|| "null".to_string());
+            if let Some(id_val) = id {
+                let _ = write_lsp_message(
+                    writer,
+                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), goal_json),
                 );
             }
         }
@@ -363,8 +401,48 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
     diags
 }
 
-fn publish_diagnostics<W: Write>(writer: &mut W, uri: &str, text: &str) {
-    let diags = collect_diagnostics(uri, text);
+fn apply_content_changes(doc: &mut String, changes: &[JsonVal]) {
+    for change in changes {
+        let Some(new_text) = change.get("text").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if let Some(range) = change.get("range")
+            && let (Some(sl), Some(sc), Some(el), Some(ec)) = (
+                range.get("start").and_then(|p| p.get("line")).and_then(|v| v.as_u64()),
+                range.get("start").and_then(|p| p.get("character")).and_then(|v| v.as_u64()),
+                range.get("end").and_then(|p| p.get("line")).and_then(|v| v.as_u64()),
+                range.get("end").and_then(|p| p.get("character")).and_then(|v| v.as_u64()),
+            )
+        {
+            let start_off = lsp_pos_to_offset(doc, sl as usize, sc as usize);
+            let end_off = lsp_pos_to_offset(doc, el as usize, ec as usize).max(start_off);
+            if start_off <= doc.len() && end_off <= doc.len() {
+                doc.replace_range(start_off..end_off, new_text);
+            }
+        } else {
+            *doc = new_text.to_string();
+        }
+    }
+}
+
+fn publish_diagnostics_cached<W: Write>(
+    state: &mut LspState,
+    writer: &mut W,
+    uri: &str,
+    text: &str,
+) {
+    let digest = klx_eval::blake3::blake3_hex(text.as_bytes());
+    let diags = if let Some((cached_hash, cached_diags)) = state.diag_cache.get(uri)
+        && cached_hash == &digest
+    {
+        cached_diags.clone()
+    } else {
+        let computed = collect_diagnostics(uri, text);
+        state
+            .diag_cache
+            .insert(uri.to_string(), (digest, computed.clone()));
+        computed
+    };
     let payload = format!(
         r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{}","diagnostics":[{}]}}}}"#,
         json_escape(uri),
@@ -443,14 +521,29 @@ fn complete_document(uri: &str, text: &str) -> String {
 }
 
 fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<String> {
-    let word = word_at_position(text, line, ch)?;
     let path = uri_to_path(uri);
+    let offset = lsp_pos_to_offset(text, line, ch);
+    let word = word_at_position(text, line, ch);
 
     if path.extension().and_then(|e| e.to_str()) == Some("kxp") {
         let mut session = klx_proof::Session::new();
         let _ = session.check_all(text);
-        if let Some(ty) = session.decl_type_text(&word) {
-            let md = format!("```kxp\n{word} : {ty}\n```");
+        let mut sections = Vec::new();
+        if let Some(ref w) = word
+            && let Some(ty) = session.decl_type_text(w)
+        {
+            sections.push(format!("```kxp\n{w} : {ty}\n```"));
+        }
+        if let Some(goal) = session.goal_at(offset) {
+            let mut block = String::new();
+            for (h_name, h_ty) in &goal.hypotheses {
+                block.push_str(&format!("{h_name} : {h_ty}\n"));
+            }
+            block.push_str(&format!("⊢ {}", goal.target));
+            sections.push(format!("**Proof state**\n```kxp\n{block}\n```"));
+        }
+        if !sections.is_empty() {
+            let md = sections.join("\n\n");
             return Some(format!(
                 r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
                 json_escape(&md)
@@ -458,6 +551,8 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
         }
         return None;
     }
+
+    let word = word?;
 
     let file_str = path.to_string_lossy().to_string();
     let tokens = Lexer::new(text, &file_str).tokenize().ok()?;
@@ -571,6 +666,125 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
             r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
             json_escape(&md)
         ));
+    }
+
+    None
+}
+
+fn location_json(uri: &str, text: &str, start: usize, end: usize) -> String {
+    let (sl, sc) = offset_to_lsp_pos(text, start);
+    let (el, ec) = offset_to_lsp_pos(text, end.max(start));
+    format!(
+        r#"{{"uri":"{}","range":{{"start":{{"line":{sl},"character":{sc}}},"end":{{"line":{el},"character":{ec}}}}}}}"#,
+        json_escape(uri)
+    )
+}
+
+fn goal_at_cursor(uri: &str, text: &str, line: usize, ch: usize) -> Option<String> {
+    let path = uri_to_path(uri);
+    if path.extension().and_then(|e| e.to_str()) != Some("kxp") {
+        return None;
+    }
+    let offset = lsp_pos_to_offset(text, line, ch);
+    let mut session = klx_proof::Session::new();
+    let _ = session.check_all(text);
+    let goal = session.goal_at(offset)?;
+    let hyps: Vec<String> = goal
+        .hypotheses
+        .iter()
+        .map(|(n, ty)| format!(r#"{{"name":"{}","type":"{}"}}"#, json_escape(n), json_escape(ty)))
+        .collect();
+    let (sl, sc) = offset_to_lsp_pos(text, goal.span.start);
+    let (el, ec) = offset_to_lsp_pos(text, goal.span.end.max(goal.span.start));
+    Some(format!(
+        r#"{{"goal":"{}","hypotheses":[{}],"range":{{"start":{{"line":{sl},"character":{sc}}},"end":{{"line":{el},"character":{ec}}}}}}}"#,
+        json_escape(&goal.target),
+        hyps.join(",")
+    ))
+}
+
+fn path_to_uri(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('\\', "/");
+    if s.starts_with('/') {
+        format!("file://{s}")
+    } else {
+        format!("file:///{s}")
+    }
+}
+
+fn goto_definition(uri: &str, text: &str, line: usize, ch: usize) -> Option<String> {
+    let word = word_at_position(text, line, ch)?;
+    let path = uri_to_path(uri);
+
+    if path.extension().and_then(|e| e.to_str()) == Some("kxp") {
+        let mut session = klx_proof::Session::new();
+        let _ = session.check_all(text);
+        let span = session.decl_span(&word)?;
+        return Some(location_json(uri, text, span.start, span.end));
+    }
+
+    let file_str = path.to_string_lossy().to_string();
+    let tokens = Lexer::new(text, &file_str).tokenize().ok()?;
+    let prog = Parser::new(tokens, &file_str).with_source(text).parse_program().ok()?;
+    let bare = word.rsplit('.').next().unwrap_or(&word);
+
+    for st in &prog.statements {
+        match st {
+            Stmt::TraitDef(t) if t.name == bare => {
+                return Some(location_json(uri, text, t.span.start, t.span.end));
+            }
+            Stmt::ProfileDef(p) if p.name == bare => {
+                return Some(location_json(uri, text, p.span.start, p.span.end));
+            }
+            Stmt::StructDef(s) if s.name == bare => {
+                return Some(location_json(uri, text, s.span.start, s.span.end));
+            }
+            Stmt::EnumDef(e) if e.name == bare => {
+                return Some(location_json(uri, text, e.span.start, e.span.end));
+            }
+            Stmt::FnDef(f) if f.name == bare => {
+                return Some(location_json(uri, text, f.span.start, f.span.end));
+            }
+            Stmt::ImplDef(i) => {
+                if let Some(m) = i.methods.iter().find(|m| m.name == bare) {
+                    return Some(location_json(uri, text, m.span.start, m.span.end));
+                }
+            }
+            Stmt::VarDecl(v) if v.name == bare => {
+                return Some(location_json(uri, text, v.span.start, v.span.end));
+            }
+            Stmt::Target(t) if t.name == bare => {
+                return Some(location_json(uri, text, t.span.start, t.span.end));
+            }
+            Stmt::Sources(s) if s.name == bare => {
+                return Some(location_json(uri, text, s.span.start, s.span.end));
+            }
+            Stmt::Formal(f) if f.name == bare => {
+                return Some(location_json(uri, text, f.span.start, f.span.end));
+            }
+            Stmt::Verify(v) if v.name == bare => {
+                return Some(location_json(uri, text, v.span.start, v.span.end));
+            }
+            _ => {}
+        }
+    }
+
+    // Also resolve definitions inside imported local `.kxp` files.
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    for st in &prog.statements {
+        if let Stmt::Import(imp) = st
+            && imp.path.ends_with(".kxp")
+        {
+            let target_path = base_dir.join(&imp.path);
+            if let Ok(imp_src) = std::fs::read_to_string(&target_path) {
+                let mut session = klx_proof::Session::new();
+                let _ = session.check_all(&imp_src);
+                if let Some(span) = session.decl_span(bare).or_else(|| session.decl_span(&word)) {
+                    let target_uri = path_to_uri(&target_path);
+                    return Some(location_json(&target_uri, &imp_src, span.start, span.end));
+                }
+            }
+        }
     }
 
     None
@@ -901,5 +1115,27 @@ infixl 65 "⊕" => add;
         assert!(kxp_diags.is_empty(), "unexpected kxp diags: {kxp_diags:?}");
         let kxp_comp = complete_document("file:///ops.kxp", kxp_src);
         assert!(kxp_comp.contains("infixl") && kxp_comp.contains("add"));
+
+        // Incremental ranged didChange
+        let mut doc = "let a = 1;\n".to_string();
+        let change = JsonVal::parse(r#"{"range":{"start":{"line":0,"character":8},"end":{"line":0,"character":9}},"text":"42"}"#).unwrap();
+        apply_content_changes(&mut doc, &[change]);
+        assert_eq!(doc, "let a = 42;\n");
+
+        // Go-to-definition in .klx (`Author` on line 3 -> `struct Author` on line 1)
+        let def_klx = goto_definition("file:///demo.klx", klx_src, 3, 22).unwrap();
+        assert!(def_klx.contains("file:///demo.klx") && def_klx.contains(r#""line":1"#), "{def_klx}");
+
+        // Goals at cursor, local hypotheses, and go-to-definition in .kxp
+        let proof_src = "data Flag: Type { on: Flag; }\nclaim id_flag(x: Flag): Flag {\n    conclude x;\n}\n";
+        let goal_json = goal_at_cursor("file:///proof.kxp", proof_src, 2, 6).unwrap();
+        assert!(goal_json.contains(r#""goal":"Flag""#), "{goal_json}");
+        assert!(goal_json.contains(r#""name":"x","type":"Flag""#), "{goal_json}");
+
+        let hover_kxp = hover_document("file:///proof.kxp", proof_src, 2, 6).unwrap();
+        assert!(hover_kxp.contains("x : Flag") && hover_kxp.contains("⊢ Flag"), "{hover_kxp}");
+
+        let def_kxp = goto_definition("file:///proof.kxp", proof_src, 1, 18).unwrap();
+        assert!(def_kxp.contains("file:///proof.kxp") && def_kxp.contains(r#""line":0"#), "{def_kxp}");
     }
 }

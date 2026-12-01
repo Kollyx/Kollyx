@@ -195,6 +195,8 @@ pub struct Elab {
     /// `derive` continuations awaiting unused-hypothesis (`PW003`) check after tactic completion:
     /// `(name, span, meta_id, ctx_depth)`.
     pub(crate) pending_derives: Vec<(String, crate::Span, usize, usize)>,
+    /// Goal + local hypothesis snapshots captured per tactic step for LSP.
+    pub goal_snapshots: Vec<crate::GoalSnapshot>,
 }
 
 impl Default for Elab {
@@ -223,6 +225,7 @@ impl Elab {
             private_decls: BTreeMap::new(),
             warnings: Vec::new(),
             pending_derives: Vec::new(),
+            goal_snapshots: Vec::new(),
         }
     }
 

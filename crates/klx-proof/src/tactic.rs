@@ -63,6 +63,19 @@ impl Elab {
                 .find(|&id| self.metas[id].solution.is_none())
                 .ok_or_else(|| ElabError::new(span, "no goals to solve"))?;
             let (mut ctx, target) = self.goal_context(id);
+            let hypotheses = ctx
+                .names
+                .iter()
+                .zip(&ctx.types)
+                .filter(|(n, _)| !n.is_empty())
+                .map(|(n, ty)| (n.clone(), self.show_value(&ctx, ty)))
+                .collect();
+            let goal_str = self.show_value(&ctx, &target);
+            self.goal_snapshots.push(crate::GoalSnapshot {
+                span,
+                hypotheses,
+                target: goal_str,
+            });
             let start = self.metas.len();
             let mut ordered_goals = Vec::new();
             let result = match tactic {

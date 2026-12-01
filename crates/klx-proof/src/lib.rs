@@ -134,9 +134,18 @@ pub struct Checked {
     pub axioms: Vec<String>,
 }
 
+/// Local proof state (goal + hypotheses in scope) captured at a tactic `Span`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalSnapshot {
+    pub span: Span,
+    pub hypotheses: Vec<(String, String)>,
+    pub target: String,
+}
+
 /// An environment that accumulates checked declarations across sources.
 pub struct Session {
     elab: engine::Elab,
+    decl_spans: alloc::collections::BTreeMap<String, Span>,
 }
 
 impl Default for Session {
@@ -149,6 +158,7 @@ impl Session {
     pub fn new() -> Self {
         Self {
             elab: engine::Elab::new(),
+            decl_spans: alloc::collections::BTreeMap::new(),
         }
     }
 
@@ -198,6 +208,7 @@ impl Session {
         let mut out = Vec::new();
         let mut errors = Vec::new();
         for decl in decls {
+            self.decl_spans.insert(decl.name.clone(), decl.span);
             match self.elab.declare(decl) {
                 Ok(checked) => out.push(checked),
                 Err(error) => {
@@ -253,6 +264,20 @@ impl Session {
     /// Returns the pretty-printed elaborated type/statement of a checked declaration.
     pub fn decl_type_text(&self, name: &str) -> Option<String> {
         self.elab.sigs.get(name).map(|sig| engine::show(&[], &sig.ty))
+    }
+
+    /// Returns the source `Span` of a checked declaration, if known.
+    pub fn decl_span(&self, name: &str) -> Option<Span> {
+        self.decl_spans.get(name).copied()
+    }
+
+    /// Returns the innermost tactic goal & local hypotheses covering `offset`.
+    pub fn goal_at(&self, offset: usize) -> Option<&GoalSnapshot> {
+        self.elab
+            .goal_snapshots
+            .iter()
+            .filter(|g| g.span.start <= offset && offset <= g.span.end)
+            .min_by_key(|g| g.span.end.saturating_sub(g.span.start))
     }
 
     /// Whether `name` is a computable definition (has an unfolding body).

@@ -370,6 +370,12 @@ impl Session {
         if !input.is_finished() {
             return Err(SnapshotError);
         }
-        Ok((Session { elab }, checked))
+        Ok((
+            Session {
+                elab,
+                decl_spans: alloc::collections::BTreeMap::new(),
+            },
+            checked,
+        ))
     }
 }

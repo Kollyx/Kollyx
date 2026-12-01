@@ -18,10 +18,12 @@ kollyx lsp
 
 | Method | Purpose |
 | --- | --- |
-| `initialize`, `initialized`, `shutdown`, `exit` | Server lifecycle over stdio `Content-Length` framing. |
-| `textDocument/didOpen`, `didChange`, `didClose` | Incremental document sync and `textDocument/publishDiagnostics`. |
+| `initialize`, `initialized`, `shutdown`, `exit` | Server lifecycle over stdio `Content-Length` framing (`textDocumentSync: 2` incremental sync). |
+| `textDocument/didOpen`, `didChange`, `didClose` | Incremental ranged edits (`apply_content_changes`), BLAKE3-cached `textDocument/publishDiagnostics`. |
 | `textDocument/completion` | Keyword, symbol, and declaration completions. |
-| `textDocument/hover` | Hover documentation and inferred/checked types. |
+| `textDocument/hover` | Hover documentation, inferred/checked types, and (inside `.kxp` proofs) local hypotheses and goal at cursor. |
+| `textDocument/definition` | Go-to-definition across `.klx` declarations, `.kxp` declarations, and imported `.kxp` modules. |
+| `kollyx/goal`, `$/kollyx/goal` | Structured JSON proof state at cursor (`goal`, `hypotheses`, `range`) for `.kxp` files. |
 | `textDocument/documentSymbol` | Document outline symbols. |
 | `textDocument/formatting` | Canonical formatting for `.klx` files. |
 
