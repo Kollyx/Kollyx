@@ -13,7 +13,8 @@ prelude base_math ```tex
 
 prelude arxiv_layout ```tex
 \usepackage{microtype}
-```
+
+```klx
 
 pub profile base_math_prof {
     prelude: [base_math];
@@ -90,8 +91,8 @@ paper submission use presets.ieee_double_blind {
 
 ## Diagnostics
 
-| Code | Cause |
-| --- | --- |
-| **`E0202`** | Cyclic profile inheritance (`A use B` and `B use A`). |
-| **`E0236`** | Referenced profile does not exist. |
+| Code                | Cause                                                           |
+| ------------------- | --------------------------------------------------------------- |
+| **`E0202`** | Cyclic profile inheritance (`A use B` and `B use A`).       |
+| **`E0236`** | Referenced profile does not exist.                              |
 | **`E0270`** | Attempted to use a non-`pub` profile from an imported module. |
