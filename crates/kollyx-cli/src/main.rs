@@ -1,4 +1,5 @@
 mod login;
+mod lsp;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -61,6 +62,7 @@ enum Command {
     Doctor,
     Pdf,
     Prove,
+    Lsp,
     Login,
     Logout,
     Help,
@@ -336,6 +338,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "pdf" => cfg.command = Command::Pdf,
             "prove" => {
                 cfg.command = Command::Prove;
+                cfg.online = false;
+            }
+            "lsp" => {
+                cfg.command = Command::Lsp;
                 cfg.online = false;
             }
             "login" => {
@@ -869,6 +875,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Doctor => "doctor",
             Command::Pdf => "pdf",
             Command::Prove => "prove",
+            Command::Lsp => "lsp",
             Command::Login => "login",
             Command::Logout => "logout",
             Command::Help => "help",
@@ -1358,6 +1365,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if args.command == Command::Prove {
         return run_prove_command(args);
+    }
+
+    if args.command == Command::Lsp {
+        let code = lsp::run_lsp_stdio();
+        return Ok(code != 0);
     }
 
     if args.command == Command::Pdf {
@@ -2087,6 +2099,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         Command::Help
         | Command::Pdf
         | Command::Prove
+        | Command::Lsp
         | Command::Lint
         | Command::Test
         | Command::Fmt

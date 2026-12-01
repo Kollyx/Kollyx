@@ -993,7 +993,7 @@ impl Evaluator {
         }
     }
 
-    fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
+    pub fn eval_stmt(&mut self, stmt: &Stmt, ns: Option<&str>) -> Result<(), Diagnostic> {
         self.record_doc_for_stmt(stmt, ns);
         match stmt {
             Stmt::Import(imp) => {
