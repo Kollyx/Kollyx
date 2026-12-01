@@ -22,6 +22,8 @@ kollyx lint --explain <code>
 
 `--rules` and `--explain` work with any command name (`kollyx --rules`) and do not need a project.
 
+To silence a warning inline in a `.klx` file without `-A`, place `@allow(CODE)` (or `@allow(CODE1, CODE2)`) directly above the target block (`sources`, `paper`, `template`, `@var = ...;`, etc.).
+
 ## Rules
 
 | Code | Name | Category | Level | Fix | Reports |

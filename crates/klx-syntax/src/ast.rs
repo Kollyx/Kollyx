@@ -3,12 +3,21 @@ use std::collections::BTreeMap;
 use crate::diag::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowDirective {
+    pub codes: Vec<String>,
+    pub attr_span: Span,
+    pub target_span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub statements: Vec<Stmt>,
     /// Docstrings (`///`, `/** */`) keyed by the start byte offset of the item they document.
     pub docs: BTreeMap<usize, String>,
     /// File-level docstring from `//!` lines.
     pub module_doc: Option<String>,
+    /// Inline `@allow(CODE, ...)` directives attached to the following block or statement.
+    pub allows: Vec<AllowDirective>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

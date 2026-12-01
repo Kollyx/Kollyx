@@ -240,6 +240,11 @@ impl Session {
         core::mem::take(&mut self.elab.warnings)
     }
 
+    /// Proof-time warnings accumulated in this session.
+    pub fn warnings(&self) -> &[ProofWarning] {
+        &self.elab.warnings
+    }
+
     /// The kernel holding every declaration checked so far.
     pub fn kernel(&self) -> &Kernel {
         &self.elab.kernel

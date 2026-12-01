@@ -631,11 +631,27 @@ const DECLARATION_KEYWORDS: &[&str] = &[
 ];
 
 impl Parser {
-    /// `@[simp, …]` before a declaration.
+    /// `@[simp, …]` or `@allow(CODE, …)` before a declaration.
     fn attributes(&mut self) -> Result<Vec<String>, ElabError> {
         let mut attributes = Vec::new();
         while self.peek() == &Tok::At {
             self.bump();
+            if matches!(self.peek(), Tok::Ident(w) if w == "allow") {
+                self.bump();
+                self.expect(Tok::LParen, "`(` after `@allow`")?;
+                let codes = self.list(Tok::RParen, "`,` or `)` after a warning code", |p| {
+                    let (code, _) = p.ident("a warning code (e.g. `PW001`)")?;
+                    Ok(format!("allow:{}", code.to_ascii_uppercase()))
+                })?;
+                if codes.is_empty() {
+                    return Err(ElabError::new(
+                        self.span(),
+                        "`@allow(...)` requires at least one warning code",
+                    ));
+                }
+                attributes.extend(codes);
+                continue;
+            }
             self.expect(Tok::LBracket, "`[` after `@`")?;
             let names = self.list(Tok::RBracket, "`,` or `]` after an attribute", |p| {
                 let (name, span) = p.ident("an attribute name")?;

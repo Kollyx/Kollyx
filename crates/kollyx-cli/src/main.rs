@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use klx_analyze::{
-    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule, format_standalone_file,
-    run_linter, run_project_formatter, LINT_RULES,
+    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule,
+    filter_allowed_diagnostics, format_standalone_file, run_linter, run_project_formatter,
+    LINT_RULES,
 };
 use klx_backend::{
     build_registry_chain, build_reproducibility_capsule, bundle_project, compile_all_targets,
@@ -1480,6 +1481,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     // Phase 1: Fail-fast on any compile-time LaTeX/Math syntax or static check errors BEFORE probing network URLs
     let mut pre_net_diags = resolution.diagnostics.clone();
     pre_net_diags.extend(analysis_diags);
+    filter_allowed_diagnostics(
+        &mut pre_net_diags,
+        &program,
+        &plan,
+        &file_str,
+        &args.allowed_lints,
+    );
 
     let mut pre_errors = 0usize;
     for d in &pre_net_diags {
@@ -2055,18 +2063,23 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                 };
                 println!("  ✓ {kind:<9} {:<24} ({axioms})", decl.name);
             }
-            for w in &checked.warnings {
+            let visible_warnings: Vec<_> = checked
+                .warnings
+                .iter()
+                .filter(|w| !args.allowed_lints.contains(&w.warning.code.to_ascii_uppercase()))
+                .collect();
+            for w in &visible_warnings {
                 eprintln!("{w}\n");
             }
-            if args.strict && !checked.warnings.is_empty() {
+            if args.strict && !visible_warnings.is_empty() {
                 eprintln!(
                     "✗ kollyx prove: {} declaration(s) in `{file}` checked, but aborted due to {} warning(s) under `--strict`",
                     checked.declarations.len(),
-                    checked.warnings.len()
+                    visible_warnings.len()
                 );
                 return Ok(true);
             }
-            if checked.warnings.is_empty() {
+            if visible_warnings.is_empty() {
                 println!(
                     "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel",
                     checked.declarations.len()
@@ -2075,7 +2088,7 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                 println!(
                     "✓ kollyx prove: {} declaration(s) in `{file}` checked by the native kernel ({} warning(s))",
                     checked.declarations.len(),
-                    checked.warnings.len()
+                    visible_warnings.len()
                 );
             }
             Ok(false)

@@ -12,6 +12,7 @@ pub struct Parser {
     docs: Vec<DocComment>,
     attached: BTreeMap<usize, String>,
     module_doc: Option<String>,
+    allows: Vec<AllowDirective>,
     allow_struct_lit: bool,
 }
 
@@ -25,6 +26,7 @@ impl Parser {
             docs: Vec::new(),
             attached: BTreeMap::new(),
             module_doc: None,
+            allows: Vec::new(),
             allow_struct_lit: true,
         }
     }
@@ -77,13 +79,85 @@ impl Parser {
             statements,
             docs: std::mem::take(&mut self.attached),
             module_doc: self.module_doc.clone(),
+            allows: std::mem::take(&mut self.allows),
         })
     }
 
+    fn parse_leading_allows(&mut self) -> Result<Vec<(Vec<String>, Span)>, Diagnostic> {
+        let mut attrs = Vec::new();
+        while matches!(&self.current().kind, TokenKind::AtIdent(name) if name == "allow")
+            && self.peek_kind(1) == Some(&TokenKind::LParen)
+        {
+            let start = self.advance().span; // @allow
+            self.advance(); // (
+            let mut codes = Vec::new();
+            while !self.check(&TokenKind::RParen) && !self.at_eof() {
+                let code = match &self.current().kind {
+                    TokenKind::Ident(s) | TokenKind::StringLit(s) => {
+                        let c = s.trim().to_uppercase();
+                        self.advance();
+                        c
+                    }
+                    _ => {
+                        return Err(Diagnostic::error(
+                            "E0101",
+                            &self.file,
+                            self.current().span,
+                            "expected warning code in `@allow(...)`",
+                        )
+                        .with_hint("example: `@allow(W0402)` or `@allow(W0401, L201)`"));
+                    }
+                };
+                if !code.is_empty() {
+                    codes.push(code);
+                }
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            let end = self
+                .expect(&TokenKind::RParen, "expected `)` after `@allow(...)`")?
+                .span;
+            if codes.is_empty() {
+                return Err(Diagnostic::error(
+                    "E0101",
+                    &self.file,
+                    start.merge(end),
+                    "`@allow(...)` requires at least one warning code",
+                ));
+            }
+            attrs.push((codes, start.merge(end)));
+        }
+        Ok(attrs)
+    }
+
+    fn record_allows(&mut self, pending: Vec<(Vec<String>, Span)>, target_start: Span) {
+        if pending.is_empty() {
+            return;
+        }
+        let target_end = self
+            .tokens
+            .get(self.pos.saturating_sub(1))
+            .map(|t| t.span)
+            .unwrap_or(target_start);
+        let target_span = target_start.merge(target_end);
+        for (codes, attr_span) in pending {
+            self.allows.push(AllowDirective {
+                codes,
+                attr_span,
+                target_span,
+            });
+        }
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt, Diagnostic> {
-        let doc_start = self.current().span.start;
-        self.attach_doc(doc_start);
-        match &self.current().kind {
+        let pending_allows = self.parse_leading_allows()?;
+        if !pending_allows.is_empty() && self.at_eof() {
+            return Err(self.error_here("expected a block or statement after `@allow(...)`"));
+        }
+        let target_start = self.current().span;
+        self.attach_doc(target_start.start);
+        let stmt = match &self.current().kind {
             TokenKind::Import => self.parse_import().map(Stmt::Import),
             TokenKind::Prelude => self.parse_prelude().map(Stmt::Prelude),
             TokenKind::AtIdent(name) if name == "formal" => self.parse_formal().map(Stmt::Formal),
@@ -151,7 +225,9 @@ impl Parser {
                 Err(diag)
             }
             _ => Err(self.error_here("expected top-level statement (`import`, `prelude`, `@var`, `@formal`, `sources`, `paper`, `extract`, `anthology`, `exam`, `for`, or `if`)")),
-        }
+        }?;
+        self.record_allows(pending_allows, target_start);
+        Ok(stmt)
     }
 
     fn parse_import(&mut self) -> Result<ImportStmt, Diagnostic> {
@@ -591,9 +667,13 @@ impl Parser {
     }
 
     fn parse_body_item(&mut self) -> Result<BodyItem, Diagnostic> {
-        let doc_start = self.current().span.start;
-        self.attach_doc(doc_start);
-        match &self.current().kind {
+        let pending_allows = self.parse_leading_allows()?;
+        if !pending_allows.is_empty() && (self.at_eof() || self.check(&TokenKind::RBrace)) {
+            return Err(self.error_here("expected a block or property after `@allow(...)`"));
+        }
+        let target_start = self.current().span;
+        self.attach_doc(target_start.start);
+        let item = match &self.current().kind {
             TokenKind::For => self.parse_for().map(BodyItem::For),
             TokenKind::If => self.parse_if().map(BodyItem::If),
             TokenKind::Ident(name) if name == "when" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
@@ -632,7 +712,9 @@ impl Parser {
                 }
             }
             _ => Err(self.error_here("expected property (`key: value;`), nested block, `for`, or `if` inside target body")),
-        }
+        }?;
+        self.record_allows(pending_allows, target_start);
+        Ok(item)
     }
 
     fn parse_kv_pair(&mut self) -> Result<KvPair, Diagnostic> {
@@ -808,7 +890,12 @@ impl Parser {
     }
 
     fn parse_scoped_item(&mut self) -> Result<ScopedItem, Diagnostic> {
-        match &self.current().kind {
+        let pending_allows = self.parse_leading_allows()?;
+        if !pending_allows.is_empty() && (self.at_eof() || self.check(&TokenKind::RBrace)) {
+            return Err(self.error_here("expected a block or item after `@allow(...)`"));
+        }
+        let target_start = self.current().span;
+        let item = match &self.current().kind {
             TokenKind::Import
             | TokenKind::AtIdent(_)
             | TokenKind::Sources
@@ -843,7 +930,9 @@ impl Parser {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }
             _ => self.parse_body_item().map(ScopedItem::Body),
-        }
+        }?;
+        self.record_allows(pending_allows, target_start);
+        Ok(item)
     }
 
     // Pratt / Precedence climbing expression parser

@@ -58,3 +58,26 @@ claim two: depth(Tree.node(fn(n) => Tree.node(fn(m) => Tree.leaf))) = Nat.succ(N
     );
     check_source(&source).unwrap_or_else(|e| panic!("{}", e.render(&source, "acc.kxp")));
 }
+
+#[test]
+fn inline_allow_suppresses_proof_warnings() {
+    let source = r#"
+assume P: Prop;
+assume ax: P;
+claim noisy(unused_h: P): P {
+    derive dead_step: P => ax;
+    conclude ax;
+}
+@allow(PW001, PW002, PW003)
+claim silenced(unused_h: P): P {
+    derive dead_step: P => ax;
+    conclude ax;
+}
+"#;
+    let mut session = klx_proof::Session::new();
+    session
+        .check(source)
+        .unwrap_or_else(|e| panic!("{}", e.render(source, "allow.kxp")));
+    let codes: Vec<&str> = session.warnings().iter().map(|w| w.code).collect();
+    assert_eq!(codes, vec!["PW001", "PW002", "PW003"]);
+}

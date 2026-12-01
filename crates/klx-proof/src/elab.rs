@@ -1019,6 +1019,7 @@ impl Elab {
             return self.declare_primitive(d);
         }
 
+        let warn_start = self.warnings.len();
         let mut ctx = Ctx::new();
         let telescope = self.binders(&mut ctx, &d.binders)?;
         let (ret, _) = self.check_type(&mut ctx, &d.ty)?;
@@ -1177,6 +1178,17 @@ impl Elab {
                             }
                         }
                     }
+                }
+            }
+        }
+        if d.attributes.iter().any(|a| a.starts_with("allow:")) {
+            let mut idx = warn_start;
+            while idx < self.warnings.len() {
+                let code_key = format!("allow:{}", self.warnings[idx].code.to_ascii_uppercase());
+                if d.attributes.iter().any(|a| a == &code_key) {
+                    self.warnings.remove(idx);
+                } else {
+                    idx += 1;
                 }
             }
         }

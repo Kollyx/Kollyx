@@ -22,6 +22,8 @@ kollyx <file.kxp>
 - `PW002`: a hypothesis in the `claim` signature or proof context (`take h;`) is never used.
 - `PW003`: a `derive` step binds a hypothesis that is never used.
 
+You can suppress proof-time warnings per declaration with `@allow(PW001)` (or `@allow(PW001, PW002)`) directly above a `claim` in `.kxp`, or globally on the CLI with `-A PW001`.
+
 `prove` does not need a project or `kollyx.klx`, and works offline.
 
 ## What it does

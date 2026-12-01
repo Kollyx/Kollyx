@@ -19,7 +19,111 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use klx_eval::{BuildPlan, FormalBinding, FormalStatus, ProverKind, TargetIr};
-use klx_syntax::{suggest_closest, Diagnostic, Span};
+use klx_syntax::{suggest_closest, Diagnostic, Severity, Span};
+
+fn normalize_rel_path(p: &str) -> String {
+    let s = p.replace('\\', "/");
+    s.strip_prefix("./").unwrap_or(&s).to_string()
+}
+
+pub fn is_warning_suppressed(
+    code: &str,
+    file: &str,
+    span: Span,
+    program: &klx_syntax::Program,
+    plan: &BuildPlan,
+    klx_file: &str,
+    cli_allowed: &BTreeSet<String>,
+) -> bool {
+    let upper = code.to_ascii_uppercase();
+    if cli_allowed.contains(&upper) {
+        return true;
+    }
+    if program.allows.is_empty() {
+        return false;
+    }
+
+    let norm_file = normalize_rel_path(file);
+    let norm_klx = normalize_rel_path(klx_file);
+    let is_klx_file = norm_file == norm_klx
+        || norm_file == "kollyx.klx"
+        || Path::new(&norm_file).file_name() == Path::new(&norm_klx).file_name();
+
+    for allow in &program.allows {
+        if !allow.codes.iter().any(|c| c == &upper) {
+            continue;
+        }
+        if is_klx_file
+            && span != Span::NONE
+            && span.start >= allow.target_span.start
+            && span.end <= allow.target_span.end
+        {
+            return true;
+        }
+        if let Some(frag_name) = file.strip_prefix("fragment:") {
+            if let Some(frag) = plan.fragments.get(frag_name) {
+                if frag.span.start >= allow.target_span.start
+                    && frag.span.end <= allow.target_span.end
+                {
+                    return true;
+                }
+            }
+        }
+        if let Some(pre_name) = file.strip_prefix("prelude:") {
+            if let Some(pre) = plan.preludes.get(pre_name) {
+                if pre.span.start >= allow.target_span.start
+                    && pre.span.end <= allow.target_span.end
+                {
+                    return true;
+                }
+            }
+        }
+        for stmt in &program.statements {
+            if let klx_syntax::Stmt::Target(tb) = stmt {
+                if tb.kind == klx_syntax::TargetKind::Paper
+                    && tb.span.start >= allow.target_span.start
+                    && tb.span.end <= allow.target_span.end
+                {
+                    if let Some(TargetIr::Paper(p)) = plan.targets.iter().find(|t| {
+                        matches!(t, TargetIr::Paper(p) if p.name == tb.name)
+                    }) {
+                        let matches_input = p
+                            .inputs
+                            .iter()
+                            .any(|inp| normalize_rel_path(inp) == norm_file)
+                            || p.variants.iter().any(|v| {
+                                v.inputs.as_ref().is_some_and(|inps| {
+                                    inps.iter().any(|inp| normalize_rel_path(inp) == norm_file)
+                                })
+                            });
+                        if matches_input {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn filter_allowed_diagnostics(
+    diagnostics: &mut Vec<Diagnostic>,
+    program: &klx_syntax::Program,
+    plan: &BuildPlan,
+    klx_file: &str,
+    cli_allowed: &BTreeSet<String>,
+) {
+    if cli_allowed.is_empty() && program.allows.is_empty() {
+        return;
+    }
+    diagnostics.retain(|d| {
+        if d.severity != Severity::Warning {
+            return true;
+        }
+        !is_warning_suppressed(d.code, &d.file, d.span, program, plan, klx_file, cli_allowed)
+    });
+}
 
 pub type ItemId = usize;
 
@@ -1013,5 +1117,72 @@ mod tests {
         assert_eq!(index.items.len(), 2);
         assert_eq!(index.items[1].proof_refs, vec!["lem:flat".to_string()]);
         assert_eq!(index.items[1].formal_decl.as_deref(), Some("Adic.etale_descent"));
+    }
+
+    #[test]
+    fn inline_allow_suppresses_warnings_on_klx_blocks_and_paper_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "klx_allow_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("intro.tex"),
+            "\\begin{equation}\\label{eq:unused}\nx = 1\n\\end{equation}\n",
+        )
+        .unwrap();
+
+        let src = r#"
+            @allow(W0401)
+            sources {
+                unused_ref = arxiv:2401.00001 !bib;
+            }
+
+            @allow(L106)
+            @unused_frag = ```tex
+            helper
+            ```;
+
+            @allow(W0402)
+            paper main {
+                title: "Test";
+                authors: ["A"];
+                inputs: ["intro.tex"];
+            }
+        "#;
+
+        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx").tokenize().unwrap();
+        let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
+            .with_source(src)
+            .parse_program()
+            .unwrap();
+        let plan = klx_eval::Evaluator::new(klx_eval::EvalContext::default(), &dir, "kollyx.klx")
+            .eval_program(&program)
+            .unwrap();
+        let (index, mut diags) = analyze_plan(&plan, &dir).unwrap();
+
+        assert!(diags.iter().any(|d| d.code == "W0401"));
+        assert!(diags.iter().any(|d| d.code == "W0402"));
+
+        let empty_cli = BTreeSet::new();
+        filter_allowed_diagnostics(&mut diags, &program, &plan, "kollyx.klx", &empty_cli);
+        assert!(
+            !diags.iter().any(|d| d.code == "W0401" || d.code == "W0402"),
+            "expected W0401 and W0402 to be suppressed, got: {:?}",
+            diags
+        );
+
+        let lint_report = run_linter(&program, &plan, &index, "kollyx.klx", src, &empty_cli);
+        assert!(
+            !lint_report.diagnostics.iter().any(|d| d.code == "L106"),
+            "expected L106 to be suppressed, got: {:?}",
+            lint_report.diagnostics
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
