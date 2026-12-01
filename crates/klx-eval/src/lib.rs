@@ -1916,7 +1916,14 @@ impl Evaluator {
         for entry in &d.entries {
             self.record_item_doc("data", format!("{}.{}", d.name, entry.id), entry.span.start);
             let rel_path = self.eval_expr(&entry.path)?.as_string();
-            let full_path = self.base_dir.join(&rel_path);
+            let full_path = klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
+                Diagnostic::error(
+                    "E0501",
+                    &self.cur_file,
+                    entry.span,
+                    format!("data entry `{}.{}` rejected path: {}", d.name, entry.id, e),
+                )
+            })?;
             let bytes = fs::read(&full_path).map_err(|e| {
                 Diagnostic::error(
                     "E0501",
@@ -1974,7 +1981,14 @@ impl Evaluator {
         } else {
             (key_or_path.to_string(), None)
         };
-        let full_path = self.base_dir.join(&rel_path);
+        let full_path = klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
+            Diagnostic::error(
+                "E0503",
+                &self.cur_file,
+                span,
+                format!("compute input `{}` rejected path: {}", rel_path, e),
+            )
+        })?;
         let bytes = fs::read(&full_path).map_err(|e| {
             Diagnostic::error(
                 "E0503",
@@ -3400,12 +3414,20 @@ impl Evaluator {
         if raw.contains('{') {
             return Ok(Some(raw));
         }
-        let path = self.cur_dir.join(&raw);
+        let style_span = spans.get("style").copied().unwrap_or(Span::NONE);
+        let path = klx_syntax::resolve_contained_path(&self.cur_dir, &raw).map_err(|e| {
+            Diagnostic::error(
+                "E0201",
+                &self.cur_file,
+                style_span,
+                format!("stylesheet `{}` rejected path: {}", raw, e),
+            )
+        })?;
         let text = fs::read_to_string(&path).map_err(|e| {
             Diagnostic::error(
                 "E0201",
                 &self.cur_file,
-                spans.get("style").copied().unwrap_or(Span::NONE),
+                style_span,
                 format!("failed to read stylesheet `{}`: {}", raw, e),
             )
             .with_note(format!("resolved path: `{}`", path.display()))
@@ -4273,7 +4295,14 @@ impl Evaluator {
                 pts
             }
             Value::String(csv_path) => {
-                let resolved = self.cur_dir.join(&csv_path);
+                let resolved = klx_syntax::resolve_contained_path(&self.cur_dir, &csv_path).map_err(|e| {
+                    Diagnostic::error(
+                        "E0201",
+                        &self.cur_file,
+                        span,
+                        format!("plot CSV `{}` rejected path: {}", csv_path, e),
+                    )
+                })?;
                 let text = fs::read_to_string(&resolved).map_err(|e| {
                     Diagnostic::error(
                         "E0201",

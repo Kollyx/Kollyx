@@ -205,7 +205,15 @@ pub fn resolve_plan(
             entries.join("\n\n")
         );
         if write_artifacts {
-            let full_path = base_dir.join(&rel_path);
+            let full_path = klx_syntax::resolve_contained_write_path(base_dir, &rel_path)
+                .map_err(|e| {
+                    Diagnostic::error(
+                        "E0305",
+                        file_name,
+                        Span::new(0, 0),
+                        format!("invalid BibTeX output path '{}': {}", rel_path, e),
+                    )
+                })?;
             if let Some(parent) = full_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }

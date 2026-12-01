@@ -133,12 +133,16 @@ pub fn build_reproducibility_capsule(
     // 2. Manuscripts, shared preludes, and generated bibs
     if let Some(paper) = first_paper {
         for inp in &paper.inputs {
-            if let Ok(b) = fs::read(base_dir.join(inp)) {
+            if let Ok(safe_inp) = klx_syntax::resolve_contained_path(base_dir, inp)
+                && let Ok(b) = fs::read(&safe_inp)
+            {
                 push_unique(inp.clone(), b);
             }
         }
         if let Some(bib) = &paper.bibliography {
-            if let Ok(b) = fs::read(base_dir.join(bib)) {
+            if let Ok(safe_bib) = klx_syntax::resolve_contained_path(base_dir, bib)
+                && let Ok(b) = fs::read(&safe_bib)
+            {
                 push_unique(bib.clone(), b);
             }
         }

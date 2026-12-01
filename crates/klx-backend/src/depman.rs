@@ -390,10 +390,9 @@ fn write_installed(
 
     let mut files_extracted = 0usize;
     for (rel, content) in &pkg.files {
-        if rel.contains("..") || rel.starts_with('/') || rel.contains(':') {
+        let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel) else {
             continue;
-        }
-        let out_p = install_dir.join(rel);
+        };
         if let Some(parent) = out_p.parent() {
             let _ = fs::create_dir_all(parent);
         }

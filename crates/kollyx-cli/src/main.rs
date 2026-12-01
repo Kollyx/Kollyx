@@ -2124,39 +2124,6 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
 /// `kollyx prove file.kxp`: elaborates every declaration and re-checks it in
 /// the native kernel; prints what was checked and the axioms each one uses.
-fn resolve_contained_path(base_dir: &Path, rel_path: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(rel_path);
-    if rel_path.trim().is_empty()
-        || rel.is_absolute()
-        || rel.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return Err(format!(
-            "path `{}` escapes project directory `{}`",
-            rel_path,
-            base_dir.display()
-        ));
-    }
-    let canon_base = fs::canonicalize(base_dir)
-        .map_err(|e| format!("cannot resolve base directory `{}`: {e}", base_dir.display()))?;
-    let canon_full = fs::canonicalize(canon_base.join(rel))
-        .map_err(|e| format!("cannot resolve `{rel_path}`: {e}"))?;
-    if !canon_full.starts_with(&canon_base) {
-        return Err(format!(
-            "path `{}` resolves outside project directory `{}`",
-            rel_path,
-            base_dir.display()
-        ));
-    }
-    Ok(canon_full)
-}
-
 fn run_data_lock(
     program: &klx_syntax::Program,
     dsl_source: &str,
@@ -2174,7 +2141,7 @@ fn run_data_lock(
                     .eval_expr(&entry.path)
                     .map_err(|d| (d, dsl_source.to_string()))?
                     .as_string();
-                let safe_path = resolve_contained_path(base_dir, &rel_path).map_err(|e| {
+                let safe_path = klx_syntax::resolve_contained_path(base_dir, &rel_path).map_err(|e| {
                     (
                         Diagnostic::error(
                             "E0501",
