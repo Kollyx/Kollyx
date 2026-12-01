@@ -143,6 +143,9 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
 | `f(x, y)` | Apply a function. Use `explicit f(A, x, y)` to supply the implicit arguments yourself. |
+| `let x: T => v; body` | Name a value inside a term. The body sees the value. See [Local definitions and `match`](#local-definitions-and-match). |
+| `have h: P => proof; body` | Name a proof inside a term. The body sees only the statement. |
+| `match x { \| zero => a \| succ(k) => b }` | Match a value against patterns inside a term. |
 | `fn(x, y) => term` | Write an anonymous function. Parameters can carry types, as in `fn(x: A) => x`. |
 | `given(x: A) -> B` | Write a dependent function type. Use `A -> B` when the result type needs no name for the argument. |
 | `(term: T)` | Give an expression an expected type. |
@@ -214,6 +217,48 @@ fn(m, x) => Nat.rec(m, fn(n, ih_n) => Nat.succ(ih_n), x)
 ```
 
 Because the result is built from recursors, a definition by equations computes by ι-reduction, so `reflexive` proves `plus(Nat.two, Nat.one) = Nat.succ(Nat.two)`. Its equations hold definitionally on constructors. Equations on indexed families (such as `Fin(n)` or vectors) may need the motive written by hand when a case changes an index.
+
+## Local definitions and `match`
+
+`let` and `have` name an intermediate value inside a term. The type is optional, and a proof block can replace `=> value;`. The body extends as far as possible, as the body of `fn` does.
+
+```kxp
+import "std:arith";
+import "std:logic";
+
+define four: Nat => let two: Nat => Nat.succ(Nat.succ(Nat.zero)); add(two, two);
+
+claim swap(P: Prop, Q: Prop, p: P, q: Q): Q ∧ P =>
+    have hq: Q => q;
+    have hp: P { conclude p; }
+    And.intro(Q, P, hq, hp);
+```
+
+**`let` is transparent.** The body is checked with the name unfolding to its value, so `let z => Nat.zero; (Eq.refl(n) : add(n, z) = n)` is accepted. The elaborated term substitutes the value for the name, and the kernel checks the result.
+
+**`have` is opaque.** The body sees only the statement, as with a lemma, and the term is `(fn(h: P) => body)(proof)`. Use `have` for proofs and `let` for data that the body computes with.
+
+**`match`.** A `match` lists one or more values and then cases with the same patterns as [definitions by equations](#definitions-by-equations). The first matching case wins, and the elaborator reports missing cases and cases that are never used.
+
+```kxp
+import "std:bool";
+
+define pred(n: Nat): Nat => match n {
+    | zero => Nat.zero
+    | succ(k) => k
+};
+
+define both(a: Bool, b: Bool): Bool => match a, b {
+    | true, true => Bool.true
+    | _, _ => Bool.false
+};
+
+claim and_swap(P: Prop, Q: Prop, h: P ∧ Q): Q ∧ P => match h {
+    | intro(p, q) => And.intro(Q, P, q, p)
+};
+```
+
+A `match` compiles to recursor calls, so it computes by ι-reduction, and `reflexive` proves `pred(3) = 2`. The motive comes from the expected type with the matched value abstracted, so each case is checked against the type refined by its constructor: in `match n { | zero => … | succ(k) => … }` against `add(n, 0) = n`, the second case must prove `add(succ(k), 0) = succ(k)`. A matched value that is not a variable is abstracted where it appears as written, and the pattern variables that name it whole are bound with `let`. Hypotheses that mention a matched variable are not generalized, as with `split`. A `match` does not recurse by itself. Inside a definition by equations, a recursive call in a case is structural recursion as usual.
 
 ## Structures, classes, and notation
 
@@ -376,7 +421,8 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 
 - Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.
 - `rewrite` works on the goal. `split` keeps the surrounding context and does not generalize hypotheses that depend on the variable being eliminated.
-- Pattern matching works in definitions by equations, with structural recursion. `match` expressions inside terms, recursion through nested patterns, and well-founded recursion by equations are outside the current grammar.
-- Structures have no `extends` and no anonymous constructor syntax. Classes have no default fields, instance priorities, or outParams, and notation is fixed to the operators above (no user-defined notation). Local definitions are outside the current grammar.
+- Pattern matching works in definitions by equations, with structural recursion, and in `match` terms, without recursion of their own. Recursion through nested patterns and well-founded recursion by equations are outside the current grammar. A `match` does not generalize hypotheses that depend on the matched value.
+- A `let` value is copied wherever the body uses the name, so a large value used many times enlarges the checked term.
+- Structures have no `extends` and no anonymous constructor syntax. Classes have no default fields, instance priorities, or outParams, and notation is fixed to the operators above (no user-defined notation).
 - The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.

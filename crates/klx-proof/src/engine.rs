@@ -175,6 +175,9 @@ pub struct Elab {
     pub(crate) pending_instances: Vec<crate::instances::Pending>,
     /// Lemmas marked `@[simp]`, in declaration order.
     pub simp_lemmas: Vec<String>,
+    /// Values of the `let` names in scope, by de Bruijn level: `whnf` and
+    /// unification unfold them, as they unfold definitions.
+    pub(crate) local_values: BTreeMap<usize, V>,
 }
 
 impl Default for Elab {
@@ -197,6 +200,7 @@ impl Elab {
             instances: Vec::new(),
             pending_instances: Vec::new(),
             simp_lemmas: Vec::new(),
+            local_values: BTreeMap::new(),
         }
     }
 
@@ -362,10 +366,27 @@ impl Elab {
     /// stuck recursor or unsolved metavariable shows.
     pub fn whnf(&self, v: &V) -> V {
         let mut v = self.force(v);
-        while self.unfold_height(&v).is_some() {
-            v = self.force(&self.unfold(&v));
+        loop {
+            if self.unfold_height(&v).is_some() {
+                v = self.force(&self.unfold(&v));
+            } else if let Some(value) = self.unfold_local(&v) {
+                v = self.force(&value);
+            } else {
+                return v;
+            }
         }
-        v
+    }
+
+    /// ζ: a `let` name in scope, applied to arguments, replaced by its value.
+    pub(crate) fn unfold_local(&self, v: &V) -> Option<V> {
+        let Val::Rigid(Head::Var(level), spine) = &**v else {
+            return None;
+        };
+        let mut value = self.local_values.get(level)?.clone();
+        for arg in spine {
+            value = self.apply(&value, arg.clone());
+        }
+        Some(value)
     }
 
     /// ι: a recursor applied to a constructor reduces to the constructor's case.
@@ -622,6 +643,18 @@ impl Elab {
         let b = self.force(b);
         if Rc::ptr_eq(&a, &b) {
             return Ok(());
+        }
+        // `let` names: compare them as written first (so a metavariable can
+        // take the name itself), then unfold them.
+        let (la, lb) = (self.unfold_local(&a), self.unfold_local(&b));
+        if la.is_some() || lb.is_some() {
+            if self
+                .attempt(|this| this.unify_shallow(depth, &a, &b))
+                .is_ok()
+            {
+                return Ok(());
+            }
+            return self.unify(depth, &la.unwrap_or(a), &lb.unwrap_or(b));
         }
         let (ha, hb) = (self.unfold_height(&a), self.unfold_height(&b));
         let flex = matches!(&*a, Val::Flex(..)) || matches!(&*b, Val::Flex(..));

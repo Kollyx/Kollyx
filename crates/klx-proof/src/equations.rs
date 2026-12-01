@@ -24,7 +24,7 @@ use crate::{
     ElabError,
     elab::Ctx,
     engine::{Elab, Head, Tm, Val, var},
-    syntax::{Binder, Decl, Expr, Icit, Pattern, Span, Tactic},
+    syntax::{Binder, Decl, Equation, Expr, Icit, LetBinding, Pattern, Span, Tactic},
 };
 
 /// A matched argument or constructor field, bound to `name` in the output.
@@ -33,6 +33,9 @@ struct Column {
     name: String,
     /// The inductive family of its type, when it has one.
     inductive: Option<String>,
+    /// For a `match` on an expression that is not a variable: the expression,
+    /// eliminated in place of `name` so the motive abstracts it.
+    major: Option<Expr>,
 }
 
 #[derive(Clone)]
@@ -70,6 +73,8 @@ struct Compiler<'a> {
     used_rows: BTreeSet<usize>,
     span: Span,
     counter: usize,
+    /// `equations` or `cases`, for diagnostics.
+    noun: &'static str,
 }
 
 impl Elab {
@@ -132,6 +137,7 @@ impl Elab {
             used_rows: BTreeSet::new(),
             span: d.span,
             counter: 0,
+            noun: "equations",
         };
         for eq in &d.equations {
             for p in &eq.patterns {
@@ -168,7 +174,11 @@ impl Elab {
                 .unwrap_or_else(|| readable(&binder_names[i], "x"));
             let name = compiler.fresh(&base, &scope);
             scope.push(name.clone());
-            columns.push(Column { name, inductive });
+            columns.push(Column {
+                name,
+                inductive,
+                major: None,
+            });
         }
 
         for row in &rows {
@@ -229,6 +239,112 @@ impl Elab {
             ));
         }
         Ok(body)
+    }
+
+    /// Compiles `match a, b { | p, q => e | … }` into recursor calls. A
+    /// scrutinee that is a variable in scope is matched in place. Any other
+    /// expression is named by a `let` for the pattern variables and
+    /// eliminated as written, so the motive abstracts it in the expected type.
+    pub(crate) fn compile_match(
+        &mut self,
+        ctx: &Ctx,
+        scrutinees: &[Expr],
+        arms: &[Equation],
+        span: Span,
+    ) -> Result<Expr, ElabError> {
+        let arity = scrutinees.len();
+        for arm in arms {
+            if arm.patterns.len() != arity {
+                return Err(ElabError::new(
+                    arm.span,
+                    format!(
+                        "this case has {} pattern(s), but the `match` has {arity} value(s)",
+                        arm.patterns.len()
+                    ),
+                ));
+            }
+        }
+        let mut compiler = Compiler {
+            function: "",
+            fixed: Vec::new(),
+            pattern_vars: BTreeSet::new(),
+            used_rows: BTreeSet::new(),
+            span,
+            counter: 0,
+            noun: "cases",
+        };
+        for arm in arms {
+            for p in &arm.patterns {
+                collect_vars(p, &mut compiler.pattern_vars);
+            }
+        }
+        let mut scope: Vec<String> = ctx.names.clone();
+        let mut columns = Vec::new();
+        let mut named = Vec::new();
+        for scrutinee in scrutinees {
+            let inductive = self.probe(|this| {
+                let mut ctx = ctx.clone();
+                this.infer(&mut ctx, scrutinee).map(|(t, ty)| {
+                    let (_, ty) = this.insert_implicits(&ctx, t, ty, scrutinee.span());
+                    this.inductive_head(&ty)
+                })
+            })?;
+            match scrutinee {
+                Expr::Var(n, _) if ctx.lookup(n).is_some() => columns.push(Column {
+                    name: n.clone(),
+                    inductive,
+                    major: None,
+                }),
+                _ => {
+                    let name = compiler.fresh_avoiding_patterns("x", &scope);
+                    scope.push(name.clone());
+                    named.push((name.clone(), scrutinee.clone()));
+                    columns.push(Column {
+                        name,
+                        inductive,
+                        major: Some(scrutinee.clone()),
+                    });
+                }
+            }
+        }
+        let rows: Vec<Row> = arms
+            .iter()
+            .enumerate()
+            .map(|(id, arm)| Row {
+                id,
+                patterns: arm.patterns.clone(),
+                body: arm.body.clone(),
+                renames: Vec::new(),
+                span: arm.span,
+            })
+            .collect();
+        for row in &rows {
+            let mut seen = BTreeSet::new();
+            for (column, pattern) in columns.iter().zip(&row.patterns) {
+                self.check_linear(column.inductive.as_deref(), pattern, &mut seen)?;
+            }
+        }
+        let tree = self.compile_rows(&mut compiler, &columns, rows, &scope, None)?;
+        for (row, arm) in arms.iter().enumerate() {
+            if !compiler.used_rows.contains(&row) {
+                return Err(ElabError::new(
+                    arm.span,
+                    "this case is never used: the cases before it already cover its patterns",
+                ));
+            }
+        }
+        Ok(named.into_iter().rev().fold(tree, |body, (name, value)| {
+            Expr::Let(
+                Box::new(LetBinding {
+                    name,
+                    ty: None,
+                    value,
+                    body,
+                    opaque: false,
+                }),
+                span,
+            )
+        }))
     }
 
     /// The inductive family at the head of a type, if any.
@@ -441,10 +557,11 @@ impl Elab {
             return Err(ElabError::new(
                 compiler.span,
                 match missing {
-                    Some(c) => {
-                        format!("the equations do not cover every case: none matches `{c}` here")
-                    }
-                    None => "the equations do not cover every case".to_string(),
+                    Some(c) => format!(
+                        "the {} do not cover every case: none matches `{c}` here",
+                        compiler.noun
+                    ),
+                    None => format!("the {} do not cover every case", compiler.noun),
                 },
             ));
         };
@@ -520,6 +637,7 @@ impl Elab {
                 field_columns.push(Column {
                     name,
                     inductive: field_inductive.clone(),
+                    major: None,
                 });
             }
             let mut ih_names = Vec::new();
@@ -602,11 +720,17 @@ impl Elab {
             binders.extend(ih_names.into_iter().map(|name| Column {
                 name,
                 inductive: None,
+                major: None,
             }));
             cases.push(lambda(&binders, inner, span));
         }
         let mut args = cases;
-        args.push(Expr::Var(columns[c].name.clone(), span));
+        args.push(
+            columns[c]
+                .major
+                .clone()
+                .unwrap_or_else(|| Expr::Var(columns[c].name.clone(), span)),
+        );
         Ok(Expr::App(
             Box::new(Expr::Var(format!("{inductive}.rec"), span)),
             args,
@@ -799,6 +923,45 @@ pub(crate) fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Ex
         }
         Expr::Eq(a, b, s) => Expr::Eq(Box::new(map(a, bound, f)), Box::new(map(b, bound, f)), *s),
         Expr::By(tactics, s) => Expr::By(map_tactics(tactics, bound, f), *s),
+        Expr::Let(binding, s) => {
+            let ty = binding.ty.as_ref().map(|t| map(t, bound, f));
+            let value = map(&binding.value, bound, f);
+            bound.push(binding.name.clone());
+            let body = map(&binding.body, bound, f);
+            bound.pop();
+            Expr::Let(
+                Box::new(LetBinding {
+                    name: binding.name.clone(),
+                    ty,
+                    value,
+                    body,
+                    opaque: binding.opaque,
+                }),
+                *s,
+            )
+        }
+        Expr::Match(scrutinees, arms, s) => {
+            let scrutinees = scrutinees.iter().map(|e| map(e, bound, f)).collect();
+            let arms = arms
+                .iter()
+                .map(|arm| {
+                    let depth = bound.len();
+                    let mut vars = BTreeSet::new();
+                    for p in &arm.patterns {
+                        collect_vars(p, &mut vars);
+                    }
+                    bound.extend(vars);
+                    let body = map(&arm.body, bound, f);
+                    bound.truncate(depth);
+                    Equation {
+                        patterns: arm.patterns.clone(),
+                        body,
+                        span: arm.span,
+                    }
+                })
+                .collect();
+            Expr::Match(scrutinees, arms, *s)
+        }
     }
 }
 

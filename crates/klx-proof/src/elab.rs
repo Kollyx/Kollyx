@@ -94,6 +94,32 @@ pub(crate) fn lift(t: &Tm, amount: usize, cutoff: usize) -> Tm {
     }
 }
 
+/// `t[0 := value]`: replaces the innermost bound variable of `t` with
+/// `value` (a term in the enclosing context) and lowers the others.
+pub(crate) fn subst_top(t: &Tm, value: &Tm) -> Tm {
+    fn go(t: &Tm, value: &Tm, k: usize) -> Tm {
+        match t {
+            Tm::Var(i) if *i == k => lift(value, k, 0),
+            Tm::Var(i) if *i > k => Tm::Var(i - 1),
+            Tm::Var(_) | Tm::Sort(_) | Tm::Const(..) | Tm::Meta(_) => t.clone(),
+            Tm::Pi(n, icit, a, b) => Tm::Pi(
+                n.clone(),
+                *icit,
+                Rc::new(go(a, value, k)),
+                Rc::new(go(b, value, k + 1)),
+            ),
+            Tm::Lam(n, icit, a, b) => Tm::Lam(
+                n.clone(),
+                *icit,
+                Rc::new(go(a, value, k)),
+                Rc::new(go(b, value, k + 1)),
+            ),
+            Tm::App(f, a) => Tm::App(Rc::new(go(f, value, k)), Rc::new(go(a, value, k))),
+        }
+    }
+    go(t, value, 0)
+}
+
 impl Elab {
     pub(crate) fn show_value(&self, ctx: &Ctx, v: &V) -> String {
         show(&ctx.names, &self.quote(ctx.depth(), v))
@@ -186,6 +212,13 @@ impl Elab {
         if let Expr::By(tactics, span) = e {
             return self.elab_tactics(ctx, expected, tactics, *span);
         }
+        if let Expr::Let(binding, _) = e {
+            return self.elab_let(ctx, binding, Some(expected)).map(|(t, _)| t);
+        }
+        if let Expr::Match(scrutinees, arms, span) = e {
+            let compiled = self.compile_match(ctx, scrutinees, arms, *span)?;
+            return self.check(ctx, &compiled, expected);
+        }
         let forced = self.whnf(expected);
         match (e, &*forced) {
             (Expr::Lam(binders, body, span), Val::Pi(pi_name, icit, domain, clo)) => {
@@ -239,6 +272,75 @@ impl Elab {
                 Ok(t)
             }
         }
+    }
+
+    /// `let x: T => v; body` and `have x: T => v; body`.
+    ///
+    /// For `let`, the body is elaborated with `x` unfolding to `v` (ζ), and
+    /// the result is `body[x := v]`, so the kernel sees the value wherever
+    /// the body relied on it. For `have`, the body sees only `x : T`, and the
+    /// result is `(fn(x: T) => body)(v)`.
+    fn elab_let(
+        &mut self,
+        ctx: &mut Ctx,
+        binding: &crate::syntax::LetBinding,
+        expected: Option<&V>,
+    ) -> Result<(Tm, V), ElabError> {
+        let (ty_tm, value_tm) = match &binding.ty {
+            Some(ty) => {
+                let (ty_tm, _) = self.check_type(ctx, ty)?;
+                let ty_v = self.eval_in(ctx, &ty_tm);
+                let value = self.check(ctx, &binding.value, &ty_v)?;
+                (ty_tm, value)
+            }
+            None => {
+                let (value, ty) = self.infer(ctx, &binding.value)?;
+                let (value, ty) = self.insert_implicits(ctx, value, ty, binding.value.span());
+                self.resolve_instances(false)?;
+                (self.quote(ctx.depth(), &ty), value)
+            }
+        };
+        let ty_v = self.eval_in(ctx, &ty_tm);
+        let value_v = self.eval_in(ctx, &value_tm);
+        let level = ctx.depth();
+        ctx.bind(&binding.name, ty_v);
+        if !binding.opaque {
+            self.local_values.insert(level, value_v.clone());
+        }
+        let body = match expected {
+            Some(expected) => self.check(ctx, &binding.body, expected).map(|t| (t, None)),
+            None => self
+                .infer(ctx, &binding.body)
+                .map(|(t, ty)| (t, Some(self.quote(level + 1, &ty)))),
+        };
+        // Instances found inside the body may need the value of `x`.
+        let body = body.and_then(|b| self.resolve_instances(false).map(|()| b));
+        self.local_values.remove(&level);
+        ctx.pop();
+        let (body_tm, body_ty) = body?;
+        let ty = match (expected, body_ty) {
+            (Some(expected), _) => expected.clone(),
+            (None, Some(body_ty)) => {
+                let mut env = ctx.env.clone();
+                env.push(value_v);
+                self.eval(&env, &None, &body_ty)
+            }
+            (None, None) => unreachable!("inferred bodies have a type"),
+        };
+        let term = if binding.opaque {
+            Tm::App(
+                Rc::new(Tm::Lam(
+                    binding.name.clone(),
+                    Icit::Explicit,
+                    Rc::new(ty_tm),
+                    Rc::new(body_tm),
+                )),
+                Rc::new(value_tm),
+            )
+        } else {
+            subst_top(&body_tm, &value_tm)
+        };
+        Ok((term, ty))
     }
 
     /// `e` against `{x : A} → B`: bind `x` implicitly and check `e : B`.
@@ -321,6 +423,16 @@ impl Elab {
                 *span,
                 "a proof block needs an expected type",
             )),
+            Expr::Let(binding, _) => self.elab_let(ctx, binding, None),
+            Expr::Match(..) => {
+                // The cases decide the type: check against a fresh type.
+                let level = self.fresh_level();
+                let sort = Rc::new(Val::Sort(level));
+                let ty_tm = self.fresh_meta(&ctx.names, &ctx.types, &sort);
+                let ty = self.eval_in(ctx, &ty_tm);
+                let t = self.check(ctx, e, &ty)?;
+                Ok((t, ty))
+            }
             Expr::App(head, args, span) => self.elab_app(ctx, head, args, *span, None),
             Expr::Eq(a, b, span) => {
                 let head = Expr::Var("Eq".into(), *span);
@@ -782,6 +894,7 @@ impl Elab {
         self.metas.clear();
         self.level_metas.clear();
         self.pending_instances.clear();
+        self.local_values.clear();
         if self.sigs.contains_key(&d.name) {
             return Err(ElabError::new(
                 d.span,
@@ -862,7 +975,10 @@ impl Elab {
         );
         if d.attributes.iter().any(|a| a == "simp") {
             if d.kind != DeclKind::Theorem && d.kind != DeclKind::Axiom {
-                return Err(ElabError::new(d.span, "`@[simp]` marks theorems (`claim` or `assume`) that state an equation"));
+                return Err(ElabError::new(
+                    d.span,
+                    "`@[simp]` marks theorems (`claim` or `assume`) that state an equation",
+                ));
             }
             self.simp_lemmas.push(d.name.clone());
         }

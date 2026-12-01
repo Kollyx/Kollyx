@@ -72,6 +72,21 @@ pub enum Expr {
     /// A numeral. With `std:classes` it means `Zero.zero`, `One.one` or
     /// `OfNat.ofNat(n)`; without the classes, the unary `Nat` value.
     Num(u32, Span),
+    /// `let x: T => v; body` or `have h: P => proof; body`.
+    Let(Box<LetBinding>, Span),
+    /// `match a, b { | p, q => e | … }`.
+    Match(Vec<Expr>, Vec<Equation>, Span),
+}
+
+/// A local definition in a term.
+#[derive(Clone, Debug)]
+pub struct LetBinding {
+    pub name: String,
+    pub ty: Option<Expr>,
+    pub value: Expr,
+    pub body: Expr,
+    /// `have`: the body sees only the type of the name, not its value.
+    pub opaque: bool,
 }
 
 /// One step of a tactic proof.
@@ -184,7 +199,9 @@ impl Expr {
             | Expr::Ascribe(_, _, s)
             | Expr::Eq(_, _, s)
             | Expr::By(_, s)
-            | Expr::Num(_, s) => *s,
+            | Expr::Num(_, s)
+            | Expr::Let(_, s)
+            | Expr::Match(_, _, s) => *s,
         }
     }
 }
@@ -479,6 +496,9 @@ const KEYWORDS: &[&str] = &[
     "given",
     "proof",
     "explicit",
+    "let",
+    "have",
+    "match",
     "take",
     "use",
     "conclude",
@@ -1000,6 +1020,16 @@ impl Parser {
 
     fn expr(&mut self) -> Result<Expr, ElabError> {
         let start = self.span();
+        let local = if self.keyword("let") {
+            Some(false)
+        } else if self.keyword("have") {
+            Some(true)
+        } else {
+            None
+        };
+        if let Some(opaque) = local {
+            return self.local_definition(start, opaque);
+        }
         if self.keyword("fn") {
             let binders = self.parameters(false)?;
             if binders.is_empty() {
@@ -1036,6 +1066,70 @@ impl Parser {
             ty: Some(domain),
         };
         Ok(Expr::Pi(alloc::vec![binder], Box::new(body), span))
+    }
+
+    /// After `let` or `have`: `x: T => v; body`, `x => v; body`, or
+    /// `x: T { steps } body`. The body extends as far as possible, as a
+    /// `fn` body does.
+    fn local_definition(&mut self, start: Span, opaque: bool) -> Result<Expr, ElabError> {
+        let (name, _) = self.binding_name()?;
+        let ty = if self.eat(&Tok::Colon) {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        let value = self.proof_evidence(
+            "`=>` and a value, or a proof block, after the local name",
+            "`;` after the local value",
+        )?;
+        let body = self.expr()?;
+        let span = start.to(body.span());
+        Ok(Expr::Let(
+            Box::new(LetBinding {
+                name,
+                ty,
+                value,
+                body,
+                opaque,
+            }),
+            span,
+        ))
+    }
+
+    /// After `match`: `a, b { | p, q => e | … }`.
+    fn match_expr(&mut self, start: Span) -> Result<Expr, ElabError> {
+        let mut scrutinees = alloc::vec![self.expr()?];
+        while self.eat(&Tok::Comma) {
+            scrutinees.push(self.expr()?);
+        }
+        self.expect(Tok::LBrace, "`{` and the cases of the `match`")?;
+        let mut arms = Vec::new();
+        while self.peek() == &Tok::Bar {
+            let arm_start = self.bump();
+            let mut patterns = alloc::vec![self.pattern()?];
+            while self.eat(&Tok::Comma) {
+                patterns.push(self.pattern()?);
+            }
+            self.expect(Tok::FatArrow, "`=>` after the patterns")?;
+            let body = self.expr()?;
+            let span = arm_start.to(body.span());
+            arms.push(Equation {
+                patterns,
+                body,
+                span,
+            });
+        }
+        if arms.is_empty() {
+            return Err(ElabError::new(
+                self.span(),
+                "expected `|` and the first case of the `match`",
+            ));
+        }
+        let end = self.expect(
+            Tok::RBrace,
+            "`|` and another case, or `}` to close the `match`",
+        )?;
+        Ok(Expr::Match(scrutinees, arms, start.to(end)))
     }
 
     /// `a ↔ b` (or `<->`) is `Iff(a, b)`. Looser than `∨`; not associative.
@@ -1180,6 +1274,9 @@ impl Parser {
         if self.keyword("proof") {
             let tactics = self.proof_block()?;
             return Ok(Expr::By(tactics, start.to(self.prev_span())));
+        }
+        if self.keyword("match") {
+            return self.match_expr(start);
         }
         if self.keyword("explicit") {
             let (name, span) = self.ident("a name after `explicit`")?;
