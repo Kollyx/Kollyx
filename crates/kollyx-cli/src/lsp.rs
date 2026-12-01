@@ -347,7 +347,11 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
             return diags;
         }
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let mut ev = Evaluator::new(EvalContext::default(), base_dir, &file_str);
+        let ctx = EvalContext {
+            disable_compute: true,
+            ..EvalContext::default()
+        };
+        let mut ev = Evaluator::new(ctx, base_dir, &file_str);
         for st in &program.statements {
             if let Err(e) = ev.eval_stmt(st, None) {
                 diags.push(diag_json(text, e.span.start, e.span.end, 1, &e.code, &e.message));

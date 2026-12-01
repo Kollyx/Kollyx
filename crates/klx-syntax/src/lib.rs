@@ -81,8 +81,35 @@ pub fn resolve_contained_write_path(
     if clean_rel.as_os_str().is_empty() {
         return Err(format!("empty relative path `{rel_path}`"));
     }
-    let canon_base = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
-    Ok(canon_base.join(clean_rel))
+    let canon_base = std::fs::canonicalize(base_dir)
+        .map_err(|e| format!("cannot resolve target directory `{}`: {e}", base_dir.display()))?;
+    let candidate = canon_base.join(&clean_rel);
+    let mut existing = candidate.as_path();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let canon_existing = std::fs::canonicalize(existing)
+        .map_err(|e| format!("cannot resolve parent of `{rel_path}`: {e}"))?;
+    if !canon_existing.starts_with(&canon_base) {
+        return Err(format!(
+            "path `{}` traverses via symlink outside target directory `{}`",
+            rel_path,
+            base_dir.display()
+        ));
+    }
+    let mut safe = canon_existing;
+    for part in tail.into_iter().rev() {
+        safe.push(part);
+    }
+    Ok(safe)
 }
 
 #[cfg(test)]

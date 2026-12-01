@@ -2098,6 +2098,16 @@ impl Evaluator {
             (cached, true)
         } else {
             let rendered = if let Some(cmd_str) = &run_cmd {
+                if self.ctx.disable_compute
+                    || std::env::var("KOLLYX_DISABLE_COMPUTE").as_deref() == Ok("1")
+                {
+                    return Err(Diagnostic::error(
+                        "E0507",
+                        &self.cur_file,
+                        c.span,
+                        "external `compute.run` commands are disabled in safe/LSP mode",
+                    ));
+                }
                 run_compute_command(&self.base_dir, cmd_str, &resolved_inputs, &self.cur_file, c.span)?
             } else {
                 let raw_text = String::from_utf8_lossy(&resolved_inputs[0].1);
@@ -4026,6 +4036,19 @@ impl Evaluator {
                 let e = self.eval_expr(end)?.as_int().ok_or_else(|| {
                     Diagnostic::error("E0204", &self.file, *span, "range end must be an integer")
                 })?;
+                const MAX_RANGE_LEN: i128 = 1_000_000;
+                let len = (e as i128) - (s as i128) + if *inclusive { 1 } else { 0 };
+                if len > MAX_RANGE_LEN {
+                    return Err(Diagnostic::error(
+                        "E0253",
+                        &self.cur_file,
+                        *span,
+                        format!(
+                            "range of {} elements exceeds maximum allowed size ({})",
+                            len, MAX_RANGE_LEN
+                        ),
+                    ));
+                }
                 let list = if *inclusive {
                     (s..=e).map(Value::Int).collect()
                 } else {

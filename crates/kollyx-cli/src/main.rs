@@ -1452,6 +1452,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         offline: false,
         defines: args.defines.clone(),
         build_epoch: None,
+        disable_compute: false,
     };
 
     let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)
@@ -2518,6 +2519,7 @@ fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
             offline: true,
             defines: args.defines.clone(),
             build_epoch: None,
+            disable_compute: true,
         };
         let plan = Evaluator::new(ctx, base, &file).eval_program(&program).ok()?;
         plan.package.and_then(|p| p.registry)

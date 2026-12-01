@@ -13,6 +13,8 @@ pub struct EvalContext {
     /// Fixed build time (Unix seconds) behind `build.*`; `None` reads `SOURCE_DATE_EPOCH`
     /// or the current clock.
     pub build_epoch: Option<i64>,
+    /// When true, `compute.run` shell commands are rejected (used by LSP / safe analysis).
+    pub disable_compute: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
