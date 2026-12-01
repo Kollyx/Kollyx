@@ -3662,10 +3662,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(paper_pub.entry.kind, "paper");
-        assert!(paper_pub.files_included.contains(&"paper.pdf".to_string()));
-        assert!(paper_pub.files_included.contains(&"paper.html".to_string()));
-        assert!(reg_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
+        assert_eq!(paper_pub.entry.kind, "package");
+        assert!(paper_pub.files_included.contains(&"kollyx.klx".to_string()));
+        assert!(reg_dir.join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg").exists());
 
         // 4. Test mirror failover: dead primary HTTP registry -> falls back to `reg_dir` mirror!
         let failover_dir = tmp_root.join("failover_consumer");
@@ -3684,7 +3683,7 @@ mod tests {
         let mirror_dir = tmp_root.join("mirror_registry");
         let sync_rep = sync_registry(&registry, &mirror_dir).expect("sync_registry should succeed");
         assert_eq!(sync_rep.synced_count, 2);
-        assert!(mirror_dir.join("papers/my-paper/1.0.0/paper.pdf").exists());
+        assert!(mirror_dir.join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg").exists());
         assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.vlypkg").exists());
 
         // 6. Test SemVer ranges (`^0.2.0`, `~1.1`) & transitive dependency resolution
