@@ -335,7 +335,15 @@ enum Tok {
     Not,
     Iff,
     At,
+    Sym(String),
     Eof,
+}
+
+fn is_operator_char(c: char) -> bool {
+    matches!(
+        c,
+        '/' | '%' | '^' | '&' | '~' | '!' | '?' | '×' | '±' | '·'
+    ) || matches!(c, '\u{2200}'..='\u{22FF}' | '\u{2A00}'..='\u{2AFF}' | '\u{2190}'..='\u{21FF}')
 }
 
 struct Lexed {
@@ -478,6 +486,21 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
                 };
                 (tok, end - i)
             }
+            c if is_operator_char(c) => {
+                if c.is_ascii() {
+                    let mut end = i + 1;
+                    while let Some(ch) = at(end) {
+                        if ch.is_ascii() && is_operator_char(ch) {
+                            end += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    (Tok::Sym(src[start..pos(end)].into()), end - i)
+                } else {
+                    (Tok::Sym(c.into()), 1)
+                }
+            }
             other => {
                 return Err(ElabError::new(
                     Span {
@@ -538,9 +561,27 @@ const KEYWORDS: &[&str] = &[
     "Sort",
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotationFixity {
+    InfixLeft,
+    InfixRight,
+    InfixNonAssoc,
+    Prefix,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotationRule {
+    pub op: String,
+    pub fixity: NotationFixity,
+    pub prec: u8,
+    pub target: String,
+    pub is_pub: bool,
+}
+
 struct Parser {
     toks: Vec<Lexed>,
     pos: usize,
+    notations: Vec<NotationRule>,
 }
 
 pub fn parse(src: &str) -> Result<Vec<Decl>, ElabError> {
@@ -571,10 +612,38 @@ pub(crate) struct Import {
 /// the file. An error in the imports stops parsing.
 type Parsed = (Vec<Import>, Vec<Decl>, Vec<ElabError>);
 
-pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
+pub(crate) fn parse_imports(src: &str) -> Result<Vec<Import>, ElabError> {
     let mut parser = Parser {
         toks: lex(src)?,
         pos: 0,
+        notations: Vec::new(),
+    };
+    let mut imports = Vec::new();
+    while parser.keyword("import") {
+        let span = parser.span();
+        let Tok::String(path) = parser.peek().clone() else {
+            return Err(ElabError::new(span, "expected a quoted `.kxp` import path"));
+        };
+        parser.bump();
+        parser.expect(Tok::Semicolon, "`;` after the import")?;
+        imports.push(Import { path, span });
+    }
+    Ok(imports)
+}
+
+pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
+    let (imports, decls, _notations, errors) = parse_file_with_notations(src, &[])?;
+    Ok((imports, decls, errors))
+}
+
+pub(crate) fn parse_file_with_notations(
+    src: &str,
+    inherited_notations: &[NotationRule],
+) -> Result<(Vec<Import>, Vec<Decl>, Vec<NotationRule>, Vec<ElabError>), ElabError> {
+    let mut parser = Parser {
+        toks: lex(src)?,
+        pos: 0,
+        notations: inherited_notations.to_vec(),
     };
     let mut imports = Vec::new();
     while parser.keyword("import") {
@@ -587,6 +656,7 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
         imports.push(Import { path, span });
     }
     let mut decls = Vec::new();
+    let mut declared_notations = Vec::new();
     let mut errors = Vec::new();
     while parser.peek() != &Tok::Eof {
         if parser.keyword("import") {
@@ -595,6 +665,19 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
                 "imports must precede declarations",
             ));
             parser.skip_to_next_declaration(src);
+            continue;
+        }
+        if let Some(rule_res) = parser.try_notation_decl() {
+            match rule_res {
+                Ok(rule) => {
+                    parser.notations.push(rule.clone());
+                    declared_notations.push(rule);
+                }
+                Err(error) => {
+                    errors.push(error);
+                    parser.skip_to_next_declaration(src);
+                }
+            }
             continue;
         }
         let attributes = match parser.attributes() {
@@ -616,7 +699,7 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
             }
         }
     }
-    Ok((imports, decls, errors))
+    Ok((imports, decls, declared_notations, errors))
 }
 
 /// Keywords that start a top-level declaration.
@@ -630,6 +713,11 @@ const DECLARATION_KEYWORDS: &[&str] = &[
     "assume",
     "primitive",
     "import",
+    "infixl",
+    "infixr",
+    "infix",
+    "prefix",
+    "notation",
 ];
 
 impl Parser {
@@ -1140,7 +1228,7 @@ impl Parser {
             let span = start.to(body.span());
             return Ok(Expr::Pi(binders, Box::new(body), span));
         }
-        let domain = self.iff()?;
+        let domain = self.pratt_expr(1)?;
         if !self.eat(&Tok::Arrow) {
             return Ok(domain);
         }
@@ -1219,116 +1307,203 @@ impl Parser {
         Ok(Expr::Match(scrutinees, arms, start.to(end)))
     }
 
-    /// `a ↔ b` (or `<->`) is `Iff(a, b)`. Looser than `∨`; not associative.
-    fn iff(&mut self) -> Result<Expr, ElabError> {
-        let left = self.disjunction()?;
-        if self.peek() != &Tok::Iff {
-            return Ok(left);
+    fn try_notation_decl(&mut self) -> Option<Result<NotationRule, ElabError>> {
+        let mut idx = self.pos;
+        let is_pub = matches!(self.toks.get(idx).map(|l| &l.tok), Some(Tok::Ident(w)) if w == "pub");
+        if is_pub {
+            idx += 1;
         }
-        let op = self.bump();
-        let right = self.disjunction()?;
-        Ok(call("Iff", op, alloc::vec![left, right]))
+        let fixity = match self.toks.get(idx).map(|l| &l.tok) {
+            Some(Tok::Ident(w)) if w == "infixl" => Some((NotationFixity::InfixLeft, false)),
+            Some(Tok::Ident(w)) if w == "infixr" => Some((NotationFixity::InfixRight, false)),
+            Some(Tok::Ident(w)) if w == "infix" => Some((NotationFixity::InfixNonAssoc, false)),
+            Some(Tok::Ident(w)) if w == "prefix" => Some((NotationFixity::Prefix, false)),
+            Some(Tok::Ident(w)) if w == "notation" => Some((NotationFixity::InfixLeft, true)),
+            _ => None,
+        }?;
+        self.pos = idx + 1;
+        Some(self.parse_notation_rest(fixity.0, fixity.1, is_pub))
     }
 
-    /// `a ∨ b` (or `\/`) is `Or(a, b)`, associating to the right.
-    fn disjunction(&mut self) -> Result<Expr, ElabError> {
-        let left = self.conjunction()?;
-        if self.peek() != &Tok::Or {
-            return Ok(left);
+    fn parse_notation_rest(
+        &mut self,
+        fixity: NotationFixity,
+        optional_prec: bool,
+        is_pub: bool,
+    ) -> Result<NotationRule, ElabError> {
+        let prec = match self.peek().clone() {
+            Tok::Num(n) => {
+                let sp = self.bump();
+                u8::try_from(n)
+                    .ok()
+                    .filter(|p| (1..=100).contains(p))
+                    .ok_or_else(|| {
+                        ElabError::new(sp, "operator precedence must be between 1 and 100")
+                    })?
+            }
+            _ if optional_prec => 65,
+            _ => {
+                return Err(ElabError::new(
+                    self.span(),
+                    "expected precedence level (1–100) before operator symbol",
+                ));
+            }
+        };
+        let op_span = self.span();
+        let Tok::String(op) = self.peek().clone() else {
+            return Err(ElabError::new(
+                op_span,
+                "expected quoted operator symbol (e.g. `\"∣\"`)",
+            ));
+        };
+        self.bump();
+        if op.trim().is_empty() {
+            return Err(ElabError::new(op_span, "operator symbol cannot be empty"));
         }
-        let op = self.bump();
-        let right = self.disjunction()?;
-        Ok(call("Or", op, alloc::vec![left, right]))
-    }
-
-    /// `a ∧ b` (or `/\`) is `And(a, b)`, associating to the right.
-    fn conjunction(&mut self) -> Result<Expr, ElabError> {
-        let left = self.negation()?;
-        if self.peek() != &Tok::And {
-            return Ok(left);
-        }
-        let op = self.bump();
-        let right = self.conjunction()?;
-        Ok(call("And", op, alloc::vec![left, right]))
-    }
-
-    /// `¬a` is `Not(a)`.
-    fn negation(&mut self) -> Result<Expr, ElabError> {
-        if self.peek() != &Tok::Not {
-            return self.equality();
-        }
-        let op = self.bump();
-        let operand = self.negation()?;
-        Ok(call("Not", op, alloc::vec![operand]))
-    }
-
-    /// `a = b`, `a ≠ b`, `a ≤ b`, `a < b`, `a ≥ b`, `a > b` (ASCII `!=`, `<=`, `>=`).
-    /// Comparisons do not chain.
-    fn equality(&mut self) -> Result<Expr, ElabError> {
-        let left = self.sum()?;
-        let tok = self.peek().clone();
-        if !matches!(
-            tok,
-            Tok::Eq | Tok::Ne | Tok::Le | Tok::Lt | Tok::Ge | Tok::Gt
-        ) {
-            return Ok(left);
-        }
-        let op = self.bump();
-        let right = self.sum()?;
-        let span = left.span().to(right.span());
-        Ok(match tok {
-            Tok::Eq => Expr::Eq(Box::new(left), Box::new(right), span),
-            Tok::Ne => call(
-                "Not",
-                op,
-                alloc::vec![Expr::Eq(Box::new(left), Box::new(right), span)],
-            ),
-            Tok::Le => call("LE.le", op, alloc::vec![left, right]),
-            Tok::Lt => call("LT.lt", op, alloc::vec![left, right]),
-            Tok::Ge => call("LE.le", op, alloc::vec![right, left]),
-            _ => call("LT.lt", op, alloc::vec![right, left]),
+        self.expect(Tok::FatArrow, "`=>` after operator symbol")?;
+        let (target, _) = self.ident("a function or constant name after `=>`")?;
+        self.expect(Tok::Semicolon, "`;` after notation declaration")?;
+        Ok(NotationRule {
+            op,
+            fixity,
+            prec,
+            target,
+            is_pub,
         })
     }
 
-    /// `a + b` is `Add.add(a, b)` and `a - b` is `Sub.sub(a, b)` (left-associative).
-    fn sum(&mut self) -> Result<Expr, ElabError> {
-        let mut left = self.product()?;
-        loop {
-            let op = match self.peek() {
-                Tok::Plus => "Add.add",
-                Tok::Minus => "Sub.sub",
-                _ => return Ok(left),
-            };
-            let op_span = self.bump();
-            let right = self.product()?;
-            left = binary(op, op_span, left, right);
+    fn tok_op_str(tok: &Tok) -> Option<&str> {
+        match tok {
+            Tok::Sym(s) => Some(s.as_str()),
+            Tok::Plus => Some("+"),
+            Tok::Minus => Some("-"),
+            Tok::Star => Some("*"),
+            Tok::Bar => Some("|"),
+            Tok::Eq => Some("="),
+            Tok::Ne => Some("≠"),
+            Tok::Le => Some("≤"),
+            Tok::Lt => Some("<"),
+            Tok::Ge => Some("≥"),
+            Tok::Gt => Some(">"),
+            Tok::And => Some("∧"),
+            Tok::Or => Some("∨"),
+            Tok::Not => Some("¬"),
+            Tok::Iff => Some("↔"),
+            _ => None,
         }
     }
 
-    /// `a * b` is `Mul.mul(a, b)` (left-associative).
-    fn product(&mut self) -> Result<Expr, ElabError> {
-        let mut left = self.unary()?;
-        while self.peek() == &Tok::Star {
+    fn pratt_expr(&mut self, min_prec: u8) -> Result<Expr, ElabError> {
+        let mut left = self.prefix_expr()?;
+        loop {
+            let tok = self.peek().clone();
+            if let Some(op_str) = Self::tok_op_str(&tok)
+                && let Some(rule) = self
+                    .notations
+                    .iter()
+                    .rev()
+                    .find(|r| r.fixity != NotationFixity::Prefix && r.op == op_str)
+                    .cloned()
+            {
+                if rule.prec < min_prec {
+                    break;
+                }
+                let op_span = self.bump();
+                let next_min = match rule.fixity {
+                    NotationFixity::InfixLeft => rule.prec + 1,
+                    NotationFixity::InfixRight => rule.prec,
+                    NotationFixity::InfixNonAssoc => rule.prec + 1,
+                    NotationFixity::Prefix => unreachable!(),
+                };
+                let right = self.pratt_expr(next_min)?;
+                left = binary(&rule.target, op_span, left, right);
+                if rule.fixity == NotationFixity::InfixNonAssoc {
+                    // Do not chain non-associative operators at the same level
+                    if Self::tok_op_str(self.peek()) == Some(rule.op.as_str()) {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            let (prec, next_min, is_non_assoc) = match &tok {
+                Tok::Iff => (20, 21, true),
+                Tok::Or => (30, 30, false),
+                Tok::And => (35, 35, false),
+                Tok::Eq | Tok::Ne | Tok::Le | Tok::Lt | Tok::Ge | Tok::Gt => (50, 51, true),
+                Tok::Plus | Tok::Minus => (65, 66, false),
+                Tok::Star => (70, 71, false),
+                _ => break,
+            };
+            if prec < min_prec {
+                break;
+            }
             let op_span = self.bump();
-            let right = self.unary()?;
-            left = binary("Mul.mul", op_span, left, right);
+            let right = self.pratt_expr(next_min)?;
+            let span = left.span().to(right.span());
+            left = match tok {
+                Tok::Iff => call("Iff", op_span, alloc::vec![left, right]),
+                Tok::Or => call("Or", op_span, alloc::vec![left, right]),
+                Tok::And => call("And", op_span, alloc::vec![left, right]),
+                Tok::Eq => Expr::Eq(Box::new(left), Box::new(right), span),
+                Tok::Ne => call(
+                    "Not",
+                    op_span,
+                    alloc::vec![Expr::Eq(Box::new(left), Box::new(right), span)],
+                ),
+                Tok::Le => call("LE.le", op_span, alloc::vec![left, right]),
+                Tok::Lt => call("LT.lt", op_span, alloc::vec![left, right]),
+                Tok::Ge => call("LE.le", op_span, alloc::vec![right, left]),
+                Tok::Gt => call("LT.lt", op_span, alloc::vec![right, left]),
+                Tok::Plus => binary("Add.add", op_span, left, right),
+                Tok::Minus => binary("Sub.sub", op_span, left, right),
+                Tok::Star => binary("Mul.mul", op_span, left, right),
+                _ => unreachable!(),
+            };
+            if is_non_assoc && prec == min_prec {
+                break;
+            }
         }
         Ok(left)
     }
 
-    /// `-a` is `Neg.neg(a)`.
-    fn unary(&mut self) -> Result<Expr, ElabError> {
-        if self.peek() == &Tok::Minus {
+    fn prefix_expr(&mut self) -> Result<Expr, ElabError> {
+        let tok = self.peek().clone();
+        if let Some(op_str) = Self::tok_op_str(&tok)
+            && let Some(rule) = self
+                .notations
+                .iter()
+                .rev()
+                .find(|r| r.fixity == NotationFixity::Prefix && r.op == op_str)
+                .cloned()
+        {
             let start = self.bump();
-            let operand = self.unary()?;
+            let operand = self.pratt_expr(rule.prec)?;
             let span = start.to(operand.span());
             return Ok(Expr::App(
-                Box::new(Expr::Var("Neg.neg".into(), start)),
+                Box::new(Expr::Var(rule.target, start)),
                 alloc::vec![operand],
                 span,
             ));
         }
-        self.application()
+        match tok {
+            Tok::Not => {
+                let op = self.bump();
+                let operand = self.pratt_expr(40)?;
+                Ok(call("Not", op, alloc::vec![operand]))
+            }
+            Tok::Minus => {
+                let start = self.bump();
+                let operand = self.pratt_expr(75)?;
+                let span = start.to(operand.span());
+                Ok(Expr::App(
+                    Box::new(Expr::Var("Neg.neg".into(), start)),
+                    alloc::vec![operand],
+                    span,
+                ))
+            }
+            _ => self.application(),
+        }
     }
 
     fn application(&mut self) -> Result<Expr, ElabError> {

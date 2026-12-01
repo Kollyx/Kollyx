@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     Checked, ElabError, ProofWarning, Session,
-    syntax::{Decl, Import, parse_file},
+    syntax::{Decl, Import, NotationRule, parse_file_with_notations, parse_imports},
 };
 
 mod stdlib;
@@ -174,8 +174,8 @@ impl Module {
                 (display_path.clone(), text.into(), true)
             }
         };
-        let (imports, declarations, parse_errors) = match parse_file(&text) {
-            Ok(parsed) => parsed,
+        let imports = match parse_imports(&text) {
+            Ok(imports) => imports,
             Err(error) => return Err(FileError::single(display_path, text, error)),
         };
         Ok(Self {
@@ -185,8 +185,8 @@ impl Module {
                 embedded,
             },
             display_path,
-            declarations,
-            parse_errors,
+            declarations: Vec::new(),
+            parse_errors: Vec::new(),
             imports: imports.into_iter(),
         })
     }
@@ -322,6 +322,7 @@ fn modules_in_check_order(path: &Path) -> Result<Vec<(ModuleId, Module)>, FileEr
     let mut seen = BTreeSet::new();
     let mut stack = vec![(root.clone(), Module::load(&root, path.to_path_buf())?)];
     let mut order = Vec::new();
+    let mut inherited_notations: Vec<NotationRule> = Vec::new();
     while let Some((_, module)) = stack.last_mut() {
         if let Some(import) = module.imports.next() {
             let (id, display) = module.import(&import)?;
@@ -343,7 +344,13 @@ fn modules_in_check_order(path: &Path) -> Result<Vec<(ModuleId, Module)>, FileEr
                 stack.push((id, module));
             }
         } else {
-            let (id, module) = stack.pop().unwrap();
+            let (id, mut module) = stack.pop().unwrap();
+            let (_, declarations, new_notations, parse_errors) =
+                parse_file_with_notations(&module.source.text, &inherited_notations)
+                    .map_err(|error| module.error(error))?;
+            module.declarations = declarations;
+            module.parse_errors = parse_errors;
+            inherited_notations.extend(new_notations);
             active.remove(&id);
             seen.insert(id.clone());
             order.push((id, module));

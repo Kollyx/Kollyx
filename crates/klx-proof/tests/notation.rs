@@ -61,3 +61,90 @@ fn numerals_need_nat_or_the_classes() {
             .contains("numerals need `Nat`")
     );
 }
+
+#[test]
+fn custom_infix_prefix_and_notation_with_precedence() {
+    let source = concat!(
+        include_str!("../stdlib/eq.kxp"),
+        r#"
+data Nat {
+    zero: Nat;
+    succ(n: Nat): Nat;
+}
+
+define add(m: Nat, n: Nat): Nat =>
+    Nat.rec(m, fn(k, ih) => Nat.succ(ih), n);
+
+define flip_add(m: Nat, n: Nat): Nat =>
+    add(n, m);
+
+define bump(n: Nat): Nat =>
+    Nat.succ(n);
+
+define dvd(a: Nat, b: Nat): Prop =>
+    a = b;
+
+infixl 65 "⊕" => add;
+infixr 70 "^" => flip_add;
+prefix 75 "~" => bump;
+infix 50 "∣" => dvd;
+
+// (~Nat.zero) ⊕ (Nat.zero ^ Nat.succ(Nat.zero)) = add(1, 1) = 2
+claim test_prec: (~Nat.zero ⊕ Nat.zero ^ Nat.succ(Nat.zero)) = Nat.succ(Nat.succ(Nat.zero)) =>
+    Eq.refl(Nat.succ(Nat.succ(Nat.zero)));
+
+claim test_divides: Nat.zero ∣ Nat.zero =>
+    Eq.refl(Nat.zero);
+"#
+    );
+    let checked = check_source(source).unwrap_or_else(|e| panic!("{}", e.render(source, "custom.kxp")));
+    assert!(checked.iter().any(|d| d.name == "test_prec"));
+    assert!(checked.iter().any(|d| d.name == "test_divides"));
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn custom_notations_propagate_across_imports() {
+    let tmp = std::env::temp_dir().join(format!(
+        "klx_proof_notation_import_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    std::fs::write(
+        tmp.join("ops.kxp"),
+        r#"
+import "std:eq";
+
+data Nat {
+    zero: Nat;
+    succ(n: Nat): Nat;
+}
+
+define same(a: Nat, b: Nat): Prop =>
+    a = b;
+
+pub infix 50 "∣" => same;
+"#,
+    )
+    .unwrap();
+
+    let main_path = tmp.join("main.kxp");
+    std::fs::write(
+        &main_path,
+        r#"
+import "./ops.kxp";
+
+claim zero_divides_zero: Nat.zero ∣ Nat.zero =>
+    Eq.refl(Nat.zero);
+"#,
+    )
+    .unwrap();
+
+    let checked = klx_proof::check_file(&main_path).unwrap();
+    assert!(checked.declarations.iter().any(|d| d.name == "zero_divides_zero"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

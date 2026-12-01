@@ -344,7 +344,27 @@ claim order: (1 : Int) ≤ 2 { reflexive; }
   ⊢ (a + b) * -a = 2 * b - 1 ∧ ¬P ∧ a ≤ b
 ```
 
-`a ≥ b` and `a > b` print as `b ≤ a` and `b < a`, which is what they mean. The operators are fixed: user-defined notation is not part of the grammar.
+`a ≥ b` and `a > b` print as `b ≤ a` and `b < a`, which is what they mean.
+
+### Custom operator notation
+
+You can also declare custom infix and prefix operators with configurable precedence (`1`–`100`) and associativity, and export them across `.kxp` imports:
+
+```kxp
+infixl 65 "⊕" => add;
+infixr 70 "^" => Nat.pow;
+infix  50 "∣" => Nat.dvd;
+prefix 75 "~" => bitnot;
+notation  "∘" => compose;     // defaults to infixl 65
+```
+
+- `infixl <prec> "<op>" => <target>;`: left-associative binary operator (`a op b op c` → `(a op b) op c`).
+- `infixr <prec> "<op>" => <target>;`: right-associative binary operator (`a op b op c` → `a op (b op c)`).
+- `infix <prec> "<op>" => <target>;`: non-associative binary operator (e.g. relations at precedence `50`).
+- `prefix <prec> "<op>" => <target>;`: unary prefix operator.
+- `notation "<op>" => <target>;`: shorthand for `infixl 65`.
+
+Built-in precedences sit on the same `1`–`100` scale (`↔`: 20, `∨`: 30, `∧`: 35, `¬`: 40, comparisons `=`/`≠`/`≤`/`<`/`≥`/`>`: 50, `+`/`-`: 65, `*`: 70, unary `-`: 75), so custom operators interleave cleanly with existing expressions. Notations declared in an imported `.kxp` file are automatically available to the importing module.
 
 ## Automation
 
