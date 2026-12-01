@@ -25,6 +25,8 @@ pub enum ParamType {
     List(Box<ParamType>),
     /// `quantity` (any dimension) or `quantity<m/s>`: the dimension and the unit as written.
     Quantity(Option<(klx_syntax::units::Dim, String)>),
+    /// User-defined `struct` or `enum` type name.
+    Named(String),
 }
 
 impl std::fmt::Display for ParamType {
@@ -41,6 +43,7 @@ impl std::fmt::Display for ParamType {
             Self::List(inner) => write!(f, "list<{}>", inner),
             Self::Quantity(None) => write!(f, "quantity"),
             Self::Quantity(Some((_, u))) => write!(f, "quantity<{}>", u),
+            Self::Named(n) => write!(f, "{}", n),
         }
     }
 }
@@ -96,12 +99,19 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Bool(_) => "bool",
         Value::Tex(_) => "tex",
         Value::Quantity(_) => "quantity",
+        Value::Struct { .. } => "struct",
+        Value::Enum { .. } => "enum",
         Value::List(_) => "list",
         Value::Map(_) => "map",
     }
 }
 
-fn resolve_type(te: &TypeExpr, file: &str, nested: bool) -> Result<(ParamType, bool), Diagnostic> {
+fn resolve_type_with_defs(
+    te: &TypeExpr,
+    file: &str,
+    nested: bool,
+    known_types: Option<&std::collections::BTreeSet<String>>,
+) -> Result<(ParamType, bool), Diagnostic> {
     match te {
         TypeExpr::Optional(inner, span) => {
             if nested {
@@ -113,11 +123,11 @@ fn resolve_type(te: &TypeExpr, file: &str, nested: bool) -> Result<(ParamType, b
                 )
                 .with_hint("write `list<T>?` instead of `list<T?>`"));
             }
-            let (ty, _) = resolve_type(inner, file, true)?;
+            let (ty, _) = resolve_type_with_defs(inner, file, true, known_types)?;
             Ok((ty, true))
         }
         TypeExpr::List(inner, _) => {
-            let (ty, _) = resolve_type(inner, file, true)?;
+            let (ty, _) = resolve_type_with_defs(inner, file, true, known_types)?;
             Ok((ParamType::List(Box::new(ty)), false))
         }
         TypeExpr::Quantity(None, _) => Ok((ParamType::Quantity(None), false)),
@@ -139,6 +149,9 @@ fn resolve_type(te: &TypeExpr, file: &str, nested: bool) -> Result<(ParamType, b
                 "cite" => ParamType::Cite,
                 "map" => ParamType::Map,
                 "list" => ParamType::List(Box::new(ParamType::Any)),
+                other if known_types.is_some_and(|kt| kt.contains(other)) => {
+                    ParamType::Named(other.to_string())
+                }
                 other => {
                     let mut d = Diagnostic::error(
                         "E0230",
@@ -161,6 +174,14 @@ fn resolve_type(te: &TypeExpr, file: &str, nested: bool) -> Result<(ParamType, b
 
 /// Resolves declared parameters, rejecting unknown types and duplicate names.
 pub fn resolve_params(params: &[Param], file: &str) -> Result<Vec<ResolvedParam>, Diagnostic> {
+    resolve_params_with_types(params, file, None)
+}
+
+pub fn resolve_params_with_types(
+    params: &[Param],
+    file: &str,
+    known_types: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Vec<ResolvedParam>, Diagnostic> {
     let mut out: Vec<ResolvedParam> = Vec::with_capacity(params.len());
     for p in params {
         if out.iter().any(|r| r.name == p.name) {
@@ -172,7 +193,7 @@ pub fn resolve_params(params: &[Param], file: &str) -> Result<Vec<ResolvedParam>
             ));
         }
         let (ty, optional) = match &p.ty {
-            Some(te) => resolve_type(te, file, false)?,
+            Some(te) => resolve_type_with_defs(te, file, false, known_types)?,
             None => (ParamType::Any, false),
         };
         if let Some(def) = &p.default {
@@ -294,6 +315,20 @@ pub fn check_value(ty: &ParamType, v: Value) -> Result<Value, String> {
                 out.push(check_value(inner, item).map_err(|e| format!("element #{}: {}", i, e))?);
             }
             Ok(Value::List(out))
+        }
+        (ParamType::Named(expected), Value::Struct { type_name, fields }) => {
+            if type_name == *expected {
+                Ok(Value::Struct { type_name, fields })
+            } else {
+                Err(format!("expected `{}`, found `{}`", expected, type_name))
+            }
+        }
+        (ParamType::Named(expected), Value::Enum { type_name, variant, fields }) => {
+            if type_name == *expected {
+                Ok(Value::Enum { type_name, variant, fields })
+            } else {
+                Err(format!("expected `{}`, found `{}.{}`", expected, type_name, variant))
+            }
         }
         (ty, v) => Err(format!("expected `{}`, {}", ty, found(&v))),
     }
@@ -428,11 +463,15 @@ fn is_name(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+fn is_path_name(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(is_name)
+}
+
 fn parse_tag(raw: &str) -> Result<Tag, String> {
     let t = raw.trim();
     if let Some(rest) = t.strip_prefix("#if ") {
         let n = rest.trim();
-        return if is_name(n) { Ok(Tag::If(n.into())) } else { Err(format!("invalid `{{{{#if}}}}` condition `{}`", n)) };
+        return if is_path_name(n) { Ok(Tag::If(n.into())) } else { Err(format!("invalid `{{{{#if}}}}` condition `{}`", n)) };
     }
     if let Some(rest) = t.strip_prefix("#each ") {
         let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -445,7 +484,7 @@ fn parse_tag(raw: &str) -> Result<Tag, String> {
         "else" => Ok(Tag::Else),
         "/if" => Ok(Tag::EndIf),
         "/each" => Ok(Tag::EndEach),
-        n if is_name(n) => Ok(Tag::Var(n.into())),
+        n if is_path_name(n) => Ok(Tag::Var(n.into())),
         other => Err(format!("invalid placeholder `{{{{{}}}}}`", other)),
     }
 }
@@ -552,12 +591,14 @@ pub fn check_template_scope(nodes: &[Node], scope: &BTreeMap<String, ParamType>)
         match n {
             Node::Text(_) => {}
             Node::Var(name) => {
-                if !scope.contains_key(name) {
+                let root = name.split('.').next().unwrap_or(name);
+                if !scope.contains_key(name) && !(name.contains('.') && scope.contains_key(root)) {
                     return Err(unknown(name, scope));
                 }
             }
             Node::If { cond, then, els } => {
-                if !scope.contains_key(cond) {
+                let root = cond.split('.').next().unwrap_or(cond);
+                if !scope.contains_key(cond) && !(cond.contains('.') && scope.contains_key(root)) {
                     return Err(unknown(cond, scope));
                 }
                 check_template_scope(then, scope)?;
@@ -625,21 +666,42 @@ fn interpolate(ty: &ParamType, v: &Value) -> Result<String, String> {
                 .join(",")
         }
         (_, Value::Map(_)) => return Err("a `map` cannot be interpolated into TeX".to_string()),
+        (_, Value::Struct { type_name, .. }) => return Err(format!("struct `{}` cannot be interpolated directly (access a field like `{{{{x.name}}}}`)", type_name)),
+        (_, Value::Enum { .. }) => v.as_string(),
     })
 }
 
 /// Renders template nodes with already type-checked arguments.
+fn lookup_ctx_path(ctx: &BTreeMap<String, (Value, ParamType)>, path: &str) -> Option<(Value, ParamType)> {
+    if let Some(hit) = ctx.get(path) {
+        return Some(hit.clone());
+    }
+    let mut parts = path.split('.');
+    let root = parts.next()?;
+    let (mut cur, _) = ctx.get(root)?.clone();
+    for seg in parts {
+        cur = match cur {
+            Value::Struct { fields, .. } | Value::Enum { fields, .. } | Value::Map(fields) => {
+                fields.get(seg)?.clone()
+            }
+            _ => return None,
+        };
+    }
+    Some((cur, ParamType::Any))
+}
+
 pub fn render_nodes(nodes: &[Node], ctx: &BTreeMap<String, (Value, ParamType)>) -> Result<String, String> {
     let mut out = String::new();
     for n in nodes {
         match n {
             Node::Text(t) => out.push_str(t),
             Node::Var(name) => {
-                let (v, ty) = ctx.get(name).ok_or_else(|| format!("unbound placeholder `{}`", name))?;
-                out.push_str(&interpolate(ty, v).map_err(|e| format!("`{{{{{}}}}}`: {}", name, e))?);
+                let (v, ty) = lookup_ctx_path(ctx, name)
+                    .ok_or_else(|| format!("unbound placeholder `{}`", name))?;
+                out.push_str(&interpolate(&ty, &v).map_err(|e| format!("`{{{{{}}}}}`: {}", name, e))?);
             }
             Node::If { cond, then, els } => {
-                let truthy = ctx.get(cond).map(|(v, _)| v.as_bool()).unwrap_or(false);
+                let truthy = lookup_ctx_path(ctx, cond).map(|(v, _)| v.as_bool()).unwrap_or(false);
                 out.push_str(&render_nodes(if truthy { then } else { els }, ctx)?);
             }
             Node::Each { list, item, body } => {
@@ -775,25 +837,72 @@ pub fn type_error(kind: &str, callee: &str, param: &ResolvedParam, span: Span, f
 /// argument names and the types of literal arguments.
 pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result<(), Diagnostic> {
     use klx_syntax::Stmt;
-    let mut sigs: BTreeMap<String, (&'static str, Vec<ResolvedParam>)> = BTreeMap::new();
+    let mut known_types = std::collections::BTreeSet::new();
     for st in &program.statements {
         match st {
-            Stmt::FnDef(f) => {
-                sigs.insert(f.name.clone(), ("function", resolve_params(&f.params, file)?));
+            Stmt::StructDef(s) => {
+                known_types.insert(s.name.clone());
             }
-            Stmt::MacroDef(m) => {
-                sigs.insert(m.name.clone(), ("macro", resolve_params(&m.params, file)?));
-            }
-            Stmt::TemplateDef(t) => {
-                sigs.insert(t.name.clone(), ("template", resolve_params(&t.params, file)?));
+            Stmt::EnumDef(e) => {
+                known_types.insert(e.name.clone());
             }
             _ => {}
         }
     }
-    if sigs.is_empty() {
+
+    let mut sigs: BTreeMap<String, (&'static str, Vec<ResolvedParam>)> = BTreeMap::new();
+    let mut structs: BTreeMap<String, Vec<ResolvedParam>> = BTreeMap::new();
+    let mut enums: BTreeMap<String, BTreeMap<String, Vec<ResolvedParam>>> = BTreeMap::new();
+    let kt_opt = (!known_types.is_empty()).then_some(&known_types);
+
+    for st in &program.statements {
+        match st {
+            Stmt::StructDef(s) => {
+                structs.insert(
+                    s.name.clone(),
+                    resolve_params_with_types(&s.fields, file, kt_opt)?,
+                );
+            }
+            Stmt::EnumDef(e) => {
+                let mut vs = BTreeMap::new();
+                for v in &e.variants {
+                    vs.insert(
+                        v.name.clone(),
+                        resolve_params_with_types(&v.fields, file, kt_opt)?,
+                    );
+                }
+                enums.insert(e.name.clone(), vs);
+            }
+            Stmt::FnDef(f) => {
+                sigs.insert(
+                    f.name.clone(),
+                    ("function", resolve_params_with_types(&f.params, file, kt_opt)?),
+                );
+            }
+            Stmt::MacroDef(m) => {
+                sigs.insert(
+                    m.name.clone(),
+                    ("macro", resolve_params_with_types(&m.params, file, kt_opt)?),
+                );
+            }
+            Stmt::TemplateDef(t) => {
+                sigs.insert(
+                    t.name.clone(),
+                    ("template", resolve_params_with_types(&t.params, file, kt_opt)?),
+                );
+            }
+            _ => {}
+        }
+    }
+    if sigs.is_empty() && structs.is_empty() && enums.is_empty() {
         return Ok(());
     }
-    let mut checker = StaticChecker { sigs: &sigs, file };
+    let mut checker = StaticChecker {
+        sigs: &sigs,
+        structs: &structs,
+        enums: &enums,
+        file,
+    };
     for st in &program.statements {
         checker.stmt(st)?;
     }
@@ -802,13 +911,81 @@ pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result
 
 struct StaticChecker<'a> {
     sigs: &'a BTreeMap<String, (&'static str, Vec<ResolvedParam>)>,
+    structs: &'a BTreeMap<String, Vec<ResolvedParam>>,
+    enums: &'a BTreeMap<String, BTreeMap<String, Vec<ResolvedParam>>>,
     file: &'a str,
 }
 
 impl StaticChecker<'_> {
+    fn static_expr_value(&self, e: &Expr) -> Option<Value> {
+        if let Some(v) = literal_value(e) {
+            return Some(v);
+        }
+        match e {
+            Expr::StructInit { name, fields, .. } => {
+                let type_name = name.join(".");
+                if !self.structs.contains_key(&type_name) {
+                    return None;
+                }
+                let mut map = BTreeMap::new();
+                for kv in fields {
+                    map.insert(kv.key.clone(), self.static_expr_value(&kv.value)?);
+                }
+                Some(Value::Struct { type_name, fields: map })
+            }
+            Expr::MemberAccess(parts, _) if parts.len() == 2 => {
+                if self.enums.get(&parts[0]).is_some_and(|vs| vs.contains_key(&parts[1])) {
+                    Some(Value::Enum {
+                        type_name: parts[0].clone(),
+                        variant: parts[1].clone(),
+                        fields: BTreeMap::new(),
+                    })
+                } else {
+                    None
+                }
+            }
+            Expr::Call { name, .. } if name.len() == 2 => {
+                if self.enums.get(&name[0]).is_some_and(|vs| vs.contains_key(&name[1])) {
+                    Some(Value::Enum {
+                        type_name: name[0].clone(),
+                        variant: name[1].clone(),
+                        fields: BTreeMap::new(),
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn call(&mut self, name: &[String], args: &[Expr], span: Span) -> Result<(), Diagnostic> {
         for a in args {
             self.expr(a)?;
+        }
+        if name.len() == 2 {
+            if let Some(variants) = self.enums.get(&name[0]) {
+                let vname = &name[1];
+                let Some(vfields) = variants.get(vname) else {
+                    return Err(Diagnostic::error(
+                        "E0235",
+                        self.file,
+                        span,
+                        format!("enum `{}` has no variant `{}`", name[0], vname),
+                    ));
+                };
+                let callee = format!("{}.{}", name[0], vname);
+                let slots = match_args("enum variant", &callee, vfields, args, span, self.file)?;
+                for (p, slot) in vfields.iter().zip(slots) {
+                    let Some(e) = slot else { continue };
+                    if let Some(v) = self.static_expr_value(e) {
+                        if let Err(reason) = check_value(&p.ty, v) {
+                            return Err(type_error("enum variant", &callee, p, e.span(), self.file, reason));
+                        }
+                    }
+                }
+                return Ok(());
+            }
         }
         let key = name.join(".");
         let Some((kind, params)) = self.sigs.get(&key) else {
@@ -817,9 +994,37 @@ impl StaticChecker<'_> {
         let slots = match_args(kind, &key, params, args, span, self.file)?;
         for (p, slot) in params.iter().zip(slots) {
             let Some(e) = slot else { continue };
-            if let Some(v) = literal_value(e) {
+            if let Some(v) = self.static_expr_value(e) {
                 if let Err(reason) = check_value(&p.ty, v) {
                     return Err(type_error(kind, &key, p, e.span(), self.file, reason));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn struct_init(&mut self, name: &[String], fields: &[klx_syntax::KvPair], span: Span) -> Result<(), Diagnostic> {
+        for kv in fields {
+            self.expr(&kv.value)?;
+        }
+        let key = name.join(".");
+        let Some(params) = self.structs.get(&key) else {
+            return Ok(());
+        };
+        let as_args: Vec<Expr> = fields
+            .iter()
+            .map(|kv| Expr::NamedArg {
+                name: kv.key.clone(),
+                value: Box::new(kv.value.clone()),
+                span: kv.span,
+            })
+            .collect();
+        let slots = match_args("struct", &key, params, &as_args, span, self.file)?;
+        for (p, slot) in params.iter().zip(slots) {
+            let Some(e) = slot else { continue };
+            if let Some(v) = self.static_expr_value(e) {
+                if let Err(reason) = check_value(&p.ty, v) {
+                    return Err(type_error("struct", &key, p, e.span(), self.file, reason));
                 }
             }
         }
@@ -888,6 +1093,7 @@ impl StaticChecker<'_> {
             }),
             Expr::List(items, _) => items.iter().try_for_each(|i| self.expr(i)),
             Expr::Map(pairs, _) => pairs.iter().try_for_each(|kv| self.expr(&kv.value)),
+            Expr::StructInit { name, fields, span } => self.struct_init(name, fields, *span),
             Expr::Range { start, end, .. } => {
                 self.expr(start)?;
                 self.expr(end)

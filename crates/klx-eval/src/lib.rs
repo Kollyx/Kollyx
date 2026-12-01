@@ -25,6 +25,17 @@ pub enum Value {
     Tex(String),
     /// `9.81`, `5 m/s`, `100 km/h` — number with a physical dimension.
     Quantity(Quantity),
+    /// `Author { name: "Ada", ... }`
+    Struct {
+        type_name: String,
+        fields: BTreeMap<String, Value>,
+    },
+    /// `Track.Research` or `Track.Short(pages: 4)`
+    Enum {
+        type_name: String,
+        variant: String,
+        fields: BTreeMap<String, Value>,
+    },
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
 }
@@ -34,6 +45,26 @@ impl Value {
         match self {
             Self::String(s) | Self::Tex(s) => s.clone(),
             Self::Quantity(q) => q.to_string(),
+            Self::Struct { type_name, fields } => {
+                let inner = fields
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v.as_string()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} {{ {} }}", type_name, inner)
+            }
+            Self::Enum { type_name, variant, fields } => {
+                if fields.is_empty() {
+                    format!("{}.{}", type_name, variant)
+                } else {
+                    let inner = fields
+                        .iter()
+                        .map(|(k, v)| format!("{}: {}", k, v.as_string()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{}.{}({})", type_name, variant, inner)
+                }
+            }
             Self::Int(i) => i.to_string(),
             Self::Bool(b) => b.to_string(),
             Self::List(items) => items.iter().map(Self::as_string).collect::<Vec<_>>().join(", "),
@@ -48,6 +79,7 @@ impl Value {
             Self::String(s) => !s.is_empty(),
             Self::Tex(t) => !t.trim().is_empty(),
             Self::Quantity(q) => q.si != 0.0,
+            Self::Struct { .. } | Self::Enum { .. } => true,
             Self::List(l) => !l.is_empty(),
             Self::Map(m) => !m.is_empty(),
         }
@@ -68,6 +100,18 @@ impl Value {
             other => vec![other.as_string()],
         }
     }
+}
+
+fn traverse_value_fields(mut cur: Value, segs: &[String]) -> Option<Value> {
+    for seg in segs {
+        cur = match &cur {
+            Value::Struct { fields, .. } | Value::Enum { fields, .. } | Value::Map(fields) => {
+                fields.get(seg)?.clone()
+            }
+            _ => return None,
+        };
+    }
+    Some(cur)
 }
 
 pub struct Evaluator {
@@ -104,6 +148,10 @@ pub struct Evaluator {
     pub cur_module_ns: Option<String>,
     /// Counter for generating unique internal namespaces for cached/selective imports.
     pub next_import_id: usize,
+    /// Declared `struct` types (`name -> resolved fields`).
+    pub struct_defs: BTreeMap<String, Vec<typed::ResolvedParam>>,
+    /// Declared `enum` types (`name -> variant -> resolved fields`).
+    pub enum_defs: BTreeMap<String, BTreeMap<String, Vec<typed::ResolvedParam>>>,
     /// Import-once cache keyed by canonical module path (`A -> B, C` and `B, C -> D` evaluates `D` once).
     pub module_cache: BTreeMap<PathBuf, CachedModule>,
     /// Number of times each canonical module path was evaluated (1 for cached modules).
@@ -130,6 +178,8 @@ impl Evaluator {
             symbol_origins: BTreeMap::new(),
             cur_module_ns: None,
             next_import_id: 0,
+            struct_defs: BTreeMap::new(),
+            enum_defs: BTreeMap::new(),
             module_cache: BTreeMap::new(),
             module_eval_counts: BTreeMap::new(),
             base_dir,
@@ -233,6 +283,9 @@ impl Evaluator {
             Value::Tex(_) => Value::Tex(raw.to_string()),
             Value::List(_) => return Err(bad("list (lists cannot be overridden from the CLI)")),
             Value::Map(_) => return Err(bad("map (maps cannot be overridden from the CLI)")),
+            Value::Struct { .. } | Value::Enum { .. } => {
+                return Err(bad("struct/enum (compound values cannot be overridden from the CLI)"));
+            }
             // `-D speed=120` keeps the declared unit; `-D "speed=120 km/h"` names one.
             Value::Quantity(q) => {
                 let raw = raw.trim();
@@ -310,9 +363,33 @@ impl Evaluator {
         })
     }
 
+    fn known_type_names(&self) -> std::collections::BTreeSet<String> {
+        let mut names = std::collections::BTreeSet::new();
+        for k in self.struct_defs.keys().chain(self.enum_defs.keys()) {
+            names.insert(k.clone());
+            if let Some(ns) = &self.cur_module_ns {
+                if let Some(bare) = k.strip_prefix(&format!("{}.", ns)) {
+                    names.insert(bare.to_string());
+                }
+            }
+        }
+        names
+    }
+
+    fn resolve_type_key(&self, key: &str) -> String {
+        if let Some(ns) = &self.cur_module_ns {
+            let q = format!("{}.{}", ns, key);
+            if self.struct_defs.contains_key(&q) || self.enum_defs.contains_key(&q) {
+                return q;
+            }
+        }
+        key.to_string()
+    }
+
     fn compile_template(&self, t: &TemplateDecl) -> Result<CompiledTemplate, Diagnostic> {
         let file = self.cur_file.clone();
-        let params = typed::resolve_params(&t.params, &file)?;
+        let kt = self.known_type_names();
+        let params = typed::resolve_params_with_types(&t.params, &file, (!kt.is_empty()).then_some(&kt))?;
         let nodes = typed::parse_template_body(&t.body).map_err(|e| {
             Diagnostic::error("E0232", &file, t.body_span, format!("invalid template `{}`: {}", t.name, e))
         })?;
@@ -544,6 +621,22 @@ impl Evaluator {
         for (dk, v) in fns {
             self.fns.insert(dk, v);
         }
+        let sdefs: Vec<_> = self
+            .struct_defs
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in sdefs {
+            self.struct_defs.insert(dk, v);
+        }
+        let edefs: Vec<_> = self
+            .enum_defs
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|dk| (dk, v.clone())))
+            .collect();
+        for (dk, v) in edefs {
+            self.enum_defs.insert(dk, v);
+        }
         let tpls: Vec<_> = self
             .templates
             .iter()
@@ -611,6 +704,14 @@ impl Evaluator {
         let mut found = false;
         if let Some(f) = self.fns.get(src_key).cloned() {
             self.fns.insert(dst_key.to_string(), f);
+            found = true;
+        }
+        if let Some(sd) = self.struct_defs.get(src_key).cloned() {
+            self.struct_defs.insert(dst_key.to_string(), sd);
+            found = true;
+        }
+        if let Some(ed) = self.enum_defs.get(src_key).cloned() {
+            self.enum_defs.insert(dst_key.to_string(), ed);
             found = true;
         }
         if let Some(t) = self.templates.get(src_key).cloned() {
@@ -817,7 +918,8 @@ impl Evaluator {
                 self.templates.insert(key, compiled);
             }
             Stmt::FnDef(f) => {
-                typed::resolve_params(&f.params, &self.cur_file)?;
+                let kt = self.known_type_names();
+                typed::resolve_params_with_types(&f.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, f.name),
                     None => f.name.clone(),
@@ -835,7 +937,8 @@ impl Evaluator {
                 self.fns.insert(key, f.clone());
             }
             Stmt::MacroDef(m) => {
-                typed::resolve_params(&m.params, &self.cur_file)?;
+                let kt = self.known_type_names();
+                typed::resolve_params_with_types(&m.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, m.name),
                     None => m.name.clone(),
@@ -851,6 +954,50 @@ impl Evaluator {
                     self.private_symbols.remove(&key);
                 }
                 self.macros.insert(key, m.clone());
+            }
+            Stmt::StructDef(s) => {
+                let mut kt = self.known_type_names();
+                kt.insert(s.name.clone());
+                let resolved = typed::resolve_params_with_types(&s.fields, &self.cur_file, Some(&kt))?;
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, s.name),
+                    None => s.name.clone(),
+                };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !s.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("struct", self.cur_file.clone(), s.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
+                self.struct_defs.insert(key, resolved);
+            }
+            Stmt::EnumDef(e) => {
+                let mut kt = self.known_type_names();
+                kt.insert(e.name.clone());
+                let mut variants = BTreeMap::new();
+                for v in &e.variants {
+                    let resolved = typed::resolve_params_with_types(&v.fields, &self.cur_file, Some(&kt))?;
+                    variants.insert(v.name.clone(), resolved);
+                }
+                let key = match ns {
+                    Some(prefix) => format!("{}.{}", prefix, e.name),
+                    None => e.name.clone(),
+                };
+                self.symbol_origins
+                    .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
+                if !self.import_stack.is_empty() && !e.is_pub {
+                    self.private_symbols.insert(
+                        key.clone(),
+                        ("enum", self.cur_file.clone(), e.name.clone()),
+                    );
+                } else {
+                    self.private_symbols.remove(&key);
+                }
+                self.enum_defs.insert(key, variants);
             }
             Stmt::Call(c) => {
                 self.eval_call_stmt(c, ns)?;
@@ -1587,7 +1734,8 @@ impl Evaluator {
                 format!("maximum macro/fn recursion depth exceeded in `{}`", m.name),
             ));
         }
-        let params = typed::resolve_params(&m.params, &self.cur_file)?;
+        let kt = self.known_type_names();
+        let params = typed::resolve_params_with_types(&m.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
         let bound = self.bind_args("macro", &m.name, &params, args, span)?;
         let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
         for (param, val, _) in bound {
@@ -1651,7 +1799,8 @@ impl Evaluator {
                 format!("undefined function `{}`", key),
             )
         })?;
-        let params = typed::resolve_params(&f.params, &self.cur_file)?;
+        let kt = self.known_type_names();
+        let params = typed::resolve_params_with_types(&f.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
         let bound = self.bind_args("function", &f.name, &params, args, span)?;
         let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
         for (param, val, _) in bound {
@@ -2337,6 +2486,20 @@ impl Evaluator {
                 if let Some(v) = self.vars.get(&key).cloned() {
                     self.check_visibility(&key, *span)?;
                     Ok(v)
+                } else if path.len() >= 2 {
+                    let root_key = self.resolve_var_key(&path[0]);
+                    if let Some(root_val) = self.vars.get(&root_key).cloned() {
+                        self.check_visibility(&root_key, *span)?;
+                        if let Some(val) = traverse_value_fields(root_val, &path[1..]) {
+                            return Ok(val);
+                        }
+                    }
+                    Err(Diagnostic::error(
+                        "E0203",
+                        &self.file,
+                        *span,
+                        format!("undefined field or variable `@{}`", raw_key),
+                    ))
                 } else {
                     let mut diag = Diagnostic::error(
                         "E0203",
@@ -2368,6 +2531,40 @@ impl Evaluator {
                 if let Some(v) = self.vars.get(&joined).cloned() {
                     self.check_visibility(&joined, *span)?;
                     Ok(v)
+                } else if parts.len() >= 2 {
+                    if let Some(root_val) = self.vars.get(&self.resolve_var_key(&parts[0])).cloned() {
+                        if let Some(val) = traverse_value_fields(root_val, &parts[1..]) {
+                            return Ok(val);
+                        }
+                    }
+                    let enum_key = parts[..parts.len() - 1].join(".");
+                    let resolved_enum = self.resolve_type_key(&enum_key);
+                    if let Some(variants) = self.enum_defs.get(&resolved_enum).cloned() {
+                        self.check_visibility(&resolved_enum, *span)?;
+                        let vname = &parts[parts.len() - 1];
+                        let Some(vfields) = variants.get(vname) else {
+                            return Err(Diagnostic::error(
+                                "E0235",
+                                &self.cur_file,
+                                *span,
+                                format!("enum `{}` has no variant `{}`", enum_key, vname),
+                            ));
+                        };
+                        let callee = format!("{}.{}", enum_key, vname);
+                        let bound = self.bind_args("enum variant", &callee, vfields, &[], *span)?;
+                        let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
+                        let bare_enum = resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
+                        return Ok(Value::Enum {
+                            type_name: bare_enum,
+                            variant: vname.clone(),
+                            fields,
+                        });
+                    }
+                    if parts.len() == 2 && parts[0] == "build" {
+                        self.build_var(&parts[1], *span)
+                    } else {
+                        Ok(Value::String(joined))
+                    }
                 } else if parts.len() == 2 && parts[0] == "build" {
                     self.build_var(&parts[1], *span)
                 } else {
@@ -2376,6 +2573,31 @@ impl Evaluator {
             }
             Expr::Call { name, args, span } => {
                 let raw_key = name.join(".");
+                if name.len() >= 2 {
+                    let enum_key = name[..name.len() - 1].join(".");
+                    let resolved_enum = self.resolve_type_key(&enum_key);
+                    if let Some(variants) = self.enum_defs.get(&resolved_enum).cloned() {
+                        self.check_visibility(&resolved_enum, *span)?;
+                        let vname = &name[name.len() - 1];
+                        let Some(vfields) = variants.get(vname).cloned() else {
+                            return Err(Diagnostic::error(
+                                "E0235",
+                                &self.cur_file,
+                                *span,
+                                format!("enum `{}` has no variant `{}`", enum_key, vname),
+                            ));
+                        };
+                        let callee = format!("{}.{}", enum_key, vname);
+                        let bound = self.bind_args("enum variant", &callee, &vfields, args, *span)?;
+                        let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
+                        let bare_enum = resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
+                        return Ok(Value::Enum {
+                            type_name: bare_enum,
+                            variant: vname.clone(),
+                            fields,
+                        });
+                    }
+                }
                 let key = self.resolve_callable_key(&raw_key);
                 if self.templates.contains_key(&key) && !self.fns.contains_key(&key) {
                     return self.eval_template_call(&key, args, *span);
@@ -2386,6 +2608,34 @@ impl Evaluator {
                     }
                 }
                 self.eval_fn_call(&key, args, *span)
+            }
+            Expr::StructInit { name, fields, span } => {
+                let raw_key = name.join(".");
+                let resolved_key = self.resolve_type_key(&raw_key);
+                self.check_visibility(&resolved_key, *span)?;
+                let params = self.struct_defs.get(&resolved_key).cloned().ok_or_else(|| {
+                    Diagnostic::error(
+                        "E0230",
+                        &self.cur_file,
+                        *span,
+                        format!("unknown struct `{}`", raw_key),
+                    )
+                })?;
+                let as_args: Vec<Expr> = fields
+                    .iter()
+                    .map(|kv| Expr::NamedArg {
+                        name: kv.key.clone(),
+                        value: Box::new(kv.value.clone()),
+                        span: kv.span,
+                    })
+                    .collect();
+                let bound = self.bind_args("struct", &raw_key, &params, &as_args, *span)?;
+                let map = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
+                let bare_name = resolved_key.rsplit('.').next().unwrap_or(&raw_key).to_string();
+                Ok(Value::Struct {
+                    type_name: bare_name,
+                    fields: map,
+                })
             }
             Expr::List(items, _) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -3321,5 +3571,69 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         );
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn compound_struct_and_enum_types_validate_before_template_expansion() {
+        let src = r#"
+            struct Author {
+                name: string;
+                orcid: string;
+                affiliation: string = "";
+            }
+
+            enum Track {
+                Research,
+                Short(pages: int),
+                Invited(speaker: Author),
+            }
+
+            template author_card(a: Author, track: Track) ```tex
+            \author{{{a.name}} ({{a.orcid}}){{#if a.affiliation}} — {{a.affiliation}}{{/if}} [{{track}}]}
+            ```
+
+            @a = Author { name: "E. Noether", orcid: "0000-0001-2345-6789" };
+            @t = Track.Short(pages: 4);
+            @card = author_card(a: @a, track: @t);
+            @invited = Track.Invited(speaker: @a);
+            paper p { title: "${@a.name} | ${@invited.speaker.orcid}"; }
+        "#;
+        let plan = eval_with(src, &[]).unwrap();
+        assert_eq!(
+            paper_titles(&plan),
+            ["E. Noether | 0000-0001-2345-6789"]
+        );
+        let frag = &plan.fragments["card"].tex;
+        assert!(frag.contains("E. Noether (0000-0001-2345-6789)"), "{frag}");
+        assert!(frag.contains("[Track.Short(pages: 4)]"), "{frag}");
+
+        // Compile-time validation rejects missing/unknown fields and type mismatches even in `if false`.
+        let bad_missing = r#"
+            struct Author { name: string; orcid: string; }
+            if false { @x = Author { name: "Ada" }; }
+        "#;
+        assert_eq!(eval_with(bad_missing, &[]).unwrap_err().code, "E0224");
+
+        let bad_unknown = r#"
+            struct Author { name: string; orcid: string; }
+            if false { @x = Author { name: "Ada", orcid: "1", email: "x" }; }
+        "#;
+        assert_eq!(eval_with(bad_unknown, &[]).unwrap_err().code, "E0222");
+
+        let bad_enum = r#"
+            enum Track { Research, Short(pages: int) }
+            if false { @t = Track.Short(pages: "four"); }
+        "#;
+        assert_eq!(eval_with(bad_enum, &[]).unwrap_err().code, "E0220");
+
+        let bad_tpl_arg = r#"
+            struct Author { name: string; orcid: string; }
+            struct Venue { city: string; }
+            template card(a: Author) ```tex
+            {{a.name}}
+            ```
+            if false { @c = card(a: Venue { city: "Bonn" }); }
+        "#;
+        assert_eq!(eval_with(bad_tpl_arg, &[]).unwrap_err().code, "E0220");
     }
 }

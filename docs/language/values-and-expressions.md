@@ -98,3 +98,28 @@ function calls with positional or named arguments, lists, maps, ranges, parenthe
 and the operators above. A declaration or target field may impose extra requirements on the result;
 for example, `outputs` expects a list of output names. See the documentation for the relevant
 [target](../targets/index.md) or [parameter type](functions.md#parameter-types).
+
+## Compound types (`struct` and `enum`)
+
+Declare typed records and algebraic variants at top level (with optional `pub` visibility):
+
+```klx
+struct Author {
+    name: string;
+    orcid: string;
+    affiliation: string = "";
+}
+
+enum Track {
+    Research,
+    Short(pages: int),
+    Invited(speaker: Author),
+}
+
+template author_card(a: Author, track: Track) ```tex
+\author{{{a.name}} ({{a.orcid}}) [{{track}}]}
+```
+```
+
+Fields, defaults, and variant payloads are validated at compile time (even inside `if false { ... }`
+branches) before any template expands. Access fields with `a.name` or `{{a.name}}`.

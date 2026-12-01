@@ -14,6 +14,7 @@ describe documents and build targets, while expressions provide values for their
 - [Macros](macros.md)
 - [Typed TeX templates and fragments](templates.md)
 - [Imports and modules](modules.md)
+- [Compound types (`struct` and `enum`)](values-and-expressions.md#compound-types-struct-and-enum)
 - [Scientific sources and citations](sources-and-citations.md)
 
 ## A minimal example

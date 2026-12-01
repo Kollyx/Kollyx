@@ -599,7 +599,7 @@ fn collect_vars_in_expr(expr: &Expr, referenced: &mut BTreeSet<String>) {
                 collect_vars_in_expr(item, referenced);
             }
         }
-        Expr::Map(pairs, _) => {
+        Expr::Map(pairs, _) | Expr::StructInit { fields: pairs, .. } => {
             for kv in pairs {
                 collect_vars_in_expr(&kv.value, referenced);
             }

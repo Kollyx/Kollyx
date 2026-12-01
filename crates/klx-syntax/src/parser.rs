@@ -12,6 +12,7 @@ pub struct Parser {
     docs: Vec<DocComment>,
     attached: BTreeMap<usize, String>,
     module_doc: Option<String>,
+    allow_struct_lit: bool,
 }
 
 impl Parser {
@@ -24,6 +25,7 @@ impl Parser {
             docs: Vec::new(),
             attached: BTreeMap::new(),
             module_doc: None,
+            allow_struct_lit: true,
         }
     }
 
@@ -102,6 +104,12 @@ impl Parser {
             TokenKind::Ident(name) if name == "template" && !self.is_call_stmt_ahead() => {
                 self.parse_template_decl(false).map(Stmt::TemplateDef)
             }
+            TokenKind::Ident(name) if name == "struct" => {
+                self.parse_struct_decl(false).map(Stmt::StructDef)
+            }
+            TokenKind::Ident(name) if name == "enum" => {
+                self.parse_enum_decl(false).map(Stmt::EnumDef)
+            }
             TokenKind::Ident(name) if name == "return" => self.parse_return_stmt(),
             TokenKind::Ident(name) if name == "let" && self.is_let_ahead() => {
                 self.parse_let_decl(false).map(Stmt::VarDecl)
@@ -121,7 +129,7 @@ impl Parser {
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
                     "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
-                    "pub", "fn", "macro", "template", "let",
+                    "pub", "fn", "macro", "template", "struct", "enum", "let",
                 ];
                 let mut diag = self.error_here(format!(
                     "unexpected identifier `{}` at top level",
@@ -287,9 +295,19 @@ impl Parser {
                 v.span = pub_span.merge(v.span);
                 Ok(Stmt::VarDecl(v))
             }
+            TokenKind::Ident(name) if name == "struct" => {
+                let mut s = self.parse_struct_decl(true)?;
+                s.span = pub_span.merge(s.span);
+                Ok(Stmt::StructDef(s))
+            }
+            TokenKind::Ident(name) if name == "enum" => {
+                let mut e = self.parse_enum_decl(true)?;
+                e.span = pub_span.merge(e.span);
+                Ok(Stmt::EnumDef(e))
+            }
             _ => Err(self
-                .error_here("expected `fn`, `template`, `macro`, or `let` after `pub`")
-                .with_hint("example: `pub fn helper(x: int) { ... }` or `pub let version = \"1.0\";`")),
+                .error_here("expected `fn`, `template`, `macro`, `struct`, `enum`, or `let` after `pub`")
+                .with_hint("example: `pub fn helper(x: int) { ... }` or `pub struct Author { name: string; }`")),
         }
     }
 
@@ -582,7 +600,10 @@ impl Parser {
                     let start = self.current().span;
                     let kind = self.expect_key_name("expected block name")?;
                     let label = if !self.check(&TokenKind::LBrace) {
-                        Some(self.parse_expr()?)
+                        let prev = std::mem::replace(&mut self.allow_struct_lit, false);
+                        let res = self.parse_expr();
+                        self.allow_struct_lit = prev;
+                        Some(res?)
                     } else {
                         None
                     };
@@ -955,6 +976,30 @@ impl Parser {
                         args,
                         span: tok.span.merge(rparen),
                     })
+                } else if self.is_struct_lit_ahead() {
+                    self.advance(); // `{`
+                    let mut fields = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                        let fstart = self.current().span;
+                        let key = self.expect_ident("expected field name in struct literal")?;
+                        self.expect(&TokenKind::Colon, "expected `:` after struct field name")?;
+                        let value = self.parse_expr()?;
+                        let mut fend = value.span();
+                        if self.check(&TokenKind::Comma) || self.check(&TokenKind::Semi) {
+                            fend = self.advance().span;
+                        }
+                        fields.push(KvPair {
+                            key,
+                            value,
+                            span: fstart.merge(fend),
+                        });
+                    }
+                    let rbrace = self.expect(&TokenKind::RBrace, "expected `}` to close struct literal")?.span;
+                    Ok(Expr::StructInit {
+                        name: parts,
+                        fields,
+                        span: tok.span.merge(rbrace),
+                    })
                 } else if parts.len() == 1 {
                     Ok(Expr::Ident(parts.remove(0), tok.span))
                 } else {
@@ -1188,6 +1233,83 @@ impl Parser {
             }
         }
         Ok(args)
+    }
+
+    fn is_struct_lit_ahead(&self) -> bool {
+        self.allow_struct_lit
+            && self.peek_kind(0) == Some(&TokenKind::LBrace)
+            && matches!(self.peek_kind(1), Some(TokenKind::Ident(_)))
+            && self.peek_kind(2) == Some(&TokenKind::Colon)
+    }
+
+    fn parse_struct_decl(&mut self, is_pub: bool) -> Result<StructDecl, Diagnostic> {
+        let start = self.advance().span; // struct
+        let name = self.expect_ident("expected struct name after `struct`")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `struct` body")?;
+        let mut fields = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let fstart = self.current().span;
+            let fname = self.expect_ident("expected field name in `struct`")?;
+            self.expect(&TokenKind::Colon, "expected `:` and field type in `struct`")?;
+            let ty = Some(self.parse_type()?);
+            let default = if self.eat(&TokenKind::Assign) {
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            let mut fend = default
+                .as_ref()
+                .map(|e| e.span())
+                .unwrap_or_else(|| ty.as_ref().map(|t| t.span()).unwrap_or(fstart));
+            if self.check(&TokenKind::Comma) || self.check(&TokenKind::Semi) {
+                fend = self.advance().span;
+            }
+            fields.push(Param {
+                name: fname,
+                ty,
+                default,
+                span: fstart.merge(fend),
+            });
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `struct` body")?.span;
+        Ok(StructDecl {
+            name,
+            fields,
+            is_pub,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_enum_decl(&mut self, is_pub: bool) -> Result<EnumDecl, Diagnostic> {
+        let start = self.advance().span; // enum
+        let name = self.expect_ident("expected enum name after `enum`")?;
+        self.expect(&TokenKind::LBrace, "expected `{` to open `enum` body")?;
+        let mut variants = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+            let vstart = self.current().span;
+            let vname = self.expect_ident("expected variant name in `enum`")?;
+            let fields = if self.check(&TokenKind::LParen) {
+                self.parse_param_list()?
+            } else {
+                Vec::new()
+            };
+            let mut vend = self.tokens[self.pos.saturating_sub(1)].span;
+            if self.check(&TokenKind::Comma) || self.check(&TokenKind::Semi) {
+                vend = self.advance().span;
+            }
+            variants.push(EnumVariant {
+                name: vname,
+                fields,
+                span: vstart.merge(vend),
+            });
+        }
+        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `enum` body")?.span;
+        Ok(EnumDecl {
+            name,
+            variants,
+            is_pub,
+            span: start.merge(end),
+        })
     }
 
     fn parse_template_decl(&mut self, is_pub: bool) -> Result<TemplateDecl, Diagnostic> {

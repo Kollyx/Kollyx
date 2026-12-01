@@ -27,6 +27,8 @@ pub enum Stmt {
     FnDef(FnDecl),
     MacroDef(MacroDecl),
     TemplateDef(TemplateDecl),
+    StructDef(StructDecl),
+    EnumDef(EnumDecl),
     Call(CallStmt),
     Return(Option<Expr>, Span),
 }
@@ -98,6 +100,29 @@ pub struct TemplateDecl {
     pub params: Vec<Param>,
     pub body: String,
     pub body_span: Span,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructDecl {
+    pub name: String,
+    pub fields: Vec<Param>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumVariant {
+    pub name: String,
+    pub fields: Vec<Param>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
     pub is_pub: bool,
     pub span: Span,
 }
@@ -337,6 +362,11 @@ pub enum Expr {
     },
     List(Vec<Expr>, Span),
     Map(Vec<KvPair>, Span),
+    StructInit {
+        name: Vec<String>,
+        fields: Vec<KvPair>,
+        span: Span,
+    },
     Range {
         start: Box<Expr>,
         end: Box<Expr>,
@@ -369,6 +399,7 @@ impl Expr {
             | Self::Range { span, .. }
             | Self::Binary { span, .. }
             | Self::NamedArg { span, .. }
+            | Self::StructInit { span, .. }
             | Self::Quantity { span, .. } => *span,
         }
     }
