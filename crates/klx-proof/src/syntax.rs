@@ -69,6 +69,9 @@ pub enum Expr {
     Eq(Box<Expr>, Box<Expr>, Span),
     /// `proof { ... }`: a proof built by tactics.
     By(Vec<Tactic>, Span),
+    /// A numeral. With `std:classes` it means `Zero.zero`, `One.one` or
+    /// `OfNat.ofNat(n)`; without the classes, the unary `Nat` value.
+    Num(u32, Span),
 }
 
 /// One step of a tactic proof.
@@ -172,7 +175,8 @@ impl Expr {
             | Expr::Pi(_, _, s)
             | Expr::Ascribe(_, _, s)
             | Expr::Eq(_, _, s)
-            | Expr::By(_, s) => *s,
+            | Expr::By(_, s)
+            | Expr::Num(_, s) => *s,
         }
     }
 }
@@ -268,6 +272,15 @@ enum Tok {
     Bar,
     Star,
     Minus,
+    Le,
+    Lt,
+    Ge,
+    Gt,
+    Ne,
+    And,
+    Or,
+    Not,
+    Iff,
     Eof,
 }
 
@@ -357,6 +370,21 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             ';' => (Tok::Semicolon, 1),
             '|' => (Tok::Bar, 1),
             '*' => (Tok::Star, 1),
+            '<' if at(i + 1) == Some('-') && at(i + 2) == Some('>') => (Tok::Iff, 3),
+            '<' if at(i + 1) == Some('=') => (Tok::Le, 2),
+            '<' => (Tok::Lt, 1),
+            '>' if at(i + 1) == Some('=') => (Tok::Ge, 2),
+            '>' => (Tok::Gt, 1),
+            '!' if at(i + 1) == Some('=') => (Tok::Ne, 2),
+            '/' if at(i + 1) == Some('\\') => (Tok::And, 2),
+            '\\' if at(i + 1) == Some('/') => (Tok::Or, 2),
+            '≤' => (Tok::Le, 1),
+            '≥' => (Tok::Ge, 1),
+            '≠' => (Tok::Ne, 1),
+            '∧' => (Tok::And, 1),
+            '∨' => (Tok::Or, 1),
+            '¬' => (Tok::Not, 1),
+            '↔' => (Tok::Iff, 1),
             ':' => (Tok::Colon, 1),
             '=' if at(i + 1) == Some('>') => (Tok::FatArrow, 2),
             '=' => (Tok::Eq, 1),
@@ -895,7 +923,7 @@ impl Parser {
             let span = start.to(body.span());
             return Ok(Expr::Pi(binders, Box::new(body), span));
         }
-        let domain = self.equality()?;
+        let domain = self.iff()?;
         if !self.eat(&Tok::Arrow) {
             return Ok(domain);
         }
@@ -910,14 +938,68 @@ impl Parser {
         Ok(Expr::Pi(alloc::vec![binder], Box::new(body), span))
     }
 
-    fn equality(&mut self) -> Result<Expr, ElabError> {
-        let left = self.sum()?;
-        if !self.eat(&Tok::Eq) {
+    /// `a ↔ b` (or `<->`) is `Iff(a, b)`. Looser than `∨`; not associative.
+    fn iff(&mut self) -> Result<Expr, ElabError> {
+        let left = self.disjunction()?;
+        if self.peek() != &Tok::Iff {
             return Ok(left);
         }
+        let op = self.bump();
+        let right = self.disjunction()?;
+        Ok(call("Iff", op, alloc::vec![left, right]))
+    }
+
+    /// `a ∨ b` (or `\/`) is `Or(a, b)`, associating to the right.
+    fn disjunction(&mut self) -> Result<Expr, ElabError> {
+        let left = self.conjunction()?;
+        if self.peek() != &Tok::Or {
+            return Ok(left);
+        }
+        let op = self.bump();
+        let right = self.disjunction()?;
+        Ok(call("Or", op, alloc::vec![left, right]))
+    }
+
+    /// `a ∧ b` (or `/\`) is `And(a, b)`, associating to the right.
+    fn conjunction(&mut self) -> Result<Expr, ElabError> {
+        let left = self.negation()?;
+        if self.peek() != &Tok::And {
+            return Ok(left);
+        }
+        let op = self.bump();
+        let right = self.conjunction()?;
+        Ok(call("And", op, alloc::vec![left, right]))
+    }
+
+    /// `¬a` is `Not(a)`.
+    fn negation(&mut self) -> Result<Expr, ElabError> {
+        if self.peek() != &Tok::Not {
+            return self.equality();
+        }
+        let op = self.bump();
+        let operand = self.negation()?;
+        Ok(call("Not", op, alloc::vec![operand]))
+    }
+
+    /// `a = b`, `a ≠ b`, `a ≤ b`, `a < b`, `a ≥ b`, `a > b` (ASCII `!=`, `<=`, `>=`).
+    /// Comparisons do not chain.
+    fn equality(&mut self) -> Result<Expr, ElabError> {
+        let left = self.sum()?;
+        let tok = self.peek().clone();
+        if !matches!(tok, Tok::Eq | Tok::Ne | Tok::Le | Tok::Lt | Tok::Ge | Tok::Gt) {
+            return Ok(left);
+        }
+        let op = self.bump();
         let right = self.sum()?;
         let span = left.span().to(right.span());
-        Ok(Expr::Eq(Box::new(left), Box::new(right), span))
+        Ok(match tok {
+            Tok::Eq => Expr::Eq(Box::new(left), Box::new(right), span),
+            Tok::Ne => call("Not", op, alloc::vec![Expr::Eq(Box::new(left), Box::new(right), span)]),
+            Tok::Le => call("LE.le", op, alloc::vec![left, right]),
+            Tok::Lt => call("LT.lt", op, alloc::vec![left, right]),
+            Tok::Ge => call("LE.le", op, alloc::vec![right, left]),
+            _ => call("LT.lt", op, alloc::vec![right, left]),
+        })
     }
 
     /// `a + b` is `Add.add(a, b)` and `a - b` is `Sub.sub(a, b)` (left-associative).
@@ -1043,7 +1125,7 @@ impl Parser {
             }
             Tok::Num(n) => {
                 self.bump();
-                Ok(numeral(n, start))
+                Ok(Expr::Num(n, start))
             }
             _ => Err(ElabError::new(start, "expected an expression")),
         }
@@ -1301,18 +1383,33 @@ fn binary(op: &str, op_span: Span, left: Expr, right: Expr) -> Expr {
     Expr::App(Box::new(Expr::Var(op.into(), op_span)), alloc::vec![left, right], span)
 }
 
-/// `0` is `Zero.zero`, `1` is `One.one`, and `n` is `OfNat.ofNat(n)` with `n`
-/// written in unary as a `Nat`.
-fn numeral(n: u32, span: Span) -> Expr {
+/// `head(args…)` with the operator's span on the whole expression.
+fn call(head: &str, op: Span, args: Vec<Expr>) -> Expr {
+    let span = args.iter().fold(op, |s, a| {
+        let a = a.span();
+        Span {
+            start: s.start.min(a.start),
+            end: s.end.max(a.end),
+        }
+    });
+    Expr::App(Box::new(Expr::Var(head.into(), op)), args, span)
+}
+
+/// `n` in unary: `Nat.succ(…(Nat.zero))`.
+pub(crate) fn unary(n: u32, span: Span) -> Expr {
+    let mut nat = Expr::Var("Nat.zero".into(), span);
+    for _ in 0..n {
+        nat = Expr::App(Box::new(Expr::Var("Nat.succ".into(), span)), alloc::vec![nat], span);
+    }
+    nat
+}
+
+/// With the notation classes, `0` is `Zero.zero`, `1` is `One.one`, and `n` is
+/// `OfNat.ofNat(n)`.
+pub(crate) fn numeral(n: u32, span: Span) -> Expr {
     match n {
         0 => Expr::Var("Zero.zero".into(), span),
         1 => Expr::Var("One.one".into(), span),
-        _ => {
-            let mut nat = Expr::Var("Nat.zero".into(), span);
-            for _ in 0..n {
-                nat = Expr::App(Box::new(Expr::Var("Nat.succ".into(), span)), alloc::vec![nat], span);
-            }
-            Expr::App(Box::new(Expr::Var("OfNat.ofNat".into(), span)), alloc::vec![nat], span)
-        }
+        _ => Expr::App(Box::new(Expr::Var("OfNat.ofNat".into(), span)), alloc::vec![unary(n, span)], span),
     }
 }

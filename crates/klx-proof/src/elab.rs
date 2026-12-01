@@ -158,7 +158,31 @@ impl Elab {
 
     // --- Checking and inference -------------------------------------------------------
 
+    /// A numeral as the expression it stands for: the notation classes when
+    /// they are declared, the unary `Nat` otherwise.
+    fn numeral_expr(&self, n: u32, span: Span) -> Result<Expr, ElabError> {
+        let class = match n {
+            0 => "Zero",
+            1 => "One",
+            _ => "OfNat",
+        };
+        if self.classes.contains(class) {
+            return Ok(crate::syntax::numeral(n, span));
+        }
+        if self.sigs.contains_key("Nat.succ") && self.sigs.contains_key("Nat.zero") {
+            return Ok(crate::syntax::unary(n, span));
+        }
+        Err(ElabError::new(
+            span,
+            "numerals need `Nat` (import `std:nat`) or the notation classes of `std:classes`",
+        ))
+    }
+
     pub fn check(&mut self, ctx: &mut Ctx, e: &Expr, expected: &V) -> Result<Tm, ElabError> {
+        if let Expr::Num(n, span) = e {
+            let e = self.numeral_expr(*n, *span)?;
+            return self.check(ctx, &e, expected);
+        }
         if let Expr::By(tactics, span) = e {
             return self.elab_tactics(ctx, expected, tactics, *span);
         }
@@ -269,6 +293,10 @@ impl Elab {
 
     pub fn infer(&mut self, ctx: &mut Ctx, e: &Expr) -> Result<(Tm, V), ElabError> {
         match e {
+            Expr::Num(n, span) => {
+                let e = self.numeral_expr(*n, *span)?;
+                self.infer(ctx, &e)
+            }
             Expr::Var(name, span) | Expr::Explicit(name, span) => self.infer_name(ctx, name, *span),
             Expr::Sort(l, _) => {
                 let level = self.level_expr(l)?;

@@ -1068,10 +1068,11 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
         Tm::Sort(Lv::Succ(inner)) if **inner == Lv::Zero => "Type".into(),
         Tm::Sort(Lv::Succ(l)) => format!("Type[{}]", show_level(l)),
         Tm::Sort(l) => format!("Sort[{}]", show_level(l)),
+        Tm::Const(n, _) if n == "Nat.zero" => "0".into(),
         Tm::Const(n, _) => n.clone(),
         Tm::Meta(m) => format!("?m{m}"),
         Tm::Pi(n, icit, a, b) => {
-            let domain = show_prec(names, a, 1);
+            let domain = show_prec(names, a, ARROW + 1);
             let name = fresh_name(names, n);
             names.push(name.clone());
             let body = show_prec(names, b, 0);
@@ -1112,22 +1113,87 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
                 head = f;
             }
             args.reverse();
-            if let Tm::Const(n, _) = head
-                && n == "Eq"
-                && args.len() == 3
-            {
-                let text = format!(
-                    "{} = {}",
-                    show_prec(names, args[1], 1),
-                    show_prec(names, args[2], 1)
-                );
-                return paren(text, prec >= 1);
+            if let Some(literal) = nat_literal(t) {
+                return literal.to_string();
             }
-            let head = show_prec(names, head, 2);
+            if let Tm::Const(n, _) = head
+                && let Some(text) = show_notation(names, n, &args, prec)
+            {
+                return text;
+            }
+            let head = show_prec(names, head, ATOM);
             let args: Vec<_> = args.iter().map(|a| show_prec(names, a, 0)).collect();
             format!("{head}({})", args.join(", "))
         }
     }
+}
+
+// Precedence levels of the notation, loosest first; they match the parser.
+const ARROW: u8 = 0;
+const IFF: u8 = 2;
+const OR: u8 = 3;
+const AND: u8 = 4;
+const NOT: u8 = 5;
+const COMPARE: u8 = 6;
+const SUM: u8 = 7;
+const PRODUCT: u8 = 8;
+const NEGATE: u8 = 9;
+const ATOM: u8 = 10;
+
+/// `Nat.succ(…(Nat.zero))` as a number.
+fn nat_literal(t: &Tm) -> Option<u64> {
+    match t {
+        Tm::Const(n, _) if n == "Nat.zero" => Some(0),
+        Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => nat_literal(a).map(|k| k + 1),
+        _ => None,
+    }
+}
+
+/// Operators and numerals for the constants the parser produces.
+fn show_notation(names: &mut Vec<String>, head: &str, args: &[&Tm], prec: u8) -> Option<String> {
+    let wrap = |text: String, level: u8| if level < prec { format!("({text})") } else { text };
+    let mut infix = |op: &str, level: u8, left: &Tm, right: &Tm, left_prec: u8, right_prec: u8| {
+        let text = format!(
+            "{} {op} {}",
+            show_prec(names, left, left_prec),
+            show_prec(names, right, right_prec)
+        );
+        wrap(text, level)
+    };
+    Some(match (head, args.len()) {
+        ("Eq", 3) => infix("=", COMPARE, args[1], args[2], COMPARE + 1, COMPARE + 1),
+        ("LE.le", 4) => infix("≤", COMPARE, args[2], args[3], COMPARE + 1, COMPARE + 1),
+        ("LT.lt", 4) => infix("<", COMPARE, args[2], args[3], COMPARE + 1, COMPARE + 1),
+        ("Add.add", 4) => infix("+", SUM, args[2], args[3], SUM, SUM + 1),
+        ("Sub.sub", 4) => infix("-", SUM, args[2], args[3], SUM, SUM + 1),
+        ("Mul.mul", 4) => infix("*", PRODUCT, args[2], args[3], PRODUCT, PRODUCT + 1),
+        ("And", 2) => infix("∧", AND, args[0], args[1], AND + 1, AND),
+        ("Or", 2) => infix("∨", OR, args[0], args[1], OR + 1, OR),
+        ("Iff", 2) => infix("↔", IFF, args[0], args[1], IFF + 1, IFF + 1),
+        ("Not", 1) => {
+            if let Some((left, right)) = as_eq(args[0]) {
+                return Some(infix("≠", COMPARE, left, right, COMPARE + 1, COMPARE + 1));
+            }
+            let text = format!("¬{}", show_prec(names, args[0], NOT));
+            wrap(text, NOT)
+        }
+        ("Neg.neg", 3) => {
+            let text = format!("-{}", show_prec(names, args[2], NEGATE));
+            wrap(text, NEGATE)
+        }
+        ("Zero.zero", 2) => "0".into(),
+        ("One.one", 2) => "1".into(),
+        ("OfNat.ofNat", 3) => nat_literal(args[2])?.to_string(),
+        _ => return None,
+    })
+}
+
+/// `(a, b)` when `t` is `Eq(A, a, b)`.
+fn as_eq(t: &Tm) -> Option<(&Tm, &Tm)> {
+    let Tm::App(f, b) = t else { return None };
+    let Tm::App(f, a) = &**f else { return None };
+    let Tm::App(f, _) = &**f else { return None };
+    matches!(&**f, Tm::Const(n, _) if n == "Eq").then_some((&**a, &**b))
 }
 
 fn mentions_var0(t: &Tm) -> bool {

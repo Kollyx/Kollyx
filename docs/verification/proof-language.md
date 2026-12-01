@@ -131,7 +131,9 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `class C(A: Type) { op: A -> A -> A; }` | Declare a class: a structure whose projections find their instance by search. |
 | `instance name: C(T) => term;` | Declare an instance that instance search may use. |
 | `(instance x: C(A))` | An instance parameter, inferred by instance search at call sites. |
-| `a + b`, `a * b`, `a - b`, `-a`, `0`, `1`, `2` | Notation for `Add.add`, `Mul.mul`, `Sub.sub`, `Neg.neg`, `Zero.zero`, `One.one`, and `OfNat.ofNat`. |
+| `a + b`, `a * b`, `a - b`, `-a`, `0`, `1`, `2` | Arithmetic notation and numerals. See [Notation](#notation). |
+| `a ≤ b`, `a < b`, `a ≥ b`, `a > b`, `a ≠ b` | Comparisons (ASCII `<=`, `>=`, `!=`). |
+| `P ∧ Q`, `P ∨ Q`, `¬P`, `P ↔ Q` | Connectives (ASCII `/\`, `\/`, `<->`). |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
@@ -247,11 +249,48 @@ claim on_nat(n: Nat): Monoid.op(Monoid.unit, n) = n => Monoid.unit_op(n);
 
 `explicit Monoid.op(A, m)` supplies the class argument by hand.
 
-**Notation.** The parser rewrites `a + b` to `Add.add(a, b)`, `a * b` to `Mul.mul(a, b)`, `a - b` to `Sub.sub(a, b)`, `-a` to `Neg.neg(a)`, `0` to `Zero.zero`, `1` to `One.one`, and a numeral `n` to `OfNat.ofNat(n)`, with `n` written in unary as a `Nat`. Precedence, from loosest to tightest: `->`, `=`, `+` and `-`, `*`, unary `-`, application. `+`, `-`, and `*` associate to the left. The classes, their `Nat` instances, and `CommRing` are in [`std:classes`](stdlib/classes.md). `Int` is an instance of `CommRing`, and `Rat` and `Real` have the notation instances.
-
-A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3 = 5` is a statement about naturals and `reflexive` proves it. Write `(2 : Int)` for another type. The statement of a declaration is resolved before its body, so the defaults are fixed before proof steps run.
-
 **Errors.** A missing instance reports `no instance of Add(Bool)`. An instance whose type stays unknown at the end of a declaration reports `cannot choose an instance`. An `instance` declaration whose type is not a class application is rejected.
+
+## Notation
+
+The parser turns operators into ordinary applications, so they elaborate, unify, and rewrite like any other call:
+
+| Written | Means | Class or definition |
+| --- | --- | --- |
+| `a + b`, `a - b`, `a * b`, `-a` | `Add.add(a, b)`, `Sub.sub(a, b)`, `Mul.mul(a, b)`, `Neg.neg(a)` | `Add`, `Sub`, `Mul`, `Neg` in [`std:classes`](stdlib/classes.md) |
+| `0`, `1`, `2`, … | `Zero.zero`, `One.one`, `OfNat.ofNat(n)` | `Zero`, `One`, `OfNat` |
+| `a ≤ b`, `a < b` (`<=`) | `LE.le(a, b)`, `LT.lt(a, b)` | `LE`, `LT` |
+| `a ≥ b`, `a > b` (`>=`) | `LE.le(b, a)`, `LT.lt(b, a)` | `LE`, `LT` |
+| `a = b`, `a ≠ b` (`!=`) | `Eq(a, b)`, `Not(a = b)` | `std:eq`, `std:logic` |
+| `P ∧ Q` (`/\`), `P ∨ Q` (`\/`) | `And(P, Q)`, `Or(P, Q)` | `std:logic` |
+| `¬P`, `P ↔ Q` (`<->`) | `Not(P)`, `Iff(P, Q)` | `std:logic` |
+
+Precedence, from loosest to tightest: `->`; `↔`; `∨`; `∧`; `¬`; the comparisons `=`, `≠`, `≤`, `<`, `≥`, `>`; `+` and `-`; `*`; unary `-`; application. `+`, `-`, and `*` associate to the left, `∧` and `∨` to the right, and comparisons and `↔` do not chain. So `P ∧ Q -> P` is `(P ∧ Q) -> P`, and `-a * b` is `(-a) * b`.
+
+```kxp
+import "std:int_ring";
+
+claim le_chain(a: Nat, b: Nat, c: Nat, h1: a ≤ b, h2: b <= c): a ≤ c => Nat.le_trans(h1, h2);
+claim swapped(P: Prop, Q: Prop, h: P ∧ Q): Q ∧ P => And.symm(h);
+claim not_zero(n: Nat): Nat.succ(n) ≠ 0 => Nat.succ_ne_zero(n);
+claim integers: (2 : Int) * 3 - 7 = -1 { reflexive; }
+claim order: (1 : Int) ≤ 2 { reflexive; }
+```
+
+`a ≤ b` on `Nat` unfolds to `Nat.Le(a, b)` through the instance `Nat.instLE`, so lemmas stated with `Nat.Le` prove statements written with `≤`, and the other way around. The same holds for `Int.Le` and `Rat.Le`.
+
+**Numerals.** With the classes of `std:classes` loaded, `0` is `Zero.zero`, `1` is `One.one`, and any other numeral `n` is `OfNat.ofNat(n)` with `n` in unary. For `Nat`, the instance is the identity, so `3` is `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`. Without the classes, a numeral is that unary `Nat` directly, so `import "std:arith";` is enough for `add(2, 3) = 5`. A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3 = 5` is a statement about naturals and `reflexive` proves it. Write `(2 : Int)` for another type. The statement of a declaration is resolved before its body, so the defaults are fixed before proof steps run.
+
+**Display.** Goals and errors print the same notation: `Nat.succ(Nat.succ(Nat.zero))` and `OfNat.ofNat(Nat, _, 2)` print as `2`, `Add.add(Int, _, a, b)` as `a + b`, and `Not(a = b)` as `a ≠ b`, with parentheses only where precedence needs them:
+
+```text
+  a : Int
+  b : Int
+  P : Prop
+  ⊢ (a + b) * -a = 2 * b - 1 ∧ ¬P ∧ a ≤ b
+```
+
+`a ≥ b` and `a > b` print as `b ≤ a` and `b < a`, which is what they mean. The operators are fixed: user-defined notation is not part of the grammar.
 
 ## What the elaborator infers
 
@@ -259,7 +298,7 @@ A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3
 - **Recursor motives.** When the expected type is known, the elaborator abstracts it over the indices and the value being eliminated. This makes `Eq.rec(Eq.refl(a), h)` work for `h: a = b` without an explicit motive. The `split` step uses the same inference. A function-valued recursive field yields an induction hypothesis that takes the same arguments as the field.
 - **Expected types first.** When an application is checked against a known type, the elaborator unifies the function's result type with it before elaborating the arguments, as Lean does. Implicit parameters that only the result determines are therefore known inside the arguments, so `Iff.intro(fn(h) => Or.symm(h), fn(h) => Or.symm(h))` and nested `Or.elim(h, fn(p) => Or.inr(p), …)` need no annotations. When the result type is an applied metavariable (a motive, as in `Eq.subst`) or does not unify, the arguments are elaborated first instead.
 - **Implicit lambdas.** When a term is checked against `given(implicit x: A) -> B`, the elaborator can introduce the implicit parameter automatically.
-- **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the assignments made in that attempt and unfolds definitions as needed. The same rollback is used when a tactic tries a candidate hypothesis, constructor, or rewrite occurrence. Inferred motives and diagnostics can display folded calls such as `add(Nat.zero, n)`.
+- **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the assignments made in that attempt and unfolds definitions as needed. The same rollback is used when a tactic tries a candidate hypothesis, constructor, or rewrite occurrence. Inferred motives and diagnostics can display folded calls such as `add(0, n)`.
 
 ## Errors
 

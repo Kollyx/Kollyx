@@ -486,6 +486,6 @@ fn failed_argument_comparisons_are_rolled_back_before_unfolding() {
 #[test]
 fn error_messages_show_definitions_folded() {
     let message = error_of("claim bad(n: Nat): add(Nat.zero, n) = n => Eq.refl(n);\n");
-    assert!(message.contains("add(Nat.zero, n)"), "{message}");
+    assert!(message.contains("add(0, n)"), "{message}");
     assert!(!message.contains("Nat.rec"), "{message}");
 }

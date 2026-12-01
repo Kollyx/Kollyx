@@ -26,6 +26,8 @@ Classes, instances, and `instance` parameters are described in [Structures, clas
 | `Sub(A)` | `sub: A -> A -> A` | `a - b` |
 | `Neg(A)` | `neg: A -> A` | `-a` |
 | `OfNat(A)` | `ofNat: Nat -> A` | `2`, `3`, … |
+| `LE(A)` | `le: A -> A -> Prop` | `a ≤ b`, `b ≥ a` |
+| `LT(A)` | `lt: A -> A -> Prop` | `a < b`, `b > a` |
 
 Each class `C` has the constructor `C.mk(A, value)` and a projection, such as `Add.add`, whose class argument is found by instance search.
 
@@ -33,9 +35,9 @@ Each class `C` has the constructor `C.mk(A, value)` and a projection, such as `A
 
 | Type | Instances | Defined in |
 | --- | --- | --- |
-| `Nat` | `Zero`, `One`, `Add` (`add`), `Mul` (`Nat.mul`), `Sub` (truncated `Nat.sub`), `OfNat` (a numeral is its own unary value) | `std:classes` |
-| `Int` | `CommRing`, and through it all the notation classes | [`std:int_ring`](integers.md) (`Int.commRing`) |
-| `Rat` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat` | `std:rat_ring` |
+| `Nat` | `Zero`, `One`, `Add` (`add`), `Mul` (`Nat.mul`), `Sub` (truncated `Nat.sub`), `OfNat` (a numeral is its own unary value), `LE` (`Nat.Le`), `LT` (`Nat.Lt`) | `std:classes` |
+| `Int` | `CommRing`, and through it the arithmetic classes; `LE` (`Int.Le`), `LT` (`Int.Lt`) | [`std:int_ring`](integers.md) (`Int.commRing`) |
+| `Rat` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat`, `LE` (`Rat.Le`), `LT` (`Rat.Lt`) | `std:rat_ring` |
 | `Real` | `Zero`, `One`, `Add`, `Mul`, `Neg`, `Sub`, `OfNat` | `std:real_ring` |
 
 `Rat` and `Real` are not instances of `CommRing`: their laws hold up to `Rat.Equiv` or `Real.Equiv`, not the kernel's equality.
