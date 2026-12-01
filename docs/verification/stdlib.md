@@ -76,4 +76,4 @@ claim lengths(xs: List(Nat), ys: List(Nat)):
 - Algebraic structures are propositions about operations supplied explicitly. `Field` and `Module` use the kernel's equality. The library provides `Nat.addMonoid`, `Group.monoid`, and `Field.ring`.
 - `Real.limit(sequence, modulus, certificate)` checks a Cauchy certificate for the sequence. `Real.approx(r, n)` returns its rational approximant at index `n`. `Real.PointwiseEquiv` compares rational values at every index. `Real.equiv_of_pointwise` converts this agreement into `Real.Equiv`, the equivalence of approximations in the limit. [Real numbers](stdlib/real.md)
 
-The full example includes a Cauchy certificate for the constant zero sequence, exact fraction arithmetic, finite-set membership, and rectangular matrix multiplication. [stdlib.kxp](https://github.com/Kollyx/Kollyx/crates/klx-proof/examples/stdlib.kxp)
+The full example includes a Cauchy certificate for the constant zero sequence, exact fraction arithmetic, finite-set membership, and rectangular matrix multiplication. [stdlib.kxp](../../crates/klx-proof/examples/stdlib.kxp)

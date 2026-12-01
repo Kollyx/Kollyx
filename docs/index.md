@@ -1,9 +1,12 @@
-# kollyx — Vellyum Package Documentation
+# Kollyx Language Documentation
 
-Auto-generated from `.klx` docstrings (`//!`, `///`, `/** */`).
+Welcome to the official documentation for the **Kollyx** language (`.klx`) — a scientific and academic DSL for writing papers, books, exams, presentations, symbolic verification (`@verify`), formalization (`@formal`), and distributing packages/papers via the **Vellyum** registry.
 
-## Modules & API
+## Sections
 
-- [Project API Overview](api.md)
-- [kollyx.klx](kollyx.md)
-- [shared/macros.klx](shared/macros.md)
+- [Getting Started](getting-started/index.md) — Installation, project layout, and basic workflow
+- [`.klx` Language](language/index.md) — Syntax, variables, control flow, `fn`/`macro`, and citations
+- [Compilation Targets](targets/index.md) — `paper`, `exam`, `slides`, `extract`, `anthology`, and `prelude`
+- [Formal and Symbolic Verification](verification/index.md) — Native proofs (`.kxp`, `kollyx prove`) and their standard library, `@formal` (native kernel, Lean 4, Coq), `@verify` (CAS), linter, and formatter
+- [Vellyum (Package & Paper Manager)](vellyum/index.md) — Publishing, SemVer, mirrors, `.vlypkg`, PQC (`SLH-DSA` / `ML-KEM-768`), and capsules
+- [CLI Reference (`kollyx`)](cli/index.md) — All command-line subcommands and flags
