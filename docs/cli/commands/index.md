@@ -26,6 +26,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | --- | --- | --- |
 | [`check`](check.md) | | Run every static check, the CAS, `@formal` provers, and URL probes. |
 | [`test`](test.md) | | Run static checks, doctests, `@verify` CAS, and `@formal` proofs in one CI report. |
+| [`unit-test`](unit-test.md) | `unit` | Run standalone unit tests across `.klx`, `.kxp`, and `.kxs` files. |
 | [`syntax`](syntax.md) | | Fast syntax and schema check, without network or provers. |
 | [`lint`](lint.md) | | Typography, mathematical rigor, and DSL linter with automatic fixes. |
 | [`fmt`](fmt.md) | `format` | Format `.klx`, `.tex`, and `.bib` files. |

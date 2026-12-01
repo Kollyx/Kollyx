@@ -1,5 +1,6 @@
 mod login;
 mod lsp;
+mod unit_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -53,6 +54,7 @@ enum Command {
     Fmt,
     Check,
     Test,
+    UnitTest,
     Syntax,
     Lint,
     Urls,
@@ -118,6 +120,8 @@ struct CliArgs {
     max_range_len: Option<i128>,
     max_eval_steps: Option<usize>,
     formal_report: Option<PathBuf>,
+    unit_paths: Vec<PathBuf>,
+    unit_filter: Option<String>,
     trust_store: Option<PathBuf>,
     trust_pubkey: Option<String>,
     trust_list: bool,
@@ -195,6 +199,8 @@ impl Default for CliArgs {
             max_range_len: None,
             max_eval_steps: None,
             formal_report: None,
+            unit_paths: Vec::new(),
+            unit_filter: None,
             trust_store: None,
             trust_pubkey: None,
             trust_list: false,
@@ -295,6 +301,17 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             "test" => {
                 cfg.command = Command::Test;
                 cfg.online = false;
+            }
+            "unit-test" | "unit" => {
+                cfg.command = Command::UnitTest;
+                cfg.online = false;
+                while let Some(arg) = args.next() {
+                    if arg.starts_with('-') {
+                        apply_flag(&mut cfg, &arg, &mut args)?;
+                    } else {
+                        cfg.unit_paths.push(PathBuf::from(arg));
+                    }
+                }
             }
             "syntax" => {
                 cfg.command = Command::Syntax;
@@ -595,6 +612,12 @@ fn apply_flag(
             })?;
             cfg.formal_report = Some(PathBuf::from(val));
         }
+        "--filter" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0047", "cli", Span::NONE, "missing filter pattern after `--filter`")
+            })?;
+            cfg.unit_filter = Some(val);
+        }
         "--trust-store" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0037", "cli", Span::NONE, "missing path after `--trust-store`")
@@ -841,6 +864,7 @@ fn apply_flag(
                 "--max-range",
                 "--max-steps",
                 "--formal-report",
+                "--filter",
                 "--trust-store",
                 "--list",
                 "--remove",
@@ -893,6 +917,7 @@ COMMANDS:\n  \
   syntax  Run instant compile-time syntax & schema check on .klx, preludes, and .tex/.md files\n  \
   check    Verify citations vs .bib, unreferenced \\eqref, notation conflicts, and @formal proofs\n  \
   test     Run doctests, @verify (CAS), @formal proofs, and static checks in one CI report\n  \
+  unit-test Run standalone unit tests across .klx, .kxp, and .kxs files ([PATH...], --filter, --format json)\n  \
   lint     Run academic, LaTeX typography, mathematical rigor, and .klx DSL linter (--fix, --explain)\n  \
   urls     Check live online connectivity (HTTP/HTTPS) of all providers, mirrors, and URLs in .klx\n  \
   graph    Emit theorem dependency DAG from \\ref inside proof blocks (dot|mermaid|json)\n  \
@@ -1011,6 +1036,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Fmt => "fmt",
             Command::Check => "check",
             Command::Test => "test",
+            Command::UnitTest => "unit-test",
             Command::Syntax => "syntax",
             Command::Lint => "lint",
             Command::Urls => "urls",
@@ -1137,6 +1163,76 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             );
         }
         return Ok(false);
+    }
+
+    if args.command == Command::UnitTest {
+        let mut roots = args.unit_paths.clone();
+        if roots.is_empty() {
+            if args.explicit_file {
+                roots.push(args.file.clone());
+            } else {
+                roots.push(env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            }
+        }
+        let mut eval_ctx = EvalContext::from_profile(args.security_profile);
+        eval_ctx.anonymize = args.anonymize;
+        eval_ctx.solutions = args.solutions;
+        eval_ctx.locked = args.locked;
+        eval_ctx.offline = true;
+        eval_ctx.defines = args.defines.clone();
+        if args.disable_compute {
+            eval_ctx.disable_compute = true;
+        }
+        if let Some(iso) = args.compute_isolation {
+            eval_ctx.compute_isolation = iso;
+        }
+        if !args.compute_allow_env.is_empty() {
+            eval_ctx.compute_allow_env.extend(args.compute_allow_env.clone());
+        }
+        if let Some(ms) = args.compute_timeout_ms {
+            eval_ctx.compute_timeout_ms = ms;
+        }
+        if let Some(bytes) = args.compute_max_output_bytes {
+            eval_ctx.compute_max_output_bytes = bytes;
+        }
+        if let Some(depth) = args.max_recursion_depth {
+            eval_ctx.max_recursion_depth = depth;
+        }
+        if let Some(limit) = args.max_range_len {
+            eval_ctx.max_range_len = limit;
+        }
+        if let Some(steps) = args.max_eval_steps {
+            eval_ctx.max_eval_steps = steps;
+        }
+
+        let report = unit_tests::run_unit_test_suite(
+            &roots,
+            args.unit_filter.as_deref(),
+            &eval_ctx,
+        );
+        if args.output_format == "json" {
+            print!("{}", report.render_json());
+        } else {
+            println!("Kollyx Unit Test Runner (.klx / .kxp / .kxs)\n");
+            for res in &report.results {
+                let badge = if res.passed { "PASS" } else { "FAIL" };
+                println!(
+                    "  [{badge}] [{}] {} ({} ms) — {}",
+                    res.kind.label(),
+                    res.path,
+                    res.duration_ms,
+                    res.detail
+                );
+            }
+            println!(
+                "\nunit-test result: {}. {} passed; {} failed; {} total.",
+                if report.failed == 0 && report.total() > 0 { "ok" } else { "FAILED" },
+                report.passed,
+                report.failed,
+                report.total()
+            );
+        }
+        return Ok(report.failed > 0 || report.total() == 0);
     }
 
     if args.command == Command::Yank {
@@ -2287,7 +2383,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Logout
         | Command::DataLock
         | Command::Doctor
-        | Command::Cite => unreachable!(),
+        | Command::Cite
+        | Command::UnitTest => unreachable!(),
     }
 
     Ok(error_count > 0)

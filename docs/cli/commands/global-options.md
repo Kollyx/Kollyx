@@ -35,6 +35,7 @@ A plain argument (one that does not start with `-`) means:
 | `--disable-compute` | | Block `compute.run` shell execution (`E0507`) when checking/building untrusted projects (`--no-compute` is an alias). |
 | `--safe` | | Supply-chain safe mode: enables `--disable-compute`, `--require-pqc`, and `--no-tofu`. |
 | `--formal-report <path>` | | `check`, `build`, `test`: write a formal verification report (`.json` or Markdown) linking each claim to its theorem, kernel, and axioms. |
+| `--filter <substr>` | | `unit-test`: run only `.klx`, `.kxp`, and `.kxs` test files matching `<substr>`. |
 | `-h`, `--help` | | Print the built-in help. |
 
 ### `-D` and `let` constants
