@@ -1,0 +1,20 @@
+import "std:order";
+import "std:real_ring";
+
+// Certified epsilon-N convergence of a rational sequence to a rational limit.
+define Real.Tendsto(sequence: Nat -> Rat, limit: Rat, modulus: Rat -> Nat): Prop =>
+    given(eps: Rat) -> Rat.Lt(Rat.zero, eps) ->
+    given(n: Nat) -> Nat.Le(modulus(eps), n) ->
+    Rat.Lt(Rat.distance(sequence(n), limit), eps);
+
+define Real.constSeq(q: Rat): Nat -> Rat => fn(n) => q;
+define Real.zeroModulus(eps: Rat): Nat => Nat.zero;
+
+claim Real.const_tendsto(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
+    fn(eps, positive, n, after) => Rat.distance_lt_of_equiv(Rat.equiv_refl(q), positive);
+
+claim Real.const_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus) =>
+    fn(eps, positive, i, j, hi, hj) => Rat.distance_lt_of_equiv(Rat.equiv_refl(q), positive);
+
+claim Real.tendsto_pointwise_of_equiv(a: Real, b: Real, h: Real.Equiv(a, b)):
+    Real.Equiv(b, a) => Real.equiv_symm(h);

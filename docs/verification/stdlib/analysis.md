@@ -1,0 +1,52 @@
+# `std:analysis` — Constructive Real Analysis
+
+Certified $\varepsilon$-$N$ convergence for rational sequences, constant sequences, and constructive Cauchy/equivalence lemmas, without any axioms.
+
+```kxp
+import "std:analysis";
+```
+
+| | |
+| --- | --- |
+| **Source** | [`stdlib/analysis.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/analysis.kxp) |
+| **Depends on** | [`std:order`](/docs/verification/stdlib/order.md), [`std:real_ring`](/docs/verification/stdlib/real.md#ring-laws) |
+| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
+| **Axioms** | none |
+
+## Convergence (`Real.Tendsto`)
+
+```kxp
+define Real.Tendsto(sequence: Nat -> Rat, limit: Rat, modulus: Rat -> Nat): Prop =>
+    given(eps: Rat) -> Rat.Lt(Rat.zero, eps) ->
+    given(n: Nat) -> Nat.Le(modulus(eps), n) ->
+    Rat.Lt(Rat.distance(sequence(n), limit), eps);
+```
+
+A sequence of rationals `sequence` converges to `limit` with convergence rate `modulus` when, for every positive `eps`, every index `n >= modulus(eps)` satisfies `|sequence(n) - limit| < eps`.
+
+## Declarations
+
+| Name | Signature / Meaning |
+| --- | --- |
+| `Real.Tendsto` | `(sequence: Nat -> Rat, limit: Rat, modulus: Rat -> Nat): Prop` — certified $\varepsilon$-$N$ convergence. |
+| `Real.constSeq` | `(q: Rat): Nat -> Rat` — constant rational sequence `fn(n) => q`. |
+| `Real.zeroModulus` | `(eps: Rat): Nat` — constant zero modulus `Nat.zero`. |
+| `Real.const_tendsto` | `(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus)` — every constant sequence converges to its value. |
+| `Real.const_cauchy` | `(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus)` — every constant sequence is Cauchy. |
+| `Real.tendsto_pointwise_of_equiv` | `(a: Real, b: Real, h: Real.Equiv(a, b)): Real.Equiv(b, a)` — symmetry of real equivalence. |
+
+## Examples
+
+```kxp
+import "std:analysis";
+
+claim const_converges(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
+    Real.const_tendsto(q);
+
+claim const_is_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus) =>
+    Real.const_cauchy(q);
+
+claim equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
+```
+
+All three claims check with `(no axioms)`.

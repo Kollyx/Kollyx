@@ -1,0 +1,30 @@
+import "std:algebra";
+import "std:groups";
+import "std:order";
+import "std:sets";
+import "std:analysis";
+import "std:classical";
+
+// 1. Algebra (constructive, 0 axioms)
+claim ex_nat_monoid: Monoid(Nat, Nat.add, Nat.zero) => Nat.addMonoid;
+claim ex_group_monoid levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A,
+    h: Group(A, op, unit, inv)): Monoid(A, op, unit) => Group.monoid(h);
+
+// 2. Order (constructive, 0 axioms)
+claim ex_order_antisymm(a: Nat, b: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, a)): a = b =>
+    Nat.le_antisymm(h1, h2);
+claim ex_lt_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, c)): Nat.Lt(a, c) =>
+    Nat.lt_trans(h1, h2);
+
+// 3. Sets (constructive, 0 axioms)
+claim ex_set_refl levels(u)(A: Type[u], s: Set(A)): Set.Subset(s, s) => Set.subset_refl(s);
+claim ex_set_trans levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A),
+    st: Set.Subset(s, t), tw: Set.Subset(t, w)): Set.Subset(s, w) => Set.subset_trans(st, tw);
+
+// 4. Analysis (constructive, 0 axioms)
+claim ex_const_converges(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
+    Real.const_tendsto(q);
+claim ex_real_equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
+
+// 5. Classical logic (explicitly depends on Classical.em)
+claim ex_classical_dne(P: Prop, h: Not(Not(P))): P => Classical.not_not(h);

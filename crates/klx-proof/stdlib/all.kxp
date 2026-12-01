@@ -17,6 +17,7 @@ import "std:real_ring";
 import "std:real_value";
 import "std:sets";
 import "std:real";
+import "std:analysis";
 import "std:linalg";
 import "std:classical";
 import "std:quot";

@@ -27,6 +27,7 @@ embedded_modules!(
     "algebra",
     "sets",
     "real",
+    "analysis",
     "linalg",
     "order",
     "divisibility",
