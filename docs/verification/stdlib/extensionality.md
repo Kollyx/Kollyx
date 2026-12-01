@@ -35,7 +35,7 @@ assume propext(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): P = Q;
 | `Set.subsetPartialOrder(A)` | `PartialOrder(Set(A), Set.Subset)`, which needs equality of sets. | both |
 | `Function.LeftInverse.comp_eq_id(h)` | A left inverse composes to `Function.id`. | `Quot.sound` |
 
-Without this module, use `Set.Equiv` and pointwise statements, as the rest of the library does; see [Equality of structured values](/docs/verification/stdlib#equality-of-structured-values).
+Without this module, use `Set.Equiv` and pointwise statements, as the rest of the library does; see [Equality of structured values](/docs/verification/stdlib/index.md#equality-of-structured-values).
 
 ## Examples
 

@@ -1371,6 +1371,69 @@ paper main {
         String::from_utf8_lossy(&ok_out.stderr)
     );
 
+    // Selective imports (`import { compute, public_factor as pf, public_tpl } from "privlib";`)
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import { compute, public_factor as pf, public_tpl } from "privlib";
+package consumer { version: "0.1.0"; kind: "package"; description: "selective import"; }
+let out_val = compute(4) + pf;
+@frag = public_tpl(body: "selective");
+paper main {
+    title: "Selective ${out_val}";
+    outputs: [pdf];
+}
+"#,
+    )
+    .unwrap();
+    let sel_ok = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        sel_ok.status.success(),
+        "selective import failed: {}",
+        String::from_utf8_lossy(&sel_ok.stderr)
+    );
+
+    // Selective import of a private symbol fails with E0270.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import { helper } from "privlib";
+"#,
+    )
+    .unwrap();
+    let sel_priv = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!sel_priv.status.success());
+    let err_sel_priv = String::from_utf8_lossy(&sel_priv.stderr);
+    assert!(
+        err_sel_priv.contains("E0270") && err_sel_priv.contains("private"),
+        "{err_sel_priv}"
+    );
+
+    // Selective import of an unknown symbol fails with E0271.
+    fs::write(
+        tmp.join("kollyx.klx"),
+        r#"import { does_not_exist } from "privlib";
+"#,
+    )
+    .unwrap();
+    let sel_missing = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["check", "--offline"])
+        .output()
+        .unwrap();
+    assert!(!sel_missing.status.success());
+    let err_sel_missing = String::from_utf8_lossy(&sel_missing.stderr);
+    assert!(
+        err_sel_missing.contains("E0271") && err_sel_missing.contains("not found"),
+        "{err_sel_missing}"
+    );
+
     // Private `fn` fails with E0270.
     fs::write(
         tmp.join("kollyx.klx"),

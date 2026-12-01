@@ -102,6 +102,8 @@ pub struct Evaluator {
     pub symbol_origins: BTreeMap<String, (Option<String>, String)>,
     /// Active module namespace while executing a function or macro from an imported module.
     pub cur_module_ns: Option<String>,
+    /// Counter for generating unique internal namespaces for selective imports.
+    pub next_import_id: usize,
 }
 
 impl Evaluator {
@@ -117,6 +119,7 @@ impl Evaluator {
             private_symbols: BTreeMap::new(),
             symbol_origins: BTreeMap::new(),
             cur_module_ns: None,
+            next_import_id: 0,
             base_dir,
             file: file.into(),
             vars: BTreeMap::new(),
@@ -524,11 +527,9 @@ impl Evaluator {
                 })?;
                 let imported_prog = parse_str(&src, resolved_path.to_string_lossy())?;
                 typed::static_check_program(&imported_prog, &resolved_path.to_string_lossy())?;
+                let imported_file = resolved_path.to_string_lossy().to_string();
                 let saved_docs = std::mem::replace(&mut self.docs, imported_prog.docs.clone());
-                let saved_file = std::mem::replace(
-                    &mut self.cur_file,
-                    resolved_path.to_string_lossy().to_string(),
-                );
+                let saved_file = std::mem::replace(&mut self.cur_file, imported_file.clone());
                 let saved_dir = std::mem::replace(
                     &mut self.cur_dir,
                     resolved_path
@@ -537,10 +538,22 @@ impl Evaluator {
                         .unwrap_or_else(|| self.base_dir.clone()),
                 );
                 self.import_stack.push(canonical);
-                let alias = imp.alias.as_deref();
+
+                let selective_ns = if !imp.items.is_empty() {
+                    let id = self.next_import_id;
+                    self.next_import_id += 1;
+                    Some(match ns {
+                        Some(p) => format!("{}.__import_{}", p, id),
+                        None => format!("__import_{}", id),
+                    })
+                } else {
+                    None
+                };
+                let effective_alias = selective_ns.as_deref().or(imp.alias.as_deref());
+
                 let mut result = Ok(());
                 for sub_stmt in &imported_prog.statements {
-                    if let Err(e) = self.eval_stmt(sub_stmt, alias) {
+                    if let Err(e) = self.eval_stmt(sub_stmt, effective_alias) {
                         result = Err(e);
                         break;
                     }
@@ -550,6 +563,54 @@ impl Evaluator {
                 self.cur_file = saved_file;
                 self.cur_dir = saved_dir;
                 result?;
+
+                if let Some(mod_ns) = selective_ns {
+                    for item in &imp.items {
+                        let src_key = format!("{}.{}", mod_ns, item.name);
+                        self.check_visibility(&src_key, item.span)?;
+                        let dst_local = item.alias.as_deref().unwrap_or(&item.name);
+                        let dst_key = match ns {
+                            Some(p) => format!("{}.{}", p, dst_local),
+                            None => dst_local.to_string(),
+                        };
+                        let mut found = false;
+                        if let Some(f) = self.fns.get(&src_key).cloned() {
+                            self.fns.insert(dst_key.clone(), f);
+                            found = true;
+                        }
+                        if let Some(t) = self.templates.get(&src_key).cloned() {
+                            self.templates.insert(dst_key.clone(), t);
+                            found = true;
+                        }
+                        if let Some(m) = self.macros.get(&src_key).cloned() {
+                            self.macros.insert(dst_key.clone(), m);
+                            found = true;
+                        }
+                        if let Some(v) = self.vars.get(&src_key).cloned() {
+                            self.vars.insert(dst_key.clone(), v);
+                            found = true;
+                        }
+                        if let Some(p) = self.plan.preludes.get(&src_key).cloned() {
+                            self.plan.preludes.insert(dst_key.clone(), p);
+                            found = true;
+                        }
+                        if let Some(orig) = self.symbol_origins.get(&src_key).cloned() {
+                            self.symbol_origins.insert(dst_key.clone(), orig);
+                        }
+                        if !found {
+                            return Err(Diagnostic::error(
+                                "E0271",
+                                &self.cur_file,
+                                item.span,
+                                format!("symbol `{}` not found in `{}`", item.name, imp.path),
+                            )
+                            .with_hint(format!(
+                                "check the exported names in `{}`",
+                                imported_file
+                            )));
+                        }
+                    }
+                }
             }
             Stmt::Prelude(p) => self.eval_prelude(p, ns),
             Stmt::VarDecl(v) => {

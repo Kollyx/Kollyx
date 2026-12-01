@@ -19,7 +19,7 @@ if cli.anonymize {
 }
 ```
 
-## CLI options (`cli.*`)
+## CLI options
 
 - `cli.anonymize` — `true` when `--anonymize` is passed
 - `cli.solutions` — `true` when `--solutions` is passed

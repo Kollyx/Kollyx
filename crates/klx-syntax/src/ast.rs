@@ -110,9 +110,17 @@ pub struct CallStmt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportItem {
+    pub name: String,
+    pub alias: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportStmt {
     pub path: String,
     pub alias: Option<String>,
+    pub items: Vec<ImportItem>,
     pub span: Span,
 }
 

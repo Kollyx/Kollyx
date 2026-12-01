@@ -9,6 +9,16 @@ import "shared/macros.klx" as shared;
 @thm = shared.theorem_block(...);
 ```
 
+To bring specific exported symbols directly into scope without an alias prefix, use a **selective import** (with optional per-item `as` renaming):
+
+```klx
+import { theorem_block, pi as circle_pi } from "core-math";
+
+@thm = theorem_block(...);
+```
+
+Unexported (`non-pub`) symbols or missing names in a selective import fail at compile time (`E0270` / `E0271`).
+
 The alias qualifies exported names. Imported private items are unavailable to the importer; mark an
 item `pub` when it should be part of the module interface:
 

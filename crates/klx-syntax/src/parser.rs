@@ -144,6 +144,43 @@ impl Parser {
 
     fn parse_import(&mut self) -> Result<ImportStmt, Diagnostic> {
         let start = self.advance().span;
+        if self.eat(&TokenKind::LBrace) {
+            let mut items = Vec::new();
+            while !self.check(&TokenKind::RBrace) && !self.at_eof() {
+                let item_start = self.current().span;
+                let name = self.expect_ident("expected symbol name in selective import list")?;
+                let alias = if self.eat(&TokenKind::As) {
+                    Some(self.expect_ident("expected alias identifier after `as`")?)
+                } else {
+                    None
+                };
+                let item_span = item_start.merge(self.tokens[self.pos.saturating_sub(1)].span);
+                items.push(ImportItem {
+                    name,
+                    alias,
+                    span: item_span,
+                });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RBrace, "expected `}` after selective import list")?;
+            let from_ok = matches!(&self.current().kind, TokenKind::Ident(w) if w == "from");
+            if !from_ok {
+                return Err(self
+                    .error_here("expected `from` after selective import list")
+                    .with_hint("syntax: `import { a, b } from \"module\";`"));
+            }
+            self.advance();
+            let path = self.expect_string("expected module path string after `from`")?;
+            let end = self.expect(&TokenKind::Semi, "expected `;` after import statement")?.span;
+            return Ok(ImportStmt {
+                path,
+                alias: None,
+                items,
+                span: start.merge(end),
+            });
+        }
         let path = self.expect_string("expected import file path string")?;
         let alias = if self.eat(&TokenKind::As) {
             Some(self.expect_ident("expected alias identifier after `as`")?)
@@ -154,6 +191,7 @@ impl Parser {
         Ok(ImportStmt {
             path,
             alias,
+            items: Vec::new(),
             span: start.merge(end),
         })
     }
