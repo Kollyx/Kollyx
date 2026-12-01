@@ -1,6 +1,6 @@
 # Standard Library Reference
 
-This folder documents every file of the proof standard library, one page per module. The overview, with the import table, is in [Proof Standard Library](../stdlib.md). The language itself is described in [Proof Language](../proof-language.md).
+This reference documents the proof standard library and its checked examples. [Standard library overview](../stdlib.md) · [Proof language](../proof-language.md)
 
 The modules live in [`crates/klx-proof/stdlib/`](../../../crates/klx-proof/stdlib/) and are embedded in the `kollyx` executable. An `import "std:name";` line loads a module and everything it depends on. The native kernel checks each declaration when it is loaded, so every lemma on these pages is a checked theorem, not an assumption. A module imported through several paths is checked once per run.
 
@@ -10,7 +10,7 @@ Each page has the same sections:
 
 - **Import** — the line to write at the top of a `.kxp` file.
 - **Depends on / Used by** — the modules this one imports, and the modules that import it.
-- **Axioms** — the axioms its declarations depend on. Only `std:classical` (`Classical.em`, `Classical.choice`) and `std:extensionality` (`propext`, `funext`) have any.
+- **Axioms** — the axioms its declarations depend on. `std:classical` introduces `Classical.em` and `Classical.choice`, `std:extensionality` introduces `propext`, and `std:quot` introduces `Quot.sound`. `funext` is a theorem proved from `Quot.sound`.
 - **Declarations** — every `data`, `define`, `claim`, and `assume` in the file, with its signature and what it means. `claim` declarations are opaque theorems; `define` declarations are transparent, so the kernel can unfold them during `reflexive` and type checking.
 - **Examples** — complete `.kxp` files. Each one passes `kollyx prove`, and the CLI test `stdlib_reference_examples_are_checked_by_the_kernel` re-checks every block that starts with an `import` line, so the examples cannot drift from the library.
 
@@ -70,11 +70,18 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:collections` | [collections.md](collections.md) | `Option`, `List`, `Fin`, and `Array`.                                                  |
 | `std:lists`       | [lists.md](lists.md)             | Reversal, membership, sums, `filter`, `take`, and `drop`.                                      |
 | `std:relations`   | [relations.md](relations.md)     | Properties of relations, equivalences, and the reflexive-transitive closure.                   |
+| `std:wellfounded` | [wellfounded.md](wellfounded.md) | Accessibility and well-founded induction and recursion. |
 | `std:algebra`     | [algebra.md](algebra.md)         | Monoids, groups, rings, fields, and modules.                                                   |
 | `std:groups`      | [groups.md](groups.md)           | Group and ring theory, semirings, and homomorphisms.                                           |
+| `std:int_ring` | [integers.md](integers.md) | Integer ring laws. |
+| `std:rat_ring` | [rationals.md](rationals.md) | Ring laws and congruence for rational fractions. |
+| `std:rat_value` | [Rational values](rationals.md#rational-values) | Quotient ring of rational fractions. |
+| `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds. |
 | `std:sets`        | [sets.md](sets.md)               | Predicate sets, finite sets, and orders.                                                       |
 | `std:real`        | [real.md](real.md)               | Cauchy reals as certified expressions.                                                         |
+| `std:real_ring`, `std:real_value` | [Ring laws](real.md#ring-laws) | Cauchy equivalence and arithmetic on real values. |
 | `std:linalg`      | [linalg.md](linalg.md)           | Vectors, matrices, and vector spaces.                                                          |
+| `std:quot` | [quot.md](quot.md) | Quotient computation, induction, and `funext`. |
 | `std:extensionality` | [extensionality.md](extensionality.md) | `propext`, `funext`, and equality of sets.                                              |
 | `std:core`        | [core.md](core.md)               | The axiom-free bundle for everyday use.                                                        |
 | `std:all`         | [all.md](all.md)                 | Every module, including `std:classical` and `std:extensionality`.                            |
@@ -93,8 +100,8 @@ The kernel's `=` is the right equality for `Nat`, `Int`, `List`, and other induc
 
 | Type                | Use                                      |
 | ------------------- | ---------------------------------------- |
-| `Rat`             | `Rat.Equiv` (cross multiplication)     |
-| `Real`            | `Real.Equiv` (approximations converge) |
+| `Rat`             | `Rat.Equiv` on fractions, or `=` on `Rat.Value` |
+| `Real`            | `Real.Equiv` on expressions, or `=` on `Real.Value` |
 | `Set(A)`          | `Set.Equiv` (same members), or `=` through `Set.ext` in `std:extensionality` |
 | `FinSet(A)`       | `FinSet.Equiv` (same members)          |
 | `Vector(A, n)`    | `Vector.Equiv` (pointwise)             |

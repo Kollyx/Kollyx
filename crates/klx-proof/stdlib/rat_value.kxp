@@ -1,0 +1,86 @@
+import "std:rat_ring";
+import "std:quot";
+
+// Rational values identify fractions that represent the same number.
+define Rat.Value: Type => Quot(Rat.Equiv);
+define Rat.Value.ofFraction(q: Rat): Rat.Value => Quot.mk(Rat.Equiv, q);
+define Rat.Value.zero: Rat.Value => Rat.Value.ofFraction(Rat.zero);
+define Rat.Value.one: Rat.Value => Rat.Value.ofFraction(Rat.one);
+
+claim Rat.Value.sound(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)):
+    Rat.Value.ofFraction(a) = Rat.Value.ofFraction(b) => explicit Quot.sound(Rat, Rat.Equiv, a, b, h);
+
+define Rat.Value.add(a: Rat.Value, b: Rat.Value): Rat.Value =>
+    Quot.lift2(fn(x: Rat, y: Rat) => Rat.Value.ofFraction(Rat.add(x, y)),
+        fn(x, y, z, h) => Rat.Value.sound(Rat.add_equiv_left(z, h)),
+        fn(x, y, z, h) => Rat.Value.sound(Rat.add_equiv(Rat.equiv_refl(x), h)), a, b);
+
+define Rat.Value.mul(a: Rat.Value, b: Rat.Value): Rat.Value =>
+    Quot.lift2(fn(x: Rat, y: Rat) => Rat.Value.ofFraction(Rat.mul(x, y)),
+        fn(x, y, z, h) => Rat.Value.sound(Rat.mul_equiv_left(z, h)),
+        fn(x, y, z, h) => Rat.Value.sound(Rat.mul_equiv(Rat.equiv_refl(x), h)), a, b);
+
+define Rat.Value.neg(a: Rat.Value): Rat.Value =>
+    Quot.lift(fn(q: Rat) => Rat.Value.ofFraction(Rat.neg(q)), fn(x, y, h) => Rat.Value.sound(Rat.neg_equiv(h)), a);
+
+claim Rat.Value.add_comm(a: Rat.Value, b: Rat.Value): Rat.Value.add(a, b) = Rat.Value.add(b, a) =>
+    Quot.inductionOn2(fn(x: Rat.Value, y: Rat.Value) => Rat.Value.add(x, y) = Rat.Value.add(y, x), a, b,
+        fn(x, y) => congrArg(Rat.Value.ofFraction, Rat.add_comm(x, y)));
+
+claim Rat.Value.mul_comm(a: Rat.Value, b: Rat.Value): Rat.Value.mul(a, b) = Rat.Value.mul(b, a) =>
+    Quot.inductionOn2(fn(x: Rat.Value, y: Rat.Value) => Rat.Value.mul(x, y) = Rat.Value.mul(y, x), a, b,
+        fn(x, y) => congrArg(Rat.Value.ofFraction, Rat.mul_comm(x, y)));
+
+claim Rat.Value.add_assoc(a: Rat.Value, b: Rat.Value, c: Rat.Value):
+    Rat.Value.add(Rat.Value.add(a, b), c) = Rat.Value.add(a, Rat.Value.add(b, c)) =>
+    Quot.inductionOn3(fn(x: Rat.Value, y: Rat.Value, z: Rat.Value) =>
+        Rat.Value.add(Rat.Value.add(x, y), z) = Rat.Value.add(x, Rat.Value.add(y, z)), a, b, c,
+        fn(x, y, z) => congrArg(Rat.Value.ofFraction, Rat.add_assoc(x, y, z)));
+
+claim Rat.Value.mul_assoc(a: Rat.Value, b: Rat.Value, c: Rat.Value):
+    Rat.Value.mul(Rat.Value.mul(a, b), c) = Rat.Value.mul(a, Rat.Value.mul(b, c)) =>
+    Quot.inductionOn3(fn(x: Rat.Value, y: Rat.Value, z: Rat.Value) =>
+        Rat.Value.mul(Rat.Value.mul(x, y), z) = Rat.Value.mul(x, Rat.Value.mul(y, z)), a, b, c,
+        fn(x, y, z) => congrArg(Rat.Value.ofFraction, Rat.mul_assoc(x, y, z)));
+
+claim Rat.Value.add_zero(a: Rat.Value): Rat.Value.add(a, Rat.Value.zero) = a =>
+    Quot.inductionOn(fn(x: Rat.Value) => Rat.Value.add(x, Rat.Value.zero) = x, a,
+        fn(x) => congrArg(Rat.Value.ofFraction, Rat.add_zero(x)));
+
+claim Rat.Value.zero_add(a: Rat.Value): Rat.Value.add(Rat.Value.zero, a) = a =>
+    Eq.trans(Rat.Value.add_comm(Rat.Value.zero, a), Rat.Value.add_zero(a));
+
+claim Rat.Value.mul_one(a: Rat.Value): Rat.Value.mul(a, Rat.Value.one) = a =>
+    Quot.inductionOn(fn(x: Rat.Value) => Rat.Value.mul(x, Rat.Value.one) = x, a,
+        fn(x) => congrArg(Rat.Value.ofFraction, Rat.mul_one(x)));
+
+claim Rat.Value.one_mul(a: Rat.Value): Rat.Value.mul(Rat.Value.one, a) = a =>
+    Eq.trans(Rat.Value.mul_comm(Rat.Value.one, a), Rat.Value.mul_one(a));
+
+claim Rat.Value.add_neg(a: Rat.Value): Rat.Value.add(a, Rat.Value.neg(a)) = Rat.Value.zero =>
+    Quot.inductionOn(fn(x: Rat.Value) => Rat.Value.add(x, Rat.Value.neg(x)) = Rat.Value.zero, a,
+        fn(x) => Rat.Value.sound(Rat.add_neg(x)));
+
+claim Rat.Value.neg_add(a: Rat.Value): Rat.Value.add(Rat.Value.neg(a), a) = Rat.Value.zero =>
+    Eq.trans(Rat.Value.add_comm(Rat.Value.neg(a), a), Rat.Value.add_neg(a));
+
+claim Rat.Value.left_distrib(a: Rat.Value, b: Rat.Value, c: Rat.Value):
+    Rat.Value.mul(a, Rat.Value.add(b, c)) = Rat.Value.add(Rat.Value.mul(a, b), Rat.Value.mul(a, c)) =>
+    Quot.inductionOn3(fn(x: Rat.Value, y: Rat.Value, z: Rat.Value) =>
+        Rat.Value.mul(x, Rat.Value.add(y, z)) = Rat.Value.add(Rat.Value.mul(x, y), Rat.Value.mul(x, z)), a, b, c,
+        fn(x, y, z) => Rat.Value.sound(Rat.left_distrib(x, y, z)));
+
+claim Rat.Value.right_distrib(a: Rat.Value, b: Rat.Value, c: Rat.Value):
+    Rat.Value.mul(Rat.Value.add(a, b), c) = Rat.Value.add(Rat.Value.mul(a, c), Rat.Value.mul(b, c)) =>
+    Quot.inductionOn3(fn(x: Rat.Value, y: Rat.Value, z: Rat.Value) =>
+        Rat.Value.mul(Rat.Value.add(x, y), z) = Rat.Value.add(Rat.Value.mul(x, z), Rat.Value.mul(y, z)), a, b, c,
+        fn(x, y, z) => Rat.Value.sound(Rat.right_distrib(x, y, z)));
+
+claim Rat.Value.ring: Ring(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.zero, Rat.Value.one, Rat.Value.neg) =>
+    Ring.laws(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.zero, Rat.Value.one, Rat.Value.neg,
+        Group.laws(Rat.Value, Rat.Value.add, Rat.Value.zero, Rat.Value.neg,
+            Monoid.laws(Rat.Value, Rat.Value.add, Rat.Value.zero, Rat.Value.add_assoc, Rat.Value.zero_add, Rat.Value.add_zero),
+            Rat.Value.neg_add, Rat.Value.add_neg),
+        Rat.Value.add_comm,
+        Monoid.laws(Rat.Value, Rat.Value.mul, Rat.Value.one, Rat.Value.mul_assoc, Rat.Value.one_mul, Rat.Value.mul_one),
+        Rat.Value.left_distrib, Rat.Value.right_distrib);

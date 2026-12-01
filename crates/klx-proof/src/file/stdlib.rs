@@ -34,4 +34,13 @@ embedded_modules!(
     "relations",
     "groups",
     "extensionality",
+    "quot",
+    "wellfounded",
+    "int_ring",
+    "rat_ring",
+    "rat_metric",
+    "rat_bounds",
+    "rat_value",
+    "real_ring",
+    "real_value",
 );

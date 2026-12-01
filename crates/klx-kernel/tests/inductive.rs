@@ -954,8 +954,8 @@ fn rejects_malformed_inductive_declarations() {
     assert!(kernel.declaration("Bad.mk").is_none());
     assert!(kernel.declaration("Bad.rec").is_none());
 
-    // Functional recursive argument (W-type style): not supported yet.
-    let error = inductive(
+    // A functional recursive argument (W-type style) is strictly positive.
+    inductive(
         &mut kernel,
         "Tree",
         0,
@@ -963,8 +963,7 @@ fn rejects_malformed_inductive_declarations() {
         ty(),
         vec![("Tree.node", arrow(arrow(c("Nat"), c("Tree")), c("Tree")))],
     )
-    .unwrap_err();
-    assert!(reason(&error).contains("functional"), "{error}");
+    .unwrap();
 
     // A constructor must return the family.
     let error = inductive(
@@ -1029,4 +1028,197 @@ fn rejects_malformed_inductive_declarations() {
     .unwrap_err();
     assert!(matches!(error.kind, ErrorKind::DuplicateConstant(_)));
     assert!(kernel.declaration("Twin").is_none());
+}
+
+/// `Tree := leaf | node (Nat → Tree)`: a functional recursive field.
+fn tree(kernel: &mut Kernel) -> Result<(), klx_kernel::Error> {
+    inductive(
+        kernel,
+        "Tree",
+        0,
+        0,
+        ty(),
+        vec![
+            ("Tree.leaf", c("Tree")),
+            ("Tree.node", arrow(arrow(c("Nat"), c("Tree")), c("Tree"))),
+        ],
+    )
+}
+
+#[test]
+fn functional_recursive_fields_get_functional_induction_hypotheses() {
+    let mut kernel = Kernel::new();
+    nat(&mut kernel);
+    tree(&mut kernel).unwrap();
+    let view = kernel.inductive_view("Tree").unwrap();
+    assert_eq!(view.constructors[1].recursive_fields, vec![0]);
+    assert!(view.constructors[1].ih_builders[0].is_some());
+
+    // The minor premise for `node` takes `ih : Π (n : Nat), motive (children n)`.
+    let rec_ty = kernel.declaration("Tree.rec").unwrap().ty;
+    let expected = build(
+        &mut kernel,
+        &pi(
+            "motive",
+            arrow(c("Tree"), sort(Level::Param(0))),
+            arrow(
+                app(v("motive"), [c("Tree.leaf")]),
+                arrow(
+                    pi(
+                        "children",
+                        arrow(c("Nat"), c("Tree")),
+                        arrow(
+                            pi(
+                                "n",
+                                c("Nat"),
+                                app(v("motive"), [app(v("children"), [v("n")])]),
+                            ),
+                            app(v("motive"), [app(c("Tree.node"), [v("children")])]),
+                        ),
+                    ),
+                    pi("t", c("Tree"), app(v("motive"), [v("t")])),
+                ),
+            ),
+        ),
+    );
+    assert!(kernel.definitionally_equal(rec_ty, expected, 1).unwrap());
+
+    // leftDepth (node (λ n, node (λ m, leaf))) ⟶ 2, through the functional hypothesis.
+    let left_depth = |t: E| {
+        app(
+            cl("Tree.rec", vec![one()]),
+            [
+                lam("_", c("Tree"), c("Nat")),
+                c("Nat.zero"),
+                lam(
+                    "children",
+                    arrow(c("Nat"), c("Tree")),
+                    lam(
+                        "ih",
+                        arrow(c("Nat"), c("Nat")),
+                        app(c("Nat.succ"), [app(v("ih"), [c("Nat.zero")])]),
+                    ),
+                ),
+                t,
+            ],
+        )
+    };
+    let deep = app(
+        c("Tree.node"),
+        [lam(
+            "n",
+            c("Nat"),
+            app(c("Tree.node"), [lam("m", c("Nat"), c("Tree.leaf"))]),
+        )],
+    );
+    let (left, right) = (
+        build(&mut kernel, &left_depth(deep)),
+        build(&mut kernel, &numeral(2)),
+    );
+    assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+    let (left, right) = (
+        build(&mut kernel, &left_depth(c("Tree.leaf"))),
+        build(&mut kernel, &numeral(0)),
+    );
+    assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+}
+
+#[test]
+fn rejects_negative_and_nested_functional_occurrences() {
+    let mut kernel = Kernel::new();
+    nat(&mut kernel);
+    let negative = inductive(
+        &mut kernel,
+        "Bad",
+        0,
+        0,
+        ty(),
+        vec![("Bad.mk", arrow(arrow(c("Bad"), c("Nat")), c("Bad")))],
+    );
+    assert!(
+        negative
+            .unwrap_err()
+            .to_string()
+            .contains("strict positivity")
+    );
+    let binder_mentions = inductive(
+        &mut kernel,
+        "Bad2",
+        0,
+        0,
+        ty(),
+        vec![(
+            "Bad2.mk",
+            arrow(arrow(arrow(c("Bad2"), c("Nat")), c("Bad2")), c("Bad2")),
+        )],
+    );
+    assert!(binder_mentions.is_err());
+    assert!(kernel.declaration("Bad").is_none() && kernel.declaration("Bad2").is_none());
+}
+
+#[test]
+fn quotients_reduce_on_quot_mk_and_require_eq() {
+    let mut kernel = Kernel::new();
+    nat(&mut kernel);
+    assert!(
+        kernel.declare_quotient().is_err(),
+        "Quot.lift mentions Eq, which is missing"
+    );
+    assert!(kernel.declaration("Quot").is_none());
+    eq(&mut kernel);
+    kernel.declare_quotient().unwrap();
+    assert!(kernel.declare_quotient().is_err(), "declared twice");
+    assert_eq!(
+        kernel.declaration("Quot.lift").unwrap().kind,
+        DeclKind::Quotient
+    );
+
+    let quot = |r: E| app(cl("Quot", vec![one()]), [c("Nat"), r]);
+    let mk = |a: E| app(cl("Quot.mk", vec![one()]), [c("Nat"), c("r"), a]);
+    for (name, ty) in [
+        ("r", arrow(c("Nat"), arrow(c("Nat"), prop()))),
+        ("f", arrow(c("Nat"), c("Nat"))),
+        (
+            "h",
+            pi(
+                "a",
+                c("Nat"),
+                pi(
+                    "b",
+                    c("Nat"),
+                    arrow(
+                        app(c("r"), [v("a"), v("b")]),
+                        eq_nat(app(c("f"), [v("a")]), app(c("f"), [v("b")])),
+                    ),
+                ),
+            ),
+        ),
+        ("a", c("Nat")),
+        ("B", arrow(quot(c("r")), prop())),
+        ("p", pi("x", c("Nat"), app(c("B"), [mk(v("x"))]))),
+    ] {
+        let ty = build(&mut kernel, &ty);
+        kernel.declare_axiom(name, 0, ty).unwrap();
+    }
+    let lifted = app(
+        cl("Quot.lift", vec![one(), one()]),
+        [c("Nat"), c("r"), c("Nat"), c("f"), c("h"), mk(c("a"))],
+    );
+    let (left, right) = (
+        build(&mut kernel, &lifted),
+        build(&mut kernel, &app(c("f"), [c("a")])),
+    );
+    assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+
+    let induction = app(
+        cl("Quot.ind", vec![one()]),
+        [c("Nat"), c("r"), c("B"), c("p"), mk(c("a"))],
+    );
+    let (left, right) = (
+        build(&mut kernel, &induction),
+        build(&mut kernel, &app(c("p"), [c("a")])),
+    );
+    assert!(kernel.definitionally_equal(left, right, 0).unwrap());
+    // The quotient constants are not axioms.
+    assert!(kernel.axioms_of("Quot.lift").unwrap().is_empty());
 }

@@ -1,0 +1,232 @@
+import "std:real";
+import "std:rat_bounds";
+import "std:relations";
+
+// Algebra of Real expressions, through their approximation sequences.
+// `Real.ApproxEq(a, b)` says that `a` and `b` have the same rational approximant
+// at every index, including the numerator and denominator of each fraction.
+define Real.ApproxEq(a: Real, b: Real): Prop => given(n: Nat) -> Real.approx(a, n) = Real.approx(b, n);
+
+claim Real.approx_ofRat(q: Rat, n: Nat): Real.approx(Real.ofRat(q), n) = q => Eq.refl(q);
+claim Real.approx_add(a: Real, b: Real, n: Nat): Real.approx(Real.add(a, b), n) = Rat.add(Real.approx(a, n), Real.approx(b, n)) =>
+    Eq.refl(Rat.add(Real.approx(a, n), Real.approx(b, n)));
+claim Real.approx_mul(a: Real, b: Real, n: Nat): Real.approx(Real.mul(a, b), n) = Rat.mul(Real.approx(a, n), Real.approx(b, n)) =>
+    Eq.refl(Rat.mul(Real.approx(a, n), Real.approx(b, n)));
+claim Real.approx_neg(a: Real, n: Nat): Real.approx(Real.neg(a), n) = Rat.neg(Real.approx(a, n)) =>
+    Eq.refl(Rat.neg(Real.approx(a, n)));
+
+// ApproxEq is an equivalence.
+claim Real.approxEq_refl(a: Real): Real.ApproxEq(a, a) => fn(n) => Eq.refl(Real.approx(a, n));
+claim Real.approxEq_symm(implicit a: Real, implicit b: Real, h: Real.ApproxEq(a, b)): Real.ApproxEq(b, a) =>
+    fn(n) => Eq.symm(h(n));
+claim Real.approxEq_trans(implicit a: Real, implicit b: Real, implicit c: Real, h: Real.ApproxEq(a, b),
+    k: Real.ApproxEq(b, c)): Real.ApproxEq(a, c) => fn(n) => Eq.trans(h(n), k(n));
+
+// ...and a congruence for the operations.
+claim Real.approxEq_add(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.ApproxEq(a, b), k: Real.ApproxEq(c, d)): Real.ApproxEq(Real.add(a, c), Real.add(b, d)) =>
+    fn(n) => Eq.trans(congrArg(fn(x) => Rat.add(x, Real.approx(c, n)), h(n)), congrArg(fn(y) => Rat.add(Real.approx(b, n), y), k(n)));
+claim Real.approxEq_mul(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.ApproxEq(a, b), k: Real.ApproxEq(c, d)): Real.ApproxEq(Real.mul(a, c), Real.mul(b, d)) =>
+    fn(n) => Eq.trans(congrArg(fn(x) => Rat.mul(x, Real.approx(c, n)), h(n)), congrArg(fn(y) => Rat.mul(Real.approx(b, n), y), k(n)));
+claim Real.approxEq_neg(implicit a: Real, implicit b: Real, h: Real.ApproxEq(a, b)): Real.ApproxEq(Real.neg(a), Real.neg(b)) =>
+    fn(n) => congrArg(Rat.neg, h(n));
+
+// Commutative monoid laws for + and ×.
+claim Real.add_comm(a: Real, b: Real): Real.ApproxEq(Real.add(a, b), Real.add(b, a)) =>
+    fn(n) => Rat.add_comm(Real.approx(a, n), Real.approx(b, n));
+claim Real.add_assoc(a: Real, b: Real, c: Real): Real.ApproxEq(Real.add(Real.add(a, b), c), Real.add(a, Real.add(b, c))) =>
+    fn(n) => Rat.add_assoc(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n));
+claim Real.add_zero(a: Real): Real.ApproxEq(Real.add(a, Real.zero), a) => fn(n) => Rat.add_zero(Real.approx(a, n));
+claim Real.zero_add(a: Real): Real.ApproxEq(Real.add(Real.zero, a), a) => fn(n) => Rat.zero_add(Real.approx(a, n));
+claim Real.mul_comm(a: Real, b: Real): Real.ApproxEq(Real.mul(a, b), Real.mul(b, a)) =>
+    fn(n) => Rat.mul_comm(Real.approx(a, n), Real.approx(b, n));
+claim Real.mul_assoc(a: Real, b: Real, c: Real): Real.ApproxEq(Real.mul(Real.mul(a, b), c), Real.mul(a, Real.mul(b, c))) =>
+    fn(n) => Rat.mul_assoc(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n));
+claim Real.mul_one(a: Real): Real.ApproxEq(Real.mul(a, Real.one), a) => fn(n) => Rat.mul_one(Real.approx(a, n));
+claim Real.one_mul(a: Real): Real.ApproxEq(Real.mul(Real.one, a), a) => fn(n) => Rat.one_mul(Real.approx(a, n));
+
+// The approximants of `a - a` are equivalent to zero at every index.
+claim Real.sub_self_approx(a: Real, n: Nat): Rat.Equiv(Real.approx(Real.sub(a, a), n), Rat.zero) =>
+    Rat.add_neg(Real.approx(a, n));
+
+// Pointwise agreement uses rational values, so fractions may have different denominators.
+define Real.PointwiseEquiv(a: Real, b: Real): Prop =>
+    given(n: Nat) -> Rat.Equiv(Real.approx(a, n), Real.approx(b, n));
+
+claim Real.pointwise_refl(a: Real): Real.PointwiseEquiv(a, a) => fn(n) => Rat.equiv_refl(Real.approx(a, n));
+claim Real.pointwise_symm(implicit a: Real, implicit b: Real, h: Real.PointwiseEquiv(a, b)):
+    Real.PointwiseEquiv(b, a) => fn(n) => Rat.equiv_symm(h(n));
+claim Real.pointwise_trans(implicit a: Real, implicit b: Real, implicit c: Real,
+    h: Real.PointwiseEquiv(a, b), k: Real.PointwiseEquiv(b, c)): Real.PointwiseEquiv(a, c) =>
+    fn(n) => Rat.equiv_trans(h(n), k(n));
+
+claim Real.pointwise_of_approxEq(implicit a: Real, implicit b: Real, h: Real.ApproxEq(a, b)):
+    Real.PointwiseEquiv(a, b) => fn(n) => Rat.equiv_of_eq(h(n));
+
+claim Real.pointwise_add(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.PointwiseEquiv(a, b), k: Real.PointwiseEquiv(c, d)): Real.PointwiseEquiv(Real.add(a, c), Real.add(b, d)) =>
+    fn(n) => Rat.add_equiv(h(n), k(n));
+claim Real.pointwise_mul(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.PointwiseEquiv(a, b), k: Real.PointwiseEquiv(c, d)): Real.PointwiseEquiv(Real.mul(a, c), Real.mul(b, d)) =>
+    fn(n) => Rat.mul_equiv(h(n), k(n));
+claim Real.pointwise_neg(implicit a: Real, implicit b: Real, h: Real.PointwiseEquiv(a, b)):
+    Real.PointwiseEquiv(Real.neg(a), Real.neg(b)) => fn(n) => Rat.neg_equiv(h(n));
+
+claim Real.left_distrib(a: Real, b: Real, c: Real):
+    Real.PointwiseEquiv(Real.mul(a, Real.add(b, c)), Real.add(Real.mul(a, b), Real.mul(a, c))) =>
+    fn(n) => Rat.left_distrib(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n));
+claim Real.right_distrib(a: Real, b: Real, c: Real):
+    Real.PointwiseEquiv(Real.mul(Real.add(a, b), c), Real.add(Real.mul(a, c), Real.mul(b, c))) =>
+    fn(n) => Rat.right_distrib(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n));
+
+claim Real.equiv_of_pointwise(implicit a: Real, implicit b: Real, h: Real.PointwiseEquiv(a, b)): Real.Equiv(a, b) =>
+    fn(eps, positive) => Exists.intro(Nat, fn(bound) => given(n: Nat) -> Nat.Le(bound, n) ->
+        Rat.Lt(Rat.distance(Real.approx(a, n), Real.approx(b, n)), eps), Nat.zero,
+        fn(n, after) => Rat.distance_lt_of_equiv(h(n), positive));
+
+claim Real.equiv_of_approxEq(implicit a: Real, implicit b: Real, h: Real.ApproxEq(a, b)): Real.Equiv(a, b) =>
+    Real.equiv_of_pointwise(Real.pointwise_of_approxEq(h));
+claim Real.equiv_refl(a: Real): Real.Equiv(a, a) => Real.equiv_of_pointwise(Real.pointwise_refl(a));
+claim Real.equiv_symm(implicit a: Real, implicit b: Real, h: Real.Equiv(a, b)): Real.Equiv(b, a) =>
+    fn(eps, positive) => Exists.elim(h(eps, positive), fn(bound, near) =>
+        Exists.intro(Nat, fn(k) => given(n: Nat) -> Nat.Le(k, n) ->
+            Rat.Lt(Rat.distance(Real.approx(b, n), Real.approx(a, n)), eps), bound,
+            fn(n, after) => Eq.rec(near(n, after), Rat.distance_comm(Real.approx(a, n), Real.approx(b, n)))));
+
+claim Real.equiv_trans(implicit a: Real, implicit b: Real, implicit c: Real,
+    h: Real.Equiv(a, b), k: Real.Equiv(b, c)): Real.Equiv(a, c) =>
+    fn(eps, positive) => Exists.elim(h(Rat.half(eps), Rat.half_positive(positive)), fn(i, ab) =>
+        Exists.elim(k(Rat.half(eps), Rat.half_positive(positive)), fn(j, bc) =>
+            Exists.intro(Nat, fn(bound) => given(n: Nat) -> Nat.Le(bound, n) ->
+                Rat.Lt(Rat.distance(Real.approx(a, n), Real.approx(c, n)), eps), Nat.max(i, j),
+                fn(n, after) => Rat.distance_lt_trans_half(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n), eps, positive,
+                    ab(n, Nat.le_trans(Nat.le_max_left(i, j), after)), bc(n, Nat.le_trans(Nat.le_max_right(i, j), after))))));
+
+claim Real.equivalence: Equivalence(Real, Real.Equiv) =>
+    Equivalence.mk(Real, Real.Equiv, Real.equiv_refl, fn(a, b, h) => Real.equiv_symm(h), fn(a, b, c, h, k) => Real.equiv_trans(h, k));
+
+claim Real.equiv_add(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.Equiv(a, b), k: Real.Equiv(c, d)): Real.Equiv(Real.add(a, c), Real.add(b, d)) =>
+    fn(eps, positive) => Exists.elim(h(Rat.half(eps), Rat.half_positive(positive)), fn(i, ab) =>
+        Exists.elim(k(Rat.half(eps), Rat.half_positive(positive)), fn(j, cd) =>
+            Exists.intro(Nat, fn(bound) => given(n: Nat) -> Nat.Le(bound, n) -> Rat.Lt(
+                Rat.distance(Real.approx(Real.add(a, c), n), Real.approx(Real.add(b, d), n)), eps), Nat.max(i, j),
+                fn(n, after) => Rat.distance_add_lt(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n), Real.approx(d, n), eps, positive,
+                    ab(n, Nat.le_trans(Nat.le_max_left(i, j), after)), cd(n, Nat.le_trans(Nat.le_max_right(i, j), after))))));
+
+claim Real.equiv_neg(implicit a: Real, implicit b: Real, h: Real.Equiv(a, b)): Real.Equiv(Real.neg(a), Real.neg(b)) =>
+    fn(eps, positive) => Exists.elim(h(eps, positive), fn(bound, near) =>
+        Exists.intro(Nat, fn(k) => given(n: Nat) -> Nat.Le(k, n) ->
+            Rat.Lt(Rat.distance(Real.approx(Real.neg(a), n), Real.approx(Real.neg(b), n)), eps), bound,
+            fn(n, after) => Rat.distance_neg_lt(Real.approx(a, n), Real.approx(b, n), eps, near(n, after))));
+
+claim Real.ofRat_equiv(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Real.Equiv(Real.ofRat(a), Real.ofRat(b)) =>
+    Real.equiv_of_pointwise(fn(n) => h);
+claim Real.sub_self(a: Real): Real.Equiv(Real.sub(a, a), Real.zero) => Real.equiv_of_pointwise(fn(n) => Real.sub_self_approx(a, n));
+
+claim Real.Cauchy.neg(implicit sequence: Nat -> Rat, implicit modulus: Rat -> Nat, h: Real.Cauchy(sequence, modulus)):
+    Real.Cauchy(fn(n) => Rat.neg(sequence(n)), modulus) =>
+    fn(eps, positive, i, j, hi, hj) => Rat.distance_neg_lt(sequence(i), sequence(j), eps, h(eps, positive, i, j, hi, hj));
+
+claim Real.Cauchy.add(implicit a: Nat -> Rat, implicit b: Nat -> Rat, implicit boundA: Rat -> Nat, implicit boundB: Rat -> Nat,
+    ha: Real.Cauchy(a, boundA), hb: Real.Cauchy(b, boundB)):
+    Real.Cauchy(fn(n) => Rat.add(a(n), b(n)), fn(eps) => Nat.max(boundA(Rat.half(eps)), boundB(Rat.half(eps)))) =>
+    fn(eps, positive, i, j, hi, hj) => Rat.distance_add_lt(a(i), a(j), b(i), b(j), eps, positive,
+        ha(Rat.half(eps), Rat.half_positive(positive), i, j,
+            Nat.le_trans(Nat.le_max_left(boundA(Rat.half(eps)), boundB(Rat.half(eps))), hi),
+            Nat.le_trans(Nat.le_max_left(boundA(Rat.half(eps)), boundB(Rat.half(eps))), hj)),
+        hb(Rat.half(eps), Rat.half_positive(positive), i, j,
+            Nat.le_trans(Nat.le_max_right(boundA(Rat.half(eps)), boundB(Rat.half(eps))), hi),
+            Nat.le_trans(Nat.le_max_right(boundA(Rat.half(eps)), boundB(Rat.half(eps))), hj)));
+
+claim Real.Cauchy.eventuallyBounded(implicit sequence: Nat -> Rat, implicit modulus: Rat -> Nat, h: Real.Cauchy(sequence, modulus)):
+    Rat.EventuallyBounded(sequence) =>
+    Exists.intro(Nat, _, Nat.succ(Int.abs(Rat.num(sequence(modulus(Rat.one))))),
+        Exists.intro(Nat, _, modulus(Rat.one), fn(n, after) => Rat.bounded_of_near_one(sequence(n), sequence(modulus(Rat.one)),
+            h(Rat.one, Eq.refl(Bool.false), n, modulus(Rat.one), after, Nat.le_refl(modulus(Rat.one))))));
+
+claim Real.approximants_bounded(r: Real): Rat.EventuallyBounded(Real.approximants(r)) =>
+    Real.rec(fn(q) => Rat.eventuallyBounded_const(q), fn(sequence, modulus, cert) => Real.Cauchy.eventuallyBounded(cert),
+        fn(a, b, ha, hb) => Rat.eventuallyBounded_binary(Rat.add, add, Rat.bounded_add, ha, hb),
+        fn(a, b, ha, hb) => Rat.eventuallyBounded_binary(Rat.mul, Nat.mul, Rat.bounded_mul, ha, hb),
+        fn(a, ha) => Rat.eventuallyBounded_neg(ha), r);
+
+claim Real.equiv_mul_right(implicit a: Real, implicit b: Real, c: Real, h: Real.Equiv(a, b)):
+    Real.Equiv(Real.mul(a, c), Real.mul(b, c)) =>
+    fn(eps, positive) => Exists.elim(Real.approximants_bounded(c), fn(bound, tail) => Exists.elim(tail, fn(start, bounded) =>
+        Exists.elim(h(Rat.shrink(eps, bound), Rat.shrink_positive(bound, positive)), fn(i, near) =>
+            Exists.intro(Nat, fn(j) => given(n: Nat) -> Nat.Le(j, n) ->
+                Rat.Lt(Rat.distance(Real.approx(Real.mul(a, c), n), Real.approx(Real.mul(b, c), n)), eps), Nat.max(start, i),
+                fn(n, after) => Rat.distance_mul_right_lt(Real.approx(a, n), Real.approx(b, n), Real.approx(c, n), eps, bound, positive,
+                    Nat.le_trans(bounded(n, Nat.le_trans(Nat.le_max_left(start, i), after)),
+                        Nat.mul_le_mul_right(Nat.le_step(Nat.le_refl(bound)), Rat.den(Real.approx(c, n)))),
+                    near(n, Nat.le_trans(Nat.le_max_right(start, i), after)))))));
+
+claim Real.equiv_mul(implicit a: Real, implicit b: Real, implicit c: Real, implicit d: Real,
+    h: Real.Equiv(a, b), k: Real.Equiv(c, d)): Real.Equiv(Real.mul(a, c), Real.mul(b, d)) =>
+    Real.equiv_trans(Real.equiv_mul_right(c, h), Real.equiv_trans(Real.equiv_of_approxEq(Real.mul_comm(b, c)),
+        Real.equiv_trans(Real.equiv_mul_right(b, k), Real.equiv_of_approxEq(Real.mul_comm(d, b)))));
+
+define Real.Cauchy.bound(sequence: Nat -> Rat, modulus: Rat -> Nat): Nat => Int.abs(Rat.num(sequence(modulus(Rat.one))));
+
+claim Real.Cauchy.bounded_at(implicit sequence: Nat -> Rat, implicit modulus: Rat -> Nat, h: Real.Cauchy(sequence, modulus),
+    n: Nat, after: Nat.Le(modulus(Rat.one), n)): Rat.Bounded(sequence(n), Nat.succ(Real.Cauchy.bound(sequence, modulus))) =>
+    Rat.bounded_of_near_one(sequence(n), sequence(modulus(Rat.one)),
+        h(Rat.one, Eq.refl(Bool.false), n, modulus(Rat.one), after, Nat.le_refl(modulus(Rat.one))));
+
+define Real.Cauchy.productPrecision(other: Nat -> Rat, modulus: Rat -> Nat, eps: Rat): Rat =>
+    Rat.shrink(Rat.half(eps), Real.Cauchy.bound(other, modulus));
+
+define Real.Cauchy.productSide(modulus: Rat -> Nat, other: Nat -> Rat, otherModulus: Rat -> Nat, eps: Rat): Nat =>
+    Nat.max(modulus(Rat.one), modulus(Real.Cauchy.productPrecision(other, otherModulus, eps)));
+
+define Real.Cauchy.mulModulus(a: Nat -> Rat, b: Nat -> Rat, ma: Rat -> Nat, mb: Rat -> Nat): Rat -> Nat =>
+    fn(eps) => Nat.max(Real.Cauchy.productSide(ma, b, mb, eps), Real.Cauchy.productSide(mb, a, ma, eps));
+
+claim Real.Cauchy.mul(implicit a: Nat -> Rat, implicit b: Nat -> Rat, implicit ma: Rat -> Nat, implicit mb: Rat -> Nat,
+    ha: Real.Cauchy(a, ma), hb: Real.Cauchy(b, mb)):
+    Real.Cauchy(fn(n) => Rat.mul(a(n), b(n)), Real.Cauchy.mulModulus(a, b, ma, mb)) {
+    take eps, pos, i, j, hi, hj;
+    derive ali: Nat.Le(Real.Cauchy.productSide(ma, b, mb, eps), i) => Nat.le_trans(Nat.le_max_left(_, _), hi);
+    derive alj: Nat.Le(Real.Cauchy.productSide(ma, b, mb, eps), j) => Nat.le_trans(Nat.le_max_left(_, _), hj);
+    derive bri: Nat.Le(Real.Cauchy.productSide(mb, a, ma, eps), i) => Nat.le_trans(Nat.le_max_right(_, _), hi);
+    derive brj: Nat.Le(Real.Cauchy.productSide(mb, a, ma, eps), j) => Nat.le_trans(Nat.le_max_right(_, _), hj);
+    derive ai_near_aj: Rat.Lt(Rat.distance(a(i), a(j)), Real.Cauchy.productPrecision(b, mb, eps)) =>
+        ha(Real.Cauchy.productPrecision(b, mb, eps), Rat.shrink_positive(Real.Cauchy.bound(b, mb), Rat.half_positive(pos)), i, j,
+            Nat.le_trans(Nat.le_max_right(_, _), ali), Nat.le_trans(Nat.le_max_right(_, _), alj));
+    derive bi_near_bj: Rat.Lt(Rat.distance(b(i), b(j)), Real.Cauchy.productPrecision(a, ma, eps)) =>
+        hb(Real.Cauchy.productPrecision(a, ma, eps), Rat.shrink_positive(Real.Cauchy.bound(a, ma), Rat.half_positive(pos)), i, j,
+            Nat.le_trans(Nat.le_max_right(_, _), bri), Nat.le_trans(Nat.le_max_right(_, _), brj));
+    conclude Rat.distance_lt_trans_half(Rat.mul(a(i), b(i)), Rat.mul(a(j), b(i)), Rat.mul(a(j), b(j)), eps, pos,
+        Rat.distance_mul_right_lt(a(i), a(j), b(i), Rat.half(eps), Real.Cauchy.bound(b, mb), Rat.half_positive(pos),
+            Real.Cauchy.bounded_at(hb, i, Nat.le_trans(Nat.le_max_left(_, _), bri)), ai_near_aj),
+        Rat.distance_mul_left_lt(b(i), b(j), a(j), Rat.half(eps), Real.Cauchy.bound(a, ma), Rat.half_positive(pos),
+            Real.Cauchy.bounded_at(ha, j, Nat.le_trans(Nat.le_max_left(_, _), alj)), bi_near_bj));
+}
+
+define Real.modulus(r: Real): Rat -> Nat =>
+    Real.rec(fn(q) => fn(eps) => Nat.zero, fn(sequence, modulus, cert) => modulus,
+        fn(a, b, ma, mb) => fn(eps) => Nat.max(ma(Rat.half(eps)), mb(Rat.half(eps))),
+        fn(a, b, ma, mb) => Real.Cauchy.mulModulus(Real.approximants(a), Real.approximants(b), ma, mb),
+        fn(a, ma) => ma, r);
+
+define Real.HasCauchyApproximants(r: Real): Prop => Real.Cauchy(Real.approximants(r), Real.modulus(r));
+
+claim Real.cauchy_rational(q: Rat): Real.HasCauchyApproximants(Real.rational(q)) =>
+    fn(eps, pos, i, j, hi, hj) => Rat.distance_lt_of_equiv(Rat.equiv_refl(q), pos);
+
+claim Real.cauchy_sum(a: Real, b: Real, ha: Real.HasCauchyApproximants(a), hb: Real.HasCauchyApproximants(b)):
+    Real.HasCauchyApproximants(Real.sum(a, b)) =>
+    explicit Real.Cauchy.add(Real.approximants(a), Real.approximants(b), Real.modulus(a), Real.modulus(b), ha, hb);
+
+claim Real.cauchy_product(a: Real, b: Real, ha: Real.HasCauchyApproximants(a), hb: Real.HasCauchyApproximants(b)):
+    Real.HasCauchyApproximants(Real.product(a, b)) =>
+    explicit Real.Cauchy.mul(Real.approximants(a), Real.approximants(b), Real.modulus(a), Real.modulus(b), ha, hb);
+
+claim Real.cauchy_opposite(a: Real, h: Real.HasCauchyApproximants(a)): Real.HasCauchyApproximants(Real.opposite(a)) =>
+    explicit Real.Cauchy.neg(Real.approximants(a), Real.modulus(a), h);
+
+claim Real.approximants_cauchy(r: Real): Real.HasCauchyApproximants(r) =>
+    explicit Real.rec(Real.HasCauchyApproximants, Real.cauchy_rational, fn(sequence, modulus, certificate) => certificate,
+        Real.cauchy_sum, Real.cauchy_product, Real.cauchy_opposite, r);

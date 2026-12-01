@@ -1,0 +1,63 @@
+import "std:logic";
+
+// Quotient types, built into the kernel as in Lean:
+//   Quot(r)                              the type of `r`-classes (A implicit)
+//   Quot.mk(r, a)                        the class of `a`
+//   Quot.lift(f, h, q)                   `f` on classes, given `h: r(a, b) -> f(a) = f(b)`
+//   Quot.ind(p, q)                       induction: a property of every `Quot.mk(r, a)` holds for every class
+// with `Quot.lift(f, h, Quot.mk(r, a))` reducing to `f(a)`.
+primitive Quot;
+
+// The one axiom of quotients: related elements have equal classes.
+assume Quot.sound levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, implicit a: A, implicit b: A,
+    h: r(a, b)): Quot.mk(r, a) = Quot.mk(r, b);
+
+claim Quot.lift_mk levels(u, v)(implicit A: Sort[u], implicit r: A -> A -> Prop, implicit B: Sort[v], f: A -> B,
+    h: given(a: A, b: A) -> r(a, b) -> f(a) = f(b), a: A): Quot.lift(f, h, Quot.mk(r, a)) = f(a) => Eq.refl(f(a));
+
+// `Quot.ind` with its motive as an explicit argument, for when it cannot be inferred.
+claim Quot.inductionOn levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, P: Quot(r) -> Prop,
+    q: Quot(r), h: given(a: A) -> P(Quot.mk(r, a))): P(q) => explicit Quot.ind(A, r, P, h, q);
+
+claim Quot.exists_rep levels(u)(implicit A: Type[u], implicit r: A -> A -> Prop, q: Quot(r)):
+    Exists(A, fn(a) => Quot.mk(r, a) = q) =>
+    Quot.inductionOn(fn(x: Quot(r)) => Exists(A, fn(a) => Quot.mk(r, a) = x), q,
+        fn(a) => Exists.intro(A, fn(b) => Quot.mk(r, b) = Quot.mk(r, a), a, Eq.refl(Quot.mk(r, a))));
+
+// Function extensionality, proved from `Quot.sound` as in Lean.
+define Function.Pointwise levels(u, v)(implicit A: Sort[u], implicit B: A -> Sort[v],
+    f: given(x: A) -> B(x), g: given(x: A) -> B(x)): Prop => given(x: A) -> f(x) = g(x);
+
+// Evaluation at `x`, on classes of pointwise-equal functions.
+define Function.extfunApp levels(u, v)(implicit A: Sort[u], implicit B: A -> Sort[v],
+    q: Quot(fn(f: given(x: A) -> B(x), g: given(x: A) -> B(x)) => Function.Pointwise(f, g)), x: A): B(x) =>
+    Quot.lift(fn(f: given(y: A) -> B(y)) => f(x), fn(f, g, h: Function.Pointwise(f, g)) => h(x), q);
+
+// `extfunApp(Quot.mk(_, f))` reduces to `fn(x) => f(x)`, which is `f` by η.
+claim funext levels(u, v)(implicit A: Sort[u], implicit B: A -> Sort[v], implicit f: given(x: A) -> B(x),
+    implicit g: given(x: A) -> B(x), h: given(x: A) -> f(x) = g(x)): f = g =>
+    congrArg(Function.extfunApp,
+        explicit Quot.sound(given(x: A) -> B(x),
+            fn(f1: given(x: A) -> B(x), g1: given(x: A) -> B(x)) => Function.Pointwise(f1, g1), f, g, h));
+
+define Quot.lift2 levels(u, v, w)(implicit A: Sort[u], implicit B: Sort[v], implicit C: Sort[w],
+    implicit r: A -> A -> Prop, implicit s: B -> B -> Prop, f: A -> B -> C,
+    left: given(a: A, b: A, c: B) -> r(a, b) -> f(a, c) = f(b, c),
+    right: given(a: A, b: B, c: B) -> s(b, c) -> f(a, b) = f(a, c), x: Quot(r), y: Quot(s)): C =>
+    Quot.lift(fn(a) => Quot.lift(fn(b) => f(a, b), right(a), y),
+        fn(a, b, h) => Quot.inductionOn(
+            fn(q: Quot(s)) => Quot.lift(fn(c) => f(a, c), right(a), q) = Quot.lift(fn(c) => f(b, c), right(b), q),
+            y, fn(c) => left(a, b, c, h)), x);
+
+claim Quot.inductionOn2 levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit r: A -> A -> Prop,
+    implicit s: B -> B -> Prop, P: Quot(r) -> Quot(s) -> Prop, x: Quot(r), y: Quot(s),
+    h: given(a: A, b: B) -> P(Quot.mk(r, a), Quot.mk(s, b))): P(x, y) =>
+    Quot.inductionOn(fn(q: Quot(r)) => P(q, y), x,
+        fn(a) => Quot.inductionOn(P(Quot.mk(r, a)), y, h(a)));
+
+claim Quot.inductionOn3 levels(u, v, w)(implicit A: Sort[u], implicit B: Sort[v], implicit C: Sort[w],
+    implicit r: A -> A -> Prop, implicit s: B -> B -> Prop, implicit t: C -> C -> Prop,
+    P: Quot(r) -> Quot(s) -> Quot(t) -> Prop, x: Quot(r), y: Quot(s), z: Quot(t),
+    h: given(a: A, b: B, c: C) -> P(Quot.mk(r, a), Quot.mk(s, b), Quot.mk(t, c))): P(x, y, z) =>
+    Quot.inductionOn2(fn(q: Quot(r), p: Quot(s)) => P(q, p, z), x, y,
+        fn(a, b) => Quot.inductionOn(P(Quot.mk(r, a), Quot.mk(s, b)), z, h(a, b)));

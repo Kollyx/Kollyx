@@ -811,7 +811,7 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
         assert!(stdout.lines().any(|line| line.contains(name)), "{name}: {stdout}");
     }
 
-    // Extensionality and choice are axioms, reported wherever they are used.
+    // propext, Quot.sound and choice are axioms, reported wherever they are used.
     fs::write(
         &entry,
         "import \"std:extensionality\";\n\
@@ -825,9 +825,54 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
-    assert!(line("sets_equal").contains("funext") && line("sets_equal").contains("propext"), "{stdout}");
+    assert!(line("sets_equal").contains("propext"), "{stdout}");
     assert!(line(" pick ").contains("Classical.choice"), "{stdout}");
     assert!(line("pointwise").contains("(no axioms)"), "{stdout}");
+    // `funext` is a theorem of `std:quot`, so it depends on `Quot.sound`, not on an axiom of its own.
+    assert!(line("sets_equal").contains("Quot.sound") && !line("sets_equal").contains("funext"), "{stdout}");
+
+    // Well-founded induction, quotients, and the ring laws of Int, Rat and Real.
+    fs::write(
+        &entry,
+        "import \"std:wellfounded\";\n\
+        import \"std:quot\";\n\
+        import \"std:rat_value\";\n\
+        import \"std:real_value\";\n\
+        claim nat_wf: WellFounded(Nat, Nat.Lt) => Nat.lt_wf;\n\
+        claim int_ring: Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg) => Int.ring;\n\
+        claim distrib(a: Int, b: Int, c: Int): Int.mul(a, Int.add(b, c)) = Int.add(Int.mul(a, b), Int.mul(a, c)) =>\n\
+            Int.left_distrib(a, b, c);\n\
+        claim rat_sum(a: Rat, b: Rat, c: Rat): Rat.add(Rat.add(a, b), c) = Rat.add(a, Rat.add(b, c)) =>\n\
+            Rat.add_assoc(a, b, c);\n\
+        claim rat_equiv(a: Rat, b: Rat, c: Rat, h: Rat.Equiv(a, b), k: Rat.Equiv(b, c)): Rat.Equiv(a, c) =>\n\
+            Rat.equiv_trans(h, k);\n\
+        claim real_comm(a: Real, b: Real): Real.ApproxEq(Real.mul(a, b), Real.mul(b, a)) => Real.mul_comm(a, b);\n\
+        claim real_equiv: Equivalence(Real, Real.Equiv) => Real.equivalence;\n\
+        claim real_cauchy(x: Real): Real.Cauchy(Real.approximants(x), Real.modulus(x)) => Real.approximants_cauchy(x);\n\
+        claim rat_value_ring: Ring(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.zero, Rat.Value.one, Rat.Value.neg) => Rat.Value.ring;\n\
+        claim real_value_ring: Ring(Real.Value, Real.Value.add, Real.Value.mul, Real.Value.zero, Real.Value.one, Real.Value.neg) => Real.Value.ring;\n\
+        define half: Rat => Rat.fraction(Int.one, Nat.one);\n\
+        claim halves: Rat.Value.add(Rat.Value.ofFraction(half), Rat.Value.ofFraction(half)) = Rat.Value.one {\n\
+            use Rat.Value.sound;\n\
+            reflexive;\n\
+        }\n\
+        define classes: Type => Quot(fn(a: Nat, b: Nat) => a = b);\n\
+        claim lifted: Quot.lift(fn(n: Nat) => n, fn(a, b, h: a = b) => h, Quot.mk(fn(a: Nat, b: Nat) => a = b, Nat.two)) = Nat.two {\n\
+            reflexive;\n\
+        }\n",
+    )
+    .unwrap();
+    let out = prove();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
+    for name in ["nat_wf", "int_ring", "distrib", "rat_sum", "rat_equiv", "real_comm", "real_equiv", "real_cauchy", "lifted"] {
+        assert!(line(name).contains("(no axioms)"), "{name}: {stdout}");
+    }
+    for name in ["rat_value_ring", "real_value_ring", "halves"] {
+        assert!(line(name).contains("(axioms: Quot.sound)"), "{name}: {stdout}");
+    }
+    assert!(line("primitive Quot").contains("(no axioms)"), "{stdout}");
     let _ = fs::remove_dir_all(&tmp);
 }
 

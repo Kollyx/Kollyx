@@ -27,9 +27,11 @@ Fractions are **not reduced**: `1/2` and `2/4` are different values. Compare rat
 define Rat.Equiv(a: Rat, b: Rat): Prop => Rat.scaled(a, b) = Rat.scaled(b, a);
 ```
 
-`Rat.Equiv(a, b)` holds when `num(a) · den(b) = num(b) · den(a)`. The arithmetic operations respect it, but that fact is not proved in this release.
+`Rat.Equiv(a, b)` holds when `num(a) · den(b) = num(b) · den(a)`.
 
 ## Construction and access
+
+In `std:rat_ring`, `Rat.add_equiv`, `Rat.mul_equiv`, and `Rat.neg_equiv` prove congruence for `Rat.Equiv`. The inverse and distributive laws also use `Rat.Equiv`. These proofs use no axioms.
 
 | Name | Meaning |
 | --- | --- |
@@ -67,6 +69,25 @@ Division returns an `Option` because the type does not exclude a zero divisor. P
 | `Rat.equiv_refl(a)` | `Rat.Equiv(a, a)`. |
 
 Denominators are positive, so cross multiplication preserves the order and the comparisons are correct without normalizing first.
+
+## Rational values
+
+`std:rat_value` provides `Rat.Value`, the quotient of fractions by `Rat.Equiv`. `Rat.Value.ofFraction(q)` embeds a fraction and `Rat.Value.sound` turns a proof of rational equivalence into an equation. `Rat.Value.ring` assembles the laws for `Rat.Value.add`, `Rat.Value.mul`, `Rat.Value.neg`, `Rat.Value.zero`, and `Rat.Value.one`. Quotient arithmetic uses `Quot.sound`. Reciprocal and division are available on fractions through `Rat.reciprocal` and `Rat.div`.
+
+```kxp
+import "std:rat_value";
+
+define half: Rat => Rat.fraction(Int.one, Nat.one);
+
+claim halves: Rat.Value.add(Rat.Value.ofFraction(half), Rat.Value.ofFraction(half)) = Rat.Value.one {
+    use Rat.Value.sound;
+    reflexive;
+}
+```
+
+## Rational distance
+
+`std:rat_metric` proves symmetry of `Rat.distance(a, b)`, the triangle bound at half the target precision, and distance bounds for addition and negation. `std:rat_bounds` provides `Rat.Bounded(q, n)` for `|q| ≤ n` and a bound on the distance after multiplying by a bounded fraction. These modules use no axioms.
 
 ## Examples
 

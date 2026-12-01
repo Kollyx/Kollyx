@@ -125,6 +125,10 @@ pub struct CtorMeta {
     pub index: usize,
     pub num_fields: usize,
     pub recursive: Vec<usize>,
+    /// For each recursive field: `None` when direct, or the term building the
+    /// functional induction hypothesis in the context `params, fields before
+    /// it, rec, field` (from the kernel's `InductiveView`).
+    pub ih_builders: Vec<Option<Rc<Tm>>>,
 }
 
 pub struct Sig {
@@ -355,6 +359,28 @@ impl Elab {
         let Val::Rigid(Head::Const(name, levels), args) = &**value else {
             return None;
         };
+        // Quotients: `Quot.lift … (Quot.mk … a) ⟶ f a`, `Quot.ind … (Quot.mk … a) ⟶ p a`.
+        let quotient_arity = match name.as_str() {
+            "Quot.lift" => Some(6),
+            "Quot.ind" => Some(5),
+            _ => None,
+        };
+        if let Some(arity) = quotient_arity {
+            if args.len() != arity
+                || self.kernel.declaration(name).map(|d| d.kind)
+                    != Some(klx_kernel::DeclKind::Quotient)
+            {
+                return None;
+            }
+            let quotient = self.whnf(args.last()?);
+            let Val::Rigid(Head::Const(mk, _), mk_args) = &*quotient else {
+                return None;
+            };
+            if mk != "Quot.mk" || mk_args.len() != 3 {
+                return None;
+            }
+            return Some(self.apply(&args[3], mk_args[2].clone()));
+        }
         let rec = self.sigs.get(name)?.recursor.as_ref()?;
         let p = rec.num_params;
         if args.len() != p + 1 + rec.num_minors + rec.num_indices + 1 {
@@ -384,7 +410,10 @@ impl Elab {
             let Val::Pi(_, _, domain, clo) = &*forced else {
                 return None;
             };
-            if position >= p && info.recursive.contains(&(position - p)) {
+            if position >= p
+                && let Some(r) = info.recursive.iter().position(|f| *f == position - p)
+                && info.ih_builders[r].is_none()
+            {
                 let Val::Rigid(_, family_args) = &*self.whnf(domain) else {
                     return None;
                 };
@@ -393,15 +422,32 @@ impl Elab {
             ty = self.inst(clo, arg.clone());
         }
         let fixed = &args[..p + 1 + rec.num_minors];
-        for (field, index_args) in info.recursive.iter().zip(indices) {
-            let mut ih_args = fixed.to_vec();
-            ih_args.extend(index_args);
-            ih_args.push(fields[*field].clone());
-            let ih = Rc::new(Val::Rigid(
-                Head::Const(name.clone(), levels.clone()),
-                ih_args,
-            ));
-            let ih = self.iota(&ih).unwrap_or(ih);
+        let mut direct = indices.into_iter();
+        for (field, builder) in info.recursive.iter().zip(&info.ih_builders) {
+            let ih = match builder {
+                None => {
+                    let mut ih_args = fixed.to_vec();
+                    ih_args.extend(direct.next()?);
+                    ih_args.push(fields[*field].clone());
+                    let ih = Rc::new(Val::Rigid(
+                        Head::Const(name.clone(), levels.clone()),
+                        ih_args,
+                    ));
+                    self.iota(&ih).unwrap_or(ih)
+                }
+                Some(term) => {
+                    // `λ binders, rec indices (field binders)`.
+                    let rec_head = Rc::new(Val::Rigid(
+                        Head::Const(name.clone(), levels.clone()),
+                        fixed.to_vec(),
+                    ));
+                    let mut env: Vec<V> = args[..p].to_vec();
+                    env.extend(fields[..*field].iter().cloned());
+                    env.push(rec_head);
+                    env.push(fields[*field].clone());
+                    self.eval(&env, &Some(ctor_levels.clone().into()), term)
+                }
+            };
             result = self.apply(&result, ih);
         }
         Some(result)

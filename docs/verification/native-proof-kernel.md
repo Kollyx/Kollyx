@@ -35,7 +35,7 @@ Every declaration is checked before its name enters the environment, may refer o
 `declare_inductive(InductiveDecl { name, universe_params, num_params, ty, constructors })` declares an inductive family `I : Π (params) (indices), Sort u` with constructors `c : Π (params) (fields), I params indices`. Constructor types are closed terms that mention the family as `I.{u0, u1, …}`. The kernel checks, before anything enters the environment:
 
 - **Shape.** The family's type is a telescope ending in a sort; each constructor starts with the family's parameters (definitionally equal domains) and returns `I` applied to those parameters as bound variables, in order, and to indices that do not mention `I`.
-- **Strict positivity.** A field may mention `I` only as a direct argument `I params indices` (a recursive field).
+- **Strict positivity.** A recursive field may return `I params indices` directly or after taking arguments whose types are free of `I`. The result indices are also free of `I`.
 - **Universes.** Every field's type lives in a sort no larger than `Sort u`, unless the family is a proposition (`Prop` is impredicative).
 - **Fresh names.** The family, its constructors, and its recursor `I.rec`.
 
@@ -51,7 +51,30 @@ with one induction hypothesis per recursive field. The generated type is **check
 
 **ι-reduction.** `I.rec params motive minors indices (c params fields)` reduces to `minor_c fields ihs`. Each induction hypothesis is the recursor applied to a recursive field, built **lazily**: it is reduced only if the case uses it (so `pred` on a large numeral does no recursion). Recursors applied to anything other than a constructor stay stuck.
 
-Not supported yet, and rejected with `ErrorKind::InvalidInductive`: functional recursive fields (`(Nat → T) → T`, W-types), nested inductives (`List T` inside `T`), and mutual inductives. Natural numbers are unary (`succ (succ …)`), so arithmetic on large numerals is bounded by the depth limits.
+The kernel rejects nested inductives such as `List T` inside `T` and mutual inductives. Natural numbers use unary constructors, so arithmetic on large numerals is bounded by the depth limits.
+
+### Functional recursive fields
+
+This example uses a function to store the children of a tree. The recursor gives `followFirst` an induction hypothesis `below` that takes a child index.
+
+```kxp
+import "std:nat";
+import "std:eq";
+
+data Tree {
+    leaf: Tree;
+    branch(children: Nat -> Tree): Tree;
+}
+
+define followFirst(t: Tree): Nat =>
+    Tree.rec(Nat.zero, fn(children, below) => Nat.succ(below(Nat.zero)), t);
+
+claim one_branch: followFirst(Tree.branch(fn(n) => Tree.leaf)) = Nat.succ(Nat.zero) {
+    reflexive;
+}
+```
+
+`Acc` uses an indexed recursive function with a proof argument. Its generated recursor supports well-founded induction and recursion. [Well-founded recursion](stdlib/wellfounded.md)
 
 ### Example: commutativity of addition by induction
 
@@ -70,6 +93,10 @@ The kernel tests declare `Nat`, define `add` with `Nat.rec` (recursion on the se
 `axioms_of` is empty for every one of them, and `add_comm 2 3` checks against `2 + 3 = 3 + 2`. Wrong proofs are rejected with a type mismatch: a step of `zero_add` that uses the hypothesis as is, and a step of `add_comm` that forgets the final symmetry.
 
 The `.kxp` arithmetic example proves `zero_add` and `add_comm` with brace-delimited claims. The elaborator translates `split` into the generated `Nat.rec` and `rewrite` into applications of `Eq.rec`. It reports pending goals and their local contexts before submitting the completed proof to the kernel. [Arithmetic example](../../crates/klx-proof/examples/arith.kxp) · [Proof steps](proof-language.md#proof-steps)
+
+## Quotients
+
+The kernel provides `Quot(r)`, `Quot.mk(r, a)`, `Quot.lift(f, compatible, q)`, and `Quot.ind`. The compatibility proof must establish that `f` sends related representatives to equal results. Lifting and induction compute on `Quot.mk`. `std:quot` makes the primitive available and declares the tracked axiom `Quot.sound`. It proves `funext` from that axiom and function eta conversion. [Quotients](stdlib/quot.md)
 
 ## Universes and conversion
 
@@ -141,7 +168,7 @@ The depth tests build five shapes of deep terms (nested applications, lambdas, p
 
 Conversion tests cover η (one- and two-argument expansions, in both directions, and distinct functions staying distinct) and proof irrelevance (equal proofs of one proposition, inside a dependent family, under η for proofs of implications, while elements of a `Type` and proofs of different propositions stay distinct). Declaration tests cover opaque theorems (not unfolded by `normalize`, still equal to other proofs, rejected when the statement is not a proposition or the proof is wrong) and transitive axiom tracking through types, bodies, and other declarations.
 
-Inductive tests (`tests/inductive.rs`) check the exact type of `Nat.rec`; compute `2 + 3 = 5`, `n + 0 ≡ n`, and a predecessor by ι-reduction; prove `n + 0 = n`, `0 + n = n`, symmetry, transitivity, `succ m + n = succ (m + n)` and commutativity `m + n = n + m` (with no axioms), and reject wrong induction steps; compute the length of a `Vec Nat 3` (an indexed family with a recursive field) and reject it as a `Vec Nat 2`; check elimination for `False`, `And`, `Or`, and `Exists`, including that `Or.rec` rejects a motive into `Type`; and reject non-positive, functional, wrongly returning, parameter-swapping, universe-violating, and duplicate declarations, leaving the environment unchanged.
+Inductive tests check the type and computation of `Nat.rec`, proofs by induction, indexed vector families, and elimination from `Prop`. They check that functional hypotheses compute on tree branches and that negative and nested occurrences are rejected. Quotient tests check reduction on representatives and rollback when a primitive declaration fails.
 
 CI builds `klx-kernel` for `wasm32-unknown-unknown` on every push.
 

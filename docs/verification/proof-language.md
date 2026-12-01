@@ -103,6 +103,7 @@ claim add_zero_both(n: Nat): Both(add(n, Nat.zero) = n, n = add(n, Nat.zero)) {
 | `define name(x: A): T => term;` | Define a transparent constant. |
 | `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
+| `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
 | `f(x, y)` | Apply a function. Use `explicit f(A, x, y)` to supply the implicit arguments yourself. |
 | `fn(x, y) => term` | Write an anonymous function. Parameters can carry types, as in `fn(x: A) => x`. |
@@ -119,7 +120,7 @@ Earlier `.kxp` files need to be migrated to this grammar. The `.klx` build langu
 ## What the elaborator infers
 
 - **Implicit arguments.** The elaborator infers `implicit` parameters by pattern unification. It checks inferred terms and uses their types to solve universe constraints, such as the universe of `Eq` in `Eq.refl(n)`.
-- **Recursor motives.** When the expected type is known, the elaborator abstracts it over the indices and the value being eliminated. This makes `Eq.rec(Eq.refl(a), h)` work for `h: a = b` without an explicit motive. The `split` step uses the same inference for its recursor.
+- **Recursor motives.** When the expected type is known, the elaborator abstracts it over the indices and the value being eliminated. This makes `Eq.rec(Eq.refl(a), h)` work for `h: a = b` without an explicit motive. The `split` step uses the same inference. A function-valued recursive field yields an induction hypothesis that takes the same arguments as the field.
 - **Expected types first.** When an application is checked against a known type, the elaborator unifies the function's result type with it before elaborating the arguments, as Lean does. Implicit parameters that only the result determines are therefore known inside the arguments, so `Iff.intro(fn(h) => Or.symm(h), fn(h) => Or.symm(h))` and nested `Or.elim(h, fn(p) => Or.inr(p), …)` need no annotations. When the result type is an applied metavariable (a motive, as in `Eq.subst`) or does not unify, the arguments are elaborated first instead.
 - **Implicit lambdas.** When a term is checked against `given(implicit x: A) -> B`, the elaborator can introduce the implicit parameter automatically.
 - **Lazy unfolding.** Unification first compares the arguments of applications with the same head. If that fails, it rolls back the assignments made in that attempt and unfolds definitions as needed. The same rollback is used when a tactic tries a candidate hypothesis, constructor, or rewrite occurrence. Inferred motives and diagnostics can display folded calls such as `add(Nat.zero, n)`.
@@ -141,5 +142,5 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 - Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.
 - `rewrite` works on the goal. `split` keeps the surrounding context and does not generalize hypotheses that depend on the variable being eliminated.
 - User-defined notation, pattern matching in terms, local definitions, structures, and type classes are outside the current grammar.
-- The kernel supports directly recursive inductive families. Functional, nested, and mutual inductives remain planned.
+- The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.

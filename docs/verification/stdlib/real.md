@@ -64,9 +64,29 @@ define Real.Equiv(a: Real, b: Real): Prop =>
 
 Two reals are equivalent when the distance between their approximations tends to zero. Different expressions can denote the same real, so `Real.Equiv`, not `=`, is the equality of real numbers.
 
-## Current scope
+## Ring laws
 
-This release provides the representation, arithmetic, approximation, and equivalence. It does not yet prove that `Real.Equiv` is an equivalence relation or that the operations respect it, the field laws, the order, or completeness. Division is not defined.
+Import `std:real_ring` for the algebra of approximants and the metric equivalence proofs.
+
+| Relation | Agreement | Available results |
+| --- | --- | --- |
+| `Real.ApproxEq(a, b)` | Equal rational representations at each index. | Associativity, commutativity and identities for addition and multiplication. |
+| `Real.PointwiseEquiv(a, b)` | Equal rational values at each index under `Rat.Equiv`. | Distributivity and congruence of addition, multiplication and negation. |
+| `Real.Equiv(a, b)` | Distance between approximants tends to zero. | `Real.equivalence`, congruence of addition, multiplication and negation, `Real.sub_self`, and conversion from either pointwise relation. |
+
+`Real.modulus(r)` computes a modulus for the approximants of any real expression. `Real.approximants_cauchy(r)` certifies it using the Cauchy proofs for sums, products and negation.
+
+```kxp
+import "std:real_ring";
+
+claim distribute(a: Real, b: Real, c: Real):
+    Real.Equiv(Real.mul(a, Real.add(b, c)), Real.add(Real.mul(a, b), Real.mul(a, c))) =>
+    Real.equiv_of_pointwise(Real.left_distrib(a, b, c));
+```
+
+## Real values
+
+Import `std:real_value` to use `Real.Value`, the quotient by `Real.Equiv`. Construct values with `Real.Value.ofExpression(r)` or `Real.Value.ofRat(q)`. `Real.Value.ring` packages the ring laws, and `Real.Value.mul_comm` proves commutativity of multiplication. These quotient laws depend on `Quot.sound`. Division, ordered field laws and completeness are pending.
 
 ## Examples
 

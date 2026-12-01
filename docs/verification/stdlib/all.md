@@ -9,11 +9,11 @@ import "std:all";
 | | |
 | --- | --- |
 | **Source** | [`stdlib/all.kxp`](../../../crates/klx-proof/stdlib/all.kxp) |
-| **Imports** | [`std:core`](core.md), [`std:bool`](bool.md), [`std:order`](order.md), [`std:divisibility`](divisibility.md), [`std:lists`](lists.md), [`std:relations`](relations.md), [`std:algebra`](algebra.md), [`std:groups`](groups.md), [`std:sets`](sets.md), [`std:real`](real.md), [`std:linalg`](linalg.md), [`std:classical`](classical.md), [`std:extensionality`](extensionality.md) |
+| **Imports** | [`std:core`](core.md), [`std:bool`](bool.md), [`std:order`](order.md), [`std:divisibility`](divisibility.md), [`std:lists`](lists.md), [`std:relations`](relations.md), [`std:wellfounded`](wellfounded.md), [`std:algebra`](algebra.md), [`std:groups`](groups.md), [`std:int_ring`](integers.md), [`std:rat_ring`](rationals.md), [`std:rat_value`](rationals.md#rational-values), [`std:sets`](sets.md), [`std:real`](real.md), [`std:real_ring`](real.md#ring-laws), [`std:real_value`](real.md#real-values), [`std:linalg`](linalg.md), [`std:classical`](classical.md), [`std:quot`](quot.md), [`std:extensionality`](extensionality.md) |
 | **Used by** | nothing |
-| **Axioms** | `Classical.em`, `Classical.choice`, `propext`, and `funext`, only for declarations that use them |
+| **Axioms** | `Classical.em`, `Classical.choice`, `propext`, and `Quot.sound`, tracked per declaration |
 
-`all.kxp` contains only imports. Importing it makes the four axioms available, but does not make other proofs depend on them: `kollyx prove` tracks axioms per declaration, so a proof that never uses classical reasoning still reports `(no axioms)`.
+`all.kxp` contains only imports. `kollyx prove` reports `(no axioms)` for declarations whose proofs and dependencies use none of the available axioms.
 
 Use `std:all` for exploration and for files that use several areas at once. For a smaller environment, import the specific modules, starting from [`std:core`](core.md).
 

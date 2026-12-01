@@ -1,11 +1,11 @@
 import "std:sets";
 import "std:function";
+import "std:quot";
 
-// Extensionality. Both are axioms here, as `propext` is in Lean (Lean derives `funext`
-// from quotients, which this kernel does not have). `kollyx prove` lists them where used.
+// Extensionality. `propext` is an axiom, as in Lean. `funext` is a theorem of
+// `std:quot`, proved from the quotient axiom `Quot.sound`. `kollyx prove` lists
+// `propext` and `Quot.sound` only for the declarations that use them.
 assume propext(implicit P: Prop, implicit Q: Prop, h: Iff(P, Q)): P = Q;
-assume funext levels(u, v)(implicit A: Sort[u], implicit B: A -> Sort[v], implicit f: given(x: A) -> B(x),
-    implicit g: given(x: A) -> B(x), h: given(x: A) -> f(x) = g(x)): f = g;
 
 claim funext_iff levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], f: A -> B, g: A -> B):
     Iff(f = g, given(x: A) -> f(x) = g(x)) =>

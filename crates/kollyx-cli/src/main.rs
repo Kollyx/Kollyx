@@ -2016,6 +2016,7 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                     klx_proof::DeclKind::Def => "define",
                     klx_proof::DeclKind::Theorem => "claim",
                     klx_proof::DeclKind::Axiom => "assume",
+                    klx_proof::DeclKind::Primitive => "primitive",
                 };
                 let axioms = if decl.axioms.is_empty() {
                     "no axioms".to_string()

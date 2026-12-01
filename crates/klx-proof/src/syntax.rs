@@ -159,6 +159,8 @@ pub enum DeclKind {
     Theorem,
     Axiom,
     Inductive,
+    /// `primitive Quot;`: constants built into the kernel.
+    Primitive,
 }
 
 #[derive(Clone, Debug)]
@@ -359,6 +361,7 @@ const KEYWORDS: &[&str] = &[
     "define",
     "claim",
     "assume",
+    "primitive",
     "levels",
     "implicit",
     "fn",
@@ -516,15 +519,29 @@ impl Parser {
             Tok::Ident(w) if w == "claim" => DeclKind::Theorem,
             Tok::Ident(w) if w == "assume" => DeclKind::Axiom,
             Tok::Ident(w) if w == "data" => DeclKind::Inductive,
+            Tok::Ident(w) if w == "primitive" => DeclKind::Primitive,
             _ => {
                 return Err(ElabError::new(
                     start,
-                    "expected a declaration (`data`, `define`, `claim`, or `assume`)",
+                    "expected a declaration (`data`, `define`, `claim`, `assume`, or `primitive`)",
                 ));
             }
         };
         self.bump();
         let (name, _) = self.ident("a declaration name")?;
+        if kind == DeclKind::Primitive {
+            self.expect(Tok::Semicolon, "`;` after the primitive")?;
+            return Ok(Decl {
+                kind,
+                name,
+                universe_params: Vec::new(),
+                binders: Vec::new(),
+                ty: Expr::Sort(LevelExpr::Num(0), start),
+                body: None,
+                constructors: Vec::new(),
+                span: start.to(self.prev_span()),
+            });
+        }
         let universe_params = if self.keyword("levels") {
             self.expect(Tok::LParen, "`(` after `levels`")?;
             self.list(Tok::RParen, "`,` or `)` after a universe parameter", |p| {
@@ -558,6 +575,7 @@ impl Parser {
                     Vec::new(),
                 )
             }
+            DeclKind::Primitive => unreachable!("handled above"),
             DeclKind::Def | DeclKind::Theorem => {
                 self.expect(Tok::FatArrow, "`=>` and a body")?;
                 let body = self.expr()?;

@@ -1,0 +1,334 @@
+import "std:rat_ring";
+
+claim Rat.num_sub(a: Rat, b: Rat): Rat.num(Rat.sub(a, b)) = Int.sub(Rat.scaled(a, b), Rat.scaled(b, a)) {
+    reshape Int.add(Int.mul(Rat.num(a), Int.ofNat(Rat.den(Rat.neg(b)))), Int.mul(Int.neg(Rat.num(b)), Int.ofNat(Rat.den(a))))
+        = Int.add(Rat.scaled(a, b), Int.neg(Rat.scaled(b, a)));
+    rewrite Rat.den_neg(b), Ring.neg_mul(Int.ring, Rat.num(b), Int.ofNat(Rat.den(a)));
+}
+
+claim Rat.den_sub(a: Rat, b: Rat): Rat.den(Rat.sub(a, b)) = Nat.mul(Rat.den(a), Rat.den(b)) =>
+    Eq.trans(Rat.den_add(a, Rat.neg(b)), congrArg(fn(d) => Nat.mul(Rat.den(a), d), Rat.den_neg(b)));
+
+claim Rat.den_abs(a: Rat): Rat.den(Rat.abs(a)) = Rat.den(a) => Nat.succ_pred_of_ne_zero(Rat.den(a), Rat.den_ne_zero(a));
+
+claim Int.sub_swap(a: Int, b: Int): Int.neg(Int.sub(a, b)) = Int.sub(b, a) =>
+    Eq.trans(Group.inv_op(Int.addGroup, a, Int.neg(b)), congrArg(fn(x) => Int.add(x, Int.neg(a)), Int.neg_neg(b)));
+
+claim Rat.distance_comm(a: Rat, b: Rat): Rat.distance(a, b) = Rat.distance(b, a) =>
+    Rat.ext(proof {
+        reshape Int.ofNat(Int.abs(Rat.num(Rat.sub(a, b)))) = Int.ofNat(Int.abs(Rat.num(Rat.sub(b, a))));
+        rewrite Rat.num_sub(a, b), Rat.num_sub(b, a), reverse Int.sub_swap(Rat.scaled(a, b), Rat.scaled(b, a)),
+            Int.abs_neg(Int.sub(Rat.scaled(a, b), Rat.scaled(b, a)));
+    }, proof {
+        reshape Rat.den(Rat.abs(Rat.sub(a, b))) = Rat.den(Rat.abs(Rat.sub(b, a)));
+        rewrite Rat.den_abs(Rat.sub(a, b)), Rat.den_abs(Rat.sub(b, a)), Rat.den_sub(a, b), Rat.den_sub(b, a),
+            Nat.mul_comm(Rat.den(a), Rat.den(b));
+    });
+
+claim Rat.num_distance_of_equiv(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)):
+    Rat.num(Rat.distance(a, b)) = Int.zero {
+    reshape Int.ofNat(Int.abs(Rat.num(Rat.sub(a, b)))) = Int.zero;
+    rewrite Rat.num_sub(a, b), h, Int.add_right_neg(Rat.scaled(b, a));
+}
+
+claim Int.zero_lt_mul_succ(z: Int, k: Nat): Int.Lt(Int.zero, z) ->
+    Int.Lt(Int.zero, Int.mul(z, Int.ofNat(Nat.succ(k)))) {
+    split z {
+        case nonneg(n) {
+            split n {
+                case zero { take impossible; conclude False.elim(Bool.true_ne_false(impossible)); }
+                case succ(m, ih) {
+                    take positive;
+                    reshape Int.Lt(Int.zero, Int.ofNat(add(Nat.mul(Nat.succ(m), k), Nat.succ(m))));
+                    rewrite Nat.add_succ(Nat.mul(Nat.succ(m), k), m);
+                }
+            }
+        }
+        case negSucc(n) { take impossible; conclude False.elim(Bool.true_ne_false(impossible)); }
+    }
+}
+
+claim Rat.zero_lt_mul_den(z: Int, q: Rat, h: Int.Lt(Int.zero, z)): Int.Lt(Int.zero, Int.mul(z, Int.ofNat(Rat.den(q)))) {
+    split q; take numerator, denominatorPred; conclude Int.zero_lt_mul_succ(z, denominatorPred, h);
+}
+
+claim Rat.num_positive(implicit eps: Rat, h: Rat.Lt(Rat.zero, eps)): Int.Lt(Int.zero, Rat.num(eps)) {
+    reshape Int.Lt(Int.zero, Rat.num(eps));
+    conclude proof {
+        derive h1: Int.Lt(Int.mul(Int.zero, Int.ofNat(Rat.den(eps))), Int.mul(Rat.num(eps), Int.one)) => h;
+        conclude Eq.rec(Eq.rec(h1, Int.zero_mul(Int.ofNat(Rat.den(eps)))), Int.mul_one(Rat.num(eps)));
+    };
+}
+
+claim Rat.lt_positive_of_num_zero(implicit q: Rat, implicit eps: Rat, h: Rat.num(q) = Int.zero,
+    positive: Rat.Lt(Rat.zero, eps)): Rat.Lt(q, eps) {
+    reshape Int.Lt(Int.mul(Rat.num(q), Int.ofNat(Rat.den(eps))), Int.mul(Rat.num(eps), Int.ofNat(Rat.den(q))));
+    rewrite h, Int.zero_mul(Int.ofNat(Rat.den(eps)));
+    conclude Rat.zero_lt_mul_den(Rat.num(eps), q, Rat.num_positive(positive));
+}
+
+claim Rat.distance_lt_of_equiv(implicit a: Rat, implicit b: Rat, implicit eps: Rat, h: Rat.Equiv(a, b),
+    positive: Rat.Lt(Rat.zero, eps)): Rat.Lt(Rat.distance(a, b), eps) =>
+    Rat.lt_positive_of_num_zero(Rat.num_distance_of_equiv(h), positive);
+
+claim Int.abs_difference_le(a: Nat, b: Nat): Nat.Le(Int.abs(Int.difference(a, b)), add(a, b)) =>
+    Or.elim(Bool.eq_false_or_eq_true(Nat.leb(b, a)), fn(h) => proof {
+        reshape Nat.Le(Int.abs(Bool.ifThenElse(Nat.leb(b, a), Int.nonneg(Nat.sub(a, b)),
+            Int.negSucc(Nat.pred(Nat.sub(b, a))))), add(a, b));
+        rewrite h;
+        conclude Nat.le_trans(Nat.le_add_left(Nat.succ(Nat.pred(Nat.sub(b, a))), a),
+            Nat.le_trans(Nat.le_of_eq(Eq.trans(Eq.symm(Int.canonical_false(a, b, h)), zero_add(b))), Nat.le_add_left(b, a)));
+    }, fn(h) => proof {
+        reshape Nat.Le(Int.abs(Bool.ifThenElse(Nat.leb(b, a), Int.nonneg(Nat.sub(a, b)),
+            Int.negSucc(Nat.pred(Nat.sub(b, a))))), add(a, b));
+        rewrite h;
+        conclude Nat.le_trans(Nat.sub_le(a, b), Nat.le_add_right(a, b));
+    });
+
+claim Int.abs_add_le(a: Int, b: Int): Nat.Le(Int.abs(Int.add(a, b)), add(Int.abs(a), Int.abs(b))) {
+    split a {
+        case nonneg(m) {
+            split b {
+                case nonneg(n) { conclude Nat.le_refl(add(m, n)); }
+                case negSucc(n) { conclude Int.abs_difference_le(m, Nat.succ(n)); }
+            }
+        }
+        case negSucc(m) {
+            split b {
+                case nonneg(n) {
+                    rewrite Nat.add_comm(Nat.succ(m), n);
+                    conclude Int.abs_difference_le(n, Nat.succ(m));
+                }
+                case negSucc(n) {
+                    reshape Nat.Le(Nat.succ(Nat.succ(add(m, n))), add(Nat.succ(m), Nat.succ(n)));
+                    rewrite succ_add(m, Nat.succ(n));
+                    conclude Nat.le_refl(Nat.succ(Nat.succ(add(m, n))));
+                }
+            }
+        }
+    }
+}
+
+claim Int.sub_add_sub(a: Int, b: Int, c: Int): Int.add(Int.sub(a, b), Int.sub(b, c)) = Int.sub(a, c) {
+    reshape Int.add(Int.add(a, Int.neg(b)), Int.add(b, Int.neg(c))) = Int.add(a, Int.neg(c));
+    rewrite Int.add_assoc(a, Int.neg(b), Int.add(b, Int.neg(c))),
+        reverse Int.add_assoc(Int.neg(b), b, Int.neg(c)), Int.add_left_neg(b), Int.zero_add(Int.neg(c));
+}
+
+claim Int.abs_sub_triangle(a: Int, b: Int, c: Int):
+    Nat.Le(Int.abs(Int.sub(a, c)), add(Int.abs(Int.sub(a, b)), Int.abs(Int.sub(b, c)))) {
+    rewrite reverse Int.sub_add_sub(a, b, c);
+    conclude Int.abs_add_le(Int.sub(a, b), Int.sub(b, c));
+}
+
+claim Int.abs_sub_mul_int(a: Int, b: Int, d: Int):
+    Int.abs(Int.sub(Int.mul(a, d), Int.mul(b, d))) = Nat.mul(Int.abs(Int.sub(a, b)), Int.abs(d)) {
+    reshape Int.abs(Int.add(Int.mul(a, d), Int.neg(Int.mul(b, d)))) = Nat.mul(Int.abs(Int.sub(a, b)), Int.abs(d));
+    rewrite reverse Ring.neg_mul(Int.ring, b, d), reverse Int.right_distrib(a, Int.neg(b), d), Int.abs_mul(Int.sub(a, b), d);
+}
+
+claim Int.abs_sub_mul(a: Int, b: Int, d: Nat):
+    Int.abs(Int.sub(Int.mul(a, Int.ofNat(d)), Int.mul(b, Int.ofNat(d)))) = Nat.mul(Int.abs(Int.sub(a, b)), d) =>
+    Int.abs_sub_mul_int(a, b, Int.ofNat(d));
+
+define Rat.distanceNum(a: Rat, b: Rat): Nat => Int.abs(Int.sub(Rat.scaled(a, b), Rat.scaled(b, a)));
+
+claim Rat.distance_num(a: Rat, b: Rat): Rat.num(Rat.distance(a, b)) = Int.ofNat(Rat.distanceNum(a, b)) =>
+    congrArg(fn(x) => Int.ofNat(Int.abs(x)), Rat.num_sub(a, b));
+
+claim Rat.distance_den(a: Rat, b: Rat): Rat.den(Rat.distance(a, b)) = Nat.mul(Rat.den(a), Rat.den(b)) =>
+    Eq.trans(Rat.den_abs(Rat.sub(a, b)), Rat.den_sub(a, b));
+
+// Compare the three distances after putting them over the same denominator.
+claim Rat.distance_triangle_scaled(a: Rat, b: Rat, c: Rat):
+    Nat.Le(Nat.mul(Rat.distanceNum(a, c), Rat.den(b)),
+        add(Nat.mul(Rat.distanceNum(a, b), Rat.den(c)), Nat.mul(Rat.distanceNum(b, c), Rat.den(a)))) {
+    rewrite reverse Int.abs_sub_mul(Rat.scaled(a, c), Rat.scaled(c, a), Rat.den(b)),
+        reverse Int.abs_sub_mul(Rat.scaled(a, b), Rat.scaled(b, a), Rat.den(c)),
+        reverse Int.abs_sub_mul(Rat.scaled(b, c), Rat.scaled(c, b), Rat.den(a)),
+        Int.mul_right_comm(Rat.num(a), Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(b))),
+        Int.mul_right_comm(Rat.num(b), Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(a))),
+        Int.mul_right_comm(Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)));
+    conclude Int.abs_sub_triangle(Int.mul(Rat.scaled(a, b), Int.ofNat(Rat.den(c))),
+        Int.mul(Rat.scaled(b, a), Int.ofNat(Rat.den(c))), Int.mul(Rat.scaled(c, a), Int.ofNat(Rat.den(b))));
+}
+
+claim Nat.leb_false_of_lt(implicit a: Nat, implicit b: Nat, h: Nat.Lt(a, b)): Nat.leb(b, a) = Bool.false =>
+    Bool.eq_false_of_ne_true(fn(le) => Nat.lt_irrefl(a, Nat.lt_of_lt_of_le(h, Nat.le_of_leb(b, a, le))));
+
+claim Rat.lt_nonneg_iff(implicit a: Rat, implicit b: Rat, implicit m: Nat, implicit n: Nat,
+    ha: Rat.num(a) = Int.ofNat(m), hb: Rat.num(b) = Int.ofNat(n)):
+    Iff(Rat.Lt(a, b), Nat.Lt(Nat.mul(m, Rat.den(b)), Nat.mul(n, Rat.den(a)))) {
+    reshape Iff(Int.Lt(Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))), Int.mul(Rat.num(b), Int.ofNat(Rat.den(a)))),
+        Nat.Lt(Nat.mul(m, Rat.den(b)), Nat.mul(n, Rat.den(a))));
+    rewrite ha, hb;
+    conclude Iff.intro(fn(h) => Nat.lt_of_leb_false(h), fn(h) => Nat.leb_false_of_lt(h));
+}
+
+claim Int.ofNat_abs_of_positive(z: Int): Int.Lt(Int.zero, z) -> z = Int.ofNat(Int.abs(z)) {
+    split z {
+        case nonneg(n) { take h; reflexive; }
+        case negSucc(n) { take h; conclude False.elim(Bool.true_ne_false(h)); }
+    }
+}
+
+define Rat.shrink(q: Rat, k: Nat): Rat => Rat.fraction(Rat.num(q), Rat.commonDenPred(q, Rat.fraction(Int.one, k)));
+define Rat.half(q: Rat): Rat => Rat.shrink(q, Nat.one);
+
+claim Rat.den_shrink(q: Rat, k: Nat): Rat.den(Rat.shrink(q, k)) = Nat.mul(Rat.den(q), Nat.succ(k)) =>
+    Rat.den_common(q, Rat.fraction(Int.one, k));
+
+claim Rat.den_half(q: Rat): Rat.den(Rat.half(q)) = Nat.mul(Rat.den(q), Nat.two) =>
+    Rat.den_shrink(q, Nat.one);
+
+claim Rat.shrink_positive(implicit q: Rat, k: Nat, h: Rat.Lt(Rat.zero, q)): Rat.Lt(Rat.zero, Rat.shrink(q, k)) {
+    reshape Int.Lt(Int.mul(Int.zero, Int.ofNat(Rat.den(Rat.shrink(q, k)))), Int.mul(Rat.num(q), Int.one));
+    rewrite Int.zero_mul(Int.ofNat(Rat.den(Rat.shrink(q, k)))), Int.mul_one(Rat.num(q));
+    conclude Rat.num_positive(h);
+}
+
+claim Rat.half_positive(implicit q: Rat, h: Rat.Lt(Rat.zero, q)): Rat.Lt(Rat.zero, Rat.half(q)) => Rat.shrink_positive(Nat.one, h);
+
+claim Nat.mul_lt_mul_pos(implicit a: Nat, implicit b: Nat, k: Nat, positive: Not(k = Nat.zero), h: Nat.Lt(a, b)):
+    Nat.Lt(Nat.mul(a, k), Nat.mul(b, k)) =>
+    explicit Eq.subst(Nat, fn(n: Nat) => Nat.Lt(Nat.mul(a, n), Nat.mul(b, n)), Nat.succ(Nat.pred(k)), k,
+        Nat.succ_pred_of_ne_zero(k, positive), Nat.mul_lt_mul_succ(h, Nat.pred(k)));
+
+claim Nat.lt_of_mul_lt_mul_pos(implicit a: Nat, implicit b: Nat, k: Nat, h: Nat.Lt(Nat.mul(a, k), Nat.mul(b, k))):
+    Nat.Lt(a, b) => Nat.lt_of_not_le(fn(le) => Nat.lt_irrefl(Nat.mul(a, k), Nat.lt_of_lt_of_le(h, Nat.mul_le_mul_right(le, k))));
+
+claim Nat.add_lt_add(implicit a: Nat, implicit b: Nat, implicit c: Nat, implicit d: Nat, h: Nat.Lt(a, b), k: Nat.Lt(c, d)):
+    Nat.Lt(add(a, c), add(b, d)) => Nat.lt_of_le_of_lt(Nat.add_le_add_right(Nat.le_of_lt(h), c), Nat.add_le_add_left(k, b));
+
+claim Nat.add_lt_of_double_bounds(a: Nat, b: Nat, bound: Nat, ha: Nat.Lt(Nat.mul(a, Nat.two), bound),
+    hb: Nat.Lt(Nat.mul(b, Nat.two), bound)): Nat.Lt(add(a, b), bound) =>
+    Nat.lt_of_mul_lt_mul_pos(Nat.two, proof {
+        rewrite Nat.right_distrib(a, b, Nat.two), Nat.mul_two(bound);
+        conclude Nat.add_lt_add(ha, hb);
+    });
+
+claim Nat.mul_right_comm(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(a, b), c) = Nat.mul(Nat.mul(a, c), b) =>
+    Eq.trans(Nat.mul_assoc(a, b, c),
+        Eq.trans(congrArg(fn(n) => Nat.mul(a, n), Nat.mul_comm(b, c)), Eq.symm(Nat.mul_assoc(a, c, b))));
+
+claim Rat.distance_half_bound_scaled(a: Rat, b: Rat, factor: Rat, eps: Rat, p: Nat,
+    hn: Rat.num(eps) = Int.ofNat(p), h: Rat.Lt(Rat.distance(a, b), Rat.half(eps))):
+    Nat.Lt(Nat.mul(Nat.mul(Nat.mul(Rat.distanceNum(a, b), Rat.den(factor)), Rat.den(eps)), Nat.two),
+        Nat.mul(p, Nat.mul(Nat.mul(Rat.den(a), Rat.den(b)), Rat.den(factor)))) {
+    rewrite Nat.mul_assoc(Nat.mul(Rat.distanceNum(a, b), Rat.den(factor)), Rat.den(eps), Nat.two),
+        reverse Rat.den_half(eps), Nat.mul_right_comm(Rat.distanceNum(a, b), Rat.den(factor), Rat.den(Rat.half(eps))),
+        reverse Rat.distance_den(a, b), reverse Nat.mul_assoc(p, Rat.den(Rat.distance(a, b)), Rat.den(factor));
+    conclude Nat.mul_lt_mul_pos(Rat.den(factor), Rat.den_ne_zero(factor), Iff.mp(Rat.lt_nonneg_iff(Rat.distance_num(a, b), hn), h));
+}
+
+claim Nat.mul_rotate(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(b, c), a) = Nat.mul(Nat.mul(a, b), c) =>
+    Eq.trans(Nat.mul_comm(Nat.mul(b, c), a), Eq.symm(Nat.mul_assoc(a, b, c)));
+
+claim Rat.distance_lt_trans_half_num(a: Rat, b: Rat, c: Rat, eps: Rat, p: Nat, hn: Rat.num(eps) = Int.ofNat(p),
+    hab: Rat.Lt(Rat.distance(a, b), Rat.half(eps)), hbc: Rat.Lt(Rat.distance(b, c), Rat.half(eps))):
+    Rat.Lt(Rat.distance(a, c), eps) {
+    derive right: Nat.Lt(Nat.mul(Nat.mul(Nat.mul(Rat.distanceNum(b, c), Rat.den(a)), Rat.den(eps)), Nat.two),
+        Nat.mul(p, Nat.mul(Nat.mul(Rat.den(a), Rat.den(b)), Rat.den(c)))) {
+        rewrite reverse Nat.mul_rotate(Rat.den(a), Rat.den(b), Rat.den(c));
+        conclude Rat.distance_half_bound_scaled(b, c, a, eps, p, hn, hbc);
+    }
+    derive sum: Nat.Lt(Nat.mul(add(Nat.mul(Rat.distanceNum(a, b), Rat.den(c)), Nat.mul(Rat.distanceNum(b, c), Rat.den(a))), Rat.den(eps)),
+        Nat.mul(p, Nat.mul(Nat.mul(Rat.den(a), Rat.den(b)), Rat.den(c)))) {
+        rewrite Nat.right_distrib(Nat.mul(Rat.distanceNum(a, b), Rat.den(c)), Nat.mul(Rat.distanceNum(b, c), Rat.den(a)), Rat.den(eps));
+        conclude Nat.add_lt_of_double_bounds(_, _, _, Rat.distance_half_bound_scaled(a, b, c, eps, p, hn, hab), right);
+    }
+    conclude Iff.mpr(Rat.lt_nonneg_iff(Rat.distance_num(a, c), hn), Nat.lt_of_mul_lt_mul_pos(Rat.den(b), proof {
+        rewrite Rat.distance_den(a, c), Nat.mul_right_comm(Rat.distanceNum(a, c), Rat.den(eps), Rat.den(b)),
+            Nat.mul_assoc(p, Nat.mul(Rat.den(a), Rat.den(c)), Rat.den(b)), Nat.mul_right_comm(Rat.den(a), Rat.den(c), Rat.den(b));
+        conclude Nat.lt_of_le_of_lt(Nat.mul_le_mul_right(Rat.distance_triangle_scaled(a, b, c), Rat.den(eps)), sum);
+    }));
+}
+
+claim Rat.distance_lt_trans_half(a: Rat, b: Rat, c: Rat, eps: Rat, positive: Rat.Lt(Rat.zero, eps),
+    hab: Rat.Lt(Rat.distance(a, b), Rat.half(eps)), hbc: Rat.Lt(Rat.distance(b, c), Rat.half(eps))):
+    Rat.Lt(Rat.distance(a, c), eps) =>
+    Rat.distance_lt_trans_half_num(a, b, c, eps, Int.abs(Rat.num(eps)),
+        Int.ofNat_abs_of_positive(Rat.num(eps), Rat.num_positive(positive)), hab, hbc);
+
+claim Int.sub_add_right(a: Int, b: Int, c: Int): Int.sub(Int.add(a, c), Int.add(b, c)) = Int.sub(a, b) {
+    reshape Int.add(Int.add(a, c), Int.neg(Int.add(b, c))) = Int.add(a, Int.neg(b));
+    rewrite Group.inv_op(Int.addGroup, b, c), Int.add_assoc(a, c, Int.add(Int.neg(c), Int.neg(b))),
+        reverse Int.add_assoc(c, Int.neg(c), Int.neg(b)), Int.add_right_neg(c), Int.zero_add(Int.neg(b));
+}
+
+claim Nat.mul_mul_swap(a: Nat, b: Nat, c: Nat, d: Nat):
+    Nat.mul(Nat.mul(a, b), Nat.mul(c, d)) = Nat.mul(Nat.mul(a, c), Nat.mul(b, d)) {
+    rewrite Nat.mul_assoc(a, b, Nat.mul(c, d)), reverse Nat.mul_assoc(b, c, d),
+        Nat.mul_comm(b, c), Nat.mul_assoc(c, b, d), reverse Nat.mul_assoc(a, c, Nat.mul(b, d));
+}
+
+claim Rat.distance_add_right_num(a: Rat, b: Rat, c: Rat):
+    Rat.distanceNum(Rat.add(a, c), Rat.add(b, c)) = Nat.mul(Rat.distanceNum(a, b), Nat.mul(Rat.den(c), Rat.den(c))) {
+    reshape Int.abs(Int.sub(Int.mul(Int.add(Rat.scaled(a, c), Rat.scaled(c, a)), Int.ofNat(Rat.den(Rat.add(b, c)))),
+                              Int.mul(Int.add(Rat.scaled(b, c), Rat.scaled(c, b)), Int.ofNat(Rat.den(Rat.add(a, c))))))
+        = Nat.mul(Rat.distanceNum(a, b), Nat.mul(Rat.den(c), Rat.den(c)));
+    rewrite Rat.den_add(b, c), Rat.den_add(a, c), Int.ofNat_mul(Rat.den(b), Rat.den(c)), Int.ofNat_mul(Rat.den(a), Rat.den(c)),
+        Int.add_cross(Rat.num(a), Rat.num(c), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(c))),
+        Int.add_cross(Rat.num(b), Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))),
+        Int.mul_comm(Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a))),
+        Int.sub_add_right(Int.mul(Rat.scaled(a, b), Int.mul(Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(c)))),
+            Int.mul(Rat.scaled(b, a), Int.mul(Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(c)))),
+            Int.mul(Rat.scaled(c, c), Int.mul(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b))))),
+        reverse Int.ofNat_mul(Rat.den(c), Rat.den(c));
+    conclude Int.abs_sub_mul(Rat.scaled(a, b), Rat.scaled(b, a), Nat.mul(Rat.den(c), Rat.den(c)));
+}
+
+claim Rat.distance_add_right_den(a: Rat, b: Rat, c: Rat):
+    Rat.den(Rat.distance(Rat.add(a, c), Rat.add(b, c))) = Nat.mul(Rat.den(Rat.distance(a, b)), Nat.mul(Rat.den(c), Rat.den(c))) {
+    rewrite Rat.distance_den(Rat.add(a, c), Rat.add(b, c)), Rat.den_add(a, c), Rat.den_add(b, c), Rat.distance_den(a, b);
+    conclude Nat.mul_mul_swap(Rat.den(a), Rat.den(c), Rat.den(b), Rat.den(c));
+}
+
+claim Rat.distance_add_right_lt_num(a: Rat, b: Rat, c: Rat, eps: Rat, p: Nat,
+    hn: Rat.num(eps) = Int.ofNat(p), h: Rat.Lt(Rat.distance(a, b), eps)):
+    Rat.Lt(Rat.distance(Rat.add(a, c), Rat.add(b, c)), eps) =>
+    Iff.mpr(Rat.lt_nonneg_iff(Rat.distance_num(Rat.add(a, c), Rat.add(b, c)), hn), proof {
+        rewrite Rat.distance_add_right_num(a, b, c), Rat.distance_add_right_den(a, b, c),
+            Nat.mul_right_comm(Rat.distanceNum(a, b), Nat.mul(Rat.den(c), Rat.den(c)), Rat.den(eps)),
+            reverse Nat.mul_assoc(p, Rat.den(Rat.distance(a, b)), Nat.mul(Rat.den(c), Rat.den(c)));
+        conclude Nat.mul_lt_mul_pos(Nat.mul(Rat.den(c), Rat.den(c)), Nat.mul_ne_zero(Rat.den_ne_zero(c), Rat.den_ne_zero(c)),
+            Iff.mp(Rat.lt_nonneg_iff(Rat.distance_num(a, b), hn), h));
+    });
+
+claim Rat.distance_add_right_lt(a: Rat, b: Rat, c: Rat, eps: Rat, positive: Rat.Lt(Rat.zero, eps),
+    h: Rat.Lt(Rat.distance(a, b), eps)): Rat.Lt(Rat.distance(Rat.add(a, c), Rat.add(b, c)), eps) =>
+    Rat.distance_add_right_lt_num(a, b, c, eps, Int.abs(Rat.num(eps)),
+        Int.ofNat_abs_of_positive(Rat.num(eps), Rat.num_positive(positive)), h);
+
+claim Rat.distance_neg(a: Rat, b: Rat): Rat.distance(Rat.neg(a), Rat.neg(b)) = Rat.distance(a, b) =>
+    Rat.ext(proof {
+        rewrite Rat.distance_num(Rat.neg(a), Rat.neg(b)), Rat.distance_num(a, b);
+        reshape Int.ofNat(Int.abs(Int.add(Int.mul(Int.neg(Rat.num(a)), Int.ofNat(Rat.den(Rat.neg(b)))),
+                Int.neg(Int.mul(Int.neg(Rat.num(b)), Int.ofNat(Rat.den(Rat.neg(a))))))))
+            = Int.ofNat(Int.abs(Int.sub(Rat.scaled(a, b), Rat.scaled(b, a))));
+        rewrite Rat.den_neg(b), Rat.den_neg(a), Ring.neg_mul(Int.ring, Rat.num(a), Int.ofNat(Rat.den(b))),
+            Ring.neg_mul(Int.ring, Rat.num(b), Int.ofNat(Rat.den(a))), Int.neg_neg(Rat.scaled(b, a)),
+            Int.add_comm(Int.neg(Rat.scaled(a, b)), Rat.scaled(b, a)),
+            reverse Int.sub_swap(Rat.scaled(a, b), Rat.scaled(b, a)), Int.abs_neg(Int.sub(Rat.scaled(a, b), Rat.scaled(b, a)));
+    }, proof {
+        rewrite Rat.distance_den(Rat.neg(a), Rat.neg(b)), Rat.distance_den(a, b), Rat.den_neg(a), Rat.den_neg(b);
+    });
+
+claim Rat.distance_neg_lt(a: Rat, b: Rat, eps: Rat, h: Rat.Lt(Rat.distance(a, b), eps)):
+    Rat.Lt(Rat.distance(Rat.neg(a), Rat.neg(b)), eps) {
+    rewrite Rat.distance_neg(a, b);
+    conclude h;
+}
+
+claim Rat.distance_add_left_lt(a: Rat, b: Rat, c: Rat, eps: Rat, positive: Rat.Lt(Rat.zero, eps),
+    h: Rat.Lt(Rat.distance(a, b), eps)): Rat.Lt(Rat.distance(Rat.add(c, a), Rat.add(c, b)), eps) {
+    rewrite Rat.add_comm(c, a), Rat.add_comm(c, b);
+    conclude Rat.distance_add_right_lt(a, b, c, eps, positive, h);
+}
+
+claim Rat.distance_add_lt(a: Rat, b: Rat, c: Rat, d: Rat, eps: Rat, positive: Rat.Lt(Rat.zero, eps),
+    h: Rat.Lt(Rat.distance(a, b), Rat.half(eps)), k: Rat.Lt(Rat.distance(c, d), Rat.half(eps))):
+    Rat.Lt(Rat.distance(Rat.add(a, c), Rat.add(b, d)), eps) =>
+    Rat.distance_lt_trans_half(Rat.add(a, c), Rat.add(b, c), Rat.add(b, d), eps, positive,
+        Rat.distance_add_right_lt(a, b, c, Rat.half(eps), Rat.half_positive(positive), h),
+        Rat.distance_add_left_lt(c, d, b, Rat.half(eps), Rat.half_positive(positive), k));

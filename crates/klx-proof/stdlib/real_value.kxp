@@ -1,0 +1,95 @@
+import "std:real_ring";
+import "std:quot";
+
+// Cauchy expressions with the same limit define one real value.
+define Real.Value: Type => Quot(Real.Equiv);
+define Real.Value.ofExpression(r: Real): Real.Value => Quot.mk(Real.Equiv, r);
+define Real.Value.ofRat(q: Rat): Real.Value => Real.Value.ofExpression(Real.ofRat(q));
+define Real.Value.zero: Real.Value => Real.Value.ofExpression(Real.zero);
+define Real.Value.one: Real.Value => Real.Value.ofExpression(Real.one);
+
+claim Real.Value.sound(implicit a: Real, implicit b: Real, h: Real.Equiv(a, b)):
+    Real.Value.ofExpression(a) = Real.Value.ofExpression(b) => explicit Quot.sound(Real, Real.Equiv, a, b, h);
+
+define Real.Value.add(a: Real.Value, b: Real.Value): Real.Value =>
+    Quot.lift2(fn(x: Real, y: Real) => Real.Value.ofExpression(Real.add(x, y)),
+        fn(x, y, z, h) => Real.Value.sound(Real.equiv_add(h, Real.equiv_refl(z))),
+        fn(x, y, z, h) => Real.Value.sound(Real.equiv_add(Real.equiv_refl(x), h)), a, b);
+
+define Real.Value.mul(a: Real.Value, b: Real.Value): Real.Value =>
+    Quot.lift2(fn(x: Real, y: Real) => Real.Value.ofExpression(Real.mul(x, y)),
+        fn(x, y, z, h) => Real.Value.sound(Real.equiv_mul_right(z, h)),
+        fn(x, y, z, h) => Real.Value.sound(Real.equiv_mul(Real.equiv_refl(x), h)), a, b);
+
+define Real.Value.neg(a: Real.Value): Real.Value =>
+    Quot.lift(fn(r: Real) => Real.Value.ofExpression(Real.neg(r)), fn(x, y, h) => Real.Value.sound(Real.equiv_neg(h)), a);
+
+claim Real.Value.add_comm(a: Real.Value, b: Real.Value): Real.Value.add(a, b) = Real.Value.add(b, a) =>
+    Quot.inductionOn2(fn(x: Real.Value, y: Real.Value) => Real.Value.add(x, y) = Real.Value.add(y, x), a, b,
+        fn(x, y) => Real.Value.sound(Real.equiv_of_approxEq(Real.add_comm(x, y))));
+
+claim Real.Value.mul_comm(a: Real.Value, b: Real.Value): Real.Value.mul(a, b) = Real.Value.mul(b, a) =>
+    Quot.inductionOn2(fn(x: Real.Value, y: Real.Value) => Real.Value.mul(x, y) = Real.Value.mul(y, x), a, b,
+        fn(x, y) => Real.Value.sound(Real.equiv_of_approxEq(Real.mul_comm(x, y))));
+
+claim Real.Value.add_assoc(a: Real.Value, b: Real.Value, c: Real.Value):
+    Real.Value.add(Real.Value.add(a, b), c) = Real.Value.add(a, Real.Value.add(b, c)) =>
+    Quot.inductionOn3(fn(x: Real.Value, y: Real.Value, z: Real.Value) =>
+        Real.Value.add(Real.Value.add(x, y), z) = Real.Value.add(x, Real.Value.add(y, z)), a, b, c,
+        fn(x, y, z) => Real.Value.sound(Real.equiv_of_approxEq(Real.add_assoc(x, y, z))));
+
+claim Real.Value.mul_assoc(a: Real.Value, b: Real.Value, c: Real.Value):
+    Real.Value.mul(Real.Value.mul(a, b), c) = Real.Value.mul(a, Real.Value.mul(b, c)) =>
+    Quot.inductionOn3(fn(x: Real.Value, y: Real.Value, z: Real.Value) =>
+        Real.Value.mul(Real.Value.mul(x, y), z) = Real.Value.mul(x, Real.Value.mul(y, z)), a, b, c,
+        fn(x, y, z) => Real.Value.sound(Real.equiv_of_approxEq(Real.mul_assoc(x, y, z))));
+
+claim Real.Value.add_zero(a: Real.Value): Real.Value.add(a, Real.Value.zero) = a =>
+    Quot.inductionOn(fn(x: Real.Value) => Real.Value.add(x, Real.Value.zero) = x, a,
+        fn(x) => Real.Value.sound(Real.equiv_of_approxEq(Real.add_zero(x))));
+
+claim Real.Value.zero_add(a: Real.Value): Real.Value.add(Real.Value.zero, a) = a =>
+    Eq.trans(Real.Value.add_comm(Real.Value.zero, a), Real.Value.add_zero(a));
+
+claim Real.Value.mul_one(a: Real.Value): Real.Value.mul(a, Real.Value.one) = a =>
+    Quot.inductionOn(fn(x: Real.Value) => Real.Value.mul(x, Real.Value.one) = x, a,
+        fn(x) => Real.Value.sound(Real.equiv_of_approxEq(Real.mul_one(x))));
+
+claim Real.Value.one_mul(a: Real.Value): Real.Value.mul(Real.Value.one, a) = a =>
+    Eq.trans(Real.Value.mul_comm(Real.Value.one, a), Real.Value.mul_one(a));
+
+claim Real.Value.add_neg(a: Real.Value): Real.Value.add(a, Real.Value.neg(a)) = Real.Value.zero =>
+    Quot.inductionOn(fn(x: Real.Value) => Real.Value.add(x, Real.Value.neg(x)) = Real.Value.zero, a,
+        fn(x) => Real.Value.sound(Real.sub_self(x)));
+
+claim Real.Value.neg_add(a: Real.Value): Real.Value.add(Real.Value.neg(a), a) = Real.Value.zero =>
+    Eq.trans(Real.Value.add_comm(Real.Value.neg(a), a), Real.Value.add_neg(a));
+
+claim Real.Value.left_distrib(a: Real.Value, b: Real.Value, c: Real.Value):
+    Real.Value.mul(a, Real.Value.add(b, c)) = Real.Value.add(Real.Value.mul(a, b), Real.Value.mul(a, c)) =>
+    Quot.inductionOn3(fn(x: Real.Value, y: Real.Value, z: Real.Value) =>
+        Real.Value.mul(x, Real.Value.add(y, z)) = Real.Value.add(Real.Value.mul(x, y), Real.Value.mul(x, z)), a, b, c,
+        fn(x, y, z) => Real.Value.sound(Real.equiv_of_pointwise(Real.left_distrib(x, y, z))));
+
+claim Real.Value.right_distrib(a: Real.Value, b: Real.Value, c: Real.Value):
+    Real.Value.mul(Real.Value.add(a, b), c) = Real.Value.add(Real.Value.mul(a, c), Real.Value.mul(b, c)) =>
+    Quot.inductionOn3(fn(x: Real.Value, y: Real.Value, z: Real.Value) =>
+        Real.Value.mul(Real.Value.add(x, y), z) = Real.Value.add(Real.Value.mul(x, z), Real.Value.mul(y, z)), a, b, c,
+        fn(x, y, z) => Real.Value.sound(Real.equiv_of_pointwise(Real.right_distrib(x, y, z))));
+
+claim Real.Value.addMonoid: Monoid(Real.Value, Real.Value.add, Real.Value.zero) =>
+    explicit Monoid.laws(Real.Value, Real.Value.add, Real.Value.zero, Real.Value.add_assoc, Real.Value.zero_add, Real.Value.add_zero);
+
+claim Real.Value.addGroup: Group(Real.Value, Real.Value.add, Real.Value.zero, Real.Value.neg) =>
+    explicit Group.laws(Real.Value, Real.Value.add, Real.Value.zero, Real.Value.neg,
+        Real.Value.addMonoid, Real.Value.neg_add, Real.Value.add_neg);
+
+claim Real.Value.mulMonoid: Monoid(Real.Value, Real.Value.mul, Real.Value.one) =>
+    explicit Monoid.laws(Real.Value, Real.Value.mul, Real.Value.one, Real.Value.mul_assoc, Real.Value.one_mul, Real.Value.mul_one);
+
+claim Real.Value.ring: Ring(Real.Value, Real.Value.add, Real.Value.mul, Real.Value.zero, Real.Value.one, Real.Value.neg) =>
+    explicit Ring.laws(Real.Value, Real.Value.add, Real.Value.mul, Real.Value.zero, Real.Value.one, Real.Value.neg,
+        Real.Value.addGroup, Real.Value.add_comm, Real.Value.mulMonoid, Real.Value.left_distrib, Real.Value.right_distrib);
+
+claim Real.Value.ofRat_sound(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Real.Value.ofRat(a) = Real.Value.ofRat(b) =>
+    Real.Value.sound(Real.ofRat_equiv(h));

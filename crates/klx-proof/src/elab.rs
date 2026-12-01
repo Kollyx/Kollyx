@@ -719,6 +719,9 @@ impl Elab {
         if d.kind == DeclKind::Inductive {
             return self.declare_inductive(d);
         }
+        if d.kind == DeclKind::Primitive {
+            return self.declare_primitive(d);
+        }
 
         let mut ctx = Ctx::new();
         let telescope = self.binders(&mut ctx, &d.binders)?;
@@ -784,6 +787,51 @@ impl Elab {
             declared,
             axioms,
         }
+    }
+
+    /// `primitive Quot;`: the kernel's quotient types. `A` (and in the
+    /// eliminators also `r` and the target) are implicit, as in Lean.
+    fn declare_primitive(&mut self, d: &Decl) -> Result<Checked, ElabError> {
+        if d.name != "Quot" {
+            return Err(ElabError::new(
+                d.span,
+                format!("unknown primitive `{}`; the kernel provides `Quot`", d.name),
+            ));
+        }
+        self.kernel
+            .declare_quotient()
+            .map_err(|e| ElabError::new(d.span, format!("kernel rejected `Quot`: {e}")))?;
+        let primitives: [(&str, &[&str], usize); 4] = [
+            ("Quot", &["A", "r"], 1),
+            ("Quot.mk", &["A", "r", "a"], 1),
+            ("Quot.lift", &["A", "r", "B", "f", "h", "q"], 3),
+            ("Quot.ind", &["A", "r", "B", "p", "q"], 3),
+        ];
+        let mut declared = Vec::new();
+        for (name, binders, implicit) in primitives {
+            let decl = self.kernel.declaration(name).expect("declared quotient");
+            let names: Vec<String> = binders.iter().map(|b| b.to_string()).collect();
+            let ty = mark_binders(&self.elab_term(decl.ty), &names, &|position| {
+                if position < implicit {
+                    Icit::Implicit
+                } else {
+                    Icit::Explicit
+                }
+            });
+            self.sigs.insert(
+                name.to_string(),
+                Sig {
+                    universe_params: decl.universe_params,
+                    height: self.sigs.len(),
+                    ty: Rc::new(ty),
+                    body: None,
+                    recursor: None,
+                    constructor: None,
+                },
+            );
+            declared.push(name.to_string());
+        }
+        Ok(self.checked(d, declared))
     }
 
     fn declare_inductive(&mut self, d: &Decl) -> Result<Checked, ElabError> {
@@ -865,6 +913,11 @@ impl Elab {
                         index,
                         num_fields: view.constructors[index].num_fields,
                         recursive: view.constructors[index].recursive_fields.clone(),
+                        ih_builders: view.constructors[index]
+                            .ih_builders
+                            .iter()
+                            .map(|b| b.map(|t| Rc::new(self.elab_term(t))))
+                            .collect(),
                     }),
                 },
             );

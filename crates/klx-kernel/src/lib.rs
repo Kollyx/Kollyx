@@ -23,6 +23,7 @@ mod check;
 mod inductive;
 mod level;
 mod nbe;
+mod quot;
 
 pub use inductive::{ConstructorDecl, ConstructorView, InductiveDecl, InductiveView};
 pub use level::Level;
@@ -103,6 +104,8 @@ pub struct Kernel {
     recursors: BTreeMap<String, inductive::RecursorInfo>,
     /// Longest recursor application (bounds the ι-reduction test per application).
     max_recursor_arity: usize,
+    /// Whether `Quot` and its operations are declared (enables their reduction).
+    quotient: bool,
     max_depth: usize,
     stack_budget: usize,
     /// Nested kernel steps currently on the stack.
@@ -134,6 +137,8 @@ pub enum DeclKind {
     Constructor,
     /// The recursor `I.rec` of an inductive family, computing by ι-reduction.
     Recursor,
+    /// `Quot`, `Quot.mk`, `Quot.lift` or `Quot.ind` (see [`Kernel::declare_quotient`]).
+    Quotient,
 }
 
 /// Public view of a checked declaration.
@@ -163,7 +168,8 @@ impl Declaration {
             | DeclKind::Theorem
             | DeclKind::Inductive
             | DeclKind::Constructor
-            | DeclKind::Recursor => None,
+            | DeclKind::Recursor
+            | DeclKind::Quotient => None,
         }
     }
 }
@@ -194,6 +200,7 @@ impl Kernel {
             constructors: BTreeMap::new(),
             recursors: BTreeMap::new(),
             max_recursor_arity: 0,
+            quotient: false,
             max_depth: DEFAULT_MAX_DEPTH,
             stack_budget: DEFAULT_STACK_BUDGET,
             depth: Cell::new(0),

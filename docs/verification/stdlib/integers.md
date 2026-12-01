@@ -75,7 +75,7 @@ Because `Int.Le` and `Int.Lt` are equations between booleans, a closed compariso
 
 ## Current scope
 
-This module provides the operations, the order, and the lemmas above. The ring laws for `Int` (commutativity, associativity, distributivity) are not proved yet, so `Int` cannot yet be given an instance of `Ring` from [`std:algebra`](algebra.md).
+Import `std:int_ring` for the additive group, the multiplicative monoid and both distributive laws. `Int.ring` packages them as `Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg)`. `Int.mul_comm` proves commutativity of multiplication. These claims use no axioms. [Integer ring laws](../../../crates/klx-proof/stdlib/int_ring.kxp)
 
 ## Examples
 

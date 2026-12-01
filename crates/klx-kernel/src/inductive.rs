@@ -3,16 +3,17 @@
 //!
 //! Supported: families with parameters and indices, any number of
 //! constructors, and recursive arguments that are direct occurrences
-//! `I params indices`. Rejected (with `InvalidInductive`): non-strictly-positive
-//! occurrences, functional recursive arguments (`(A → I) → I`), nested and
-//! mutual inductives.
+//! `I params indices` or functional ones `Π (b : B), I params indices` whose
+//! binder types do not mention `I` (as in `Acc` or `W`): their induction
+//! hypothesis is a function too. Rejected (with `InvalidInductive`):
+//! non-strictly-positive occurrences, nested and mutual inductives.
 
 use alloc::{collections::BTreeSet, format, rc::Rc, string::String, vec, vec::Vec};
 
 use crate::{
     DeclKind, Declaration, Error, ErrorKind, Kernel, Level, Term, TermId,
     check::Checker,
-    nbe::{Env, Neutral, TooDeep, Value, ValueKind, lazy_recursor},
+    nbe::{Env, Neutral, TooDeep, Value, ValueKind, lazy_recursor, neutral},
 };
 
 /// A constructor: `ty` is closed and has the shape
@@ -46,6 +47,18 @@ pub(crate) struct ConstructorInfo {
     pub(crate) num_fields: usize,
     /// Fields whose type is the inductive itself (they get an induction hypothesis).
     pub(crate) recursive: Vec<usize>,
+    /// For each recursive field, `None` when it is a direct occurrence, or the
+    /// term that builds its functional induction hypothesis (see `ih_builder`).
+    pub(crate) ih_builders: Vec<Option<TermId>>,
+}
+
+/// A recursive field: `Π binders, I params indices`.
+struct RecursiveField {
+    field: usize,
+    /// Binder domains, each in the context `params, fields before it, binders before it`.
+    binders: Vec<TermId>,
+    /// Index arguments, in the context `params, fields before it, binders`.
+    indices: Vec<TermId>,
 }
 
 pub(crate) struct RecursorInfo {
@@ -68,8 +81,8 @@ struct Shape {
     ty: TermId,
     /// Field types, each in the context `params, earlier fields`.
     fields: Vec<TermId>,
-    /// Recursive fields and their index arguments (context: params, fields before it).
-    recursive: Vec<(usize, Vec<TermId>)>,
+    /// Recursive fields, direct or functional.
+    recursive: Vec<RecursiveField>,
     /// Index arguments of the result type (context: params, all fields).
     result_indices: Vec<TermId>,
     /// Fields whose type is a proposition, or that appear as an index of the
@@ -106,6 +119,13 @@ pub struct ConstructorView {
     pub num_fields: usize,
     /// Fields of the family's own type (each gets an induction hypothesis).
     pub recursive_fields: Vec<usize>,
+    /// For each recursive field, `None` when its type is `I params indices`,
+    /// or, for a functional field `Π binders, I params indices`, a term that
+    /// builds the induction hypothesis. The term lives in the context
+    /// `params, fields before it, rec, field`, where `rec` is the recursor
+    /// applied to its parameters, motive and minor premises, and reads
+    /// `λ binders, rec indices (field binders)`.
+    pub ih_builders: Vec<Option<TermId>>,
 }
 
 impl Kernel {
@@ -123,6 +143,7 @@ impl Kernel {
                     name: name.clone(),
                     num_fields: ctor.num_fields,
                     recursive_fields: ctor.recursive.clone(),
+                    ih_builders: ctor.ih_builders.clone(),
                 }
             })
             .collect();
@@ -271,6 +292,11 @@ impl Kernel {
 
         // 5. Constructors enter the environment (the recursor's type mentions them).
         for (index, shape) in shapes.iter().enumerate() {
+            let ih_builders = shape
+                .recursive
+                .iter()
+                .map(|rf| (!rf.binders.is_empty()).then(|| self.ih_builder(rf)))
+                .collect();
             let axioms = self.axioms_mentioned(shape.ty);
             self.globals.insert(
                 shape.name.clone(),
@@ -288,7 +314,8 @@ impl Kernel {
                 ConstructorInfo {
                     index,
                     num_fields: shape.fields.len(),
-                    recursive: shape.recursive.iter().map(|(field, _)| *field).collect(),
+                    recursive: shape.recursive.iter().map(|rf| rf.field).collect(),
+                    ih_builders,
                 },
             );
         }
@@ -382,12 +409,38 @@ impl Kernel {
             }
             let depth = family.num_params + field;
             if mentions(checker.kernel(), domain, family.name) {
-                match family_application(checker.kernel(), family, domain, depth) {
-                    Some(indices) => recursive.push((field, indices)),
+                // Peel `Π binders` off the field's type; the binders must not mention `I`.
+                let mut binders = Vec::new();
+                let mut target = domain;
+                let mut positive = true;
+                while let Some(Term::Pi {
+                    domain: binder,
+                    codomain,
+                }) = checker.kernel().term(target).cloned()
+                {
+                    if mentions(checker.kernel(), binder, family.name) {
+                        positive = false;
+                        break;
+                    }
+                    binders.push(binder);
+                    target = codomain;
+                }
+                let occurrence = positive
+                    .then(|| {
+                        family_application(checker.kernel(), family, target, depth + binders.len())
+                    })
+                    .flatten();
+                match occurrence {
+                    Some(indices) => recursive.push(RecursiveField {
+                        field,
+                        binders,
+                        indices,
+                    }),
                     None => {
                         return Err(Ok(format!(
-                            "field {field}: `{}` may only occur as a direct argument `{} params indices` \
-                             (strict positivity; functional, nested and mutual occurrences are not supported)",
+                            "field {field}: `{}` may only occur as `{} params indices`, possibly under \
+                             binders that do not mention it (strict positivity; nested and mutual \
+                             occurrences are not supported)",
                             family.name, family.name
                         )));
                     }
@@ -456,24 +509,39 @@ impl Kernel {
             for (j, field) in shape.fields.iter().enumerate() {
                 domains.push(self.lift(*field, 1 + ci, j));
             }
-            for (r, (field, indices)) in shape.recursive.iter().enumerate() {
-                let depth = base + n + r;
+            for (r, rf) in shape.recursive.iter().enumerate() {
+                // `Π binders, motive indices (field binders)`.
+                let field = rf.field;
+                let j = rf.binders.len();
+                let mut binders = Vec::new();
+                for (i, binder) in rf.binders.iter().enumerate() {
+                    let binder = self.lift(*binder, 1 + ci, field + i);
+                    binders.push(self.lift(binder, (n - field) + r, i));
+                }
+                let depth = base + n + r + j;
                 let motive = self.alloc(Term::Var(depth - 1 - p));
                 let mut ih = motive;
-                for index in indices {
-                    let index = self.lift(*index, 1 + ci, *field);
-                    let index = self.lift(index, (n - field) + r, 0);
+                for index in &rf.indices {
+                    let index = self.lift(*index, 1 + ci, field + j);
+                    let index = self.lift(index, (n - field) + r, j);
                     ih = self.alloc(Term::App {
                         function: ih,
                         argument: index,
                     });
                 }
-                let field_var = self.alloc(Term::Var(depth - 1 - (base + field)));
+                let mut field_value = self.alloc(Term::Var(depth - 1 - (base + field)));
+                for i in 0..j {
+                    let binder = self.alloc(Term::Var(j - 1 - i));
+                    field_value = self.alloc(Term::App {
+                        function: field_value,
+                        argument: binder,
+                    });
+                }
                 ih = self.alloc(Term::App {
                     function: ih,
-                    argument: field_var,
+                    argument: field_value,
                 });
-                domains.push(ih);
+                domains.push(self.pis(&binders, ih));
             }
             let depth = base + n + shape.recursive.len();
             let mut result = self.alloc(Term::Var(depth - 1 - p));
@@ -540,6 +608,45 @@ impl Kernel {
         domains.extend(minors);
         domains.extend(tail);
         self.pis(&domains, result)
+    }
+
+    /// The induction hypothesis of a functional recursive field, as a term in
+    /// the context `params, fields before it, rec, field`:
+    /// `λ binders, rec indices (field binders)`.
+    fn ih_builder(&mut self, rf: &RecursiveField) -> TermId {
+        let j = rf.binders.len();
+        let binders: Vec<TermId> = rf
+            .binders
+            .iter()
+            .enumerate()
+            .map(|(i, binder)| self.lift(*binder, 2, i))
+            .collect();
+        let mut body = self.alloc(Term::Var(j + 1));
+        for index in &rf.indices {
+            let index = self.lift(*index, 2, j);
+            body = self.alloc(Term::App {
+                function: body,
+                argument: index,
+            });
+        }
+        let mut field_value = self.alloc(Term::Var(j));
+        for i in 0..j {
+            let binder = self.alloc(Term::Var(j - 1 - i));
+            field_value = self.alloc(Term::App {
+                function: field_value,
+                argument: binder,
+            });
+        }
+        body = self.alloc(Term::App {
+            function: body,
+            argument: field_value,
+        });
+        binders.iter().rev().fold(body, |body, domain| {
+            self.alloc(Term::Lam {
+                domain: *domain,
+                body,
+            })
+        })
     }
 
     /// `I.{params} (Var params…) (Var indices…)` from de Bruijn indices.
@@ -666,7 +773,8 @@ impl Kernel {
                 return Ok(None);
             };
             if let Some(field) = position.checked_sub(p)
-                && info.recursive.contains(&field)
+                && let Some(r) = info.recursive.iter().position(|f| *f == field)
+                && info.ih_builders[r].is_none()
             {
                 let domain = self.force(domain)?;
                 let ValueKind::Neutral(domain) = domain.as_ref() else {
@@ -681,11 +789,36 @@ impl Kernel {
         }
 
         let fixed = &args[..p + 1 + rec.num_minors]; // params, motive, minors
-        for (field, indices) in info.recursive.iter().zip(field_indices) {
-            let mut ih_args = fixed.to_vec();
-            ih_args.extend(indices);
-            ih_args.push(fields[*field].clone());
-            let ih = lazy_recursor(name, levels, ih_args);
+        let mut direct = field_indices.into_iter();
+        for (field, builder) in info.recursive.iter().zip(&info.ih_builders) {
+            let ih = match builder {
+                None => {
+                    let Some(indices) = direct.next() else {
+                        return Ok(None);
+                    };
+                    let mut ih_args = fixed.to_vec();
+                    ih_args.extend(indices);
+                    ih_args.push(fields[*field].clone());
+                    lazy_recursor(name, levels, ih_args)
+                }
+                Some(term) => {
+                    // `λ binders, rec indices (field binders)`, with `rec` the
+                    // recursor applied to the fixed arguments (a partial, stuck call).
+                    let mut head = Rc::new(Neutral::Const {
+                        name: name.clone(),
+                        levels: levels.clone(),
+                    });
+                    for arg in fixed {
+                        head = Rc::new(Neutral::App(head, arg.clone()));
+                    }
+                    let mut env = Env::default();
+                    for value in args[..p].iter().chain(&fields[..*field]) {
+                        env = env.push(value.clone());
+                    }
+                    env = env.push(neutral(head)).push(fields[*field].clone());
+                    self.eval(*term, &env, &universes)?
+                }
+            };
             result = self.apply_value(&result, ih)?;
         }
         Ok(Some(result))

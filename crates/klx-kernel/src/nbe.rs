@@ -216,6 +216,11 @@ impl Kernel {
 
     fn apply_neutral(&self, head: Rc<Neutral>, argument: Value) -> Result<Value, TooDeep> {
         let spine = Rc::new(Neutral::App(head, argument));
+        if self.quotient
+            && let Some(reduced) = self.quot_reduce(&spine)?
+        {
+            return Ok(reduced);
+        }
         match self.iota(&spine)? {
             Some(reduced) => Ok(reduced),
             None => Ok(neutral(spine)),

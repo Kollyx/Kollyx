@@ -11,12 +11,21 @@ Put a `std:` import at the top of a `.kxp` file. Kollyx loads the module and its
 | `std:divisibility` | `Nat.Dvd` and its laws, `Nat.Even` and `Nat.Odd`, `Nat.Prime`, and `Nat.prime_two`. |
 | `std:lists`     | `reverse_reverse`, `map_map`, `sum_append`, `List.Mem`, `List.All`, `filter`, `take`, and `drop`. |
 | `std:relations` | Reflexive, symmetric, and transitive relations, `Equivalence`, `InvImage`, and `ReflTransGen`. |
+| `std:wellfounded` | `Acc`, `WellFounded`, well-founded induction and recursion, `Nat.lt_wf`, and termination by a measure. |
 | `std:algebra`   | `Monoid`, `Group`, `Ring`, `Field`, and `Module` with explicit operations and laws. Includes the additive monoid of naturals.                                                          |
 | `std:groups`    | Cancellation, `inv_inv`, `inv_op`, `mul_zero`, `neg_mul_neg`, `CommMonoid`, `Semiring` with `Nat.semiring`, and `MonoidHom`. |
+| `std:int_ring` | The ring laws for `Int`, collected in `Int.ring`. |
+| `std:rat_ring` | Rational ring laws and congruence under cross multiplication. |
+| `std:rat_value` | Fractions quotiented by rational equality, with `Rat.Value.ring`. |
+| `std:rat_metric` | Rational distance, its symmetry, and the half-radius triangle bound. |
+| `std:rat_bounds` | Absolute bounds on fractions and scaling estimates for rational distance. |
 | `std:sets`      | Predicate sets with union, intersection, difference, and inclusion. Finite sets with membership, insertion, union, and filtering. Preorders, partial orders, and total orders.                   |
 | `std:real`      | Rational constants, certified Cauchy limits, sums, products, negation, and rational approximants.                                                                                                |
+| `std:real_ring` | Pointwise ring laws, Cauchy moduli for arithmetic expressions, and congruence of operations under `Real.Equiv`. |
+| `std:real_value` | The quotient of Cauchy expressions by equivalence in the limit, with `Real.Value.ring`. |
 | `std:linalg`    | Dimension-indexed vectors and matrices, dot products, transpose, identity, matrix multiplication, matrix-vector multiplication, and vector-space laws.                                           |
-| `std:extensionality` | `propext` and `funext` (axioms), `Set.ext`, and equations between sets. |
+| `std:quot` | Quotients, `Quot.sound`, and dependent function extensionality derived from it. |
+| `std:extensionality` | The axiom `propext`, `Set.ext`, and equations between sets. |
 | `std:all`       | All the modules above, including `std:classical` and `std:extensionality`.                                                                                                                       |
 
 Mathlib is far larger, but these modules follow its layout: logic, order, number theory, lists, relations, algebra, and set theory each have a module, and the names match Mathlib's where a counterpart exists.
@@ -60,10 +69,10 @@ claim lengths(xs: List(Nat), ys: List(Nat)):
 
 ## Representations and operations
 
-- `Int.negSucc(n)` represents `−(n + 1)`. `Rat.fraction(p, d)` represents `p / (d + 1)`. `Rat.make(p, d)` accepts the full denominator and returns `Option.none(Rat)` when it is zero. `Rat.div` uses the same option type for division by zero. `Rat.Equiv` compares fractions by cross multiplication.
+- `Int.negSucc(n)` represents `-(n + 1)`. `Rat.fraction(p, d)` represents `p / (d + 1)`. `Rat.make(p, d)` accepts the full denominator and returns `Option.none(Rat)` when it is zero. `Rat.div` uses the same option type for division by zero. `Rat.Equiv` compares fractions by cross multiplication, and `Rat.Value` identifies equivalent fractions using `Quot.sound`.
 - `Set(A)` is a predicate on `A`. `FinSet(A)` represents membership using a list. Repeated elements are allowed. Use `Set.Equiv` or `FinSet.Equiv` for equality of membership.
 - `Array(A, n)` and `Vector(A, n)` are functions on `Fin(n)`. `Array.set` returns an updated tabulation. `Matrix(A, rows, cols)` takes one index for each dimension. `Matrix.mul` requires the number of columns on the left to match the number of rows on the right. Use `Vector.Equiv` and `Matrix.Equiv` for pointwise equality.
 - Algebraic structures are propositions about operations supplied explicitly. `Field` and `Module` use the kernel's equality. The library provides `Nat.addMonoid`, `Group.monoid`, and `Field.ring`.
-- `Real.limit(sequence, modulus, certificate)` checks a Cauchy certificate for the sequence. `Real.approx(r, n)` returns its rational approximant at index `n`, including for arithmetic expressions. `Real.Equiv` expresses that the distance between two approximation sequences tends to zero. This release exposes representation-level arithmetic and leaves quotient construction, field laws for `Rat` and `Real`, and completeness for future work.
+- `Real.limit(sequence, modulus, certificate)` checks a Cauchy certificate for the sequence. `Real.approx(r, n)` returns its rational approximant at index `n`. `Real.PointwiseEquiv` compares rational values at every index. `Real.equiv_of_pointwise` converts this agreement into `Real.Equiv`, the equivalence of approximations in the limit. [Real numbers](stdlib/real.md)
 
 The full example includes a Cauchy certificate for the constant zero sequence, exact fraction arithmetic, finite-set membership, and rectangular matrix multiplication. [stdlib.kxp](https://github.com/Kollyx/Kollyx/crates/klx-proof/examples/stdlib.kxp)

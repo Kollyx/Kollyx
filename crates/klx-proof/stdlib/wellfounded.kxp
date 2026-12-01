@@ -1,0 +1,74 @@
+import "std:order";
+import "std:relations";
+
+// Accessibility: `x` is accessible when all its `r`-predecessors are. The
+// constructor's recursive field is a function, so the induction hypothesis is too.
+data Acc levels(u)(A: Sort[u], r: A -> A -> Prop): A -> Prop {
+    intro(x: A, h: given(y: A) -> r(y, x) -> Acc(A, r, y)): Acc(A, r, x);
+}
+
+define WellFounded levels(u)(A: Sort[u], r: A -> A -> Prop): Prop => given(x: A) -> Acc(A, r, x);
+
+define Acc.inv levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, implicit x: A, implicit y: A,
+    h: Acc(A, r, x), ryx: r(y, x)): Acc(A, r, y) =>
+    (Acc.rec(fn(z, hz, ih) => fn(w, rwz) => hz(w, rwz), h) : given(w: A) -> r(w, x) -> Acc(A, r, w))(y, ryx);
+
+claim Acc.irrefl levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, x: A, h: Acc(A, r, x)): Not(r(x, x)) =>
+    Acc.rec(fn(z, hz, ih) => fn(rzz) => ih(z, rzz, rzz), h);
+
+claim Acc.asymm levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, implicit x: A, implicit y: A,
+    h: Acc(A, r, x), rxy: r(x, y), ryx: r(y, x)): False =>
+    (Acc.rec(fn(z, hz, ih) => fn(w, rzw, rwz) => ih(w, rwz, z, rwz, rzw), h)
+        : given(w: A) -> r(x, w) -> r(w, x) -> False)(y, rxy, ryx);
+
+// Well-founded induction and recursion.
+claim WellFounded.induction levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, wf: WellFounded(A, r),
+    P: A -> Prop, step: given(x: A) -> (given(y: A) -> r(y, x) -> P(y)) -> P(x), x: A): P(x) =>
+    Acc.rec(fn(z, hz, ih) => step(z, ih), wf(x));
+
+define Acc.recurse levels(u, v)(implicit A: Sort[u], implicit r: A -> A -> Prop, C: A -> Sort[v],
+    step: given(x: A) -> (given(y: A) -> r(y, x) -> C(y)) -> C(x), x: A, h: Acc(A, r, x)): C(x) =>
+    Acc.rec(fn(z, hz, ih) => step(z, ih), h);
+
+define WellFounded.fix levels(u, v)(implicit A: Sort[u], implicit r: A -> A -> Prop, wf: WellFounded(A, r),
+    C: A -> Sort[v], step: given(x: A) -> (given(y: A) -> r(y, x) -> C(y)) -> C(x), x: A): C(x) =>
+    Acc.recurse(C, step, x, wf(x));
+
+claim Acc.recurse_eq levels(u, v)(implicit A: Sort[u], implicit r: A -> A -> Prop, C: A -> Sort[v],
+    step: given(x: A) -> (given(y: A) -> r(y, x) -> C(y)) -> C(x), x: A, h: Acc(A, r, x)):
+    Acc.recurse(C, step, x, h) = step(x, fn(y, hy) => Acc.recurse(C, step, y, Acc.inv(h, hy))) =>
+    Acc.rec(fn(z, hz, ih) => proof { reflexive; }, h);
+
+claim WellFounded.irrefl levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, wf: WellFounded(A, r), x: A):
+    Not(r(x, x)) => Acc.irrefl(x, wf(x));
+
+claim WellFounded.asymm levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop, wf: WellFounded(A, r),
+    implicit x: A, implicit y: A, rxy: r(x, y)): Not(r(y, x)) => fn(ryx) => Acc.asymm(wf(x), rxy, ryx);
+
+// Instances.
+claim Nat.lt_wf: WellFounded(Nat, Nat.Lt) =>
+    fn(n) => Nat.strong_induction(fn(k) => Acc(Nat, Nat.Lt, k), fn(k, below) => Acc.intro(Nat, Nat.Lt, k, below), n);
+
+// A measure into Nat: `r(a, b)` when `f(a) < f(b)` is well-founded. This is how
+// termination of recursion on a size is shown.
+claim WellFounded.measure levels(u)(implicit A: Type[u], f: A -> Nat): WellFounded(A, InvImage(Nat.Lt, f)) =>
+    fn(x) => Nat.strong_induction(fn(n) => given(y: A) -> f(y) = n -> Acc(A, InvImage(Nat.Lt, f), y),
+        fn(n, below, y, e) => Acc.intro(A, InvImage(Nat.Lt, f), y,
+            fn(z, rzy) => below(f(z), Nat.lt_of_lt_of_le(rzy, Nat.le_of_eq(e)), z, Eq.refl(f(z)))),
+        f(x), x, Eq.refl(f(x)));
+
+// The pullback of a well-founded relation is well-founded.
+claim InvImage.accessible levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit r: B -> B -> Prop,
+    f: A -> B, implicit b: B, h: Acc(B, r, b)): given(a: A) -> f(a) = b -> Acc(A, InvImage(r, f), a) =>
+    Acc.rec(fn(z, hz, ih) => fn(a, e) => Acc.intro(A, InvImage(r, f), a,
+        fn(c, rca) => ih(f(c), Eq.rec(rca, e), c, Eq.refl(f(c)))), h);
+
+claim InvImage.wf levels(u, v)(implicit A: Type[u], implicit B: Type[v], implicit r: B -> B -> Prop,
+    f: A -> B, wf: WellFounded(B, r)): WellFounded(A, InvImage(r, f)) =>
+    fn(a) => InvImage.accessible(f, wf(f(a)), a, Eq.refl(f(a)));
+
+// A well-founded relation has no infinite descending chain.
+claim WellFounded.no_descending_chain levels(u)(implicit A: Sort[u], implicit r: A -> A -> Prop,
+    wf: WellFounded(A, r), chain: Nat -> A, down: given(n: Nat) -> r(chain(Nat.succ(n)), chain(n))): False =>
+    (Acc.rec(fn(z, hz, ih) => fn(n, e) => ih(chain(Nat.succ(n)), Eq.rec(down(n), e), Nat.succ(n), Eq.refl(chain(Nat.succ(n)))),
+        wf(chain(Nat.zero))) : given(n: Nat) -> chain(n) = chain(Nat.zero) -> False)(Nat.zero, Eq.refl(chain(Nat.zero)));

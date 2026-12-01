@@ -1,0 +1,260 @@
+import "std:integers";
+import "std:order";
+import "std:groups";
+
+// The integers form a commutative ring. Every integer is written as a difference
+// `Int.difference(Int.pos(z), Int.negPart(z))`, `Int.difference` respects
+// `m + n2 = m2 + n`, and each law reduces to an identity between naturals.
+
+// Nat helpers.
+claim Nat.add_add_add_comm(a: Nat, b: Nat, c: Nat, d: Nat): add(add(a, b), add(c, d)) = add(add(a, c), add(b, d)) {
+    rewrite Nat.add_assoc(a, b, add(c, d)), Nat.add_left_comm(b, c, d), reverse Nat.add_assoc(a, c, add(b, d));
+}
+claim Nat.succ_pred_of_ne_zero(n: Nat): Not(n = Nat.zero) -> Nat.succ(Nat.pred(n)) = n {
+    split n {
+        case zero { take h; conclude False.elim(h(Eq.refl(Nat.zero))); }
+        case succ(k, ih) { take h; reflexive; }
+    }
+}
+
+// Every integer is a difference of naturals: `Int.difference(Int.pos(z), Int.negPart(z))`.
+define Int.pos(z: Int): Nat => Int.rec(fn(n) => n, fn(n) => Nat.zero, z);
+define Int.negPart(z: Int): Nat => Int.rec(fn(n) => Nat.zero, fn(n) => Nat.succ(n), z);
+
+claim Int.eq_difference(z: Int): z = Int.difference(Int.pos(z), Int.negPart(z)) {
+    split z {
+        case nonneg(n) { reflexive; }
+        case negSucc(n) { reflexive; }
+    }
+}
+
+claim Int.difference_congr(implicit m: Nat, implicit m2: Nat, implicit n: Nat, implicit n2: Nat, h1: m = m2, h2: n = n2):
+    Int.difference(m, n) = Int.difference(m2, n2) =>
+    Eq.trans(congrArg(fn(x) => Int.difference(x, n), h1), congrArg(fn(y) => Int.difference(m2, y), h2));
+
+claim Int.difference_succ(m: Nat, n: Nat): Int.difference(Nat.succ(m), Nat.succ(n)) = Int.difference(m, n) {
+    reshape Bool.ifThenElse(Nat.leb(n, m), Int.nonneg(Nat.sub(Nat.succ(m), Nat.succ(n))),
+            Int.negSucc(Nat.pred(Nat.sub(Nat.succ(n), Nat.succ(m)))))
+        = Bool.ifThenElse(Nat.leb(n, m), Int.nonneg(Nat.sub(m, n)), Int.negSucc(Nat.pred(Nat.sub(n, m))));
+    rewrite Nat.succ_sub_succ(m, n), Nat.succ_sub_succ(n, m);
+}
+
+claim Int.difference_add(m: Nat, n: Nat, k: Nat): Int.difference(add(m, k), add(n, k)) = Int.difference(m, n) {
+    split k {
+        case zero { reflexive; }
+        case succ(j, ih) { conclude Eq.trans(Int.difference_succ(add(m, j), add(n, j)), ih); }
+    }
+}
+
+// `m - n = m2 - n2` whenever `m + n2 = m2 + n`.
+claim Int.difference_eq(implicit m: Nat, implicit n: Nat, implicit m2: Nat, implicit n2: Nat,
+    h: add(m, n2) = add(m2, n)): Int.difference(m, n) = Int.difference(m2, n2) =>
+    Eq.trans(Eq.symm(Int.difference_add(m, n, n2)),
+    Eq.trans(Int.difference_congr(h, Nat.add_comm(n, n2)), Int.difference_add(m2, n2, n)));
+
+claim Int.difference_self(k: Nat): Int.difference(k, k) = Int.zero =>
+    Int.difference_eq((Eq.symm(zero_add(k)) : add(k, Nat.zero) = add(Nat.zero, k)));
+
+claim Int.canonical_true(m: Nat, n: Nat, h: Nat.leb(n, m) = Bool.true): add(Nat.sub(m, n), n) = m =>
+    Nat.sub_add_cancel(Nat.le_of_leb(n, m, h));
+
+claim Int.canonical_false(m: Nat, n: Nat, h: Nat.leb(n, m) = Bool.false):
+    add(Nat.zero, n) = add(m, Nat.succ(Nat.pred(Nat.sub(n, m)))) =>
+    Eq.trans(zero_add(n), Eq.symm(Eq.trans(
+        congrArg(fn(x) => add(m, x), Nat.succ_pred_of_ne_zero(Nat.sub(n, m),
+            fn(e) => Nat.lt_irrefl(m, Nat.lt_of_lt_of_le(Nat.lt_of_leb_false(h), Nat.le_of_eq(
+                Eq.trans(Eq.symm(Nat.sub_add_cancel(Nat.le_of_lt(Nat.lt_of_leb_false(h)))),
+                    Eq.trans(congrArg(fn(x) => add(x, m), e), zero_add(m)))))))),
+        Eq.trans(Nat.add_comm(m, Nat.sub(n, m)), Nat.sub_add_cancel(Nat.le_of_lt(Nat.lt_of_leb_false(h)))))));
+
+// The parts of `m - n` satisfy `pos + n = m + negPart`.
+claim Int.canonical(m: Nat, n: Nat):
+    add(Int.pos(Int.difference(m, n)), n) = add(m, Int.negPart(Int.difference(m, n))) =>
+    (fn(b) => Bool.rec(fn(h) => Int.canonical_false(m, n, h), fn(h) => Int.canonical_true(m, n, h), b)
+        : given(b: Bool) -> Nat.leb(n, m) = b ->
+            add(Int.pos(Bool.ifThenElse(b, Int.nonneg(Nat.sub(m, n)), Int.negSucc(Nat.pred(Nat.sub(n, m))))), n)
+            = add(m, Int.negPart(Bool.ifThenElse(b, Int.nonneg(Nat.sub(m, n)), Int.negSucc(Nat.pred(Nat.sub(n, m)))))))
+    (Nat.leb(n, m), Eq.refl(Nat.leb(n, m)));
+
+// Addition and negation on differences.
+claim Int.add_eq(a: Int, b: Int):
+    Int.add(a, b) = Int.difference(add(Int.pos(a), Int.pos(b)), add(Int.negPart(a), Int.negPart(b))) {
+    split a {
+        case nonneg(m) {
+            split b {
+                case nonneg(n) { reflexive; }
+                case negSucc(n) { rewrite zero_add(n); }
+            }
+        }
+        case negSucc(m) {
+            split b {
+                case nonneg(n) { rewrite zero_add(n); }
+                case negSucc(n) { rewrite succ_add(m, n); }
+            }
+        }
+    }
+}
+
+claim Int.add_difference(m: Nat, n: Nat, x: Nat, y: Nat):
+    Int.add(Int.difference(m, n), Int.difference(x, y)) = Int.difference(add(m, x), add(n, y)) =>
+    Eq.trans(Int.add_eq(Int.difference(m, n), Int.difference(x, y)), Int.difference_eq(
+        Eq.trans(Nat.add_add_add_comm(Int.pos(Int.difference(m, n)), Int.pos(Int.difference(x, y)), n, y),
+        Eq.trans(Eq.trans(congrArg(fn(t) => add(t, add(Int.pos(Int.difference(x, y)), y)), Int.canonical(m, n)),
+                congrArg(fn(t) => add(add(m, Int.negPart(Int.difference(m, n))), t), Int.canonical(x, y))),
+            Nat.add_add_add_comm(m, Int.negPart(Int.difference(m, n)), x, Int.negPart(Int.difference(x, y)))))));
+
+claim Int.neg_eq(z: Int): Int.neg(z) = Int.difference(Int.negPart(z), Int.pos(z)) {
+    split z {
+        case nonneg(n) { split n { case zero { reflexive; } case succ(k, ih) { reflexive; } } }
+        case negSucc(n) { reflexive; }
+    }
+}
+
+// Transfer: a property of every difference holds for every integer.
+claim Int.induction_difference(P: Int -> Prop, h: given(m: Nat, n: Nat) -> P(Int.difference(m, n)), z: Int): P(z) =>
+    Eq.rec(h(Int.pos(z), Int.negPart(z)), Eq.symm(Int.eq_difference(z)));
+
+claim Int.add_comm(a: Int, b: Int): Int.add(a, b) = Int.add(b, a) {
+    rewrite Int.add_eq(a, b), Int.add_eq(b, a), Nat.add_comm(Int.pos(a), Int.pos(b)),
+        Nat.add_comm(Int.negPart(a), Int.negPart(b));
+}
+
+claim Int.add_assoc(a: Int, b: Int, c: Int): Int.add(Int.add(a, b), c) = Int.add(a, Int.add(b, c)) =>
+    Int.induction_difference(fn(a1) => Int.add(Int.add(a1, b), c) = Int.add(a1, Int.add(b, c)), fn(m, n) =>
+    Int.induction_difference(fn(b1) => Int.add(Int.add(Int.difference(m, n), b1), c)
+        = Int.add(Int.difference(m, n), Int.add(b1, c)), fn(x, y) =>
+    Int.induction_difference(fn(c1) => Int.add(Int.add(Int.difference(m, n), Int.difference(x, y)), c1)
+        = Int.add(Int.difference(m, n), Int.add(Int.difference(x, y), c1)), fn(u, v) => proof {
+        rewrite Int.add_difference(m, n, x, y), Int.add_difference(add(m, x), add(n, y), u, v),
+            Int.add_difference(x, y, u, v), Int.add_difference(m, n, add(x, u), add(y, v)),
+            Nat.add_assoc(m, x, u), Nat.add_assoc(n, y, v);
+    }, c), b), a);
+
+claim Int.zero_add(a: Int): Int.add(Int.zero, a) = a => Eq.trans(Int.add_comm(Int.zero, a), Int.add_zero(a));
+
+claim Int.add_left_neg(a: Int): Int.add(Int.neg(a), a) = Int.zero =>
+    Eq.trans(congrArg(fn(t) => Int.add(t, a), Int.neg_eq(a)),
+    Eq.trans(congrArg(fn(t) => Int.add(Int.difference(Int.negPart(a), Int.pos(a)), t), Int.eq_difference(a)),
+    Eq.trans(Int.add_difference(Int.negPart(a), Int.pos(a), Int.pos(a), Int.negPart(a)),
+    Eq.trans(congrArg(fn(t) => Int.difference(add(Int.negPart(a), Int.pos(a)), t), Nat.add_comm(Int.pos(a), Int.negPart(a))),
+        Int.difference_self(add(Int.negPart(a), Int.pos(a)))))));
+
+claim Int.add_right_neg(a: Int): Int.add(a, Int.neg(a)) = Int.zero =>
+    Eq.trans(Int.add_comm(a, Int.neg(a)), Int.add_left_neg(a));
+
+claim Int.addMonoid: Monoid(Int, Int.add, Int.zero) =>
+    Monoid.laws(Int, Int.add, Int.zero, Int.add_assoc, Int.zero_add, Int.add_zero);
+claim Int.addGroup: Group(Int, Int.add, Int.zero, Int.neg) =>
+    Group.laws(Int, Int.add, Int.zero, Int.neg, Int.addMonoid, Int.add_left_neg, Int.add_right_neg);
+
+// Multiplication on differences.
+claim Nat.add4_swap(a: Nat, b: Nat, c: Nat, d: Nat): add(add(a, b), add(c, d)) = add(add(a, d), add(c, b)) {
+    rewrite Nat.add_comm(c, d), Nat.add_add_add_comm(a, b, d, c), Nat.add_comm(b, c);
+}
+claim Nat.add4_perm(a: Nat, b: Nat, c: Nat, d: Nat): add(add(a, b), add(c, d)) = add(add(a, c), add(d, b)) {
+    rewrite Nat.add_add_add_comm(a, b, c, d), Nat.add_comm(b, d);
+}
+
+claim Int.mul_eq(a: Int, b: Int): Int.mul(a, b) = Int.difference(
+    add(Nat.mul(Int.pos(a), Int.pos(b)), Nat.mul(Int.negPart(a), Int.negPart(b))),
+    add(Nat.mul(Int.pos(a), Int.negPart(b)), Nat.mul(Int.negPart(a), Int.pos(b)))) {
+    split a {
+        case nonneg(m) {
+            split b {
+                case nonneg(n) { rewrite Nat.zero_mul(n); }
+                case negSucc(n) {
+                    rewrite Int.neg_eq(Int.ofNat(Nat.mul(m, Nat.succ(n)))), Nat.zero_mul(Nat.succ(n));
+                }
+            }
+        }
+        case negSucc(m) {
+            split b {
+                case nonneg(n) {
+                    rewrite Int.neg_eq(Int.ofNat(Nat.mul(Nat.succ(m), n))), Nat.zero_mul(n),
+                        zero_add(Nat.mul(Nat.succ(m), n));
+                }
+                case negSucc(n) { rewrite Nat.zero_mul(Nat.succ(n)), zero_add(Nat.mul(Nat.succ(m), Nat.succ(n))); }
+            }
+        }
+    }
+}
+
+claim Int.mul_comm(a: Int, b: Int): Int.mul(a, b) = Int.mul(b, a) {
+    rewrite Int.mul_eq(a, b), Int.mul_eq(b, a),
+        Nat.mul_comm(Int.pos(b), Int.pos(a)), Nat.mul_comm(Int.negPart(b), Int.negPart(a)),
+        Nat.mul_comm(Int.pos(b), Int.negPart(a)), Nat.mul_comm(Int.negPart(b), Int.pos(a)),
+        Nat.add_comm(Nat.mul(Int.pos(a), Int.negPart(b)), Nat.mul(Int.negPart(a), Int.pos(b)));
+}
+
+claim Int.mul_difference(m: Nat, n: Nat, c: Int): Int.mul(Int.difference(m, n), c) = Int.difference(
+    add(Nat.mul(m, Int.pos(c)), Nat.mul(n, Int.negPart(c))), add(Nat.mul(m, Int.negPart(c)), Nat.mul(n, Int.pos(c)))) =>
+    Eq.trans(Int.mul_eq(Int.difference(m, n), c), Int.difference_eq(
+        Eq.trans(Nat.add4_swap(Nat.mul(Int.pos(Int.difference(m, n)), Int.pos(c)),
+                Nat.mul(Int.negPart(Int.difference(m, n)), Int.negPart(c)),
+                Nat.mul(m, Int.negPart(c)), Nat.mul(n, Int.pos(c))),
+        Eq.trans(congrArg(fn(t) => add(t, add(Nat.mul(m, Int.negPart(c)), Nat.mul(Int.negPart(Int.difference(m, n)), Int.negPart(c)))),
+                Eq.trans(Eq.symm(Nat.right_distrib(Int.pos(Int.difference(m, n)), n, Int.pos(c))),
+                Eq.trans(congrArg(fn(t) => Nat.mul(t, Int.pos(c)), Int.canonical(m, n)),
+                    Nat.right_distrib(m, Int.negPart(Int.difference(m, n)), Int.pos(c))))),
+        Eq.symm(Eq.trans(Nat.add4_swap(Nat.mul(m, Int.pos(c)), Nat.mul(n, Int.negPart(c)),
+                Nat.mul(Int.pos(Int.difference(m, n)), Int.negPart(c)), Nat.mul(Int.negPart(Int.difference(m, n)), Int.pos(c))),
+            congrArg(fn(t) => add(add(Nat.mul(m, Int.pos(c)), Nat.mul(Int.negPart(Int.difference(m, n)), Int.pos(c))), t),
+                Eq.trans(Eq.symm(Nat.right_distrib(Int.pos(Int.difference(m, n)), n, Int.negPart(c))),
+                Eq.trans(congrArg(fn(t) => Nat.mul(t, Int.negPart(c)), Int.canonical(m, n)),
+                    Nat.right_distrib(m, Int.negPart(Int.difference(m, n)), Int.negPart(c)))))))))));
+
+claim Int.mul_difference_left(c: Int, m: Nat, n: Nat): Int.mul(c, Int.difference(m, n)) = Int.difference(
+    add(Nat.mul(Int.pos(c), m), Nat.mul(Int.negPart(c), n)), add(Nat.mul(Int.pos(c), n), Nat.mul(Int.negPart(c), m))) {
+    rewrite Int.mul_comm(c, Int.difference(m, n)), Int.mul_difference(m, n, c),
+        Nat.mul_comm(m, Int.pos(c)), Nat.mul_comm(n, Int.negPart(c)), Nat.mul_comm(m, Int.negPart(c)),
+        Nat.mul_comm(n, Int.pos(c)), Nat.add_comm(Nat.mul(Int.negPart(c), m), Nat.mul(Int.pos(c), n));
+}
+
+claim Int.mul_assoc(a: Int, b: Int, c: Int): Int.mul(Int.mul(a, b), c) = Int.mul(a, Int.mul(b, c)) {
+    rewrite Int.mul_eq(a, b),
+        Int.mul_difference(add(Nat.mul(Int.pos(a), Int.pos(b)), Nat.mul(Int.negPart(a), Int.negPart(b))),
+            add(Nat.mul(Int.pos(a), Int.negPart(b)), Nat.mul(Int.negPart(a), Int.pos(b))), c),
+        Int.mul_eq(b, c),
+        Int.mul_difference_left(a, add(Nat.mul(Int.pos(b), Int.pos(c)), Nat.mul(Int.negPart(b), Int.negPart(c))),
+            add(Nat.mul(Int.pos(b), Int.negPart(c)), Nat.mul(Int.negPart(b), Int.pos(c))));
+    simplify Nat.right_distrib, Nat.left_distrib, Nat.mul_assoc;
+    conclude Int.difference_congr(
+        Nat.add4_perm(Nat.mul(Int.pos(a), Nat.mul(Int.pos(b), Int.pos(c))),
+            Nat.mul(Int.negPart(a), Nat.mul(Int.negPart(b), Int.pos(c))),
+            Nat.mul(Int.pos(a), Nat.mul(Int.negPart(b), Int.negPart(c))),
+            Nat.mul(Int.negPart(a), Nat.mul(Int.pos(b), Int.negPart(c)))),
+        Nat.add4_perm(Nat.mul(Int.pos(a), Nat.mul(Int.pos(b), Int.negPart(c))),
+            Nat.mul(Int.negPart(a), Nat.mul(Int.negPart(b), Int.negPart(c))),
+            Nat.mul(Int.pos(a), Nat.mul(Int.negPart(b), Int.pos(c))),
+            Nat.mul(Int.negPart(a), Nat.mul(Int.pos(b), Int.pos(c)))));
+}
+
+claim Int.left_distrib(a: Int, b: Int, c: Int): Int.mul(a, Int.add(b, c)) = Int.add(Int.mul(a, b), Int.mul(a, c)) {
+    rewrite Int.add_eq(b, c),
+        Int.mul_difference_left(a, add(Int.pos(b), Int.pos(c)), add(Int.negPart(b), Int.negPart(c))),
+        Int.mul_eq(a, b), Int.mul_eq(a, c),
+        Int.add_difference(add(Nat.mul(Int.pos(a), Int.pos(b)), Nat.mul(Int.negPart(a), Int.negPart(b))),
+            add(Nat.mul(Int.pos(a), Int.negPart(b)), Nat.mul(Int.negPart(a), Int.pos(b))),
+            add(Nat.mul(Int.pos(a), Int.pos(c)), Nat.mul(Int.negPart(a), Int.negPart(c))),
+            add(Nat.mul(Int.pos(a), Int.negPart(c)), Nat.mul(Int.negPart(a), Int.pos(c))));
+    simplify Nat.left_distrib;
+    conclude Int.difference_congr(
+        Nat.add_add_add_comm(Nat.mul(Int.pos(a), Int.pos(b)), Nat.mul(Int.pos(a), Int.pos(c)),
+            Nat.mul(Int.negPart(a), Int.negPart(b)), Nat.mul(Int.negPart(a), Int.negPart(c))),
+        Nat.add_add_add_comm(Nat.mul(Int.pos(a), Int.negPart(b)), Nat.mul(Int.pos(a), Int.negPart(c)),
+            Nat.mul(Int.negPart(a), Int.pos(b)), Nat.mul(Int.negPart(a), Int.pos(c))));
+}
+
+claim Int.right_distrib(a: Int, b: Int, c: Int): Int.mul(Int.add(a, b), c) = Int.add(Int.mul(a, c), Int.mul(b, c)) {
+    rewrite Int.mul_comm(Int.add(a, b), c), Int.left_distrib(c, a, b), Int.mul_comm(c, a), Int.mul_comm(c, b);
+}
+
+claim Int.one_mul(a: Int): Int.mul(Int.one, a) = a => Eq.trans(Int.mul_comm(Int.one, a), Int.mul_one(a));
+
+claim Int.mulMonoid: Monoid(Int, Int.mul, Int.one) =>
+    Monoid.laws(Int, Int.mul, Int.one, Int.mul_assoc, Int.one_mul, Int.mul_one);
+
+// Int is a commutative ring.
+claim Int.ring: Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg) =>
+    Ring.laws(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg, Int.addGroup, Int.add_comm, Int.mulMonoid,
+        Int.left_distrib, Int.right_distrib);

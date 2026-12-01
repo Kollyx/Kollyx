@@ -1,0 +1,253 @@
+import "std:int_ring";
+import "std:rationals";
+
+// Laws of the rationals. Addition and multiplication are commutative monoids with the
+// kernel's equality: denominators multiply, so both sides have the same fraction.
+// Inverses hold up to Rat.Equiv, which is an equivalence relation.
+
+// Cancellation.
+claim Nat.mul_lt_mul_succ(implicit a: Nat, implicit b: Nat, h: Nat.Lt(a, b), k: Nat):
+    Nat.Lt(Nat.mul(a, Nat.succ(k)), Nat.mul(b, Nat.succ(k))) =>
+    (Nat.add_le_add(Nat.mul_le_mul_right(Nat.le_of_lt(h), k), h)
+        : Nat.Le(add(Nat.mul(a, k), Nat.succ(a)), add(Nat.mul(b, k), b)));
+
+claim Nat.mul_right_cancel_succ(implicit a: Nat, implicit b: Nat, k: Nat,
+    h: Nat.mul(a, Nat.succ(k)) = Nat.mul(b, Nat.succ(k))): a = b =>
+    Or.elim(Nat.lt_trichotomy(a, b),
+        fn(l) => False.elim(Nat.lt_irrefl(Nat.mul(b, Nat.succ(k)), Nat.lt_of_le_of_lt(Nat.le_of_eq(Eq.symm(h)), Nat.mul_lt_mul_succ(l, k)))),
+        fn(rest) => Or.elim(rest, fn(e) => e,
+            fn(l) => False.elim(Nat.lt_irrefl(Nat.mul(a, Nat.succ(k)), Nat.lt_of_le_of_lt(Nat.le_of_eq(h), Nat.mul_lt_mul_succ(l, k))))));
+
+claim Nat.mul_right_cancel(implicit a: Nat, implicit b: Nat, s: Nat, hs: Not(s = Nat.zero),
+    h: Nat.mul(a, s) = Nat.mul(b, s)): a = b =>
+    Nat.mul_right_cancel_succ(Nat.pred(s),
+        (Eq.rec(h, Eq.symm(Nat.succ_pred_of_ne_zero(s, hs)))
+            : Nat.mul(a, Nat.succ(Nat.pred(s))) = Nat.mul(b, Nat.succ(Nat.pred(s)))));
+
+claim Int.difference_eq_inv(implicit m: Nat, implicit n: Nat, implicit m2: Nat, implicit n2: Nat,
+    h: Int.difference(m, n) = Int.difference(m2, n2)): add(m, n2) = add(m2, n) =>
+    Nat.add_right_cancel(Int.negPart(Int.difference(m, n)),
+        Eq.trans(Nat.add_right_comm(m, n2, Int.negPart(Int.difference(m, n))),
+        Eq.trans(congrArg(fn(t) => add(t, n2), Eq.symm(Int.canonical(m, n))),
+        Eq.trans(Nat.add_right_comm(Int.pos(Int.difference(m, n)), n, n2),
+        Eq.trans(congrArg(fn(t) => add(add(t, n2), n), congrArg(Int.pos, h)),
+        Eq.trans(congrArg(fn(t) => add(t, n), Int.canonical(m2, n2)),
+        Eq.trans(congrArg(fn(t) => add(add(m2, t), n), Eq.symm(congrArg(Int.negPart, h))),
+            Nat.add_right_comm(m2, Int.negPart(Int.difference(m, n)), n))))))));
+
+claim Int.mul_ofNat_eq(x: Int, s: Nat): Int.mul(x, Int.ofNat(s)) = Int.difference(Nat.mul(Int.pos(x), s), Nat.mul(Int.negPart(x), s)) =>
+    Eq.trans(Int.mul_eq(x, Int.ofNat(s)), congrArg(fn(t) => Int.difference(Nat.mul(Int.pos(x), s), t), zero_add(Nat.mul(Int.negPart(x), s))));
+
+claim Int.mul_right_cancel_ofNat(implicit x: Int, implicit y: Int, s: Nat, hs: Not(s = Nat.zero),
+    h: Int.mul(x, Int.ofNat(s)) = Int.mul(y, Int.ofNat(s))): x = y =>
+    Eq.trans(Int.eq_difference(x), Eq.trans(Int.difference_eq(Nat.mul_right_cancel(s, hs,
+        Eq.trans(Nat.right_distrib(Int.pos(x), Int.negPart(y), s),
+        Eq.trans(Int.difference_eq_inv(Eq.trans(Eq.symm(Int.mul_ofNat_eq(x, s)), Eq.trans(h, Int.mul_ofNat_eq(y, s)))),
+            Eq.symm(Nat.right_distrib(Int.pos(y), Int.negPart(x), s)))))), Eq.symm(Int.eq_difference(y))));
+
+claim Int.mul_right_comm(a: Int, b: Int, c: Int): Int.mul(Int.mul(a, b), c) = Int.mul(Int.mul(a, c), b) {
+    rewrite Int.mul_assoc(a, b, c), Int.mul_comm(b, c), reverse Int.mul_assoc(a, c, b);
+}
+
+// Denominators.
+claim Rat.eta(q: Rat): Rat.fraction(Rat.num(q), Nat.pred(Rat.den(q))) = q { split q; take n, d; reflexive; }
+
+claim Rat.ext(implicit a: Rat, implicit b: Rat, hn: Rat.num(a) = Rat.num(b), hd: Rat.den(a) = Rat.den(b)): a = b =>
+    Eq.trans(Eq.symm(Rat.eta(a)), Eq.trans(Eq.trans(congrArg(fn(x) => Rat.fraction(x, Nat.pred(Rat.den(a))), hn),
+        congrArg(fn(y) => Rat.fraction(Rat.num(b), Nat.pred(y)), hd)), Rat.eta(b)));
+
+claim Rat.den_ne_zero(q: Rat): Not(Rat.den(q) = Nat.zero) { split q; take n, d; conclude Nat.succ_ne_zero(d); }
+
+claim Nat.mul_ne_zero(implicit a: Nat, implicit b: Nat, ha: Not(a = Nat.zero), hb: Not(b = Nat.zero)):
+    Not(Nat.mul(a, b) = Nat.zero) => fn(e) => Or.elim(Nat.eq_zero_of_mul_eq_zero(e), ha, hb);
+
+claim Rat.den_common(a: Rat, b: Rat): Nat.succ(Rat.commonDenPred(a, b)) = Nat.mul(Rat.den(a), Rat.den(b)) =>
+    Nat.succ_pred_of_ne_zero(Nat.mul(Rat.den(a), Rat.den(b)), Nat.mul_ne_zero(Rat.den_ne_zero(a), Rat.den_ne_zero(b)));
+claim Rat.den_mul(a: Rat, b: Rat): Rat.den(Rat.mul(a, b)) = Nat.mul(Rat.den(a), Rat.den(b)) => Rat.den_common(a, b);
+claim Rat.den_add(a: Rat, b: Rat): Rat.den(Rat.add(a, b)) = Nat.mul(Rat.den(a), Rat.den(b)) => Rat.den_common(a, b);
+
+// Multiplication: a commutative monoid, with the kernel's equality.
+claim Rat.mul_comm(a: Rat, b: Rat): Rat.mul(a, b) = Rat.mul(b, a) =>
+    Rat.ext(Int.mul_comm(Rat.num(a), Rat.num(b)),
+        Eq.trans(Rat.den_mul(a, b), Eq.trans(Nat.mul_comm(Rat.den(a), Rat.den(b)), Eq.symm(Rat.den_mul(b, a)))));
+
+claim Rat.mul_assoc(a: Rat, b: Rat, c: Rat): Rat.mul(Rat.mul(a, b), c) = Rat.mul(a, Rat.mul(b, c)) =>
+    Rat.ext(Int.mul_assoc(Rat.num(a), Rat.num(b), Rat.num(c)),
+        Eq.trans(Rat.den_mul(Rat.mul(a, b), c),
+        Eq.trans(congrArg(fn(x) => Nat.mul(x, Rat.den(c)), Rat.den_mul(a, b)),
+        Eq.trans(Nat.mul_assoc(Rat.den(a), Rat.den(b), Rat.den(c)),
+            Eq.symm(Eq.trans(Rat.den_mul(a, Rat.mul(b, c)), congrArg(fn(x) => Nat.mul(Rat.den(a), x), Rat.den_mul(b, c))))))));
+
+claim Rat.mul_one(a: Rat): Rat.mul(a, Rat.one) = a =>
+    Rat.ext(Int.mul_one(Rat.num(a)), Eq.trans(Rat.den_mul(a, Rat.one), Nat.mul_one(Rat.den(a))));
+claim Rat.one_mul(a: Rat): Rat.mul(Rat.one, a) = a => Eq.trans(Rat.mul_comm(Rat.one, a), Rat.mul_one(a));
+
+claim Rat.mulCommMonoid: CommMonoid(Rat, Rat.mul, Rat.one) =>
+    CommMonoid.laws(Rat, Rat.mul, Rat.one,
+        Monoid.laws(Rat, Rat.mul, Rat.one, Rat.mul_assoc, Rat.one_mul, Rat.mul_one), Rat.mul_comm);
+
+// Addition: a commutative monoid, with the kernel's equality.
+claim Rat.add_comm(a: Rat, b: Rat): Rat.add(a, b) = Rat.add(b, a) =>
+    Rat.ext(Int.add_comm(Rat.scaled(a, b), Rat.scaled(b, a)),
+        Eq.trans(Rat.den_add(a, b), Eq.trans(Nat.mul_comm(Rat.den(a), Rat.den(b)), Eq.symm(Rat.den_add(b, a)))));
+
+claim Rat.add_zero(a: Rat): Rat.add(a, Rat.zero) = a =>
+    Rat.ext(Eq.trans(congrArg(fn(x) => Int.add(x, Int.mul(Int.zero, Int.ofNat(Rat.den(a)))), Int.mul_one(Rat.num(a))),
+            Eq.trans(congrArg(fn(x) => Int.add(Rat.num(a), x), Int.zero_mul(Int.ofNat(Rat.den(a)))), Int.add_zero(Rat.num(a)))),
+        Eq.trans(Rat.den_add(a, Rat.zero), Nat.mul_one(Rat.den(a))));
+claim Rat.zero_add(a: Rat): Rat.add(Rat.zero, a) = a => Eq.trans(Rat.add_comm(Rat.zero, a), Rat.add_zero(a));
+
+claim Rat.add_assoc(a: Rat, b: Rat, c: Rat): Rat.add(Rat.add(a, b), c) = Rat.add(a, Rat.add(b, c)) =>
+    Rat.ext(proof {
+        reshape Int.add(Int.mul(Int.add(Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))), Int.mul(Rat.num(b), Int.ofNat(Rat.den(a)))),
+                    Int.ofNat(Rat.den(c))),
+                Int.mul(Rat.num(c), Int.ofNat(Rat.den(Rat.add(a, b)))))
+            = Int.add(Int.mul(Rat.num(a), Int.ofNat(Rat.den(Rat.add(b, c)))),
+                Int.mul(Int.add(Int.mul(Rat.num(b), Int.ofNat(Rat.den(c))), Int.mul(Rat.num(c), Int.ofNat(Rat.den(b)))),
+                    Int.ofNat(Rat.den(a))));
+        rewrite Rat.den_add(a, b), Rat.den_add(b, c);
+        reshape Int.add(Int.mul(Int.add(Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))), Int.mul(Rat.num(b), Int.ofNat(Rat.den(a)))),
+                    Int.ofNat(Rat.den(c))),
+                Int.mul(Rat.num(c), Int.mul(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b)))))
+            = Int.add(Int.mul(Rat.num(a), Int.mul(Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(c)))),
+                Int.mul(Int.add(Int.mul(Rat.num(b), Int.ofNat(Rat.den(c))), Int.mul(Rat.num(c), Int.ofNat(Rat.den(b)))),
+                    Int.ofNat(Rat.den(a))));
+        rewrite Int.right_distrib(Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))), Int.mul(Rat.num(b), Int.ofNat(Rat.den(a))),
+                Int.ofNat(Rat.den(c))),
+            Int.right_distrib(Int.mul(Rat.num(b), Int.ofNat(Rat.den(c))), Int.mul(Rat.num(c), Int.ofNat(Rat.den(b))),
+                Int.ofNat(Rat.den(a))),
+            Int.add_assoc(Int.mul(Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))), Int.ofNat(Rat.den(c))),
+                Int.mul(Int.mul(Rat.num(b), Int.ofNat(Rat.den(a))), Int.ofNat(Rat.den(c))),
+                Int.mul(Rat.num(c), Int.mul(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b))))),
+            Int.mul_assoc(Rat.num(a), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(c))),
+            Int.mul_right_comm(Rat.num(b), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))),
+            Int.mul_comm(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b))),
+            reverse Int.mul_assoc(Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)));
+    }, Eq.trans(Rat.den_add(Rat.add(a, b), c),
+        Eq.trans(congrArg(fn(x) => Nat.mul(x, Rat.den(c)), Rat.den_add(a, b)),
+        Eq.trans(Nat.mul_assoc(Rat.den(a), Rat.den(b), Rat.den(c)),
+            Eq.symm(Eq.trans(Rat.den_add(a, Rat.add(b, c)), congrArg(fn(x) => Nat.mul(Rat.den(a), x), Rat.den_add(b, c))))))));
+
+claim Rat.addCommMonoid: CommMonoid(Rat, Rat.add, Rat.zero) =>
+    CommMonoid.laws(Rat, Rat.add, Rat.zero,
+        Monoid.laws(Rat, Rat.add, Rat.zero, Rat.add_assoc, Rat.zero_add, Rat.add_zero), Rat.add_comm);
+
+// Rat.Equiv is an equivalence relation.
+claim Rat.equiv_symm(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Rat.Equiv(b, a) => Eq.symm(h);
+claim Rat.equiv_of_eq(implicit a: Rat, implicit b: Rat, h: a = b): Rat.Equiv(a, b) => Eq.rec(Rat.equiv_refl(a), h);
+
+claim Rat.equiv_trans(implicit a: Rat, implicit b: Rat, implicit c: Rat, h1: Rat.Equiv(a, b), h2: Rat.Equiv(b, c)):
+    Rat.Equiv(a, c) =>
+    Int.mul_right_cancel_ofNat(Rat.den(b), Rat.den_ne_zero(b),
+        Eq.trans(Int.mul_right_comm(Rat.num(a), Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(b))),
+        Eq.trans(congrArg(fn(t) => Int.mul(t, Int.ofNat(Rat.den(c))), h1),
+        Eq.trans(Int.mul_right_comm(Rat.num(b), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))),
+        Eq.trans(congrArg(fn(t) => Int.mul(t, Int.ofNat(Rat.den(a))), h2),
+            Int.mul_right_comm(Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a))))))));
+
+// Negation: an additive inverse up to Rat.Equiv (the sum has denominator `den(a)²`).
+claim Rat.den_neg(a: Rat): Rat.den(Rat.neg(a)) = Rat.den(a) => Nat.succ_pred_of_ne_zero(Rat.den(a), Rat.den_ne_zero(a));
+
+claim Rat.num_add_neg(a: Rat): Rat.num(Rat.add(a, Rat.neg(a))) = Int.zero {
+    reshape Int.add(Int.mul(Rat.num(a), Int.ofNat(Rat.den(Rat.neg(a)))), Int.mul(Int.neg(Rat.num(a)), Int.ofNat(Rat.den(a))))
+        = Int.zero;
+    rewrite Rat.den_neg(a), reverse Int.right_distrib(Rat.num(a), Int.neg(Rat.num(a)), Int.ofNat(Rat.den(a))),
+        Int.add_right_neg(Rat.num(a)), Int.zero_mul(Int.ofNat(Rat.den(a)));
+}
+
+claim Rat.add_neg(a: Rat): Rat.Equiv(Rat.add(a, Rat.neg(a)), Rat.zero) =>
+    Eq.trans(Int.mul_one(Rat.num(Rat.add(a, Rat.neg(a)))),
+    Eq.trans(Rat.num_add_neg(a), Eq.symm(Int.zero_mul(Int.ofNat(Rat.den(Rat.add(a, Rat.neg(a))))))));
+
+// Cross multiplication lets these laws ignore the choice of denominator.
+claim Int.mul_mul_swap(a: Int, b: Int, c: Int, d: Int):
+    Int.mul(Int.mul(a, b), Int.mul(c, d)) = Int.mul(Int.mul(a, c), Int.mul(b, d)) {
+    rewrite Int.mul_assoc(a, b, Int.mul(c, d)), reverse Int.mul_assoc(b, c, d),
+        Int.mul_comm(b, c), Int.mul_assoc(c, b, d), reverse Int.mul_assoc(a, c, Int.mul(b, d));
+}
+
+claim Rat.equiv_scaled(implicit a: Rat, implicit b: Rat, k: Nat,
+    hn: Rat.num(b) = Int.mul(Rat.num(a), Int.ofNat(k)), hd: Rat.den(b) = Nat.mul(Rat.den(a), k)):
+    Rat.Equiv(a, b) {
+    reshape Int.mul(Rat.num(a), Int.ofNat(Rat.den(b))) = Int.mul(Rat.num(b), Int.ofNat(Rat.den(a)));
+    rewrite hd, Int.ofNat_mul(Rat.den(a), k), hn, Int.mul_assoc(Rat.num(a), Int.ofNat(k), Int.ofNat(Rat.den(a))),
+        Int.mul_comm(Int.ofNat(k), Int.ofNat(Rat.den(a)));
+}
+
+claim Rat.left_distrib(a: Rat, b: Rat, c: Rat):
+    Rat.Equiv(Rat.mul(a, Rat.add(b, c)), Rat.add(Rat.mul(a, b), Rat.mul(a, c))) =>
+    Rat.equiv_scaled(Rat.den(a), proof {
+        reshape Int.add(Int.mul(Int.mul(Rat.num(a), Rat.num(b)), Int.ofNat(Rat.den(Rat.mul(a, c)))),
+                        Int.mul(Int.mul(Rat.num(a), Rat.num(c)), Int.ofNat(Rat.den(Rat.mul(a, b)))))
+            = Int.mul(Int.mul(Rat.num(a), Int.add(Rat.scaled(b, c), Rat.scaled(c, b))), Int.ofNat(Rat.den(a)));
+        rewrite Rat.den_mul(a, c), Rat.den_mul(a, b), Int.ofNat_mul(Rat.den(a), Rat.den(c)),
+            Int.ofNat_mul(Rat.den(a), Rat.den(b)),
+            Int.mul_comm(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))),
+            Int.mul_comm(Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b))),
+            Int.mul_assoc(Rat.num(a), Rat.num(b), Int.mul(Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(a)))),
+            Int.mul_assoc(Rat.num(a), Rat.num(c), Int.mul(Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)))),
+            reverse Int.mul_assoc(Rat.num(b), Int.ofNat(Rat.den(c)), Int.ofNat(Rat.den(a))),
+            reverse Int.mul_assoc(Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a))),
+            reverse Int.left_distrib(Rat.num(a), Int.mul(Rat.scaled(b, c), Int.ofNat(Rat.den(a))),
+                Int.mul(Rat.scaled(c, b), Int.ofNat(Rat.den(a)))),
+            reverse Int.right_distrib(Rat.scaled(b, c), Rat.scaled(c, b), Int.ofNat(Rat.den(a))),
+            reverse Int.mul_assoc(Rat.num(a), Int.add(Rat.scaled(b, c), Rat.scaled(c, b)), Int.ofNat(Rat.den(a)));
+    }, proof {
+        rewrite Rat.den_add(Rat.mul(a, b), Rat.mul(a, c)), Rat.den_mul(a, b), Rat.den_mul(a, c),
+            Rat.den_mul(a, Rat.add(b, c)), Rat.den_add(b, c),
+            Nat.mul_comm(Rat.den(a), Rat.den(c)),
+            Nat.mul_assoc(Rat.den(a), Rat.den(b), Nat.mul(Rat.den(c), Rat.den(a))),
+            reverse Nat.mul_assoc(Rat.den(b), Rat.den(c), Rat.den(a)),
+            reverse Nat.mul_assoc(Rat.den(a), Nat.mul(Rat.den(b), Rat.den(c)), Rat.den(a));
+    });
+
+claim Rat.right_distrib(a: Rat, b: Rat, c: Rat):
+    Rat.Equiv(Rat.mul(Rat.add(a, b), c), Rat.add(Rat.mul(a, c), Rat.mul(b, c))) =>
+    Rat.equiv_trans(Rat.equiv_of_eq(Rat.mul_comm(Rat.add(a, b), c)),
+        Rat.equiv_trans(Rat.left_distrib(c, a, b), Rat.equiv_of_eq(
+            Eq.trans(congrArg(fn(t) => Rat.add(t, Rat.mul(c, b)), Rat.mul_comm(c, a)),
+                congrArg(fn(t) => Rat.add(Rat.mul(a, c), t), Rat.mul_comm(c, b))))));
+
+claim Rat.mul_equiv_left(implicit a: Rat, implicit b: Rat, c: Rat, h: Rat.Equiv(a, b)):
+    Rat.Equiv(Rat.mul(a, c), Rat.mul(b, c)) {
+    reshape Int.mul(Int.mul(Rat.num(a), Rat.num(c)), Int.ofNat(Rat.den(Rat.mul(b, c))))
+        = Int.mul(Int.mul(Rat.num(b), Rat.num(c)), Int.ofNat(Rat.den(Rat.mul(a, c))));
+    rewrite Rat.den_mul(b, c), Rat.den_mul(a, c), Int.ofNat_mul(Rat.den(b), Rat.den(c)), Int.ofNat_mul(Rat.den(a), Rat.den(c)),
+        Int.mul_mul_swap(Rat.num(a), Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(c))),
+        Int.mul_mul_swap(Rat.num(b), Rat.num(c), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))), h;
+}
+
+claim Int.add_cross(x: Int, z: Int, a: Int, b: Int, c: Int):
+    Int.mul(Int.add(Int.mul(x, c), Int.mul(z, a)), Int.mul(b, c))
+        = Int.add(Int.mul(Int.mul(x, b), Int.mul(c, c)), Int.mul(Int.mul(z, c), Int.mul(a, b))) =>
+    Eq.trans(Int.right_distrib(Int.mul(x, c), Int.mul(z, a), Int.mul(b, c)),
+        Eq.trans(congrArg(fn(t) => Int.add(t, Int.mul(Int.mul(z, a), Int.mul(b, c))), Int.mul_mul_swap(x, c, b, c)),
+            congrArg(fn(t) => Int.add(Int.mul(Int.mul(x, b), Int.mul(c, c)), t),
+                Eq.trans(congrArg(fn(t) => Int.mul(Int.mul(z, a), t), Int.mul_comm(b, c)), Int.mul_mul_swap(z, a, c, b)))));
+
+claim Rat.add_equiv_left(implicit a: Rat, implicit b: Rat, c: Rat, h: Rat.Equiv(a, b)):
+    Rat.Equiv(Rat.add(a, c), Rat.add(b, c)) {
+    reshape Int.mul(Int.add(Rat.scaled(a, c), Rat.scaled(c, a)), Int.ofNat(Rat.den(Rat.add(b, c))))
+        = Int.mul(Int.add(Rat.scaled(b, c), Rat.scaled(c, b)), Int.ofNat(Rat.den(Rat.add(a, c))));
+    rewrite Rat.den_add(b, c), Rat.den_add(a, c), Int.ofNat_mul(Rat.den(b), Rat.den(c)), Int.ofNat_mul(Rat.den(a), Rat.den(c)),
+        Int.add_cross(Rat.num(a), Rat.num(c), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(c))),
+        Int.add_cross(Rat.num(b), Rat.num(c), Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)), Int.ofNat(Rat.den(c))),
+        h, Int.mul_comm(Int.ofNat(Rat.den(b)), Int.ofNat(Rat.den(a)));
+}
+
+claim Rat.add_equiv(implicit a: Rat, implicit b: Rat, implicit c: Rat, implicit d: Rat,
+    h: Rat.Equiv(a, b), k: Rat.Equiv(c, d)): Rat.Equiv(Rat.add(a, c), Rat.add(b, d)) =>
+    Rat.equiv_trans(Rat.add_equiv_left(c, h), Rat.equiv_trans(Rat.equiv_of_eq(Rat.add_comm(b, c)),
+        Rat.equiv_trans(Rat.add_equiv_left(b, k), Rat.equiv_of_eq(Rat.add_comm(d, b)))));
+
+claim Rat.mul_equiv(implicit a: Rat, implicit b: Rat, implicit c: Rat, implicit d: Rat,
+    h: Rat.Equiv(a, b), k: Rat.Equiv(c, d)): Rat.Equiv(Rat.mul(a, c), Rat.mul(b, d)) =>
+    Rat.equiv_trans(Rat.mul_equiv_left(c, h), Rat.equiv_trans(Rat.equiv_of_eq(Rat.mul_comm(b, c)),
+        Rat.equiv_trans(Rat.mul_equiv_left(b, k), Rat.equiv_of_eq(Rat.mul_comm(d, b)))));
+
+claim Rat.neg_equiv(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Rat.Equiv(Rat.neg(a), Rat.neg(b)) {
+    reshape Int.mul(Int.neg(Rat.num(a)), Int.ofNat(Rat.den(Rat.neg(b))))
+        = Int.mul(Int.neg(Rat.num(b)), Int.ofNat(Rat.den(Rat.neg(a))));
+    rewrite Rat.den_neg(a), Rat.den_neg(b), Ring.neg_mul(Int.ring, Rat.num(a), Int.ofNat(Rat.den(b))),
+        Ring.neg_mul(Int.ring, Rat.num(b), Int.ofNat(Rat.den(a))), h;
+}
