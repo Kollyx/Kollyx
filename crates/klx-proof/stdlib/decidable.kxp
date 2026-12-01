@@ -1,0 +1,79 @@
+import "std:order";
+
+// Decidable propositions, as in Lean: a Boolean that decides `P`, with its proof.
+// The `decide` proof step finds an instance by search and proves `P` with
+// `Decidable.of_decide_eq_true(Eq.refl(Bool.true))`; the kernel evaluates the
+// instance's Boolean, so the proof is a computation.
+class Decidable(P: Prop) {
+    decide: Bool;
+    spec: Iff(decide = Bool.true, P);
+}
+
+claim Decidable.of_decide_eq_true(implicit P: Prop, instance d: Decidable(P),
+    h: explicit Decidable.decide(P, d) = Bool.true): P =>
+    Iff.mp(explicit Decidable.spec(P, d), h);
+
+claim Decidable.decide_eq_false(implicit P: Prop, instance d: Decidable(P), h: Not(P)):
+    explicit Decidable.decide(P, d) = Bool.false =>
+    Bool.eq_false_of_ne_true(fn(e) => h(Iff.mp(explicit Decidable.spec(P, d), e)));
+
+// Connectives.
+instance Decidable.true': Decidable(True) =>
+    Decidable.mk(True, Bool.true, Iff.intro(fn(h) => True.intro, fn(t) => Eq.refl(Bool.true)));
+instance Decidable.false': Decidable(False) =>
+    Decidable.mk(False, Bool.false, Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)), fn(f) => False.elim(f)));
+
+instance Decidable.and(implicit P: Prop, implicit Q: Prop, instance p: Decidable(P), instance q: Decidable(Q)):
+    Decidable(And(P, Q)) =>
+    Decidable.mk(And(P, Q), Bool.and(explicit Decidable.decide(P, p), explicit Decidable.decide(Q, q)),
+        Iff.trans(Bool.and_eq_true(explicit Decidable.decide(P, p), explicit Decidable.decide(Q, q)),
+            Iff.and(explicit Decidable.spec(P, p), explicit Decidable.spec(Q, q))));
+
+instance Decidable.or(implicit P: Prop, implicit Q: Prop, instance p: Decidable(P), instance q: Decidable(Q)):
+    Decidable(Or(P, Q)) =>
+    Decidable.mk(Or(P, Q), Bool.or(explicit Decidable.decide(P, p), explicit Decidable.decide(Q, q)),
+        Iff.trans(Bool.or_eq_true(explicit Decidable.decide(P, p), explicit Decidable.decide(Q, q)),
+            Iff.or(explicit Decidable.spec(P, p), explicit Decidable.spec(Q, q))));
+
+claim Decidable.false_iff_not(implicit P: Prop, instance p: Decidable(P)):
+    Iff(explicit Decidable.decide(P, p) = Bool.false, Not(P)) =>
+    Iff.intro(
+        fn(h, x) => Bool.false_ne_true(Eq.trans(Eq.symm(h), Iff.mpr(explicit Decidable.spec(P, p), x))),
+        fn(h) => Decidable.decide_eq_false(h));
+
+instance Decidable.not(implicit P: Prop, instance p: Decidable(P)): Decidable(Not(P)) =>
+    Decidable.mk(Not(P), Bool.not(explicit Decidable.decide(P, p)),
+        Iff.trans(Bool.not_eq_true(explicit Decidable.decide(P, p)), Decidable.false_iff_not));
+
+// Booleans.
+claim Bool.beq_iff_eq: given(a: Bool, b: Bool) -> Iff(Bool.beq(a, b) = Bool.true, a = b)
+    | false, false => Iff.intro(fn(h) => Eq.refl(Bool.false), fn(h) => Eq.refl(Bool.true))
+    | false, true => Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)), fn(h) => False.elim(Bool.false_ne_true(h)))
+    | true, false => Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)), fn(h) => False.elim(Bool.true_ne_false(h)))
+    | true, true => Iff.intro(fn(h) => Eq.refl(Bool.true), fn(h) => Eq.refl(Bool.true));
+
+instance Bool.decEq(implicit a: Bool, implicit b: Bool): Decidable(a = b) =>
+    Decidable.mk(a = b, Bool.beq(a, b), Bool.beq_iff_eq(a, b));
+
+// Natural numbers.
+define Nat.beq: Nat -> Nat -> Bool
+    | zero, zero => Bool.true
+    | zero, succ(n) => Bool.false
+    | succ(m), zero => Bool.false
+    | succ(m), succ(n) => Nat.beq(m, n);
+
+claim Nat.beq_iff_eq: given(m: Nat, n: Nat) -> Iff(Nat.beq(m, n) = Bool.true, m = n)
+    | zero, zero => Iff.intro(fn(h) => Eq.refl(Nat.zero), fn(h) => Eq.refl(Bool.true))
+    | zero, succ(n) => Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)),
+        fn(h) => False.elim(Nat.succ_ne_zero(n, Eq.symm(h))))
+    | succ(m), zero => Iff.intro(fn(h) => False.elim(Bool.false_ne_true(h)),
+        fn(h) => False.elim(Nat.succ_ne_zero(m, h)))
+    | succ(m), succ(n) => Iff.intro(fn(h) => congr_succ(Iff.mp(Nat.beq_iff_eq(m, n), h)),
+        fn(h) => Iff.mpr(Nat.beq_iff_eq(m, n), Nat.succ_inj(h)));
+
+instance Nat.decEq(implicit m: Nat, implicit n: Nat): Decidable(m = n) =>
+    Decidable.mk(m = n, Nat.beq(m, n), Nat.beq_iff_eq(m, n));
+instance Nat.decLe(implicit m: Nat, implicit n: Nat): Decidable(Nat.Le(m, n)) =>
+    Decidable.mk(Nat.Le(m, n), Nat.leb(m, n), Nat.leb_iff_le(m, n));
+instance Nat.decLt(implicit m: Nat, implicit n: Nat): Decidable(Nat.Lt(m, n)) =>
+    Decidable.mk(Nat.Lt(m, n), Nat.leb(Nat.succ(m), n), Nat.leb_iff_le(Nat.succ(m), n));

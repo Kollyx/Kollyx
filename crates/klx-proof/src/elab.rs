@@ -860,6 +860,12 @@ impl Elab {
                 constructor: None,
             },
         );
+        if d.attributes.iter().any(|a| a == "simp") {
+            if d.kind != DeclKind::Theorem && d.kind != DeclKind::Axiom {
+                return Err(ElabError::new(d.span, "`@[simp]` marks theorems (`claim` or `assume`) that state an equation"));
+            }
+            self.simp_lemmas.push(d.name.clone());
+        }
         if d.instance {
             let ty = self.sigs[&d.name].ty.clone();
             let head = instance_head(&ty);
@@ -980,6 +986,7 @@ impl Elab {
                 equations: Vec::new(),
                 structure: None,
                 instance: false,
+                attributes: Vec::new(),
                 span: field.span,
             };
             let checked = self.declare(&projection_decl)?;

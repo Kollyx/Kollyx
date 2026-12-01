@@ -934,6 +934,34 @@ fn cli_prove_uses_classes_instances_and_notation() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn cli_prove_automates_with_decide_simp_generalizing_and_cases() {
+    let tmp = fresh_tmp("klx_cli_automation");
+    let entry = tmp.join("auto.kxp");
+    fs::write(
+        &entry,
+        "import \"std:decidable\";
+        import \"std:lists\";
+        import \"std:classes\";
+        claim small: 2 + 3 = 5 ∧ ¬(4 = 5) ∧ (3 : Nat) ≤ 7 { decide; }
+        claim lists(xs: List(Nat)): List.length(List.append(xs, List.nil(Nat))) = add(List.length(xs), 0) { simp; }
+        claim ring(A: Type, instance r: CommRing(A), a: A): (a + 0) * 1 = a { simp; }
+        claim false_claim: (7 : Nat) ≤ 3 { decide; }
+",
+    )
+    .unwrap();
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "auto.kxp"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("auto.kxp:7:") && stderr.contains("is false"), "{stderr}");
+    assert!(stderr.contains("1 error(s)"), "{stderr}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 /// Accepts `count` HTTP requests on a free local port, answers `200 OK`, and
 /// returns the port and a handle yielding each request's header block.
 fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {

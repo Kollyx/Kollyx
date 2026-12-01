@@ -62,6 +62,10 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `rewrite h, reverse j;` | Rewrite the first matching occurrence for each rule, in order. `reverse` uses the equality from right to left. The step then tries reflexivity. |
 | `simplify h, j;` | Reapply the listed equations until no rule changes the goal, then try reflexivity. |
 | `split n { case succ(k, ih) { ... } }` | Apply the recursor of `n`'s type. Case parameters name constructor fields and induction hypotheses. Omitted cases become goals in constructor order. Use `split n;` to work through all cases in that order. |
+| `split n generalizing a, h { ... }` | Induction whose hypotheses quantify over `a` and `h`. See [Automation](#automation). |
+| `cases h { case left(p) { ... } }` | Case analysis on a hypothesis or variable: the same step as `split`, read as cases. |
+| `decide;` | Prove a decidable proposition by computation. |
+| `simp;`, `simp [h, lemma];` | Rewrite with every `@[simp]` lemma and the listed rules until nothing changes, then try reflexivity. |
 
 Each step works on the first pending goal and places its new goals before the others. `rewrite` can unfold definitions to expose a match. It builds a proof using `Eq.rec` and leaves any goal that remains after reflexivity for the next step.
 
@@ -134,6 +138,7 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `a + b`, `a * b`, `a - b`, `-a`, `0`, `1`, `2` | Arithmetic notation and numerals. See [Notation](#notation). |
 | `a ≤ b`, `a < b`, `a ≥ b`, `a > b`, `a ≠ b` | Comparisons (ASCII `<=`, `>=`, `!=`). |
 | `P ∧ Q`, `P ∨ Q`, `¬P`, `P ↔ Q` | Connectives (ASCII `/\`, `\/`, `<->`). |
+| `@[simp] claim name: a = b …` | Mark an equation for the `simp` step. |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
@@ -291,6 +296,59 @@ claim order: (1 : Int) ≤ 2 { reflexive; }
 ```
 
 `a ≥ b` and `a > b` print as `b ≤ a` and `b < a`, which is what they mean. The operators are fixed: user-defined notation is not part of the grammar.
+
+## Automation
+
+**`decide`** proves a proposition that a computation settles. It is Lean's `decide`: instance search finds a `Decidable(goal)` from [`std:decidable`](/docs/verification/stdlib/decidable.md), and the proof is `Decidable.of_decide_eq_true(Eq.refl(Bool.true))`, which the kernel checks by evaluating the instance's Boolean. It covers equations and comparisons of natural numbers and booleans (`≤`, `<`, `=`, `≠`), `Int` and `Rat` comparisons, and `∧`, `∨`, `¬`, `True`, `False` built from them.
+
+```kxp
+import "std:decidable";
+import "std:classes";
+
+claim small: 2 + 3 = 5 ∧ ¬(4 = 5) ∧ (3 : Nat) ≤ 7 { decide; }
+```
+
+When it fails, `decide` says why: there is no instance (`no instance of Decidable(P)`), the proposition is false (`… is false: its decision procedure evaluates to false`), or the computation is stuck on a variable or an opaque `claim`.
+
+**`simp`** rewrites the goal with every lemma marked `@[simp]` and with the rules listed in brackets, as many times as they apply, and then tries reflexivity. It uses the machinery of `simplify`, so each rule must be an equation whose left side has a fixed outer symbol. Mark lemmas with `@[simp]` on the line before `claim`:
+
+```kxp
+import "std:lists";
+import "std:classes";
+
+claim lengths(xs: List(Nat)): List.length(List.append(xs, List.nil(Nat))) = add(List.length(xs), 0) { simp; }
+claim ring_units(A: Type, instance r: CommRing(A), a: A, b: A): (a + 0) * 1 + -(-b) = a + b { simp; }
+claim with_hypothesis(m: Nat, n: Nat, h: m = Nat.zero): add(n, m) = n { simp [h]; }
+```
+
+The standard library marks the identities that simplify: `n + 0 = n`, `0 + n = n`, `n * 1 = n`, `n * 0 = 0`, `n - n = 0`, `xs ++ [] = xs`, `length(xs ++ ys)`, `reverse(reverse(xs)) = xs`, the Boolean unit and absorption laws, `¬¬b = b`, and the `CommRing` laws `a + 0`, `a * 1`, `a * 0`, `-(-a)`, `a - a`. Commutativity and associativity are not marked: they would rewrite forever. `simp [reverse h]` uses an equation from right to left.
+
+**`split n generalizing a, h`** turns the goal into `given(a, h) -> goal` before the induction, so the induction hypothesis holds for every `a`, not only the one in the context. A case that names all its fields and hypotheses gets `a` and `h` back under the same names; otherwise the case starts with `given(a, h) -> …` and `take` introduces them.
+
+```kxp
+import "std:arith";
+
+claim comm(m: Nat): given(n: Nat) -> add(m, n) = add(n, m) {
+    take n;
+    split m generalizing n {
+        case zero { conclude zero_add(n); }
+        case succ(k, ih) { rewrite succ_add(k, n), ih(n); }
+    }
+}
+```
+
+**`cases h`** is case analysis on a hypothesis, such as `h: Or(P, Q)`, `h: And(P, Q)`, or `h: Exists(A, P)`. It is the same step as `split`, under the name that reads naturally for hypotheses:
+
+```kxp
+import "std:logic";
+
+claim swap(P: Prop, Q: Prop, h: P ∨ Q): Q ∨ P {
+    cases h {
+        case left(p) { conclude Or.inr(p); }
+        case right(q) { conclude Or.inl(q); }
+    }
+}
+```
 
 ## What the elaborator infers
 

@@ -66,10 +66,12 @@ claim Nat.succ_inj(implicit a: Nat, implicit b: Nat, h: Nat.succ(a) = Nat.succ(b
     congrArg(Nat.pred, h);
 
 // Nat: multiplication
+@[simp]
 claim Nat.mul_zero(n: Nat): Nat.mul(n, Nat.zero) = Nat.zero => Eq.refl(Nat.zero);
 claim Nat.mul_succ(m: Nat, n: Nat): Nat.mul(m, Nat.succ(n)) = add(Nat.mul(m, n), m) =>
     Eq.refl(add(Nat.mul(m, n), m));
 
+@[simp]
 claim Nat.zero_mul(n: Nat): Nat.mul(Nat.zero, n) = Nat.zero {
     split n {
         case zero { reflexive; }
@@ -77,8 +79,10 @@ claim Nat.zero_mul(n: Nat): Nat.mul(Nat.zero, n) = Nat.zero {
     }
 }
 
+@[simp]
 claim Nat.mul_one(n: Nat): Nat.mul(n, Nat.one) = n => zero_add(n);
 
+@[simp]
 claim Nat.one_mul(n: Nat): Nat.mul(Nat.one, n) = n {
     split n {
         case zero { reflexive; }
@@ -200,9 +204,12 @@ claim Nat.eq_zero_of_mul_eq_zero(implicit m: Nat, implicit n: Nat, h: Nat.mul(m,
     ) : Nat.mul(m, n) = Nat.zero -> Or(m = Nat.zero, n = Nat.zero))(h);
 
 // Nat: powers.
+@[simp]
 claim Nat.pow_zero(n: Nat): Nat.pow(n, Nat.zero) = Nat.one => Eq.refl(Nat.one);
 claim Nat.pow_succ(m: Nat, n: Nat): Nat.pow(m, Nat.succ(n)) = Nat.mul(Nat.pow(m, n), m) => Eq.refl(Nat.mul(Nat.pow(m, n), m));
+@[simp]
 claim Nat.pow_one(n: Nat): Nat.pow(n, Nat.one) = n => Nat.one_mul(n);
+@[simp]
 claim Nat.one_pow(n: Nat): Nat.pow(Nat.one, n) = Nat.one {
     split n {
         case zero { reflexive; }
@@ -244,7 +251,9 @@ claim Nat.pow_mul(a: Nat, m: Nat, n: Nat): Nat.pow(a, Nat.mul(m, n)) = Nat.pow(N
 // Nat: truncated subtraction.
 claim Nat.pred_le(n: Nat): Nat.Le(Nat.pred(n), n) =>
     Nat.rec(Nat.Le.zero(Nat.zero), fn(k, ih) => Nat.le_succ(k), n);
+@[simp]
 claim Nat.sub_zero(n: Nat): Nat.sub(n, Nat.zero) = n => Eq.refl(n);
+@[simp]
 claim Nat.pred_succ(n: Nat): Nat.pred(Nat.succ(n)) = n => Eq.refl(n);
 claim Nat.succ_sub_succ(m: Nat, n: Nat): Nat.sub(Nat.succ(m), Nat.succ(n)) = Nat.sub(m, n) {
     split n {
@@ -252,18 +261,21 @@ claim Nat.succ_sub_succ(m: Nat, n: Nat): Nat.sub(Nat.succ(m), Nat.succ(n)) = Nat
         case succ(k, ih) { reshape Nat.pred(Nat.sub(Nat.succ(m), Nat.succ(k))) = Nat.pred(Nat.sub(m, k)); rewrite ih; }
     }
 }
+@[simp]
 claim Nat.zero_sub(n: Nat): Nat.sub(Nat.zero, n) = Nat.zero {
     split n {
         case zero { reflexive; }
         case succ(k, ih) { reshape Nat.pred(Nat.sub(Nat.zero, k)) = Nat.zero; rewrite ih; }
     }
 }
+@[simp]
 claim Nat.sub_self(n: Nat): Nat.sub(n, n) = Nat.zero {
     split n {
         case zero { reflexive; }
         case succ(k, ih) { rewrite Nat.succ_sub_succ(k, k), ih; }
     }
 }
+@[simp]
 claim Nat.add_sub_cancel(m: Nat, n: Nat): Nat.sub(add(m, n), n) = m {
     split n {
         case zero { reflexive; }

@@ -131,6 +131,7 @@ claim Int.add_assoc(a: Int, b: Int, c: Int): Int.add(Int.add(a, b), c) = Int.add
             Nat.add_assoc(m, x, u), Nat.add_assoc(n, y, v);
     }, c), b), a);
 
+@[simp]
 claim Int.zero_add(a: Int): Int.add(Int.zero, a) = a => Eq.trans(Int.add_comm(Int.zero, a), Int.add_zero(a));
 
 claim Int.add_left_neg(a: Int): Int.add(Int.neg(a), a) = Int.zero =>
@@ -250,6 +251,7 @@ claim Int.right_distrib(a: Int, b: Int, c: Int): Int.mul(Int.add(a, b), c) = Int
     rewrite Int.mul_comm(Int.add(a, b), c), Int.left_distrib(c, a, b), Int.mul_comm(c, a), Int.mul_comm(c, b);
 }
 
+@[simp]
 claim Int.one_mul(a: Int): Int.mul(Int.one, a) = a => Eq.trans(Int.mul_comm(Int.one, a), Int.mul_one(a));
 
 claim Int.mulMonoid: Monoid(Int, Int.mul, Int.one) =>

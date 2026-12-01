@@ -50,6 +50,7 @@ define Int.Le(a: Int, b: Int): Prop => Int.leb(a, b) = Bool.true;
 define Int.Lt(a: Int, b: Int): Prop => Int.leb(b, a) = Bool.false;
 
 // Negation, absolute value and the embedding of Nat.
+@[simp]
 claim Int.neg_neg(z: Int): Int.neg(Int.neg(z)) = z {
     split z {
         case nonneg(n) { split n { case zero { reflexive; } case succ(k, ih) { reflexive; } } }
@@ -65,6 +66,7 @@ claim Int.abs_neg(z: Int): Int.abs(Int.neg(z)) = Int.abs(z) {
 }
 claim Int.neg_injective: Function.Injective(Int.neg) =>
     fn(a, b, h) => Eq.trans(Eq.symm(Int.neg_neg(a)), Eq.trans(congrArg(Int.neg, h), Int.neg_neg(b)));
+@[simp]
 claim Int.add_zero(z: Int): Int.add(z, Int.zero) = z {
     split z {
         case nonneg(n) { reflexive; }
@@ -76,18 +78,21 @@ claim Int.ofNat_mul(m: Nat, n: Nat): Int.ofNat(Nat.mul(m, n)) = Int.mul(Int.ofNa
     Eq.refl(Int.ofNat(Nat.mul(m, n)));
 claim Int.ofNat_injective: Function.Injective(Int.ofNat) =>
     fn(a, b, h) => congrArg(Int.abs, h);
+@[simp]
 claim Int.mul_zero(z: Int): Int.mul(z, Int.zero) = Int.zero {
     split z {
         case nonneg(n) { reflexive; }
         case negSucc(n) { reflexive; }
     }
 }
+@[simp]
 claim Int.zero_mul(z: Int): Int.mul(Int.zero, z) = Int.zero {
     split z {
         case nonneg(n) { reshape Int.ofNat(Nat.mul(Nat.zero, n)) = Int.zero; rewrite Nat.zero_mul(n); }
         case negSucc(n) { reshape Int.neg(Int.ofNat(Nat.mul(Nat.zero, Nat.succ(n)))) = Int.zero; rewrite Nat.zero_mul(Nat.succ(n)); }
     }
 }
+@[simp]
 claim Int.mul_one(z: Int): Int.mul(z, Int.one) = z {
     split z {
         case nonneg(n) { reshape Int.ofNat(Nat.mul(n, Nat.one)) = Int.nonneg(n); rewrite Nat.mul_one(n); }

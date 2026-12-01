@@ -8,6 +8,7 @@ import "std:wellfounded";
 import "std:algebra";
 import "std:groups";
 import "std:classes";
+import "std:decidable";
 import "std:int_ring";
 import "std:rat_ring";
 import "std:rat_value";

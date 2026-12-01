@@ -14,6 +14,7 @@ Put a `std:` import at the top of a `.kxp` file. Kollyx loads the module and its
 | `std:wellfounded` | `Acc`, `WellFounded`, well-founded induction and recursion, `Nat.lt_wf`, and termination by a measure. |
 | `std:algebra`   | `Monoid`, `Group`, `Ring`, `Field`, and `Module` with explicit operations and laws. Includes the additive monoid of naturals.                                                          |
 | `std:groups`    | Cancellation, `inv_inv`, `inv_op`, `mul_zero`, `neg_mul_neg`, `CommMonoid`, `Semiring` with `Nat.semiring`, and `MonoidHom`. |
+| `std:decidable` | The class `Decidable` and its instances for `True`, `False`, `∧`, `∨`, `¬`, equality of booleans and naturals, and `≤`/`<` on naturals. The `decide` proof step uses it. |
 | `std:classes` | The notation classes `Zero`, `One`, `Add`, `Mul`, `Sub`, `Neg`, and `OfNat` with their `Nat` instances, and the class `CommRing` with its laws in notation. |
 | `std:int_ring` | The ring laws for `Int`, collected in `Int.ring`, and the instance `Int.commRing`, which gives `Int` the notation. |
 | `std:rat_ring` | Rational ring laws and congruence under cross multiplication. |

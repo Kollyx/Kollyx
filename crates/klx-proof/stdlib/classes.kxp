@@ -53,14 +53,18 @@ claim CommRing.add_assoc levels(u)(implicit A: Type[u], instance r: CommRing(A),
     (a + b) + c = a + (b + c) => Monoid.assoc(Group.monoid(Ring.additive(CommRing.ring)), a, b, c);
 claim CommRing.add_comm levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a + b = b + a =>
     Ring.add_comm(CommRing.ring, a, b);
+@[simp]
 claim CommRing.zero_add levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 0 + a = a =>
     Monoid.one_op(Group.monoid(Ring.additive(CommRing.ring)), a);
+@[simp]
 claim CommRing.add_zero levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a + 0 = a =>
     Monoid.op_one(Group.monoid(Ring.additive(CommRing.ring)), a);
 claim CommRing.neg_add_cancel levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): -a + a = 0 =>
     Group.inv_op_self(Ring.additive(CommRing.ring), a);
+@[simp]
 claim CommRing.sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a - a = 0 =>
     Group.op_inv_self(Ring.additive(CommRing.ring), a);
+@[simp]
 claim CommRing.neg_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): -(-a) = a =>
     Group.inv_inv(Ring.additive(CommRing.ring), a);
 claim CommRing.add_left_cancel levels(u)(implicit A: Type[u], instance r: CommRing(A), implicit a: A, implicit b: A,
@@ -70,22 +74,27 @@ claim CommRing.mul_assoc levels(u)(implicit A: Type[u], instance r: CommRing(A),
     (a * b) * c = a * (b * c) => Monoid.assoc(Ring.multiplicative(CommRing.ring), a, b, c);
 claim CommRing.mul_comm' levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a * b = b * a =>
     CommRing.mul_comm(a, b);
+@[simp]
 claim CommRing.one_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 1 * a = a =>
     Monoid.one_op(Ring.multiplicative(CommRing.ring), a);
+@[simp]
 claim CommRing.mul_one levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a * 1 = a =>
     Monoid.op_one(Ring.multiplicative(CommRing.ring), a);
 claim CommRing.left_distrib levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
     a * (b + c) = a * b + a * c => Ring.left_distrib(CommRing.ring, a, b, c);
 claim CommRing.right_distrib levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
     (a + b) * c = a * c + b * c => Ring.right_distrib(CommRing.ring, a, b, c);
+@[simp]
 claim CommRing.mul_zero levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a * 0 = 0 =>
     Ring.mul_zero(CommRing.ring, a);
+@[simp]
 claim CommRing.zero_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 0 * a = 0 =>
     Ring.zero_mul(CommRing.ring, a);
 claim CommRing.neg_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): -a * b = -(a * b) =>
     Ring.neg_mul(CommRing.ring, a, b);
 claim CommRing.mul_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a * -b = -(a * b) =>
     Ring.mul_neg(CommRing.ring, a, b);
+@[simp]
 claim CommRing.neg_mul_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): -a * -b = a * b =>
     Ring.neg_mul_neg(CommRing.ring, a, b);
 

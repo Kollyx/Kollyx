@@ -173,6 +173,8 @@ pub struct Elab {
     pub instances: Vec<String>,
     /// Instance arguments waiting for instance search.
     pub(crate) pending_instances: Vec<crate::instances::Pending>,
+    /// Lemmas marked `@[simp]`, in declaration order.
+    pub simp_lemmas: Vec<String>,
 }
 
 impl Default for Elab {
@@ -194,6 +196,7 @@ impl Elab {
             classes: alloc::collections::BTreeSet::new(),
             instances: Vec::new(),
             pending_instances: Vec::new(),
+            simp_lemmas: Vec::new(),
         }
     }
 

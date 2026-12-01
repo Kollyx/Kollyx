@@ -1,5 +1,6 @@
 //! Tactics build proof terms by assigning metavariables in their local contexts.
 
+mod automation;
 mod reasoning;
 mod simplify;
 
@@ -108,13 +109,45 @@ impl Elab {
                     var,
                     var_span,
                     cases,
+                    generalizing,
                     ..
                 } => self
-                    .induction(&mut ctx, &target, var, *var_span, cases, span)
+                    .induction_generalizing(
+                        &mut ctx,
+                        &target,
+                        var,
+                        *var_span,
+                        cases,
+                        generalizing,
+                        span,
+                    )
                     .and_then(|(proof, cases)| {
                         ordered_goals = cases;
                         self.assign_goal(&ctx, id, &proof, span)
                     }),
+                Tactic::Decide(_) => self
+                    .decide(&mut ctx, &target, span)
+                    .and_then(|proof| self.assign_goal(&ctx, id, &proof, span)),
+                Tactic::Simp(extra, _) => {
+                    let mut rules: Vec<RwRule> = self
+                        .simp_lemmas
+                        .iter()
+                        .map(|name| RwRule {
+                            reverse: false,
+                            rule: Expr::Var(name.clone(), span),
+                        })
+                        .collect();
+                    rules.extend(extra.iter().cloned());
+                    if rules.is_empty() {
+                        Err(ElabError::new(
+                            span,
+                            "`simp` has no rules: mark lemmas with `@[simp]` or list them as `simp [lemma];`",
+                        ))
+                    } else {
+                        self.simplify_goal(&mut ctx, id, target, &rules, span)
+                            .map(|remaining| ordered_goals.extend(remaining))
+                    }
+                }
             };
             result.map_err(|error| {
                 ElabError::new(
@@ -338,6 +371,7 @@ impl Elab {
         name: &str,
         name_span: Span,
         cases: &[Case],
+        extra_binders: usize,
         span: Span,
     ) -> Result<(Tm, Vec<usize>), ElabError> {
         let level = ctx.lookup(name).ok_or_else(|| {
@@ -393,7 +427,7 @@ impl Elab {
                 .constructor
                 .as_ref()
                 .unwrap();
-            if case.names.len() > info.num_fields + info.recursive.len() {
+            if case.names.len() > info.num_fields + info.recursive.len() + extra_binders {
                 return Err(ElabError::new(
                     case.span,
                     format!("too many binders for induction case `{}`", case.constructor),

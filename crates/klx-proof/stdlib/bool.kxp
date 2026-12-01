@@ -27,6 +27,7 @@ claim Bool.eq_true_of_ne_false(implicit b: Bool, h: Not(b = Bool.false)): b = Bo
 claim Bool.eq_false_of_ne_true(implicit b: Bool, h: Not(b = Bool.true)): b = Bool.false =>
     Or.resolve_right(Bool.eq_false_or_eq_true(b), h);
 
+@[simp]
 claim Bool.not_not(b: Bool): Bool.not(Bool.not(b)) = b { split b; reflexive; reflexive; }
 
 claim Bool.and_comm(a: Bool, b: Bool): Bool.and(a, b) = Bool.and(b, a) {
@@ -55,15 +56,25 @@ claim Bool.or_assoc(a: Bool, b: Bool, c: Bool): Bool.or(Bool.or(a, b), c) = Bool
     split a; reflexive; reflexive;
 }
 
+@[simp]
 claim Bool.and_true(b: Bool): Bool.and(b, Bool.true) = b { split b; reflexive; reflexive; }
+@[simp]
 claim Bool.true_and(b: Bool): Bool.and(Bool.true, b) = b => Eq.refl(b);
+@[simp]
 claim Bool.and_false(b: Bool): Bool.and(b, Bool.false) = Bool.false { split b; reflexive; reflexive; }
+@[simp]
 claim Bool.false_and(b: Bool): Bool.and(Bool.false, b) = Bool.false => Eq.refl(Bool.false);
+@[simp]
 claim Bool.or_false(b: Bool): Bool.or(b, Bool.false) = b { split b; reflexive; reflexive; }
+@[simp]
 claim Bool.false_or(b: Bool): Bool.or(Bool.false, b) = b => Eq.refl(b);
+@[simp]
 claim Bool.or_true(b: Bool): Bool.or(b, Bool.true) = Bool.true { split b; reflexive; reflexive; }
+@[simp]
 claim Bool.true_or(b: Bool): Bool.or(Bool.true, b) = Bool.true => Eq.refl(Bool.true);
+@[simp]
 claim Bool.and_self(b: Bool): Bool.and(b, b) = b { split b; reflexive; reflexive; }
+@[simp]
 claim Bool.or_self(b: Bool): Bool.or(b, b) = b { split b; reflexive; reflexive; }
 claim Bool.and_not_self(b: Bool): Bool.and(b, Bool.not(b)) = Bool.false { split b; reflexive; reflexive; }
 claim Bool.or_not_self(b: Bool): Bool.or(b, Bool.not(b)) = Bool.true { split b; reflexive; reflexive; }
@@ -80,8 +91,10 @@ claim Bool.and_or_distrib_left(a: Bool, b: Bool, c: Bool):
 claim Bool.or_and_distrib_left(a: Bool, b: Bool, c: Bool):
     Bool.or(a, Bool.and(b, c)) = Bool.and(Bool.or(a, b), Bool.or(a, c)) { split a; reflexive; reflexive; }
 
+@[simp]
 claim Bool.ifThenElse_true levels(u)(implicit A: Type[u], yes: A, no: A): Bool.ifThenElse(Bool.true, yes, no) = yes =>
     Eq.refl(yes);
+@[simp]
 claim Bool.ifThenElse_false levels(u)(implicit A: Type[u], yes: A, no: A): Bool.ifThenElse(Bool.false, yes, no) = no =>
     Eq.refl(no);
 claim Bool.ifThenElse_same levels(u)(implicit A: Type[u], b: Bool, value: A): Bool.ifThenElse(b, value, value) = value {

@@ -43,5 +43,6 @@ embedded_modules!(
     "rat_value",
     "real_ring",
     "classes",
+    "decidable",
     "real_value",
 );

@@ -865,6 +865,7 @@ fn map_tactics(tactics: &[Tactic], bound: &mut Vec<String>, f: &mut Callback<'_>
                 var,
                 var_span,
                 cases,
+                generalizing,
                 span,
             } => {
                 let var = match f(&Expr::Var(var.clone(), *var_span), bound) {
@@ -888,12 +889,25 @@ fn map_tactics(tactics: &[Tactic], bound: &mut Vec<String>, f: &mut Callback<'_>
                     var,
                     var_span: *var_span,
                     cases,
+                    generalizing: generalizing.clone(),
                     span: *span,
                 }
             }
-            Tactic::Rfl(_) | Tactic::Recall(_) | Tactic::Construct(_) | Tactic::Contradict(_) => {
-                t.clone()
-            }
+            Tactic::Simp(rules, s) => Tactic::Simp(
+                rules
+                    .iter()
+                    .map(|r| crate::syntax::RwRule {
+                        reverse: r.reverse,
+                        rule: map(&r.rule, bound, f),
+                    })
+                    .collect(),
+                *s,
+            ),
+            Tactic::Rfl(_)
+            | Tactic::Recall(_)
+            | Tactic::Construct(_)
+            | Tactic::Contradict(_)
+            | Tactic::Decide(_) => t.clone(),
         };
         out.push(mapped);
     }

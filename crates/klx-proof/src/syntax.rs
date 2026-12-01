@@ -115,8 +115,14 @@ pub enum Tactic {
         var: String,
         var_span: Span,
         cases: Vec<Case>,
+        /// `generalizing a, h`: variables the induction hypotheses quantify over.
+        generalizing: Vec<(String, Span)>,
         span: Span,
     },
+    /// `decide;`: prove a decidable proposition by computation.
+    Decide(Span),
+    /// `simp;` or `simp [rules];`: rewrite with the `@[simp]` lemmas and the rules.
+    Simp(Vec<RwRule>, Span),
 }
 
 #[derive(Clone, Debug)]
@@ -158,7 +164,9 @@ impl Tactic {
             | Tactic::Derive { span: s, .. }
             | Tactic::Rw(_, s)
             | Tactic::Simplify(_, s)
-            | Tactic::Induction { span: s, .. } => *s,
+            | Tactic::Induction { span: s, .. }
+            | Tactic::Decide(s)
+            | Tactic::Simp(_, s) => *s,
         }
     }
 }
@@ -239,6 +247,8 @@ pub struct Decl {
     pub structure: Option<Structure>,
     /// `instance`: a definition that instance search may use.
     pub instance: bool,
+    /// `@[simp]` and other attributes written before the declaration.
+    pub attributes: Vec<String>,
     pub span: Span,
 }
 
@@ -281,6 +291,7 @@ enum Tok {
     Or,
     Not,
     Iff,
+    At,
     Eof,
 }
 
@@ -369,6 +380,7 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             '+' => (Tok::Plus, 1),
             ';' => (Tok::Semicolon, 1),
             '|' => (Tok::Bar, 1),
+            '@' => (Tok::At, 1),
             '*' => (Tok::Star, 1),
             '<' if at(i + 1) == Some('-') && at(i + 2) == Some('>') => (Tok::Iff, 3),
             '<' if at(i + 1) == Some('=') => (Tok::Le, 2),
@@ -539,8 +551,19 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
             parser.skip_to_next_declaration(src);
             continue;
         }
+        let attributes = match parser.attributes() {
+            Ok(attributes) => attributes,
+            Err(error) => {
+                errors.push(error);
+                parser.skip_to_next_declaration(src);
+                continue;
+            }
+        };
         match parser.decl() {
-            Ok(decl) => decls.push(decl),
+            Ok(mut decl) => {
+                decl.attributes = attributes;
+                decls.push(decl)
+            }
             Err(error) => {
                 errors.push(error);
                 parser.skip_to_next_declaration(src);
@@ -564,6 +587,27 @@ const DECLARATION_KEYWORDS: &[&str] = &[
 ];
 
 impl Parser {
+    /// `@[simp, …]` before a declaration.
+    fn attributes(&mut self) -> Result<Vec<String>, ElabError> {
+        let mut attributes = Vec::new();
+        while self.peek() == &Tok::At {
+            self.bump();
+            self.expect(Tok::LBracket, "`[` after `@`")?;
+            let names = self.list(Tok::RBracket, "`,` or `]` after an attribute", |p| {
+                let (name, span) = p.ident("an attribute name")?;
+                if name != "simp" {
+                    return Err(ElabError::new(
+                        span,
+                        format!("unknown attribute `{name}`; the attribute is `simp`"),
+                    ));
+                }
+                Ok(name)
+            })?;
+            attributes.extend(names);
+        }
+        Ok(attributes)
+    }
+
     /// Skips past the current token, then to the first declaration keyword at
     /// the start of a line (or the end of the file).
     fn skip_to_next_declaration(&mut self, src: &str) {
@@ -576,7 +620,8 @@ impl Parser {
                 .next()
                 .is_some_and(|l| l.trim().is_empty());
             if at_line_start
-                && matches!(self.peek(), Tok::Ident(w) if DECLARATION_KEYWORDS.contains(&w.as_str()))
+                && (self.peek() == &Tok::At
+                    || matches!(self.peek(), Tok::Ident(w) if DECLARATION_KEYWORDS.contains(&w.as_str())))
             {
                 return;
             }
@@ -700,6 +745,7 @@ impl Parser {
                 equations: Vec::new(),
                 structure: None,
                 instance: false,
+                attributes: Vec::new(),
                 span: start.to(self.prev_span()),
             });
         }
@@ -766,6 +812,7 @@ impl Parser {
                     equations,
                     structure: None,
                     instance: kind_is_instance,
+                    attributes: Vec::new(),
                     span: start.to(self.prev_span()),
                 });
             }
@@ -787,6 +834,7 @@ impl Parser {
             equations: Vec::new(),
             structure: None,
             instance: kind_is_instance,
+            attributes: Vec::new(),
             span: start.to(self.prev_span()),
         })
     }
@@ -865,6 +913,7 @@ impl Parser {
             equations: Vec::new(),
             structure: Some(Structure { fields, class }),
             instance: false,
+            attributes: Vec::new(),
             span,
         })
     }
@@ -1371,8 +1420,15 @@ impl Parser {
                     Tactic::Simplify(rules, span)
                 }
             }
-            "split" => {
-                let (var, var_span) = self.ident("a variable after `split`")?;
+            "split" | "cases" => {
+                let (var, var_span) = self.ident(&format!("a variable after `{name}`"))?;
+                let mut generalizing = Vec::new();
+                if self.keyword("generalizing") {
+                    generalizing.push(self.ident("a variable after `generalizing`")?);
+                    while self.eat(&Tok::Comma) {
+                        generalizing.push(self.ident("a variable after `,`")?);
+                    }
+                }
                 let cases = if self.eat(&Tok::Semicolon) {
                     Vec::new()
                 } else {
@@ -1382,8 +1438,27 @@ impl Parser {
                     var,
                     var_span,
                     cases,
+                    generalizing,
                     span: start.to(self.prev_span()),
                 }
+            }
+            "decide" => {
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after `decide`")?);
+                Tactic::Decide(span)
+            }
+            "simp" => {
+                let mut rules = Vec::new();
+                if self.eat(&Tok::LBracket) {
+                    rules = self.list(Tok::RBracket, "`,` or `]` after a simp rule", |p| {
+                        let reverse = p.keyword("reverse");
+                        Ok(RwRule {
+                            reverse,
+                            rule: p.expr()?,
+                        })
+                    })?;
+                }
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after `simp`")?);
+                Tactic::Simp(rules, span)
             }
             _ => {
                 return Err(ElabError::new(
