@@ -81,3 +81,72 @@ claim silenced(unused_h: P): P {
     let codes: Vec<&str> = session.warnings().iter().map(|w| w.code).collect();
     assert_eq!(codes, vec!["PW001", "PW002", "PW003"]);
 }
+
+#[test]
+fn mutual_and_nested_inductives_elaborate_and_compute() {
+    let source = format!(
+        r#"{PRELUDE}
+// Mutual inductive: Even and Odd
+mutual {{
+    data Even: Nat -> Prop {{
+        zero: Even(Nat.zero);
+        succ(implicit n: Nat, h: Odd(n)): Even(Nat.succ(n));
+    }}
+    data Odd: Nat -> Prop {{
+        succ(implicit n: Nat, h: Even(n)): Odd(Nat.succ(n));
+    }}
+}}
+
+claim two_even: Even(Nat.succ(Nat.succ(Nat.zero))) =>
+    Even.succ(Odd.succ(Even.zero));
+
+// Mutual inductive in Type with mutual recursor & iota reduction
+mutual {{
+    data Expr: Type {{
+        lit(n: Nat): Expr;
+        neg(e: Expr): Expr;
+        fromStmt(s: Stmt): Expr;
+    }}
+    data Stmt: Type {{
+        ret(e: Expr): Stmt;
+    }}
+}}
+
+define expr_size(e: Expr): Nat =>
+    Expr.rec(
+        fn(n) => Nat.succ(Nat.zero),
+        fn(inner, ih) => Nat.succ(ih),
+        fn(s, ih) => Nat.succ(ih),
+        fn(inner, ih) => ih,
+        e
+    );
+
+claim size_stmt_expr: expr_size(Expr.fromStmt(Stmt.ret(Expr.lit(Nat.zero)))) = Nat.succ(Nat.succ(Nat.zero)) {{
+    reflexive;
+}}
+
+// Nested inductive: Rose tree using List(Rose(A))
+data List(A: Type): Type {{
+    nil: List(A);
+    cons(head: A, tail: List(A)): List(A);
+}}
+
+data Rose(A: Type): Type {{
+    leaf(x: A): Rose(A);
+    node(children: List(Rose(A))): Rose(A);
+}}
+
+define is_leaf(A: Type, r: Rose(A)): Nat =>
+    Rose.rec(
+        fn(x) => Nat.succ(Nat.zero),
+        fn(cs) => Nat.zero,
+        r
+    );
+
+claim rose_leaf_check: is_leaf(Nat, Rose.leaf(Nat, Nat.zero)) = Nat.succ(Nat.zero) {{
+    reflexive;
+}}
+"#
+    );
+    check_source(&source).unwrap_or_else(|e| panic!("{}", e.render(&source, "mutual_nested.kxp")));
+}

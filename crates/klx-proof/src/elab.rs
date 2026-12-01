@@ -845,7 +845,13 @@ impl Elab {
     ) -> Result<Tm, ElabError> {
         let sig = &self.sigs[name];
         let rec = sig.recursor.as_ref().unwrap();
-        let (p, k, m) = (rec.num_params, rec.num_indices, rec.num_minors);
+        let (p, nm, om, k, m) = (
+            rec.num_params,
+            rec.num_motives,
+            rec.owner_motive,
+            rec.num_indices,
+            rec.num_minors,
+        );
         let (count, rec_ty) = (sig.universe_params, sig.ty.clone());
         let levels: Vec<Lv> = (0..count).map(|_| self.fresh_level()).collect();
         let mut f = Tm::Const(name.into(), levels.clone());
@@ -865,7 +871,8 @@ impl Elab {
         for _ in 0..p {
             next(self, &mut f, &mut fty);
         }
-        let (motive, motive_ty) = next(self, &mut f, &mut fty);
+        let motives: Vec<(Tm, V)> = (0..nm).map(|_| next(self, &mut f, &mut fty)).collect();
+        let (motive, motive_ty) = motives[om].clone();
         let minors: Vec<(Tm, V)> = (0..m).map(|_| next(self, &mut f, &mut fty)).collect();
         let indices: Vec<Tm> = (0..k).map(|_| next(self, &mut f, &mut fty).0).collect();
 
@@ -1302,6 +1309,7 @@ impl Elab {
                 instance: false,
                 is_pub: d.is_pub,
                 attributes: Vec::new(),
+                mutual: Vec::new(),
                 span: field.span,
             };
             let checked = self.declare(&projection_decl)?;
@@ -1371,138 +1379,210 @@ impl Elab {
     }
 
     fn declare_inductive(&mut self, d: &Decl) -> Result<Checked, ElabError> {
-        let universe_params = d.universe_params.len();
-        let mut ctx = Ctx::new();
-        let params = self.binders(&mut ctx, &d.binders)?;
-        let (indices_ty, _) = self.check_type(&mut ctx, &d.ty)?;
-        let family_ty = self.zonked(&pis(&params, indices_ty), d.ty.span(), "the type")?;
-        self.sigs.insert(
-            d.name.clone(),
-            Sig {
-                universe_params,
-                height: self.sigs.len(),
-                ty: Rc::new(family_ty.clone()),
-                body: None,
-                recursor: None,
-                constructor: None,
-            },
-        );
-        let result = self.declare_inductive_body(d, &mut ctx, &params, &family_ty);
+        let mut all_decls = Vec::with_capacity(1 + d.mutual.len());
+        all_decls.push(d);
+        for sibling in &d.mutual {
+            all_decls.push(sibling);
+        }
+
+        let mut fam_data = Vec::with_capacity(all_decls.len());
+        let mut inserted_names = Vec::new();
+        for &fam in &all_decls {
+            let universe_params = fam.universe_params.len();
+            let mut ctx = Ctx::new();
+            let params = match self.binders(&mut ctx, &fam.binders) {
+                Ok(p) => p,
+                Err(e) => {
+                    for n in inserted_names {
+                        self.sigs.remove(&n);
+                    }
+                    return Err(e);
+                }
+            };
+            let (indices_ty, _) = match self.check_type(&mut ctx, &fam.ty) {
+                Ok(t) => t,
+                Err(e) => {
+                    for n in inserted_names {
+                        self.sigs.remove(&n);
+                    }
+                    return Err(e);
+                }
+            };
+            let family_ty = match self.zonked(&pis(&params, indices_ty), fam.ty.span(), "the type") {
+                Ok(t) => t,
+                Err(e) => {
+                    for n in inserted_names {
+                        self.sigs.remove(&n);
+                    }
+                    return Err(e);
+                }
+            };
+            self.sigs.insert(
+                fam.name.clone(),
+                Sig {
+                    universe_params,
+                    height: self.sigs.len(),
+                    ty: Rc::new(family_ty.clone()),
+                    body: None,
+                    recursor: None,
+                    constructor: None,
+                },
+            );
+            inserted_names.push(fam.name.clone());
+            fam_data.push((fam, ctx, params, family_ty));
+        }
+
+        let result = self.declare_mutual_inductive_body(d, &mut fam_data);
         if result.is_err() {
-            self.sigs.remove(&d.name);
+            for n in inserted_names {
+                self.sigs.remove(&n);
+            }
         }
         result
     }
 
-    fn declare_inductive_body(
+    fn declare_mutual_inductive_body(
         &mut self,
-        d: &Decl,
-        ctx: &mut Ctx,
-        params: &Telescope,
-        family_ty: &Tm,
+        root_decl: &Decl,
+        fam_data: &mut [(&Decl, Ctx, Telescope, Tm)],
     ) -> Result<Checked, ElabError> {
-        let universe_params = d.universe_params.len();
-        // Constructors take the parameters with the binder kind written in the
-        // header: `inductive Eq {α : Sort u} (a : α)` gives `Eq.refl {α} (a : α)`.
-        let mut ctor_tys = Vec::new();
-        for c in &d.constructors {
-            let (ty, _) = self.check_type(ctx, &c.ty)?;
-            let full = self.zonked(&pis(params, ty), c.span, "the constructor's type")?;
-            ctor_tys.push(full);
-        }
+        let mut all_ctor_tys = Vec::with_capacity(fam_data.len());
+        let mut kernel_decls = Vec::with_capacity(fam_data.len());
 
-        let ty_k = self.kernel_term(family_ty);
-        let constructors = d
-            .constructors
-            .iter()
-            .zip(&ctor_tys)
-            .map(|(c, ty)| ConstructorDecl {
-                name: c.name.clone(),
-                ty: self.kernel_term(ty),
-            })
-            .collect();
-        self.kernel
-            .declare_inductive(InductiveDecl {
-                name: d.name.clone(),
+        for (fam, ctx, params, family_ty) in fam_data.iter_mut() {
+            let universe_params = fam.universe_params.len();
+            let mut ctor_tys = Vec::new();
+            for c in &fam.constructors {
+                let (ty, _) = self.check_type(ctx, &c.ty)?;
+                let full = self.zonked(&pis(params, ty), c.span, "the constructor's type")?;
+                ctor_tys.push(full);
+            }
+            let ty_k = self.kernel_term(family_ty);
+            let constructors = fam
+                .constructors
+                .iter()
+                .zip(&ctor_tys)
+                .map(|(c, ty)| ConstructorDecl {
+                    name: c.name.clone(),
+                    ty: self.kernel_term(ty),
+                })
+                .collect();
+            kernel_decls.push(InductiveDecl {
+                name: fam.name.clone(),
                 universe_params,
                 num_params: params.len(),
                 ty: ty_k,
                 constructors,
-            })
-            .map_err(|e| ElabError::new(d.span, format!("kernel rejected `{}`: {e}", d.name)))?;
-
-        let view = self
-            .kernel
-            .inductive_view(&d.name)
-            .expect("declared inductive");
-        let mut declared = alloc::vec![d.name.clone()];
-        for (index, (c, ty)) in d.constructors.iter().zip(ctor_tys).enumerate() {
-            self.sigs.insert(
-                c.name.clone(),
-                Sig {
-                    universe_params,
-                    height: self.sigs.len(),
-                    ty: Rc::new(ty),
-                    body: None,
-                    recursor: None,
-                    constructor: Some(CtorMeta {
-                        index,
-                        num_fields: view.constructors[index].num_fields,
-                        recursive: view.constructors[index].recursive_fields.clone(),
-                        ih_builders: view.constructors[index]
-                            .ih_builders
-                            .iter()
-                            .map(|b| b.map(|t| Rc::new(self.elab_term(t))))
-                            .collect(),
-                    }),
-                },
-            );
-            declared.push(c.name.clone());
+            });
+            all_ctor_tys.push(ctor_tys);
         }
 
-        // The recursor's type comes from the kernel; mark which binders are implicit.
-        let rec = self
-            .kernel
-            .declaration(&view.recursor)
-            .expect("declared recursor");
-        let (p, k, m) = (view.num_params, view.num_indices, view.constructors.len());
-        let names: Vec<String> = params
-            .iter()
-            .map(|(n, _, _)| n.clone())
-            .chain(core::iter::once("motive".to_string()))
-            .chain(
-                d.constructors
+        self.kernel
+            .declare_mutual_inductive(kernel_decls)
+            .map_err(|e| {
+                ElabError::new(
+                    root_decl.span,
+                    format!("kernel rejected `{}`: {e}", root_decl.name),
+                )
+            })?;
+
+        let num_motives = fam_data.len();
+        let mut declared = Vec::new();
+        for (fam_idx, ((fam, _, params, _), ctor_tys)) in
+            fam_data.iter().zip(all_ctor_tys).enumerate()
+        {
+            let universe_params = fam.universe_params.len();
+            let view = self
+                .kernel
+                .inductive_view(&fam.name)
+                .expect("declared inductive");
+            declared.push(fam.name.clone());
+
+            for (c, ty) in fam.constructors.iter().zip(ctor_tys) {
+                let cview = view
+                    .constructors
                     .iter()
-                    .map(|c| c.name.rsplit('.').next().unwrap_or("case").to_string()),
-            )
-            .chain((0..k).map(|i| format!("i{i}")))
-            .chain(core::iter::once("t".to_string()))
-            .collect();
-        let rec_ty = mark_binders(&self.elab_term(rec.ty), &names, &|position| {
-            if position < p + 1 || (position >= p + 1 + m && position < p + 1 + m + k) {
-                Icit::Implicit
-            } else {
-                Icit::Explicit
+                    .find(|cv| cv.name == c.name)
+                    .expect("constructor view");
+                let c_index = view
+                    .constructors
+                    .iter()
+                    .position(|cv| cv.name == c.name)
+                    .expect("constructor index");
+                self.sigs.insert(
+                    c.name.clone(),
+                    Sig {
+                        universe_params,
+                        height: self.sigs.len(),
+                        ty: Rc::new(ty),
+                        body: None,
+                        recursor: None,
+                        constructor: Some(CtorMeta {
+                            index: c_index,
+                            num_fields: cview.num_fields,
+                            recursive: cview.recursive_fields.clone(),
+                            ih_builders: cview
+                                .ih_builders
+                                .iter()
+                                .map(|b| b.map(|t| Rc::new(self.elab_term(t))))
+                                .collect(),
+                        }),
+                    },
+                );
+                declared.push(c.name.clone());
             }
-        });
-        self.sigs.insert(
-            view.recursor.clone(),
-            Sig {
-                universe_params: rec.universe_params,
-                height: self.sigs.len(),
-                ty: Rc::new(rec_ty),
-                body: None,
-                recursor: Some(RecMeta {
-                    num_params: p,
-                    num_indices: k,
-                    num_minors: m,
-                    constructors: view.constructors.iter().map(|c| c.name.clone()).collect(),
-                }),
-                constructor: None,
-            },
-        );
-        declared.push(view.recursor);
-        Ok(self.checked(d, declared))
+
+            let rec = self
+                .kernel
+                .declaration(&view.recursor)
+                .expect("declared recursor");
+            let (p, k, m) = (view.num_params, view.num_indices, view.constructors.len());
+            let mut names: Vec<String> = params.iter().map(|(n, _, _)| n.clone()).collect();
+            if num_motives == 1 {
+                names.push("motive".to_string());
+            } else {
+                for i in 0..num_motives {
+                    names.push(format!("motive_{i}"));
+                }
+            }
+            names.extend(
+                view.constructors
+                    .iter()
+                    .map(|cv| cv.name.rsplit('.').next().unwrap_or("case").to_string()),
+            );
+            names.extend((0..k).map(|i| format!("i{i}")));
+            names.push("t".to_string());
+
+            let rec_ty = mark_binders(&self.elab_term(rec.ty), &names, &|position| {
+                if position < p + num_motives
+                    || (position >= p + num_motives + m && position < p + num_motives + m + k)
+                {
+                    Icit::Implicit
+                } else {
+                    Icit::Explicit
+                }
+            });
+            self.sigs.insert(
+                view.recursor.clone(),
+                Sig {
+                    universe_params: rec.universe_params,
+                    height: self.sigs.len(),
+                    ty: Rc::new(rec_ty),
+                    body: None,
+                    recursor: Some(RecMeta {
+                        num_params: p,
+                        num_motives,
+                        owner_motive: fam_idx,
+                        num_indices: k,
+                        num_minors: m,
+                        constructors: view.constructors.iter().map(|c| c.name.clone()).collect(),
+                    }),
+                    constructor: None,
+                },
+            );
+            declared.push(view.recursor);
+        }
+        Ok(self.checked(root_decl, declared))
     }
 }
 

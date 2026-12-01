@@ -200,6 +200,8 @@ impl Elab {
                 Some(rec) => {
                     out.bool(true);
                     out.usize(rec.num_params);
+                    out.usize(rec.num_motives);
+                    out.usize(rec.owner_motive);
                     out.usize(rec.num_indices);
                     out.usize(rec.num_minors);
                     strings(out, &rec.constructors);
@@ -262,6 +264,8 @@ impl Elab {
             let recursor = if input.bool()? {
                 Some(RecMeta {
                     num_params: input.usize()?,
+                    num_motives: input.usize()?,
+                    owner_motive: input.usize()?,
                     num_indices: input.usize()?,
                     num_minors: input.usize()?,
                     constructors: read_strings(input)?,

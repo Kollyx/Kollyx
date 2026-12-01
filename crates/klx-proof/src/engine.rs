@@ -120,6 +120,8 @@ pub fn var(level: usize) -> V {
 
 pub struct RecMeta {
     pub num_params: usize,
+    pub num_motives: usize,
+    pub owner_motive: usize,
     pub num_indices: usize,
     pub num_minors: usize,
     pub constructors: Vec<String>,
@@ -517,7 +519,7 @@ impl Elab {
         }
         let rec = self.sigs.get(name)?.recursor.as_ref()?;
         let p = rec.num_params;
-        if args.len() != p + 1 + rec.num_minors + rec.num_indices + 1 {
+        if args.len() != p + rec.num_motives + rec.num_minors + rec.num_indices + 1 {
             return None;
         }
         let mut major = self.whnf(args.last()?);
@@ -533,7 +535,7 @@ impl Elab {
             return None;
         }
         let fields = &ctor_args[p..];
-        let mut result = args[p + 1 + info.index].clone();
+        let mut result = args[p + rec.num_motives + info.index].clone();
         for field in fields {
             result = self.apply(&result, field.clone());
         }
@@ -541,6 +543,7 @@ impl Elab {
             return Some(result);
         }
         let mut ty = self.eval(&[], &Some(ctor_levels.clone().into()), &self.sigs[ctor].ty);
+        let mut target_recs = Vec::new();
         let mut indices = Vec::new();
         for (position, arg) in args[..p].iter().chain(fields).enumerate() {
             let forced = self.whnf(&ty);
@@ -549,25 +552,36 @@ impl Elab {
             };
             if position >= p
                 && let Some(r) = info.recursive.iter().position(|f| *f == position - p)
-                && info.ih_builders[r].is_none()
             {
-                let Val::Rigid(_, family_args) = &*self.whnf(domain) else {
+                let mut cur = self.whnf(domain);
+                while let Val::Pi(_, _, _, bclo) = &*cur {
+                    cur = self.whnf(&self.inst(bclo, Rc::new(Val::Sort(Lv::Zero))));
+                }
+                let Val::Rigid(Head::Const(fam_name, _), family_args) = &*cur else {
                     return None;
                 };
-                indices.push(family_args[p..].to_vec());
+                target_recs.push(format!("{fam_name}.rec"));
+                if info.ih_builders[r].is_none() {
+                    indices.push(family_args[p..].to_vec());
+                }
             }
             ty = self.inst(clo, arg.clone());
         }
-        let fixed = &args[..p + 1 + rec.num_minors];
+        let fixed = &args[..p + rec.num_motives + rec.num_minors];
         let mut direct = indices.into_iter();
-        for (field, builder) in info.recursive.iter().zip(&info.ih_builders) {
+        for ((field, target_rec), builder) in info
+            .recursive
+            .iter()
+            .zip(&target_recs)
+            .zip(&info.ih_builders)
+        {
             let ih = match builder {
                 None => {
                     let mut ih_args = fixed.to_vec();
                     ih_args.extend(direct.next()?);
                     ih_args.push(fields[*field].clone());
                     let ih = Rc::new(Val::Rigid(
-                        Head::Const(name.clone(), levels.clone()),
+                        Head::Const(target_rec.clone(), levels.clone()),
                         ih_args,
                     ));
                     // On a literal, the hypothesis is reduced only if the case
@@ -582,7 +596,7 @@ impl Elab {
                 Some(term) => {
                     // `λ binders, rec indices (field binders)`.
                     let rec_head = Rc::new(Val::Rigid(
-                        Head::Const(name.clone(), levels.clone()),
+                        Head::Const(target_rec.clone(), levels.clone()),
                         fixed.to_vec(),
                     ));
                     let mut env: Vec<V> = args[..p].to_vec();

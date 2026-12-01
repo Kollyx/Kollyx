@@ -290,6 +290,8 @@ pub struct Decl {
     pub is_pub: bool,
     /// `@[simp]` and other attributes written before the declaration.
     pub attributes: Vec<String>,
+    /// Sibling declarations in a `mutual { data ...; data ...; }` block (empty otherwise).
+    pub mutual: Vec<Decl>,
     pub span: Span,
 }
 
@@ -784,6 +786,33 @@ impl Parser {
             Tok::Ident(w) if w == "data" || w == "inductive" => DeclKind::Inductive,
             Tok::Ident(w) if w == "primitive" => DeclKind::Primitive,
             Tok::Ident(w) if w == "instance" => DeclKind::Def,
+            Tok::Ident(w) if w == "mutual" => {
+                self.bump();
+                self.expect(Tok::LBrace, "`{` after `mutual`")?;
+                let mut decls = Vec::new();
+                while self.peek() != &Tok::RBrace && self.peek() != &Tok::Eof {
+                    let sub = self.decl()?;
+                    if sub.kind != DeclKind::Inductive {
+                        return Err(ElabError::new(
+                            sub.span,
+                            "`mutual` blocks may only contain `data` / `inductive` declarations",
+                        ));
+                    }
+                    decls.push(sub);
+                }
+                let end = self.expect(Tok::RBrace, "`}` to close `mutual` block")?;
+                if decls.is_empty() {
+                    return Err(ElabError::new(
+                        start.to(end),
+                        "`mutual` block must declare at least one `data` family",
+                    ));
+                }
+                let mut first = decls.remove(0);
+                first.is_pub |= is_pub;
+                first.mutual = decls;
+                first.span = start.to(end);
+                return Ok(first);
+            }
             Tok::Ident(w) if w == "structure" || w == "class" => {
                 let class = w == "class";
                 self.bump();
@@ -817,6 +846,7 @@ impl Parser {
                 instance: false,
                 is_pub,
                 attributes: Vec::new(),
+                mutual: Vec::new(),
                 span: start.to(self.prev_span()),
             });
         }
@@ -885,6 +915,7 @@ impl Parser {
                     instance: kind_is_instance,
                     is_pub,
                     attributes: Vec::new(),
+                    mutual: Vec::new(),
                     span: start.to(self.prev_span()),
                 });
             }
@@ -908,6 +939,7 @@ impl Parser {
             instance: kind_is_instance,
             is_pub,
             attributes: Vec::new(),
+            mutual: Vec::new(),
             span: start.to(self.prev_span()),
         })
     }
@@ -988,6 +1020,7 @@ impl Parser {
             instance: false,
             is_pub: false,
             attributes: Vec::new(),
+            mutual: Vec::new(),
             span,
         })
     }

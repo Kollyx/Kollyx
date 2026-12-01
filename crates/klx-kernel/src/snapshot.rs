@@ -329,6 +329,10 @@ impl Kernel {
             for field in &info.recursive {
                 out.usize(*field);
             }
+            out.usize(info.recursive_recursors.len());
+            for rec_name in &info.recursive_recursors {
+                out.str(rec_name);
+            }
             out.usize(info.ih_builders.len());
             for builder in &info.ih_builders {
                 match builder {
@@ -344,6 +348,7 @@ impl Kernel {
         for (name, info) in &self.recursors {
             out.str(name);
             out.usize(info.num_params);
+            out.usize(info.num_motives);
             out.usize(info.num_minors);
             out.usize(info.num_indices);
             out.usize(info.constructors.len());
@@ -461,6 +466,10 @@ impl Kernel {
             for _ in 0..input.usize()? {
                 recursive.push(input.usize()?);
             }
+            let mut recursive_recursors = Vec::new();
+            for _ in 0..input.usize()? {
+                recursive_recursors.push(input.string()?);
+            }
             let mut ih_builders = Vec::new();
             for _ in 0..input.usize()? {
                 ih_builders.push(if input.bool()? {
@@ -475,6 +484,7 @@ impl Kernel {
                     index,
                     num_fields,
                     recursive,
+                    recursive_recursors,
                     ih_builders,
                 },
             );
@@ -482,6 +492,7 @@ impl Kernel {
         for _ in 0..input.usize()? {
             let name = input.string()?;
             let num_params = input.usize()?;
+            let num_motives = input.usize()?;
             let num_minors = input.usize()?;
             let num_indices = input.usize()?;
             let mut constructors = Vec::new();
@@ -492,6 +503,7 @@ impl Kernel {
                 name,
                 RecursorInfo {
                     num_params,
+                    num_motives,
                     num_minors,
                     num_indices,
                     constructors,

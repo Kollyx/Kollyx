@@ -45,16 +45,19 @@ pub(crate) struct InductiveInfo {
 pub(crate) struct ConstructorInfo {
     pub(crate) index: usize,
     pub(crate) num_fields: usize,
-    /// Fields whose type is the inductive itself (they get an induction hypothesis).
+    /// Fields whose type is one of the inductive families (they get an induction hypothesis).
     pub(crate) recursive: Vec<usize>,
+    /// For each recursive field, the recursor name of the target family in the mutual group.
+    pub(crate) recursive_recursors: Vec<String>,
     /// For each recursive field, `None` when it is a direct occurrence, or the
     /// term that builds its functional induction hypothesis (see `ih_builder`).
     pub(crate) ih_builders: Vec<Option<TermId>>,
 }
 
-/// A recursive field: `Π binders, I params indices`.
+/// A recursive field: `Π binders, I_t params indices`.
 struct RecursiveField {
     field: usize,
+    target_family: usize,
     /// Binder domains, each in the context `params, fields before it, binders before it`.
     binders: Vec<TermId>,
     /// Index arguments, in the context `params, fields before it, binders`.
@@ -63,15 +66,16 @@ struct RecursiveField {
 
 pub(crate) struct RecursorInfo {
     pub(crate) num_params: usize,
+    pub(crate) num_motives: usize,
     pub(crate) num_minors: usize,
     pub(crate) num_indices: usize,
     pub(crate) constructors: Vec<String>,
 }
 
 impl RecursorInfo {
-    /// params, motive, minor premises, indices, major premise.
+    /// params, motives, minor premises, indices, major premise.
     pub(crate) fn arity(&self) -> usize {
-        self.num_params + 1 + self.num_minors + self.num_indices + 1
+        self.num_params + self.num_motives + self.num_minors + self.num_indices + 1
     }
 }
 
@@ -175,8 +179,12 @@ impl Kernel {
     /// its constructors and its recursor `{name}.rec` to the environment. On
     /// any error nothing is added.
     pub fn declare_inductive(&mut self, decl: InductiveDecl) -> Result<(), Error> {
+        self.declare_mutual_inductive(vec![decl])
+    }
+
+    pub fn declare_mutual_inductive(&mut self, decls: Vec<InductiveDecl>) -> Result<(), Error> {
         let mut added = Vec::new();
-        let result = self.declare_inductive_inner(&decl, &mut added);
+        let result = self.declare_mutual_inductive_inner(&decls, &mut added);
         if result.is_err() {
             for name in added {
                 self.globals.remove(&name);
@@ -188,122 +196,173 @@ impl Kernel {
         result
     }
 
-    fn declare_inductive_inner(
+    fn declare_mutual_inductive_inner(
         &mut self,
-        decl: &InductiveDecl,
+        decls: &[InductiveDecl],
         added: &mut Vec<String>,
     ) -> Result<(), Error> {
-        let invalid = |term: TermId, reason: String| Error {
+        if decls.is_empty() {
+            return Err(Error {
+                term: TermId { arena: 0, index: 0 },
+                kind: ErrorKind::InvalidInductive {
+                    name: String::new(),
+                    reason: "mutual inductive block must declare at least one family".into(),
+                },
+                context: Vec::new(),
+            });
+        }
+        let first = &decls[0];
+        let invalid_for = |name: &str, term: TermId, reason: String| Error {
             term,
             kind: ErrorKind::InvalidInductive {
-                name: decl.name.clone(),
+                name: name.into(),
                 reason,
             },
             context: Vec::new(),
         };
-        let recursor = format!("{}.rec", decl.name);
+
         let mut names = BTreeSet::new();
-        for name in core::iter::once(&decl.name)
-            .chain(decl.constructors.iter().map(|c| &c.name))
-            .chain(core::iter::once(&recursor))
-        {
-            if self.globals.contains_key(name) || !names.insert(name.clone()) {
-                return Err(Error {
-                    term: decl.ty,
-                    kind: ErrorKind::DuplicateConstant(name.clone()),
-                    context: Vec::new(),
-                });
+        for decl in decls {
+            let recursor = format!("{}.rec", decl.name);
+            for name in core::iter::once(&decl.name)
+                .chain(decl.constructors.iter().map(|c| &c.name))
+                .chain(core::iter::once(&recursor))
+            {
+                if self.globals.contains_key(name) || !names.insert(name.clone()) {
+                    return Err(Error {
+                        term: decl.ty,
+                        kind: ErrorKind::DuplicateConstant(name.clone()),
+                        context: Vec::new(),
+                    });
+                }
             }
         }
 
-        // 1. The family's type: a telescope `Π params indices, Sort u`.
-        Checker::new(self, decl.universe_params).infer_sort(decl.ty)?;
-        let mut domains = Vec::new();
-        let mut cursor = decl.ty;
-        let sort = loop {
-            match self.term(cursor) {
-                Some(Term::Pi { domain, codomain }) => {
-                    domains.push(*domain);
-                    cursor = *codomain;
-                }
-                Some(Term::Sort(level)) => break level.clone(),
-                _ => {
-                    return Err(invalid(
-                        cursor,
-                        "its type must be a telescope `Π (params) (indices), Sort u`".into(),
-                    ));
-                }
+        // 1. Check each family's type: a telescope `Π params indices, Sort u`.
+        let mut families = Vec::with_capacity(decls.len());
+        for decl in decls {
+            if decl.universe_params != first.universe_params || decl.num_params != first.num_params {
+                return Err(invalid_for(
+                    &decl.name,
+                    decl.ty,
+                    "all families in a mutual inductive block must share the same universe and parameter counts".into(),
+                ));
             }
-        };
-        if decl.num_params > domains.len() {
-            return Err(invalid(
-                decl.ty,
-                format!(
-                    "{} parameters declared, but its type has only {} binders",
-                    decl.num_params,
-                    domains.len()
-                ),
-            ));
-        }
-        let indices = domains.split_off(decl.num_params);
-        let family = Family {
-            name: &decl.name,
-            universe_params: decl.universe_params,
-            num_params: decl.num_params,
-            num_indices: indices.len(),
-            params: domains,
-            indices,
-            sort,
-        };
-
-        // 2. The family itself, so that constructor types can mention it.
-        let axioms = self.axioms_mentioned(decl.ty);
-        self.globals.insert(
-            decl.name.clone(),
-            Declaration {
-                kind: DeclKind::Inductive,
+            Checker::new(self, decl.universe_params).infer_sort(decl.ty)?;
+            let mut domains = Vec::new();
+            let mut cursor = decl.ty;
+            let sort = loop {
+                match self.term(cursor) {
+                    Some(Term::Pi { domain, codomain }) => {
+                        domains.push(*domain);
+                        cursor = *codomain;
+                    }
+                    Some(Term::Sort(level)) => break level.clone(),
+                    _ => {
+                        return Err(invalid_for(
+                            &decl.name,
+                            cursor,
+                            "its type must be a telescope `Π (params) (indices), Sort u`".into(),
+                        ));
+                    }
+                }
+            };
+            if decl.num_params > domains.len() {
+                return Err(invalid_for(
+                    &decl.name,
+                    decl.ty,
+                    format!(
+                        "{} parameters declared, but its type has only {} binders",
+                        decl.num_params,
+                        domains.len()
+                    ),
+                ));
+            }
+            let indices = domains.split_off(decl.num_params);
+            families.push(Family {
+                name: &decl.name,
                 universe_params: decl.universe_params,
-                ty: decl.ty,
-                body: None,
-                axioms,
-                height: 0,
-            },
-        );
-        added.push(decl.name.clone());
-
-        // 3. Constructors.
-        let mut shapes = Vec::new();
-        for ctor in &decl.constructors {
-            let shape = self.check_constructor(&family, ctor).map_err(|e| match e {
-                Ok(reason) => invalid(ctor.ty, format!("constructor `{}`: {reason}", ctor.name)),
-                Err(error) => error,
-            })?;
-            shapes.push(shape);
+                num_params: decl.num_params,
+                num_indices: indices.len(),
+                params: domains,
+                indices,
+                sort,
+            });
         }
 
-        // 4. Elimination: a family that may live in `Prop` eliminates only into
-        //    `Prop`, unless it is a syntactic subsingleton (no constructor, or
-        //    one whose fields are all proofs or determined by the indices).
-        let may_be_prop = !family.sort.is_never_zero();
-        let large_elimination = !may_be_prop
-            || shapes.is_empty()
-            || (shapes.len() == 1
-                && (0..shapes[0].fields.len())
-                    .all(|field| shapes[0].subsingleton_fields.contains(&field)));
+        // 2. Register all family constants so constructor types can reference any family in the group.
+        for decl in decls {
+            let axioms = self.axioms_mentioned(decl.ty);
+            self.globals.insert(
+                decl.name.clone(),
+                Declaration {
+                    kind: DeclKind::Inductive,
+                    universe_params: decl.universe_params,
+                    ty: decl.ty,
+                    body: None,
+                    axioms,
+                    height: 0,
+                },
+            );
+            added.push(decl.name.clone());
+        }
 
-        // 5. Constructors enter the environment (the recursor's type mentions them).
-        for (index, shape) in shapes.iter().enumerate() {
+        // 3. Check all constructors across all families in the mutual group.
+        let mut all_shapes: Vec<(usize, Shape)> = Vec::new();
+        for (fam_idx, decl) in decls.iter().enumerate() {
+            for ctor in &decl.constructors {
+                let shape = self
+                    .check_constructor(&families, fam_idx, ctor)
+                    .map_err(|e| match e {
+                        Ok(reason) => {
+                            invalid_for(&decl.name, ctor.ty, format!("constructor `{}`: {reason}", ctor.name))
+                        }
+                        Err(error) => error,
+                    })?;
+                all_shapes.push((fam_idx, shape));
+            }
+        }
+
+        // 4. Elimination: a family that may live in `Prop` eliminates only into `Prop`,
+        //    unless it is a syntactic subsingleton (single family, <=1 ctor, subsingleton fields).
+        let is_single = families.len() == 1;
+        let mut large_elims = Vec::with_capacity(families.len());
+        for (fam_idx, family) in families.iter().enumerate() {
+            let may_be_prop = !family.sort.is_never_zero();
+            let fam_shapes: Vec<&Shape> = all_shapes
+                .iter()
+                .filter(|(fi, _)| *fi == fam_idx)
+                .map(|(_, s)| s)
+                .collect();
+            let large = !may_be_prop
+                || fam_shapes.is_empty()
+                || (is_single
+                    && fam_shapes.len() == 1
+                    && (0..fam_shapes[0].fields.len())
+                        .all(|field| fam_shapes[0].subsingleton_fields.contains(&field)));
+            large_elims.push(large);
+        }
+        let group_large = large_elims.iter().all(|&l| l);
+
+        // 5. Constructors enter the environment.
+        let all_ctor_names: Vec<String> = all_shapes.iter().map(|(_, s)| s.name.clone()).collect();
+        for (index, (fam_idx, shape)) in all_shapes.iter().enumerate() {
             let ih_builders = shape
                 .recursive
                 .iter()
                 .map(|rf| (!rf.binders.is_empty()).then(|| self.ih_builder(rf)))
+                .collect();
+            let recursive_recursors = shape
+                .recursive
+                .iter()
+                .map(|rf| format!("{}.rec", families[rf.target_family].name))
                 .collect();
             let axioms = self.axioms_mentioned(shape.ty);
             self.globals.insert(
                 shape.name.clone(),
                 Declaration {
                     kind: DeclKind::Constructor,
-                    universe_params: decl.universe_params,
+                    universe_params: families[*fam_idx].universe_params,
                     ty: shape.ty,
                     body: None,
                     axioms,
@@ -317,50 +376,61 @@ impl Kernel {
                     index,
                     num_fields: shape.fields.len(),
                     recursive: shape.recursive.iter().map(|rf| rf.field).collect(),
+                    recursive_recursors,
                     ih_builders,
                 },
             );
         }
 
-        // 6. Recursor, checked by the kernel itself before it is trusted.
-        let recursor_params = decl.universe_params + usize::from(large_elimination);
-        let recursor_ty = self.recursor_type(&family, &shapes, large_elimination);
-        Checker::new(self, recursor_params)
-            .infer_sort(recursor_ty)
-            .map_err(|error| {
-                invalid(
-                    recursor_ty,
-                    format!("internal error: generated recursor is ill-typed: {error}"),
-                )
-            })?;
-        let axioms = self.axioms_mentioned(recursor_ty);
-        self.globals.insert(
-            recursor.clone(),
-            Declaration {
-                kind: DeclKind::Recursor,
-                universe_params: recursor_params,
-                ty: recursor_ty,
-                body: None,
-                axioms,
-                height: 0,
-            },
-        );
-        added.push(recursor.clone());
-        let info = RecursorInfo {
-            num_params: family.num_params,
-            num_minors: shapes.len(),
-            num_indices: family.num_indices,
-            constructors: shapes.iter().map(|s| s.name.clone()).collect(),
-        };
-        self.max_recursor_arity = self.max_recursor_arity.max(info.arity());
-        self.recursors.insert(recursor.clone(), info);
-        self.inductives.insert(
-            decl.name.clone(),
-            InductiveInfo {
-                recursor,
-                large_elimination,
-            },
-        );
+        // 6. Recursors for each family, checked by the kernel itself.
+        for (fam_idx, decl) in decls.iter().enumerate() {
+            let large = if is_single {
+                large_elims[0]
+            } else {
+                group_large
+            };
+            let recursor = format!("{}.rec", decl.name);
+            let recursor_params = decl.universe_params + usize::from(large);
+            let recursor_ty = self.recursor_type(&families, fam_idx, &all_shapes, large);
+            Checker::new(self, recursor_params)
+                .infer_sort(recursor_ty)
+                .map_err(|error| {
+                    invalid_for(
+                        &decl.name,
+                        recursor_ty,
+                        format!("internal error: generated recursor is ill-typed: {error}"),
+                    )
+                })?;
+            let axioms = self.axioms_mentioned(recursor_ty);
+            self.globals.insert(
+                recursor.clone(),
+                Declaration {
+                    kind: DeclKind::Recursor,
+                    universe_params: recursor_params,
+                    ty: recursor_ty,
+                    body: None,
+                    axioms,
+                    height: 0,
+                },
+            );
+            added.push(recursor.clone());
+            let info = RecursorInfo {
+                num_params: families[fam_idx].num_params,
+                num_motives: families.len(),
+                num_minors: all_shapes.len(),
+                num_indices: families[fam_idx].num_indices,
+                constructors: all_ctor_names.clone(),
+            };
+            self.max_recursor_arity = self.max_recursor_arity.max(info.arity());
+            self.recursors.insert(recursor.clone(), info);
+            self.inductives.insert(
+                decl.name.clone(),
+                InductiveInfo {
+                    recursor,
+                    large_elimination: large,
+                },
+            );
+        }
         Ok(())
     }
 
@@ -368,9 +438,11 @@ impl Kernel {
     /// `Err(Err(error))` is a typing error from the checker.
     fn check_constructor(
         &mut self,
-        family: &Family<'_>,
+        families: &[Family<'_>],
+        owner_idx: usize,
         ctor: &ConstructorDecl,
     ) -> Result<Shape, Result<String, Error>> {
+        let family = &families[owner_idx];
         let mut checker = Checker::new(self, family.universe_params);
         checker.infer_sort(ctor.ty).map_err(Err)?;
         let mut cursor = ctor.ty;
@@ -411,8 +483,8 @@ impl Kernel {
                 subsingleton_fields.insert(field);
             }
             let depth = family.num_params + field;
-            if mentions(checker.kernel(), domain, family.name) {
-                // Peel `Π binders` off the field's type; the binders must not mention `I`.
+            if mentions_any(checker.kernel(), domain, families) {
+                // Peel `Π binders` off the field's type; the binders must not mention any family.
                 let mut binders = Vec::new();
                 let mut target = domain;
                 let mut positive = true;
@@ -421,32 +493,44 @@ impl Kernel {
                     codomain,
                 }) = checker.kernel().term(target).cloned()
                 {
-                    if mentions(checker.kernel(), binder, family.name) {
+                    if mentions_any(checker.kernel(), binder, families) {
                         positive = false;
                         break;
                     }
                     binders.push(binder);
                     target = codomain;
                 }
-                let occurrence = positive
+                let direct = positive
                     .then(|| {
-                        family_application(checker.kernel(), family, target, depth + binders.len())
+                        families.iter().enumerate().find_map(|(t_idx, fam)| {
+                            family_application_any(
+                                checker.kernel(),
+                                fam,
+                                families,
+                                target,
+                                depth + binders.len(),
+                            )
+                            .map(|indices| (t_idx, indices))
+                        })
                     })
                     .flatten();
-                match occurrence {
-                    Some(indices) => recursive.push(RecursiveField {
+                if let Some((target_family, indices)) = direct {
+                    recursive.push(RecursiveField {
                         field,
+                        target_family,
                         binders,
                         indices,
-                    }),
-                    None => {
-                        return Err(Ok(format!(
-                            "field {field}: `{}` may only occur as `{} params indices`, possibly under \
-                             binders that do not mention it (strict positivity; nested and mutual \
-                             occurrences are not supported)",
-                            family.name, family.name
-                        )));
-                    }
+                    });
+                } else if positive
+                    && is_nested_positive(checker.kernel(), families, target, depth + binders.len())
+                {
+                    // Strictly positive nested inductive occurrence (e.g. `List(Rose(A))`).
+                } else {
+                    return Err(Ok(format!(
+                        "field {field}: `{}` may only occur strictly positively (as `I params indices`, \
+                         possibly under non-recursive binders, or inside a strictly positive inductive; strict positivity)",
+                        family.name
+                    )));
                 }
             }
             let value = checker.eval(domain).map_err(Err)?;
@@ -456,7 +540,8 @@ impl Kernel {
         }
 
         let depth = family.num_params + fields.len();
-        let Some(result_indices) = family_application(checker.kernel(), family, cursor, depth)
+        let Some(result_indices) =
+            family_application_any(checker.kernel(), family, families, cursor, depth)
         else {
             return Err(Ok(format!(
                 "must return `{} params indices` with its own parameters, in order",
@@ -480,52 +565,69 @@ impl Kernel {
         })
     }
 
-    /// `Π params (motive : Π indices (x : I params indices), Sort v)
-    ///    (minor_c …)* indices (major : I params indices), motive indices major`
-    fn recursor_type(&mut self, family: &Family<'_>, shapes: &[Shape], large: bool) -> TermId {
+    /// `Π params (motive_0 … motive_{k-1}) (minor_c …)* indices (major : I_i params indices), motive_i indices major`
+    fn recursor_type(
+        &mut self,
+        families: &[Family<'_>],
+        owner_idx: usize,
+        all_shapes: &[(usize, Shape)],
+        large: bool,
+    ) -> TermId {
+        let family = &families[owner_idx];
         let p = family.num_params;
         let k = family.num_indices;
-        let m = shapes.len();
+        let num_motives = families.len();
+        let m = all_shapes.len();
         let motive_sort = self.alloc(Term::Sort(if large {
             Level::Param(family.universe_params)
         } else {
             Level::Zero
         }));
 
-        // Motive type, at depth p: Π indices (x : I params indices), Sort v.
-        let major_in_motive = {
-            let depth = p + k;
-            let params = (0..p).map(|i| depth - 1 - i).collect::<Vec<_>>();
-            let indices = (0..k).map(|j| depth - 1 - (p + j)).collect::<Vec<_>>();
-            self.family_app(family, &params, &indices)
-        };
-        let mut motive_domains = family.indices.clone();
-        motive_domains.push(major_in_motive);
-        let motive_ty = self.pis(&motive_domains, motive_sort);
+        // Motive types, at depth p + mi: Π indices_mi (x : F_mi params indices_mi), Sort v.
+        let mut motive_tys = Vec::with_capacity(num_motives);
+        for (mi, fam) in families.iter().enumerate() {
+            let fk = fam.num_indices;
+            let major_in_motive = {
+                let depth = p + mi + fk;
+                let params = (0..p).map(|i| depth - 1 - i).collect::<Vec<_>>();
+                let indices = (0..fk).map(|j| depth - 1 - (p + mi + j)).collect::<Vec<_>>();
+                self.family_app(fam, &params, &indices)
+            };
+            let mut motive_domains: Vec<TermId> = fam
+                .indices
+                .iter()
+                .enumerate()
+                .map(|(j, idx)| self.lift(*idx, mi, j))
+                .collect();
+            motive_domains.push(major_in_motive);
+            motive_tys.push(self.pis(&motive_domains, motive_sort));
+        }
 
-        // Minor premises.
-        let mut minors = Vec::new();
-        for (ci, shape) in shapes.iter().enumerate() {
-            let base = p + 1 + ci;
+        // Minor premises across all constructors of all families in the mutual group.
+        let mut minors = Vec::with_capacity(m);
+        for (ci, (ctor_fam_idx, shape)) in all_shapes.iter().enumerate() {
+            let ctor_fam = &families[*ctor_fam_idx];
+            let base = p + num_motives + ci;
             let n = shape.fields.len();
             let mut domains = Vec::new();
             for (j, field) in shape.fields.iter().enumerate() {
-                domains.push(self.lift(*field, 1 + ci, j));
+                domains.push(self.lift(*field, num_motives + ci, j));
             }
             for (r, rf) in shape.recursive.iter().enumerate() {
-                // `Π binders, motive indices (field binders)`.
+                // `Π binders, motive_{target_family} indices (field binders)`.
                 let field = rf.field;
                 let j = rf.binders.len();
                 let mut binders = Vec::new();
                 for (i, binder) in rf.binders.iter().enumerate() {
-                    let binder = self.lift(*binder, 1 + ci, field + i);
+                    let binder = self.lift(*binder, num_motives + ci, field + i);
                     binders.push(self.lift(binder, (n - field) + r, i));
                 }
                 let depth = base + n + r + j;
-                let motive = self.alloc(Term::Var(depth - 1 - p));
+                let motive = self.alloc(Term::Var(depth - 1 - (p + rf.target_family)));
                 let mut ih = motive;
                 for index in &rf.indices {
-                    let index = self.lift(*index, 1 + ci, field + j);
+                    let index = self.lift(*index, num_motives + ci, field + j);
                     let index = self.lift(index, (n - field) + r, j);
                     ih = self.alloc(Term::App {
                         function: ih,
@@ -547,9 +649,9 @@ impl Kernel {
                 domains.push(self.pis(&binders, ih));
             }
             let depth = base + n + shape.recursive.len();
-            let mut result = self.alloc(Term::Var(depth - 1 - p));
+            let mut result = self.alloc(Term::Var(depth - 1 - (p + *ctor_fam_idx)));
             for index in &shape.result_indices {
-                let index = self.lift(*index, 1 + ci, n);
+                let index = self.lift(*index, num_motives + ci, n);
                 let index = self.lift(index, shape.recursive.len(), 0);
                 result = self.alloc(Term::App {
                     function: result,
@@ -558,7 +660,7 @@ impl Kernel {
             }
             let mut ctor = self.alloc(Term::Const {
                 name: shape.name.clone(),
-                levels: (0..family.universe_params).map(Level::Param).collect(),
+                levels: (0..ctor_fam.universe_params).map(Level::Param).collect(),
             });
             for i in 0..p {
                 let var = self.alloc(Term::Var(depth - 1 - i));
@@ -581,18 +683,18 @@ impl Kernel {
             minors.push(self.pis(&domains, result));
         }
 
-        // Indices and major premise, after params, motive and minors.
+        // Indices and major premise for `owner_idx`, after params, motives and minors.
         let mut tail = Vec::new();
         for (j, index) in family.indices.iter().enumerate() {
-            tail.push(self.lift(*index, 1 + m, j));
+            tail.push(self.lift(*index, num_motives + m, j));
         }
-        let depth = p + 1 + m + k;
+        let depth = p + num_motives + m + k;
         let params = (0..p).map(|i| depth - 1 - i).collect::<Vec<_>>();
         let indices = (0..k).map(|j| k - 1 - j).collect::<Vec<_>>();
         tail.push(self.family_app(family, &params, &indices));
 
         let depth = depth + 1;
-        let mut result = self.alloc(Term::Var(depth - 1 - p));
+        let mut result = self.alloc(Term::Var(depth - 1 - (p + owner_idx)));
         for j in 0..k {
             let var = self.alloc(Term::Var(k - j));
             result = self.alloc(Term::App {
@@ -607,7 +709,7 @@ impl Kernel {
         });
 
         let mut domains = family.params.clone();
-        domains.push(motive_ty);
+        domains.extend(motive_tys);
         domains.extend(minors);
         domains.extend(tail);
         self.pis(&domains, result)
@@ -760,7 +862,7 @@ impl Kernel {
         }
         let fields = &ctor_args[p..];
 
-        let mut result = args[p + 1 + info.index].clone();
+        let mut result = args[p + rec.num_motives + info.index].clone();
         for field in fields {
             result = self.apply_value(&result, field.clone())?;
         }
@@ -795,9 +897,14 @@ impl Kernel {
             ty = codomain.apply(self, argument.clone())?;
         }
 
-        let fixed = &args[..p + 1 + rec.num_minors]; // params, motive, minors
+        let fixed = &args[..p + rec.num_motives + rec.num_minors]; // params, motives, minors
         let mut direct = field_indices.into_iter();
-        for (field, builder) in info.recursive.iter().zip(&info.ih_builders) {
+        for ((field, target_rec), builder) in info
+            .recursive
+            .iter()
+            .zip(&info.recursive_recursors)
+            .zip(&info.ih_builders)
+        {
             let ih = match builder {
                 None => {
                     let Some(indices) = direct.next() else {
@@ -806,13 +913,13 @@ impl Kernel {
                     let mut ih_args = fixed.to_vec();
                     ih_args.extend(indices);
                     ih_args.push(fields[*field].clone());
-                    lazy_recursor(name, levels, ih_args)
+                    lazy_recursor(target_rec, levels, ih_args)
                 }
                 Some(term) => {
                     // `λ binders, rec indices (field binders)`, with `rec` the
-                    // recursor applied to the fixed arguments (a partial, stuck call).
+                    // target recursor applied to the fixed arguments (a partial, stuck call).
                     let mut head = Rc::new(Neutral::Const {
-                        name: name.clone(),
+                        name: target_rec.clone(),
                         levels: levels.clone(),
                     });
                     for arg in fixed {
@@ -855,7 +962,7 @@ pub(crate) fn spine_of(neutral: &Neutral) -> Option<Spine<'_>> {
 }
 
 /// Whether `term` mentions the constant `name` (iterative; shared subterms once).
-fn mentions(kernel: &Kernel, term: TermId, name: &str) -> bool {
+fn mentions_any(kernel: &Kernel, term: TermId, families: &[Family<'_>]) -> bool {
     let mut seen = BTreeSet::new();
     let mut pending = vec![term];
     while let Some(id) = pending.pop() {
@@ -865,7 +972,7 @@ fn mentions(kernel: &Kernel, term: TermId, name: &str) -> bool {
         match kernel.checked_term(id) {
             Term::Var(_) | Term::Sort(_) | Term::NatLit(_) => {}
             Term::Const { name: other, .. } => {
-                if other == name {
+                if families.iter().any(|f| f.name == other) {
                     return true;
                 }
             }
@@ -878,12 +985,10 @@ fn mentions(kernel: &Kernel, term: TermId, name: &str) -> bool {
     false
 }
 
-/// If `term` (at binder depth `depth`, whose first binders are the family's
-/// parameters) is exactly `I.{params} p₀ … pₙ i₀ … iₖ` with the parameters as
-/// bound variables, in order, and indices not mentioning `I`, its indices.
-fn family_application(
+fn family_application_any(
     kernel: &Kernel,
     family: &Family<'_>,
+    families: &[Family<'_>],
     term: TermId,
     depth: usize,
 ) -> Option<Vec<TermId>> {
@@ -916,9 +1021,138 @@ fn family_application(
     let indices = args.split_off(family.num_params);
     if indices
         .iter()
-        .any(|index| mentions(kernel, *index, family.name))
+        .any(|index| mentions_any(kernel, *index, families))
     {
         return None;
     }
     Some(indices)
+}
+
+/// Checks that `term` is a strictly positive nested inductive application `G args...`,
+/// where every argument mentioning `families` is a strictly positive parameter of `G`
+/// and is itself strictly positive in `families`.
+fn is_nested_positive(
+    kernel: &Kernel,
+    families: &[Family<'_>],
+    term: TermId,
+    depth: usize,
+) -> bool {
+    let mut args = Vec::new();
+    let mut cursor = term;
+    let g_name = loop {
+        match kernel.term(cursor) {
+            Some(Term::App { function, argument }) => {
+                args.push(*argument);
+                cursor = *function;
+            }
+            Some(Term::Const { name, .. }) => break name.as_str(),
+            _ => return false,
+        }
+    };
+    args.reverse();
+    let Some(g_info) = kernel.inductives.get(g_name) else {
+        return false;
+    };
+    let Some(g_rec) = kernel.recursors.get(&g_info.recursor) else {
+        return false;
+    };
+    if args.len() < g_rec.num_params {
+        return false;
+    }
+    for (idx, arg) in args.iter().enumerate() {
+        if !mentions_any(kernel, *arg, families) {
+            continue;
+        }
+        if idx >= g_rec.num_params || !param_is_strictly_positive(kernel, g_name, g_rec, idx) {
+            return false;
+        }
+        let is_direct = families
+            .iter()
+            .any(|fam| family_application_any(kernel, fam, families, *arg, depth).is_some());
+        if !is_direct && !is_nested_positive(kernel, families, *arg, depth) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks that parameter `param_idx` of inductive `g_name` occurs only strictly
+/// positively in `g_name`'s constructors (never in the domain of a `Π` field).
+fn param_is_strictly_positive(
+    kernel: &Kernel,
+    g_name: &str,
+    g_rec: &RecursorInfo,
+    param_idx: usize,
+) -> bool {
+    let prefix = format!("{g_name}.");
+    for ctor_name in &g_rec.constructors {
+        if !ctor_name.starts_with(&prefix) {
+            continue;
+        }
+        let Some(decl) = kernel.globals.get(ctor_name) else {
+            return false;
+        };
+        let mut cursor = decl.ty;
+        for _ in 0..g_rec.num_params {
+            let Some(Term::Pi { codomain, .. }) = kernel.term(cursor) else {
+                return false;
+            };
+            cursor = *codomain;
+        }
+        let mut depth = g_rec.num_params;
+        while let Some(Term::Pi { domain, codomain }) = kernel.term(cursor) {
+            let param_var = depth - 1 - param_idx;
+            if !var_is_strictly_positive(kernel, *domain, param_var) {
+                return false;
+            }
+            depth += 1;
+            cursor = *codomain;
+        }
+    }
+    true
+}
+
+fn var_is_strictly_positive(kernel: &Kernel, term: TermId, target_var: usize) -> bool {
+    let mut cursor = term;
+    let mut d = 0usize;
+    while let Some(Term::Pi { domain, codomain }) = kernel.term(cursor) {
+        if term_mentions_var(kernel, *domain, target_var + d) {
+            return false;
+        }
+        d += 1;
+        cursor = *codomain;
+    }
+    true
+}
+
+fn term_mentions_var(kernel: &Kernel, term: TermId, target: usize) -> bool {
+    let mut stack = vec![(term, 0usize)];
+    while let Some((id, offset)) = stack.pop() {
+        match kernel.checked_term(id) {
+            Term::Var(v) => {
+                if *v == target + offset {
+                    return true;
+                }
+            }
+            Term::Sort(_) | Term::NatLit(_) | Term::Const { .. } => {}
+            Term::Pi { domain, codomain } => {
+                stack.push((*domain, offset));
+                stack.push((*codomain, offset + 1));
+            }
+            Term::Lam { domain, body } => {
+                stack.push((*domain, offset));
+                stack.push((*body, offset + 1));
+            }
+            Term::App { function, argument } => {
+                stack.push((*function, offset));
+                stack.push((*argument, offset));
+            }
+            Term::Let { ty, value, body } => {
+                stack.push((*ty, offset));
+                stack.push((*value, offset));
+                stack.push((*body, offset + 1));
+            }
+        }
+    }
+    false
 }
