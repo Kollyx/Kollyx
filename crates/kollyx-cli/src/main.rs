@@ -125,6 +125,7 @@ struct CliArgs {
     explain_code: Option<String>,
     allowed_lints: BTreeSet<String>,
     target: Option<String>,
+    only: Vec<String>,
     graph_format: String,
     /// `-D name=value` / `--define name=value` overrides for `let` constants.
     defines: BTreeMap<String, String>,
@@ -189,6 +190,7 @@ impl Default for CliArgs {
             explain_code: None,
             allowed_lints: BTreeSet::new(),
             target: None,
+            only: Vec::new(),
             graph_format: "mermaid".to_string(),
             defines: BTreeMap::new(),
         }
@@ -607,6 +609,15 @@ fn apply_flag(
                     .with_hint("example: `kollyx build --target ams` or `kollyx build --target quick_reference`")
             })?;
             cfg.target = Some(val);
+        }
+        "--only" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0019", "cli", Span::NONE, "missing module/path after `--only`")
+                    .with_hint("example: `kollyx install stdlib --only logic`")
+            })?;
+            for part in val.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                cfg.only.push(part.to_string());
+            }
         }
         "--format" => {
             let val = args.next().ok_or_else(|| {
@@ -1238,6 +1249,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             tofu: true,
             trust_store_path: args.trust_store.clone(),
             locked: args.locked,
+            only: args.only.clone(),
         };
         let name_hint = args
             .pkg_spec
@@ -1466,6 +1478,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             tofu: true,
             trust_store_path: args.trust_store.clone(),
             locked: args.locked,
+            only: args.only.clone(),
         };
         let manifest = DependencyManifest::load(base_dir)
             .map_err(|d| (d, dsl_source.clone()))?

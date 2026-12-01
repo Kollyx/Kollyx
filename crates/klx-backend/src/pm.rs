@@ -991,6 +991,8 @@ pub struct InstallOptions {
     /// Frozen install (`--locked`): every dependency must already be pinned in `vellyum.lock`,
     /// and nothing may resolve to a different version or digest.
     pub locked: bool,
+    /// Optional sparse/partial install filter (`--only logic` or `pkg#logic`).
+    pub only: Vec<String>,
 }
 
 impl Default for InstallOptions {
@@ -1001,8 +1003,145 @@ impl Default for InstallOptions {
             tofu: true,
             trust_store_path: None,
             locked: false,
+            only: Vec::new(),
         }
     }
+}
+
+fn select_sparse_files<'a>(
+    extracted: &'a [(String, Vec<u8>)],
+    only: &[String],
+    pkg_name: &str,
+) -> Result<Vec<&'a (String, Vec<u8>)>, Diagnostic> {
+    let mut selected: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut matched_any_slice = false;
+
+    for (rel_path, _) in extracted {
+        let norm = rel_path.replace('\\', "/");
+        let norm = norm.trim_start_matches("./");
+        for raw_slice in only {
+            let slice = raw_slice.trim().trim_matches('/');
+            if slice.is_empty() {
+                continue;
+            }
+            let is_match = norm == slice
+                || norm.starts_with(&format!("{slice}/"))
+                || norm == format!("{slice}.kxp")
+                || norm == format!("{slice}.klx")
+                || norm.ends_with(&format!("/{slice}.kxp"))
+                || norm.ends_with(&format!("/{slice}.klx"))
+                || norm == format!("snapshots/{slice}.kxp.snapshot")
+                || norm.ends_with(&format!("/{slice}.kxp.snapshot"));
+            if is_match {
+                selected.insert(rel_path.clone());
+                matched_any_slice = true;
+            }
+        }
+    }
+
+    if !matched_any_slice {
+        return Err(Diagnostic::error(
+            "E0974",
+            "kollyx install",
+            Span::NONE,
+            format!(
+                "no module or path matching `--only {}` found in package `{}`",
+                only.join(", "),
+                pkg_name
+            ),
+        ));
+    }
+
+    // BFS transitive local `import "..."` dependencies inside selected `.kxp` / `.klx` files
+    let mut queue: VecDeque<String> = selected.iter().cloned().collect();
+    while let Some(cur) = queue.pop_front() {
+        let Some((_, bytes)) = extracted.iter().find(|(p, _)| p == &cur) else {
+            continue;
+        };
+        if !(cur.ends_with(".kxp") || cur.ends_with(".klx")) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        let parent_dir = Path::new(&cur).parent().unwrap_or_else(|| Path::new(""));
+        for imp in extract_relative_imports(&text) {
+            let joined = parent_dir.join(&imp);
+            let normalized = normalize_archive_path(&joined);
+            let candidates = [
+                normalized.clone(),
+                format!("{normalized}.kxp"),
+                format!("{normalized}.klx"),
+            ];
+            for cand in candidates {
+                if extracted.iter().any(|(p, _)| p == &cand) && selected.insert(cand.clone()) {
+                    queue.push_back(cand);
+                }
+            }
+        }
+    }
+
+    // Include matching `.snapshot` for any selected `.kxp` and root package metadata
+    let snapshot_paths: Vec<String> = selected
+        .iter()
+        .filter(|p| p.ends_with(".kxp"))
+        .map(|p| format!("snapshots/{}.snapshot", p.trim_start_matches("./")))
+        .collect();
+    for sp in snapshot_paths {
+        if extracted.iter().any(|(p, _)| p == &sp) {
+            selected.insert(sp);
+        }
+    }
+    for (rel_path, _) in extracted {
+        let lower = rel_path.to_ascii_lowercase();
+        if matches!(
+            rel_path.as_str(),
+            "kpm.json" | "vellyum.toml" | "kollyx.klx" | "snapshots/index.tsv"
+        ) || lower.starts_with("license")
+            || lower.starts_with("readme")
+        {
+            selected.insert(rel_path.clone());
+        }
+    }
+
+    Ok(extracted
+        .iter()
+        .filter(|(p, _)| selected.contains(p))
+        .collect())
+}
+
+fn extract_relative_imports(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("import") {
+            continue;
+        }
+        if let Some(q1) = trimmed.find('"') {
+            if let Some(q2) = trimmed[q1 + 1..].find('"') {
+                let target = &trimmed[q1 + 1..q1 + 1 + q2];
+                if !target.starts_with("std:") {
+                    out.push(target.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn normalize_archive_path(p: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::Normal(s) => {
+                parts.push(s.to_string_lossy().to_string());
+            }
+            _ => {}
+        }
+    }
+    parts.join("/")
 }
 
 pub fn install_packages_with_kem(
@@ -1038,10 +1177,20 @@ pub fn install_packages_with_options(
         .unwrap_or_else(|| default_trust_store_path(base_dir));
     let mut trust_store = load_trust_store(&store_path);
     let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
+    let mut spec_only: Vec<String> = Vec::new();
     if let Some(s) = spec {
-        let (n, v) = match s.split_once('@') {
-            Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
-            None => (s.trim().to_string(), None),
+        let (n_and_slice, v) = match s.split_once('@') {
+            Some((a, b)) => (a.trim(), Some(b.trim().to_string())),
+            None => (s.trim(), None),
+        };
+        let n = match n_and_slice.split_once('#') {
+            Some((pkg_name, slice)) => {
+                for part in slice.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                    spec_only.push(part.to_string());
+                }
+                pkg_name.trim().to_string()
+            }
+            None => n_and_slice.to_string(),
         };
         queue.push_back((n, v, None));
     } else if let Some(pl) = plan {
@@ -1254,8 +1403,22 @@ pub fn install_packages_with_options(
             fs::create_dir_all(&install_dir)
                 .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
 
+            let mut effective_only = opts.only.clone();
+            if required_by.is_none() {
+                for s in &spec_only {
+                    if !effective_only.contains(s) {
+                        effective_only.push(s.clone());
+                    }
+                }
+            }
+            let to_extract: Vec<&(String, Vec<u8>)> = if effective_only.is_empty() {
+                extracted.iter().collect()
+            } else {
+                select_sparse_files(&extracted, &effective_only, &matched.name)?
+            };
+
             let mut files_extracted = 0usize;
-            for (rel_path, content) in &extracted {
+            for (rel_path, content) in to_extract {
                 if rel_path.contains("..") || rel_path.starts_with('/') {
                     continue;
                 }
@@ -3578,6 +3741,7 @@ mod tests {
                 trust_store_path: Some(trust_path.clone()),
                 kem_secret_key: None,
                 locked: false,
+                only: Vec::new(),
             },
         );
         assert!(unsigned_err.is_err());
@@ -3594,6 +3758,7 @@ mod tests {
                 trust_store_path: Some(trust_path.clone()),
                 kem_secret_key: Some(bob_kem.decapsulation_key),
                 locked: false,
+                only: Vec::new(),
             },
         );
         assert!(tofu_ok.is_ok());
@@ -3635,6 +3800,7 @@ mod tests {
                 trust_store_path: Some(trust_path),
                 kem_secret_key: Some(bob_kem.decapsulation_key),
                 locked: false,
+                only: Vec::new(),
             },
         );
         assert!(rogue_err.is_err());
@@ -3650,5 +3816,35 @@ mod tests {
         assert!(!semver_matches("1.2.0", "~1.1"));
         assert!(semver_matches("2.0.0", ">=1.5.0, <2.1.0"));
         assert!(!semver_matches("2.1.0", ">=1.5.0, <2.1.0"));
+    }
+
+    #[test]
+    fn sparse_only_install_extracts_requested_slice_and_local_deps() {
+        let archive = vec![
+            ("kpm.json".to_string(), b"{}".to_vec()),
+            ("kollyx.klx".to_string(), b"package stdlib;".to_vec()),
+            ("eq.kxp".to_string(), b"data Eq { refl: Eq; }".to_vec()),
+            (
+                "logic.kxp".to_string(),
+                b"import \"./eq.kxp\";\ndata True: Prop { intro: True; }".to_vec(),
+            ),
+            (
+                "real.kxp".to_string(),
+                b"import \"./logic.kxp\";\ndefine Real: Type => Prop;".to_vec(),
+            ),
+            ("snapshots/logic.kxp.snapshot".to_string(), b"snap".to_vec()),
+            ("snapshots/real.kxp.snapshot".to_string(), b"snap".to_vec()),
+        ];
+
+        let selected = select_sparse_files(&archive, &["logic".to_string()], "stdlib").unwrap();
+        let names: Vec<&str> = selected.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(names.contains(&"logic.kxp"), "{names:?}");
+        assert!(names.contains(&"eq.kxp"), "{names:?}");
+        assert!(names.contains(&"snapshots/logic.kxp.snapshot"), "{names:?}");
+        assert!(!names.contains(&"real.kxp"), "{names:?}");
+        assert!(!names.contains(&"snapshots/real.kxp.snapshot"), "{names:?}");
+
+        let err = select_sparse_files(&archive, &["nonexistent".to_string()], "stdlib").unwrap_err();
+        assert_eq!(err.code, "E0974");
     }
 }

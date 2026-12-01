@@ -5,19 +5,20 @@ Installs packages and papers into the project: from a Vellyum registry (the defa
 ## Usage
 
 ```bash
-kollyx install <name>[@<semver>] [--registry <url|dir>] [--mirror <url|dir>]...
+kollyx install <name>[#<slice>][@<semver>] [--only <slice>]... [--registry <url|dir>] [--mirror <url|dir>]...
 kollyx install --git <url> [--rev <ref>] [<name>]
 kollyx install --external <url|path> [<name>]
 kollyx install
 ```
 
-Common options: `[--no-save] [--require-pqc] [--kem-key <ml-kem.key>] [--trust-store <toml>] [--locked]`.
+Common options: `[--only <slice>] [--no-save] [--require-pqc] [--kem-key <ml-kem.key>] [--trust-store <toml>] [--locked]`.
 
 ## Forms
 
 | Form | Installs |
 | --- | --- |
 | `kollyx install core-math` | The newest version of `core-math` from the registry chain. |
+| `kollyx install core-math --only logic` | Partial/sparse install: extracts only `logic` (and its local `import` dependencies and `.snapshot`), omitting unrelated modules. Also accepts `core-math#logic`. |
 | `kollyx install core-math@^0.2.0` | The newest version that matches the SemVer requirement: `^1.2`, `~1.2.3`, `>=1.0`, `<=`, `>`, `<`, `=1.2.3`, a bare `1.2` (any `1.2.x`), `*`, or several clauses separated by commas, such as `>=1.0, <2.0`. |
 | `kollyx install --git <url> [--rev <ref>]` | The package in a Git repository, at a branch, tag, or commit. |
 | `kollyx install --external <url\|path>` | A `.vlypkg` file from an `http(s)://` URL or a local path. Any other format is rejected. |
@@ -38,6 +39,7 @@ Common options: `[--no-save] [--require-pqc] [--kem-key <ml-kem.key>] [--trust-s
 | `--require-pqc` | Refuse packages without a valid SLH-DSA signature. |
 | `--kem-key <path>` | ML-KEM-768 secret key to decrypt packages encrypted for you. |
 | `--trust-store <path>` | Trust store to use. Default: `KOLLYX_TRUST_STORE`, then `~/.kollyx/trusted_keys.toml`. |
+| `--only <slice>` | Extract only matching module(s)/subpath(s) (e.g. `--only logic` or `--only logic,eq`) plus their transitive local `import`s and `.snapshot`s. Repeatable. |
 | `--locked` | Every dependency must already be pinned in `vellyum.lock` (`E0994`); nothing new is resolved. |
 
 ## Registry chain
