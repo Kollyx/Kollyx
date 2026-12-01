@@ -208,8 +208,31 @@ impl Module {
     }
 }
 
-/// Checks a local proof file and its imports in a fresh proof environment.
+/// Stack of the thread that checks a proof file: proofs produced by `ring` and
+/// `simp` nest one level per rewrite, deeper than a default thread allows.
+const PROOF_THREAD_STACK: usize = 1 << 30;
+/// The kernel's budget on that thread, with room left for the elaborator.
+const PROOF_STACK_BUDGET: usize = 3 << 28;
+
+/// Checks a local proof file and its imports in a fresh proof environment, on
+/// a thread with a large stack.
 pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
+    let owned = path.to_path_buf();
+    let worker = std::thread::Builder::new()
+        .name("kollyx-prove".into())
+        .stack_size(PROOF_THREAD_STACK)
+        .spawn(move || check_file_on_this_thread(&owned, PROOF_STACK_BUDGET));
+    match worker {
+        Ok(handle) => match handle.join() {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        },
+        // No thread available: check here, with the default budget.
+        Err(_) => check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET),
+    }
+}
+
+fn check_file_on_this_thread(path: &Path, stack_budget: usize) -> Result<CheckedFile, FileError> {
     let root = path.canonicalize().map_err(|error| {
         FileError::single(
             path.to_path_buf(),
@@ -226,6 +249,7 @@ pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
         sources: Vec::new(),
     };
     let mut session = Session::new();
+    session.set_stack_budget(stack_budget);
     let mut errors = Vec::new();
 
     while let Some((_, module)) = stack.last_mut() {

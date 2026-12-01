@@ -395,6 +395,34 @@ claim swap(P: Prop, Q: Prop, h: P ∨ Q): Q ∨ P {
 }
 ```
 
+**`ring`** proves an equation that holds in every commutative ring: both sides are equal polynomials once products are expanded, like terms are collected, and `x` cancels `-x`. It works on any type with a `CommRing` instance, such as `Int` (`Int.commRing`), and on `Nat`. It needs [`std:ring`](/docs/verification/stdlib/ring.md).
+
+```kxp
+import "std:ring";
+
+claim cube(a: Int, b: Int): (a + b) * (a + b) * (a + b) = a * a * a + 3 * (a * a * b) + 3 * (a * b * b) + b * b * b { ring; }
+claim difference(A: Type, instance r: CommRing(A), x: A, y: A): (x + y) * (x - y) = x * x - y * y { ring; }
+claim square(n: Nat): (n + 1) * (n + 1) = n * n + 2 * n + 1 { ring; }
+```
+
+`ring` works by reflection, as Lean's and Coq's `ring` do. The elaborator reads each side as a `Ring.Expr` over a list of atoms: the subterms that are not `+`, `*`, `-`, negation, or a numeral, such as variables or `f(x)`. The proof is `Ring.sound(Ring.lookup(atoms), e₁, e₂, Eq.refl(_))`. `Ring.sound` is proved once in the library, so the kernel only evaluates `Ring.normalize` on both sides and compares the results. A `Nat` goal is proved in `Int`, through `Int.ofNat`, and brought back with `Ring.nat_eq`. Subtraction on `Nat` truncates, so it is an atom there. When the sides differ, the error lists the atoms `ring` found:
+
+```text
+arith.kxp:3:58: error: `ring` could not prove the equation: the two sides are different polynomials in the atoms a, b
+```
+
+**`omega`** proves linear inequalities between natural numbers from the hypotheses in the context. The goal can be `a ≤ b`, `a < b`, `a = b`, or `False`. Hypotheses of the forms `a ≤ b`, `a < b`, and `a = b` on `Nat` are used. Terms are sums of numerals times monomials, so `2 * x + y * z` is linear in the monomials `x` and `y * z`. It needs [`std:ring`](/docs/verification/stdlib/ring.md).
+
+```kxp
+import "std:ring";
+
+claim bound(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
+claim strict(a: Nat, b: Nat, h: a = b + 3): b < a { omega; }
+claim impossible(a: Nat, h: a + 2 ≤ 1): False { omega; }
+```
+
+`omega` searches for a certificate: nonnegative multipliers `λᵢ` such that the sum of `λᵢ · (highᵢ - lowᵢ)` over the hypotheses accounts for the goal, with a constant left over. The proof adds the scaled hypotheses with `Nat.add_le_add` and `Nat.mul_le_mul_left`, proves the rearrangement with `ring`, and cancels the common terms with `Nat.le_of_add_le_add_right`. An equation `a = b` is proved as `a ≤ b` and `b ≤ a`; `False` is proved by deriving `n + 1 ≤ 0`. The kernel checks the resulting term, not the search.
+
 ## What the elaborator infers
 
 - **Implicit arguments.** The elaborator infers `implicit` parameters by pattern unification. It checks inferred terms and uses their types to solve universe constraints, such as the universe of `Eq` in `Eq.refl(n)`.
@@ -426,3 +454,5 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 - Structures have no `extends` and no anonymous constructor syntax. Classes have no default fields, instance priorities, or outParams, and notation is fixed to the operators above (no user-defined notation).
 - The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.
+- `ring` does not use hypotheses and has no exponents: write `x * x` for `x²`. It handles commutative rings and `Nat`, not fields, so it does not cancel division.
+- `omega` works on `Nat` only and uses the hypotheses that are comparisons, without case splits on `∨` or `¬`. Its search tries multipliers from 0 to 4 on at most 8 hypotheses, and it does not round: a goal that needs integer reasoning beyond a linear combination, such as `x < 5` from `2 * x + 3 * y ≤ 12` and `1 ≤ y`, is out of reach. Split such a goal with `have` steps.

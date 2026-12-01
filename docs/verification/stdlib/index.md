@@ -77,6 +77,7 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:classes`     | [classes.md](classes.md)         | Notation classes (`+`, `*`, `-`, `0`, `1`, numerals), `Nat` instances, and `CommRing`.          |
 | `std:decidable`   | [decidable.md](decidable.md)     | The `Decidable` class behind `decide`, for connectives, booleans, and naturals.               |
 | `std:int_ring` | [integers.md](integers.md) | Integer ring laws, and the instance `Int.commRing`. |
+| `std:ring`        | [ring.md](ring.md)               | Ring normalization by reflection, behind the `ring` and `omega` steps.                         |
 | `std:rat_ring` | [rationals.md](rationals.md) | Ring laws and congruence for rational fractions. |
 | `std:rat_value` | [Rational values](rationals.md#rational-values) | Quotient ring of rational fractions. |
 | `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds. |

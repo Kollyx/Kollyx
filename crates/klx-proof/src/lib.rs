@@ -119,6 +119,14 @@ impl Session {
         }
     }
 
+    /// Bytes of native stack the kernel may use (see
+    /// `Kernel::set_stack_budget`). Proofs built by `ring` and `simp` nest one
+    /// level per rewrite, so large ones need more than the default; raise it
+    /// only on a thread whose stack is larger still.
+    pub fn set_stack_budget(&mut self, bytes: usize) {
+        self.elab.kernel.set_stack_budget(bytes);
+    }
+
     /// Parses and checks every declaration of `src`, in order; stops at the
     /// first error (earlier declarations stay in the environment).
     pub fn check(&mut self, src: &str) -> Result<Vec<Checked>, ElabError> {

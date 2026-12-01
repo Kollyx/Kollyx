@@ -1,0 +1,319 @@
+import "std:decidable";
+import "std:classes";
+import "std:int_ring";
+import "std:lists";
+
+// The `ring` proof step, by reflection (as Lean's and Coq's `ring`). Both sides
+// of the goal are read as a `Ring.Expr` over a list of atoms; `Ring.normalize`
+// expands it into monomials, sorts them and cancels `x` against `-x`; and
+// `Ring.sound` (proved once below) turns equal normal forms into a proof. The
+// kernel only has to evaluate the two normal forms. Natural numbers are proved
+// through `Int` with `Ring.nat_eq`.
+
+// ---------------------------------------------------------------- syntax and evaluation
+data Ring.Expr {
+    atom(i: Nat): Ring.Expr;
+    lit(n: Nat): Ring.Expr;
+    add(a: Ring.Expr, b: Ring.Expr): Ring.Expr;
+    mul(a: Ring.Expr, b: Ring.Expr): Ring.Expr;
+    neg(a: Ring.Expr): Ring.Expr;
+    sub(a: Ring.Expr, b: Ring.Expr): Ring.Expr;
+}
+
+define Ring.lookup levels(u)(implicit A: Type[u], instance r: CommRing(A), xs: List(A), i: Nat): A =>
+    (List.rec(fn(j) => 0, fn(x, rest, ih) => fn(j) => Nat.rec(x, fn(k, ignored) => ih(k), j), xs) : Nat -> A)(i);
+
+define Ring.Expr.eval levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A): Ring.Expr -> A
+    | atom(i) => ρ(i)
+    | lit(n) => OfNat.ofNat(n)
+    | add(a, b) => Ring.Expr.eval(ρ, a) + Ring.Expr.eval(ρ, b)
+    | mul(a, b) => Ring.Expr.eval(ρ, a) * Ring.Expr.eval(ρ, b)
+    | neg(a) => -Ring.Expr.eval(ρ, a)
+    | sub(a, b) => Ring.Expr.eval(ρ, a) - Ring.Expr.eval(ρ, b);
+
+// ---------------------------------------------------------------- monomials and polynomials
+structure Ring.Mono { pos: Bool; vars: List(Nat); }
+
+define Ring.prodVars levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A): List(Nat) -> A
+    | nil => 1
+    | cons(i, vs) => ρ(i) * Ring.prodVars(ρ, vs);
+
+define Ring.monoEval levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, m: Ring.Mono): A =>
+    Bool.ifThenElse(Ring.Mono.pos(m), Ring.prodVars(ρ, Ring.Mono.vars(m)), -Ring.prodVars(ρ, Ring.Mono.vars(m)));
+
+define Ring.sumPoly levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A): List(Ring.Mono) -> A
+    | nil => 0
+    | cons(m, p) => Ring.monoEval(ρ, m) + Ring.sumPoly(ρ, p);
+
+define Ring.flip(m: Ring.Mono): Ring.Mono => Ring.Mono.mk(Bool.not(Ring.Mono.pos(m)), Ring.Mono.vars(m));
+define Ring.monoMul(m: Ring.Mono, n: Ring.Mono): Ring.Mono =>
+    Ring.Mono.mk(Bool.beq(Ring.Mono.pos(m), Ring.Mono.pos(n)), List.append(Ring.Mono.vars(m), Ring.Mono.vars(n)));
+define Ring.one: Ring.Mono => Ring.Mono.mk(Bool.true, List.nil(Nat));
+
+define Ring.mulPoly(p: List(Ring.Mono), q: List(Ring.Mono)): List(Ring.Mono) =>
+    List.rec(List.nil(Ring.Mono), fn(m, rest, ih) => List.append(List.map(Ring.monoMul(m), q), ih), p);
+
+define Ring.expand: Ring.Expr -> List(Ring.Mono)
+    | atom(i) => List.cons(Ring.Mono, Ring.Mono.mk(Bool.true, List.cons(Nat, i, List.nil(Nat))), List.nil(Ring.Mono))
+    | lit(n) => List.replicate(n, Ring.one)
+    | add(a, b) => List.append(Ring.expand(a), Ring.expand(b))
+    | mul(a, b) => Ring.mulPoly(Ring.expand(a), Ring.expand(b))
+    | neg(a) => List.map(Ring.flip, Ring.expand(a))
+    | sub(a, b) => List.append(Ring.expand(a), List.map(Ring.flip, Ring.expand(b)));
+
+// ---------------------------------------------------------------- expansion is sound
+claim Ring.ite_cases levels(u)(implicit X: Type[u], c: Bool, x: X, y: X, P: X -> Prop,
+    hx: c = Bool.true -> P(x), hy: c = Bool.false -> P(y)): P(Bool.ifThenElse(c, x, y)) =>
+    (fn(b) => Bool.rec(fn(h) => hy(h), fn(h) => hx(h), b)
+        : given(b: Bool) -> c = b -> P(Bool.ifThenElse(b, x, y)))(c, Eq.refl(c));
+
+claim Ring.congr_add levels(u)(implicit A: Type[u], instance r: CommRing(A), implicit a: A, implicit b: A,
+    implicit c: A, implicit d: A, h: a = b, k: c = d): a + c = b + d {
+    rewrite h, k;
+}
+claim Ring.congr_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), implicit a: A, implicit b: A,
+    implicit c: A, implicit d: A, h: a = b, k: c = d): a * c = b * d {
+    rewrite h, k;
+}
+
+claim Ring.sum_append levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono), q: List(Ring.Mono)) ->
+        Ring.sumPoly(ρ, List.append(p, q)) = Ring.sumPoly(ρ, p) + Ring.sumPoly(ρ, q)
+    | nil, q => Eq.symm(CommRing.zero_add(Ring.sumPoly(ρ, q)))
+    | cons(m, p), q => Eq.trans(congrArg(fn(x) => Ring.monoEval(ρ, m) + x, Ring.sum_append(ρ, p, q)),
+        Eq.symm(CommRing.add_assoc(Ring.monoEval(ρ, m), Ring.sumPoly(ρ, p), Ring.sumPoly(ρ, q))));
+
+claim Ring.monoEval_flip levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, m: Ring.Mono):
+    Ring.monoEval(ρ, Ring.flip(m)) = -Ring.monoEval(ρ, m) {
+    split m {
+        case mk(pos, vars) {
+            split pos {
+                case false { conclude Eq.symm(CommRing.neg_neg(Ring.prodVars(ρ, vars))); }
+                case true { reflexive; }
+            }
+        }
+    }
+}
+
+claim Ring.sum_flip levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, List.map(Ring.flip, p)) = -Ring.sumPoly(ρ, p)
+    | nil => Eq.symm(Group.inv_one(Ring.additive(CommRing.ring)))
+    | cons(m, p) => Eq.trans(
+        Ring.congr_add(Ring.monoEval_flip(ρ, m), Ring.sum_flip(ρ, p)),
+        Eq.symm(Eq.trans(Group.inv_op(Ring.additive(CommRing.ring), Ring.monoEval(ρ, m), Ring.sumPoly(ρ, p)),
+            CommRing.add_comm(-Ring.sumPoly(ρ, p), -Ring.monoEval(ρ, m)))));
+
+claim Ring.prod_append levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(v: List(Nat), w: List(Nat)) -> Ring.prodVars(ρ, List.append(v, w)) = Ring.prodVars(ρ, v) * Ring.prodVars(ρ, w)
+    | nil, w => Eq.symm(CommRing.one_mul(Ring.prodVars(ρ, w)))
+    | cons(i, v), w => Eq.trans(congrArg(fn(x) => ρ(i) * x, Ring.prod_append(ρ, v, w)),
+        Eq.symm(CommRing.mul_assoc(ρ(i), Ring.prodVars(ρ, v), Ring.prodVars(ρ, w))));
+
+claim Ring.monoEval_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(m: Ring.Mono, n: Ring.Mono) ->
+        Ring.monoEval(ρ, Ring.monoMul(m, n)) = Ring.monoEval(ρ, m) * Ring.monoEval(ρ, n)
+    | mk(false, v1), mk(false, v2) => Eq.trans(Ring.prod_append(ρ, v1, v2),
+        Eq.symm(CommRing.neg_mul_neg(Ring.prodVars(ρ, v1), Ring.prodVars(ρ, v2))))
+    | mk(false, v1), mk(true, v2) => Eq.trans(congrArg(fn(x) => -x, Ring.prod_append(ρ, v1, v2)),
+        Eq.symm(CommRing.neg_mul(Ring.prodVars(ρ, v1), Ring.prodVars(ρ, v2))))
+    | mk(true, v1), mk(false, v2) => Eq.trans(congrArg(fn(x) => -x, Ring.prod_append(ρ, v1, v2)),
+        Eq.symm(CommRing.mul_neg(Ring.prodVars(ρ, v1), Ring.prodVars(ρ, v2))))
+    | mk(true, v1), mk(true, v2) => Ring.prod_append(ρ, v1, v2);
+
+claim Ring.sum_map_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, m: Ring.Mono):
+    given(q: List(Ring.Mono)) -> Ring.sumPoly(ρ, List.map(Ring.monoMul(m), q)) = Ring.monoEval(ρ, m) * Ring.sumPoly(ρ, q)
+    | nil => Eq.symm(CommRing.mul_zero(Ring.monoEval(ρ, m)))
+    | cons(n, q) => Eq.trans(
+        Ring.congr_add(Ring.monoEval_mul(ρ, m, n), Ring.sum_map_mul(ρ, m, q)),
+        Eq.symm(CommRing.left_distrib(Ring.monoEval(ρ, m), Ring.monoEval(ρ, n), Ring.sumPoly(ρ, q))));
+
+claim Ring.sum_mulPoly levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono), q: List(Ring.Mono)) ->
+        Ring.sumPoly(ρ, Ring.mulPoly(p, q)) = Ring.sumPoly(ρ, p) * Ring.sumPoly(ρ, q)
+    | nil, q => Eq.symm(CommRing.zero_mul(Ring.sumPoly(ρ, q)))
+    | cons(m, p), q => Eq.trans(Ring.sum_append(ρ, List.map(Ring.monoMul(m), q), Ring.mulPoly(p, q)),
+        Eq.trans(Ring.congr_add(Ring.sum_map_mul(ρ, m, q), Ring.sum_mulPoly(ρ, p, q)),
+            Eq.symm(CommRing.right_distrib(Ring.monoEval(ρ, m), Ring.sumPoly(ρ, p), Ring.sumPoly(ρ, q)))));
+
+claim Ring.sum_replicate levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(n: Nat) -> Ring.sumPoly(ρ, List.replicate(n, Ring.one)) = OfNat.ofNat(n)
+    | zero => Eq.refl(0)
+    | succ(k) => Eq.trans(congrArg(fn(x) => 1 + x, Ring.sum_replicate(ρ, k)), CommRing.add_comm(1, OfNat.ofNat(k)));
+
+claim Ring.sum_expand levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(e: Ring.Expr) -> Ring.sumPoly(ρ, Ring.expand(e)) = Ring.Expr.eval(ρ, e)
+    | atom(i) => Eq.trans(CommRing.add_zero(ρ(i) * 1), CommRing.mul_one(ρ(i)))
+    | lit(n) => Ring.sum_replicate(ρ, n)
+    | add(a, b) => Eq.trans(Ring.sum_append(ρ, Ring.expand(a), Ring.expand(b)),
+        Ring.congr_add(Ring.sum_expand(ρ, a), Ring.sum_expand(ρ, b)))
+    | mul(a, b) => Eq.trans(Ring.sum_mulPoly(ρ, Ring.expand(a), Ring.expand(b)),
+        Ring.congr_mul(Ring.sum_expand(ρ, a), Ring.sum_expand(ρ, b)))
+    | neg(a) => Eq.trans(Ring.sum_flip(ρ, Ring.expand(a)), congrArg(fn(x) => -x, Ring.sum_expand(ρ, a)))
+    | sub(a, b) => Eq.trans(Ring.sum_append(ρ, Ring.expand(a), List.map(Ring.flip, Ring.expand(b))),
+        Ring.congr_add(Ring.sum_expand(ρ, a),
+            Eq.trans(Ring.sum_flip(ρ, Ring.expand(b)), congrArg(fn(x) => -x, Ring.sum_expand(ρ, b)))));
+
+// ---------------------------------------------------------------- helper laws
+claim Ring.add_left_comm levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    a + (b + c) = b + (a + c) {
+    rewrite reverse CommRing.add_assoc(a, b, c), CommRing.add_comm(a, b), CommRing.add_assoc(b, a, c);
+}
+claim Ring.mul_left_comm levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    a * (b * c) = b * (a * c) {
+    rewrite reverse CommRing.mul_assoc(a, b, c), CommRing.mul_comm'(a, b), CommRing.mul_assoc(b, a, c);
+}
+claim Ring.add_neg_cancel_left levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, c: A): a + (-a + c) = c {
+    rewrite reverse CommRing.add_assoc(a, -a, c), CommRing.sub_self(a), CommRing.zero_add(c);
+}
+
+// ---------------------------------------------------------------- sorting the atoms of a monomial
+define Ring.insertVar(i: Nat): List(Nat) -> List(Nat)
+    | nil => List.cons(Nat, i, List.nil(Nat))
+    | cons(h, t) => Bool.ifThenElse(Nat.leb(i, h), List.cons(Nat, i, List.cons(Nat, h, t)),
+        List.cons(Nat, h, Ring.insertVar(i, t)));
+
+define Ring.sortVars: List(Nat) -> List(Nat)
+    | nil => List.nil(Nat)
+    | cons(i, vs) => Ring.insertVar(i, Ring.sortVars(vs));
+
+claim Ring.prod_insert levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, i: Nat):
+    given(vs: List(Nat)) -> Ring.prodVars(ρ, Ring.insertVar(i, vs)) = ρ(i) * Ring.prodVars(ρ, vs)
+    | nil => Eq.refl(ρ(i) * 1)
+    | cons(h, t) => Ring.ite_cases(Nat.leb(i, h), List.cons(Nat, i, List.cons(Nat, h, t)),
+        List.cons(Nat, h, Ring.insertVar(i, t)),
+        fn(z) => Ring.prodVars(ρ, z) = ρ(i) * (ρ(h) * Ring.prodVars(ρ, t)),
+        fn(e) => Eq.refl(ρ(i) * (ρ(h) * Ring.prodVars(ρ, t))),
+        fn(e) => Eq.trans(congrArg(fn(x) => ρ(h) * x, Ring.prod_insert(ρ, i, t)),
+            Ring.mul_left_comm(ρ(h), ρ(i), Ring.prodVars(ρ, t))));
+
+claim Ring.prod_sort levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(vs: List(Nat)) -> Ring.prodVars(ρ, Ring.sortVars(vs)) = Ring.prodVars(ρ, vs)
+    | nil => Eq.refl(1)
+    | cons(i, vs) => Eq.trans(Ring.prod_insert(ρ, i, Ring.sortVars(vs)),
+        congrArg(fn(x) => ρ(i) * x, Ring.prod_sort(ρ, vs)));
+
+define Ring.monoSort(m: Ring.Mono): Ring.Mono => Ring.Mono.mk(Ring.Mono.pos(m), Ring.sortVars(Ring.Mono.vars(m)));
+
+claim Ring.monoEval_sort levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(m: Ring.Mono) -> Ring.monoEval(ρ, Ring.monoSort(m)) = Ring.monoEval(ρ, m)
+    | mk(false, v) => congrArg(fn(x) => -x, Ring.prod_sort(ρ, v))
+    | mk(true, v) => Ring.prod_sort(ρ, v);
+
+claim Ring.sum_map_sort levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, List.map(Ring.monoSort, p)) = Ring.sumPoly(ρ, p)
+    | nil => Eq.refl(0)
+    | cons(m, p) => Ring.congr_add(Ring.monoEval_sort(ρ, m), Ring.sum_map_sort(ρ, p));
+
+// ---------------------------------------------------------------- sorting the monomials
+define Ring.listBeq: List(Nat) -> List(Nat) -> Bool
+    | nil, nil => Bool.true
+    | nil, cons(b, t) => Bool.false
+    | cons(a, s), nil => Bool.false
+    | cons(a, s), cons(b, t) => Bool.and(Nat.beq(a, b), Ring.listBeq(s, t));
+
+define Ring.listLe: List(Nat) -> List(Nat) -> Bool
+    | nil, w => Bool.true
+    | cons(a, s), nil => Bool.false
+    | cons(a, s), cons(b, t) => Bool.ifThenElse(Nat.beq(a, b), Ring.listLe(s, t), Nat.leb(a, b));
+
+// Positive monomials come before negative ones with the same atoms, so `x` meets `-x`.
+define Ring.monoLe(m: Ring.Mono, n: Ring.Mono): Bool =>
+    Bool.ifThenElse(Ring.listBeq(Ring.Mono.vars(m), Ring.Mono.vars(n)),
+        Bool.or(Ring.Mono.pos(m), Bool.not(Ring.Mono.pos(n))),
+        Ring.listLe(Ring.Mono.vars(m), Ring.Mono.vars(n)));
+
+define Ring.insertMono(m: Ring.Mono): List(Ring.Mono) -> List(Ring.Mono)
+    | nil => List.cons(Ring.Mono, m, List.nil(Ring.Mono))
+    | cons(n, p) => Bool.ifThenElse(Ring.monoLe(m, n), List.cons(Ring.Mono, m, List.cons(Ring.Mono, n, p)),
+        List.cons(Ring.Mono, n, Ring.insertMono(m, p)));
+
+define Ring.sortPoly: List(Ring.Mono) -> List(Ring.Mono)
+    | nil => List.nil(Ring.Mono)
+    | cons(m, p) => Ring.insertMono(m, Ring.sortPoly(p));
+
+claim Ring.sum_insert levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, m: Ring.Mono):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, Ring.insertMono(m, p)) = Ring.monoEval(ρ, m) + Ring.sumPoly(ρ, p)
+    | nil => Eq.refl(Ring.monoEval(ρ, m) + 0)
+    | cons(n, p) => Ring.ite_cases(Ring.monoLe(m, n), List.cons(Ring.Mono, m, List.cons(Ring.Mono, n, p)),
+        List.cons(Ring.Mono, n, Ring.insertMono(m, p)),
+        fn(z) => Ring.sumPoly(ρ, z) = Ring.monoEval(ρ, m) + (Ring.monoEval(ρ, n) + Ring.sumPoly(ρ, p)),
+        fn(e) => Eq.refl(Ring.monoEval(ρ, m) + (Ring.monoEval(ρ, n) + Ring.sumPoly(ρ, p))),
+        fn(e) => Eq.trans(congrArg(fn(x) => Ring.monoEval(ρ, n) + x, Ring.sum_insert(ρ, m, p)),
+            Ring.add_left_comm(Ring.monoEval(ρ, n), Ring.monoEval(ρ, m), Ring.sumPoly(ρ, p))));
+
+claim Ring.sum_sort levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, Ring.sortPoly(p)) = Ring.sumPoly(ρ, p)
+    | nil => Eq.refl(0)
+    | cons(m, p) => Eq.trans(Ring.sum_insert(ρ, m, Ring.sortPoly(p)),
+        congrArg(fn(x) => Ring.monoEval(ρ, m) + x, Ring.sum_sort(ρ, p)));
+
+// ---------------------------------------------------------------- cancelling `x` against `-x`
+claim Ring.cons_congr(implicit a: Nat, implicit b: Nat, implicit s: List(Nat), implicit t: List(Nat),
+    h: a = b, k: s = t): List.cons(Nat, a, s) = List.cons(Nat, b, t) {
+    rewrite h, k;
+}
+
+claim Ring.listBeq_eq: given(s: List(Nat), t: List(Nat)) -> Ring.listBeq(s, t) = Bool.true -> s = t
+    | nil, nil, h => Eq.refl(List.nil(Nat))
+    | nil, cons(b, t), h => False.elim(Bool.false_ne_true(h))
+    | cons(a, s), nil, h => False.elim(Bool.false_ne_true(h))
+    | cons(a, s), cons(b, t), h => Ring.cons_congr(
+        Iff.mp(Nat.beq_iff_eq(a, b), And.left(Iff.mp(Bool.and_eq_true(Nat.beq(a, b), Ring.listBeq(s, t)), h))),
+        Ring.listBeq_eq(s, t, And.right(Iff.mp(Bool.and_eq_true(Nat.beq(a, b), Ring.listBeq(s, t)), h))));
+
+define Ring.negates(m: Ring.Mono, n: Ring.Mono): Bool =>
+    Bool.and(Bool.not(Bool.beq(Ring.Mono.pos(m), Ring.Mono.pos(n))), Ring.listBeq(Ring.Mono.vars(m), Ring.Mono.vars(n)));
+
+claim Ring.negates_spec levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(m: Ring.Mono, n: Ring.Mono) -> Ring.negates(m, n) = Bool.true -> Ring.monoEval(ρ, n) = -Ring.monoEval(ρ, m)
+    | mk(false, v1), mk(false, v2), h => False.elim(Bool.false_ne_true(h))
+    | mk(false, v1), mk(true, v2), h => Eq.trans(congrArg(Ring.prodVars(ρ), Eq.symm(Ring.listBeq_eq(v1, v2, h))),
+        Eq.symm(CommRing.neg_neg(Ring.prodVars(ρ, v1))))
+    | mk(true, v1), mk(false, v2), h => congrArg(fn(x) => -x,
+        congrArg(Ring.prodVars(ρ), Eq.symm(Ring.listBeq_eq(v1, v2, h))))
+    | mk(true, v1), mk(true, v2), h => False.elim(Bool.false_ne_true(h));
+
+define Ring.push(m: Ring.Mono): List(Ring.Mono) -> List(Ring.Mono)
+    | nil => List.cons(Ring.Mono, m, List.nil(Ring.Mono))
+    | cons(n, rest) => Bool.ifThenElse(Ring.negates(m, n), rest, List.cons(Ring.Mono, m, List.cons(Ring.Mono, n, rest)));
+
+define Ring.cancel: List(Ring.Mono) -> List(Ring.Mono)
+    | nil => List.nil(Ring.Mono)
+    | cons(m, p) => Ring.push(m, Ring.cancel(p));
+
+claim Ring.sum_push levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, m: Ring.Mono):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, Ring.push(m, p)) = Ring.monoEval(ρ, m) + Ring.sumPoly(ρ, p)
+    | nil => Eq.refl(Ring.monoEval(ρ, m) + 0)
+    | cons(n, rest) => Ring.ite_cases(Ring.negates(m, n), rest,
+        List.cons(Ring.Mono, m, List.cons(Ring.Mono, n, rest)),
+        fn(z) => Ring.sumPoly(ρ, z) = Ring.monoEval(ρ, m) + (Ring.monoEval(ρ, n) + Ring.sumPoly(ρ, rest)),
+        fn(e) => Eq.symm(Eq.trans(
+            congrArg(fn(x) => Ring.monoEval(ρ, m) + (x + Ring.sumPoly(ρ, rest)), Ring.negates_spec(ρ, m, n, e)),
+            Ring.add_neg_cancel_left(Ring.monoEval(ρ, m), Ring.sumPoly(ρ, rest)))),
+        fn(e) => Eq.refl(Ring.monoEval(ρ, m) + (Ring.monoEval(ρ, n) + Ring.sumPoly(ρ, rest))));
+
+claim Ring.sum_cancel levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A):
+    given(p: List(Ring.Mono)) -> Ring.sumPoly(ρ, Ring.cancel(p)) = Ring.sumPoly(ρ, p)
+    | nil => Eq.refl(0)
+    | cons(m, p) => Eq.trans(Ring.sum_push(ρ, m, Ring.cancel(p)),
+        congrArg(fn(x) => Ring.monoEval(ρ, m) + x, Ring.sum_cancel(ρ, p)));
+
+// ---------------------------------------------------------------- the normal form and soundness
+define Ring.normalize(e: Ring.Expr): List(Ring.Mono) =>
+    Ring.cancel(Ring.sortPoly(List.map(Ring.monoSort, Ring.expand(e))));
+
+claim Ring.sum_normalize levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, e: Ring.Expr):
+    Ring.sumPoly(ρ, Ring.normalize(e)) = Ring.Expr.eval(ρ, e) =>
+    Eq.trans(Ring.sum_cancel(ρ, Ring.sortPoly(List.map(Ring.monoSort, Ring.expand(e)))),
+    Eq.trans(Ring.sum_sort(ρ, List.map(Ring.monoSort, Ring.expand(e))),
+    Eq.trans(Ring.sum_map_sort(ρ, Ring.expand(e)), Ring.sum_expand(ρ, e))));
+
+// Two expressions with the same normal form have the same value in every commutative ring.
+claim Ring.sound levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat -> A, e1: Ring.Expr, e2: Ring.Expr,
+    h: Ring.normalize(e1) = Ring.normalize(e2)): Ring.Expr.eval(ρ, e1) = Ring.Expr.eval(ρ, e2) =>
+    Eq.trans(Eq.symm(Ring.sum_normalize(ρ, e1)),
+        Eq.trans(congrArg(Ring.sumPoly(ρ), h), Ring.sum_normalize(ρ, e2)));
+
+// Natural numbers are proved through their image in Int.
+claim Ring.nat_eq(implicit a: Nat, implicit b: Nat, h: Int.ofNat(a) = Int.ofNat(b)): a = b =>
+    Int.ofNat_injective(a, b, h);

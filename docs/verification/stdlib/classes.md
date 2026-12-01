@@ -10,7 +10,7 @@ import "std:classes";
 | --- | --- |
 | **Source** | [`stdlib/classes.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/classes.kxp) |
 | **Depends on** | [`std:groups`](/docs/verification/stdlib/groups.md) |
-| **Used by** | [`std:int_ring`](/docs/verification/stdlib/integers.md), and through it `std:rat_ring`, `std:real_ring`, and [`std:all`](/docs/verification/stdlib/all.md) |
+| **Used by** | [`std:int_ring`](/docs/verification/stdlib/integers.md), [`std:ring`](/docs/verification/stdlib/ring.md), and through it `std:rat_ring`, `std:real_ring`, and [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 Classes, instances, and `instance` parameters are described in [Structures, classes, and notation](/docs/verification/proof-language.md#structures-classes-and-notation).

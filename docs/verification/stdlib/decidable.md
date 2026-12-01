@@ -10,7 +10,7 @@ import "std:decidable";
 | --- | --- |
 | **Source** | [`stdlib/decidable.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/decidable.kxp) |
 | **Depends on** | [`std:order`](/docs/verification/stdlib/order.md) |
-| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
+| **Used by** | [`std:ring`](/docs/verification/stdlib/ring.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## The class

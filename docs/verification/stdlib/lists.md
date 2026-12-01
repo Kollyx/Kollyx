@@ -10,7 +10,7 @@ import "std:lists";
 | --- | --- |
 | **Source** | [`stdlib/lists.kxp`](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/lists.kxp) |
 | **Depends on** | [`std:collections`](/docs/verification/stdlib/collections.md), [`std:order`](/docs/verification/stdlib/order.md) |
-| **Used by** | [`std:all`](/docs/verification/stdlib/all.md) |
+| **Used by** | [`std:ring`](/docs/verification/stdlib/ring.md), [`std:all`](/docs/verification/stdlib/all.md) |
 | **Axioms** | none |
 
 ## Reversal, map, and fold

@@ -17,6 +17,7 @@ Put a `std:` import at the top of a `.kxp` file. Kollyx loads the module and its
 | `std:decidable` | The class `Decidable` and its instances for `True`, `False`, `∧`, `∨`, `¬`, equality of booleans and naturals, and `≤`/`<` on naturals. The `decide` proof step uses it. |
 | `std:classes` | The notation classes `Zero`, `One`, `Add`, `Mul`, `Sub`, `Neg`, and `OfNat` with their `Nat` instances, and the class `CommRing` with its laws in notation. |
 | `std:int_ring` | The ring laws for `Int`, collected in `Int.ring`, and the instance `Int.commRing`, which gives `Int` the notation. |
+| `std:ring` | `Ring.Expr`, its normal form, and `Ring.sound`, the reflection lemma behind the `ring` and `omega` proof steps. |
 | `std:rat_ring` | Rational ring laws and congruence under cross multiplication. |
 | `std:rat_value` | Fractions quotiented by rational equality, with `Rat.Value.ring`. |
 | `std:rat_metric` | Rational distance, its symmetry, and the half-radius triangle bound. |

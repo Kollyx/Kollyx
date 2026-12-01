@@ -189,10 +189,10 @@ impl Elab {
         }
         let recursion = self.find_recursion(&mut compiler, &columns, &rows)?;
         let body = match recursion {
-            None => {
-                let tree = self.compile_rows(&mut compiler, &columns, rows, &scope, None)?;
-                lambda(&columns, tree, d.span)
-            }
+            // Columns are bound lazily: when they are matched, or at a leaf. A
+            // column not yet bound stays in the expected type, so the recursor's
+            // motive generalizes it (a hypothesis `h: P(t)` follows a split of `t`).
+            None => self.compile_rows(&mut compiler, &columns, rows, &scope, None, 0)?,
             Some(rec) => {
                 let outer: Vec<Column> = columns[..=rec.column].to_vec();
                 let inner_scope: Vec<String> =
@@ -204,6 +204,7 @@ impl Elab {
                     rec.column,
                     &inner_scope,
                     Some(&rec),
+                    rec.column + 1,
                 )?;
                 lambda(&outer, tree, d.span)
             }
@@ -324,7 +325,8 @@ impl Elab {
                 self.check_linear(column.inductive.as_deref(), pattern, &mut seen)?;
             }
         }
-        let tree = self.compile_rows(&mut compiler, &columns, rows, &scope, None)?;
+        let bound = columns.len();
+        let tree = self.compile_rows(&mut compiler, &columns, rows, &scope, None, bound)?;
         for (row, arm) in arms.iter().enumerate() {
             if !compiler.used_rows.contains(&row) {
                 return Err(ElabError::new(
@@ -552,6 +554,7 @@ impl Elab {
         rows: Vec<Row>,
         scope: &[String],
         missing: Option<&str>,
+        bound: usize,
     ) -> Result<Expr, ElabError> {
         let Some(first) = rows.first() else {
             return Err(ElabError::new(
@@ -573,7 +576,11 @@ impl Elab {
             }
         }
         match split_at {
-            Some(c) => self.split(compiler, columns, rows, c, scope, None),
+            Some(c) if c >= bound => {
+                let tree = self.split(compiler, columns, rows, c, scope, None, c + 1)?;
+                Ok(lambda(&columns[bound..=c], tree, compiler.span))
+            }
+            Some(c) => self.split(compiler, columns, rows, c, scope, None, bound),
             None => {
                 let row = rows.into_iter().next().expect("non-empty");
                 compiler.used_rows.insert(row.id);
@@ -585,7 +592,7 @@ impl Elab {
                 }
                 let map: BTreeMap<String, String> =
                     renames.into_iter().filter(|(a, b)| a != b).collect();
-                Ok(rename(&row.body, &map))
+                Ok(lambda(&columns[bound.min(columns.len())..], rename(&row.body, &map), compiler.span))
             }
         }
     }
@@ -593,6 +600,7 @@ impl Elab {
     /// `I.rec(case₁, …, x)` on column `c`. With `recursion`, this is the
     /// structural split: the columns after `c` are bound inside each case and
     /// recursive calls become induction hypotheses.
+    #[allow(clippy::too_many_arguments)]
     fn split(
         &mut self,
         compiler: &mut Compiler<'_>,
@@ -601,6 +609,7 @@ impl Elab {
         c: usize,
         scope: &[String],
         recursion: Option<&Recursion>,
+        bound: usize,
     ) -> Result<Expr, ElabError> {
         let span = compiler.span;
         let inductive = columns[c].inductive.clone().ok_or_else(|| {
@@ -697,23 +706,29 @@ impl Elab {
             let mut case_columns = columns.to_vec();
             case_columns.splice(c..=c, field_columns.clone());
 
+            // The fields take the place of column `c`, which is bound; the
+            // columns after the bound ones stay pending inside the case.
+            let case_bound = bound - 1 + fields.len();
             let inner = match recursion {
-                None => {
-                    self.compile_rows(compiler, &case_columns, case_rows, &case_scope, Some(&ctor))?
-                }
+                None => self.compile_rows(
+                    compiler,
+                    &case_columns,
+                    case_rows,
+                    &case_scope,
+                    Some(&ctor),
+                    case_bound,
+                )?,
                 Some(_) => {
-                    // The later arguments are bound inside the case.
-                    let later: Vec<Column> = columns[c + 1..].to_vec();
                     let mut later_scope = case_scope.clone();
-                    later_scope.extend(later.iter().map(|col| col.name.clone()));
-                    let tree = self.compile_rows(
+                    later_scope.extend(columns[c + 1..].iter().map(|col| col.name.clone()));
+                    self.compile_rows(
                         compiler,
                         &case_columns,
                         case_rows,
                         &later_scope,
                         Some(&ctor),
-                    )?;
-                    lambda(&later, tree, span)
+                        case_bound,
+                    )?
                 }
             };
             let mut binders: Vec<Column> = field_columns;
@@ -892,7 +907,12 @@ pub(crate) fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Ex
         return replaced;
     }
     match e {
-        Expr::Var(..) | Expr::Explicit(..) | Expr::Sort(..) | Expr::Hole(..) | Expr::Num(..) => {
+        Expr::Var(..)
+        | Expr::Explicit(..)
+        | Expr::Sort(..)
+        | Expr::Hole(..)
+        | Expr::Num(..)
+        | Expr::Term(..) => {
             e.clone()
         }
         Expr::App(head, args, s) => Expr::App(
@@ -1070,7 +1090,9 @@ fn map_tactics(tactics: &[Tactic], bound: &mut Vec<String>, f: &mut Callback<'_>
             | Tactic::Recall(_)
             | Tactic::Construct(_)
             | Tactic::Contradict(_)
-            | Tactic::Decide(_) => t.clone(),
+            | Tactic::Decide(_)
+            | Tactic::Ring(_)
+            | Tactic::Omega(_) => t.clone(),
         };
         out.push(mapped);
     }

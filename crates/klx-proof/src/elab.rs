@@ -184,6 +184,27 @@ impl Elab {
 
     // --- Checking and inference -------------------------------------------------------
 
+    /// The type of an already elaborated term (an application of variables,
+    /// constants and metavariables), for `Expr::Term`.
+    pub(crate) fn infer_term(&self, ctx: &Ctx, term: &Tm) -> Option<V> {
+        match term {
+            Tm::Var(i) => ctx.types.get(ctx.depth().checked_sub(1 + i)?).cloned(),
+            Tm::Const(name, levels) => {
+                let sig = self.sigs.get(name)?;
+                Some(self.eval(&[], &Some(levels.clone().into()), &sig.ty))
+            }
+            Tm::Meta(m) => Some(self.metas.get(*m)?.ty.clone()),
+            Tm::App(f, a) => {
+                let fty = self.infer_term(ctx, f)?;
+                match &*self.whnf(&fty) {
+                    Val::Pi(_, _, _, clo) => Some(self.inst(clo, self.eval_in(ctx, a))),
+                    _ => None,
+                }
+            }
+            Tm::Sort(_) | Tm::Pi(..) | Tm::Lam(..) => None,
+        }
+    }
+
     /// A numeral as the expression it stands for: the notation classes when
     /// they are declared, the unary `Nat` otherwise.
     fn numeral_expr(&self, n: u32, span: Span) -> Result<Expr, ElabError> {
@@ -406,6 +427,13 @@ impl Elab {
             Expr::Num(n, span) => {
                 let e = self.numeral_expr(*n, *span)?;
                 self.infer(ctx, &e)
+            }
+            Expr::Term(index, span) => {
+                let term = self.quoted_terms[*index].clone();
+                let ty = self
+                    .infer_term(ctx, &term)
+                    .ok_or_else(|| ElabError::new(*span, "internal error: cannot type a quoted term"))?;
+                Ok((term, ty))
             }
             Expr::Var(name, span) | Expr::Explicit(name, span) => self.infer_name(ctx, name, *span),
             Expr::Sort(l, _) => {

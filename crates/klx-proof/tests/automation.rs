@@ -80,6 +80,14 @@ fn reports_misuse() {
             "claim t(n: Nat): n = n { split n generalizing n; }",
             "cannot be generalized",
         ),
+        (
+            "claim t(n: Nat): n = n { ring; }",
+            "`ring` needs its library: import `std:ring`",
+        ),
+        (
+            "claim t(n: Nat): n = n { omega; }",
+            "`omega` needs `std:ring`",
+        ),
     ] {
         let error = check(body).unwrap_err();
         assert!(error.contains(expected), "{body}\n{error}");

@@ -44,5 +44,6 @@ embedded_modules!(
     "real_ring",
     "classes",
     "decidable",
+    "ring",
     "real_value",
 );

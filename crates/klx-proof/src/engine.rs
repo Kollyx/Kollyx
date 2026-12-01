@@ -178,6 +178,8 @@ pub struct Elab {
     /// Values of the `let` names in scope, by de Bruijn level: `whnf` and
     /// unification unfold them, as they unfold definitions.
     pub(crate) local_values: BTreeMap<usize, V>,
+    /// Terms referred to by `Expr::Term`.
+    pub(crate) quoted_terms: Vec<Tm>,
 }
 
 impl Default for Elab {
@@ -201,6 +203,7 @@ impl Elab {
             pending_instances: Vec::new(),
             simp_lemmas: Vec::new(),
             local_values: BTreeMap::new(),
+            quoted_terms: Vec::new(),
         }
     }
 

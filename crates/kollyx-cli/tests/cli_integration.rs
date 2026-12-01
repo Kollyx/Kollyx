@@ -962,6 +962,36 @@ fn cli_prove_automates_with_decide_simp_generalizing_and_cases() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn cli_prove_ring_and_omega_produce_kernel_checked_proofs() {
+    let tmp = fresh_tmp("klx_cli_ring_omega");
+    let entry = tmp.join("arith.kxp");
+    fs::write(
+        &entry,
+        "import \"std:ring\";
+        claim cube(a: Int, b: Int): (a + b) * (a + b) * (a + b) = a * a * a + 3 * (a * a * b) + 3 * (a * b * b) + b * b * b { ring; }
+        claim generic(A: Type, instance r: CommRing(A), x: A, y: A): (x + y) * (x - y) = x * x - y * y { ring; }
+        claim naturals(n: Nat): (n + 1) * (n + 1) = n * n + 2 * n + 1 { ring; }
+        claim linear(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
+        claim strict(a: Nat, b: Nat, h: a = b + 3): b < a { omega; }
+        claim impossible(a: Nat, h: a + 2 ≤ 1): False { omega; }
+        claim wrong(a: Int, b: Int): (a + b) * (a + b) = a * a + b * b { ring; }
+        claim unprovable(a: Nat, b: Nat): a ≤ b { omega; }
+",
+    )
+    .unwrap();
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "arith.kxp"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("arith.kxp:8:") && stderr.contains("different polynomials"), "{stderr}");
+    assert!(stderr.contains("arith.kxp:9:") && stderr.contains("`omega` could not prove"), "{stderr}");
+    assert!(stderr.contains("2 error(s)"), "{stderr}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 /// Accepts `count` HTTP requests on a free local port, answers `200 OK`, and
 /// returns the port and a handle yielding each request's header block.
 fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {

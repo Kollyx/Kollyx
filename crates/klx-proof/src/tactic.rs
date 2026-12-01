@@ -128,6 +128,8 @@ impl Elab {
                 Tactic::Decide(_) => self
                     .decide(&mut ctx, &target, span)
                     .and_then(|proof| self.assign_goal(&ctx, id, &proof, span)),
+                Tactic::Ring(_) => self.ring(&mut ctx, id, target, span),
+                Tactic::Omega(_) => self.omega(&mut ctx, id, target, span),
                 Tactic::Simp(extra, _) => {
                     let mut rules: Vec<RwRule> = self
                         .simp_lemmas

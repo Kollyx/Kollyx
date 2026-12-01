@@ -76,6 +76,10 @@ pub enum Expr {
     Let(Box<LetBinding>, Span),
     /// `match a, b { | p, q => e | … }`.
     Match(Vec<Expr>, Vec<Equation>, Span),
+    /// An already elaborated term, by its index in the elaborator's table of
+    /// quoted terms. Proof steps that build proofs from parts of the goal
+    /// (such as `ring`) use it; the parser never produces it.
+    Term(usize, Span),
 }
 
 /// A local definition in a term.
@@ -138,6 +142,10 @@ pub enum Tactic {
     Decide(Span),
     /// `simp;` or `simp [rules];`: rewrite with the `@[simp]` lemmas and the rules.
     Simp(Vec<RwRule>, Span),
+    /// `ring;`: prove an equation of commutative (semi)rings by normalization.
+    Ring(Span),
+    /// `omega;`: prove a linear arithmetic goal over `Nat` from the hypotheses.
+    Omega(Span),
 }
 
 #[derive(Clone, Debug)]
@@ -181,7 +189,9 @@ impl Tactic {
             | Tactic::Simplify(_, s)
             | Tactic::Induction { span: s, .. }
             | Tactic::Decide(s)
-            | Tactic::Simp(_, s) => *s,
+            | Tactic::Simp(_, s)
+            | Tactic::Ring(s)
+            | Tactic::Omega(s) => *s,
         }
     }
 }
@@ -201,7 +211,8 @@ impl Expr {
             | Expr::By(_, s)
             | Expr::Num(_, s)
             | Expr::Let(_, s)
-            | Expr::Match(_, _, s) => *s,
+            | Expr::Match(_, _, s)
+            | Expr::Term(_, s) => *s,
         }
     }
 }
@@ -1542,6 +1553,14 @@ impl Parser {
             "decide" => {
                 let span = start.to(self.expect(Tok::Semicolon, "`;` after `decide`")?);
                 Tactic::Decide(span)
+            }
+            "ring" => {
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after `ring`")?);
+                Tactic::Ring(span)
+            }
+            "omega" => {
+                let span = start.to(self.expect(Tok::Semicolon, "`;` after `omega`")?);
+                Tactic::Omega(span)
             }
             "simp" => {
                 let mut rules = Vec::new();
