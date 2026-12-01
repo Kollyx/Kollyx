@@ -107,6 +107,8 @@ struct CliArgs {
     encrypt_for: Vec<PathBuf>,
     private_pkg: bool,
     require_pqc: bool,
+    no_tofu: bool,
+    disable_compute: bool,
     trust_store: Option<PathBuf>,
     trust_pubkey: Option<String>,
     trust_list: bool,
@@ -173,6 +175,8 @@ impl Default for CliArgs {
             encrypt_for: Vec::new(),
             private_pkg: false,
             require_pqc: false,
+            no_tofu: false,
+            disable_compute: false,
             trust_store: None,
             trust_pubkey: None,
             trust_list: false,
@@ -476,6 +480,13 @@ fn apply_flag(
         }
         "--private" => cfg.private_pkg = true,
         "--require-pqc" => cfg.require_pqc = true,
+        "--no-tofu" => cfg.no_tofu = true,
+        "--disable-compute" | "--no-compute" => cfg.disable_compute = true,
+        "--safe" => {
+            cfg.disable_compute = true;
+            cfg.require_pqc = true;
+            cfg.no_tofu = true;
+        }
         "--trust-store" => {
             let val = args.next().ok_or_else(|| {
                 Diagnostic::error("E0037", "cli", Span::NONE, "missing path after `--trust-store`")
@@ -709,6 +720,10 @@ fn apply_flag(
                 "--encrypt-for",
                 "--private",
                 "--require-pqc",
+                "--no-tofu",
+                "--disable-compute",
+                "--no-compute",
+                "--safe",
                 "--trust-store",
                 "--list",
                 "--remove",
@@ -786,6 +801,10 @@ OPTIONS:\n  \
       --registry <URL>    Registry for `publish`, `install`, `login`, `logout`, ... [default: KOLLYX_REGISTRY or Vellyum]\n  \
       --token <TOKEN>     Registry token; default: KOLLYX_TOKEN, then the token saved by `kollyx login`\n  \
       --locked            Verify existing kollyx.lock without modifying it\n  \
+      --require-pqc       `install`: reject unsigned `.vlypkg` packages without a valid SLH-DSA signature\n  \
+      --no-tofu           `install`: disable Trust-On-First-Use (only accept keys already pinned in trust store)\n  \
+      --disable-compute   Block `compute.run` shell execution when checking/building untrusted projects\n  \
+      --safe              Supply-chain safe mode (enables `--disable-compute --require-pqc --no-tofu`)\n  \
       --format <FMT>      Output format for `kollyx graph`: mermaid, dot, json [default: mermaid]",
         env!("CARGO_PKG_VERSION")
     );
@@ -1253,7 +1272,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         let install_opts = InstallOptions {
             kem_secret_key: kem_dk,
             require_pqc: args.require_pqc,
-            tofu: true,
+            tofu: !args.no_tofu,
             trust_store_path: args.trust_store.clone(),
             locked: args.locked,
             only: args.only.clone(),
@@ -1452,7 +1471,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         offline: false,
         defines: args.defines.clone(),
         build_epoch: None,
-        disable_compute: false,
+        disable_compute: args.disable_compute,
     };
 
     let mut plan = Evaluator::new(eval_ctx, base_dir, &file_str)
@@ -1488,7 +1507,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         let install_opts = InstallOptions {
             kem_secret_key: kem_dk,
             require_pqc: args.require_pqc,
-            tofu: true,
+            tofu: !args.no_tofu,
             trust_store_path: args.trust_store.clone(),
             locked: args.locked,
             only: args.only.clone(),
