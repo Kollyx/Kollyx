@@ -79,4 +79,4 @@ To link a checked claim to a theorem in a manuscript, use an `@formal` block wit
 
 ## See also
 
-[Proof language](../../verification/proof-language.md) · [Standard library reference](../../verification/stdlib/index.md) · [Formal proofs](../../verification/formal-proofs.md)
+[Proof language](../../../verification/proof-language.md) · [Standard library reference](../../../verification/stdlib/index.md) · [Formal proofs](../../../verification/formal-proofs.md)
