@@ -5553,7 +5553,7 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         let cmd = if cfg!(windows) {
             "echo %KOLLYX_INPUT%-%KOLLYX_COMPUTE%"
         } else {
-            "printf '%s-%s' \"$KOLLYX_INPUT\" \"$KOLLYX_COMPUTE\""
+            "printf '%s-%s' \\\"$KOLLYX_INPUT\\\" \\\"$KOLLYX_COMPUTE\\\""
         };
         let src = format!(
             r#"
