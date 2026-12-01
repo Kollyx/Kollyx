@@ -28,6 +28,7 @@ A plain argument (one that does not start with `-`) means:
 | `--dark` | | Render paper targets with the dark theme. |
 | `--anonymize` | | Double-blind mode: masks authors, removes acknowledgments and Git metadata. |
 | `--solutions` | | Include solutions in exam variants. |
+| `--no-cache` | | `prove`: check the standard library from source instead of reusing a cached result. |
 | `--locked` | | Fail instead of updating `kollyx.lock` when it is out of date. |
 | `-h`, `--help` | | Print the built-in help. |
 
@@ -58,8 +59,10 @@ Only `build`, `check`, `urls`, and `lock` contact the network by default, to pro
 | `KOLLYX_MIRRORS` | `install`, `search` | Extra mirrors, separated by `,` or `;`, tried after `--mirror`. |
 | `KOLLYX_TRUST_STORE` | `install`, `trust` | Path of the trust store. Default: `~/.kollyx/trusted_keys.toml`. |
 | `KOLLYX_TOKEN` | `publish`, `yank` | Registry token for CI. `--token` takes precedence; it takes precedence over the token saved by [`login`](/docs/cli/commands/login.md). |
+| `KOLLYX_CACHE_DIR` | `prove` | Directory for cached results; `prove` uses its `proofs` subdirectory. Default: `~/.kollyx/cache`. |
+| `KOLLYX_PROOF_CACHE` | `prove` | `off` (or `0`, `false`, `no`) checks the standard library from source, as `--no-cache` does. |
 | `SOURCE_DATE_EPOCH` | `build` and every command that evaluates `kollyx.klx` | Fixes the date behind the `build.*` variables, for reproducible builds. |
-| `HOME` / `USERPROFILE` | `keygen`, `publish`, `capsule`, `yank`, `trust` | Location of `~/.kollyx/keys/` and the default trust store. |
+| `HOME` / `USERPROFILE` | `keygen`, `publish`, `capsule`, `yank`, `trust`, `prove` | Location of `~/.kollyx/keys/`, the default trust store, and the default cache. |
 
 ## Files Kollyx reads and writes
 

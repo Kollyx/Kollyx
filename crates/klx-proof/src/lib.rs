@@ -30,6 +30,7 @@ mod equations;
 #[cfg(feature = "std")]
 mod file;
 mod instances;
+mod snapshot;
 pub mod syntax;
 mod tactic;
 
@@ -39,7 +40,11 @@ use core::fmt;
 use klx_kernel::Kernel;
 
 #[cfg(feature = "std")]
-pub use file::{CheckedFile, FileError, Located, ProofSource, check_file};
+pub use file::{
+    CheckedFile, FileError, Located, ProofSource, ProveOptions, check_file, check_file_with,
+    proof_cache_dir,
+};
+pub use klx_kernel::snapshot::SnapshotError;
 pub use syntax::{DeclKind, Span};
 
 /// An error with the source range it refers to.

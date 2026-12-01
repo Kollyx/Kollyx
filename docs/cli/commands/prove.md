@@ -6,8 +6,13 @@ Elaborates a `.kxp` proof file and its imports, re-checks every declaration with
 
 ```bash
 kollyx prove <file.kxp>
+kollyx prove --no-cache <file.kxp>
 kollyx <file.kxp>
 ```
+
+| Option | Meaning |
+| --- | --- |
+| `--no-cache` | Check the standard library modules from source instead of reusing a cached result. |
 
 `prove` does not need a project or `kollyx.klx`, and works offline.
 
@@ -63,6 +68,15 @@ Checking continues as Lean does:
 - **Data families** that fail are left out, and the declarations that mention them report their own errors.
 
 An error in the imports (a missing file, a cycle, an unknown standard module) still stops the check, because nothing after it can be resolved.
+
+## Cache
+
+Standard library modules are the same in every run, so `prove` checks them once and keeps the result: the first run that imports a set of `std:` modules saves the checked environment, and later runs restore it instead of checking those modules again. With `import "std:all";`, a run drops from about 3 s to about 0.2 s in a release build. Your own files are always checked.
+
+- **What is reused.** The `std:` modules checked before your first local module, in the order they are checked. A file that imports `std:arith` and one that imports `std:all` use different cache entries. The listed declarations, their axioms, and the result of every later check are the same as without the cache.
+- **When it is rebuilt.** An entry is keyed by the sources of those modules and by the size and modification time of the `kollyx` executable, so a different version of the elaborator or the kernel never reuses another one's result. A damaged file fails its checksum and is rebuilt.
+- **Where.** `.kollyx/cache/proofs` in your home directory, or `proofs` under `KOLLYX_CACHE_DIR`. Each entry is a file of about 1.5 MB for the whole library, and deleting the directory is always safe.
+- **Trust.** Restoring an entry does not check the standard library again: it trusts that a previous run of the same executable checked it. To check everything from source, as CI should, pass `--no-cache` or set `KOLLYX_PROOF_CACHE=off`.
 
 ## Exit status
 

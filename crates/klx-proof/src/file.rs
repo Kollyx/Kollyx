@@ -214,25 +214,57 @@ const PROOF_THREAD_STACK: usize = 1 << 30;
 /// The kernel's budget on that thread, with room left for the elaborator.
 const PROOF_STACK_BUDGET: usize = 3 << 28;
 
+/// How `check_file_with` checks a file.
+#[derive(Clone, Debug)]
+pub struct ProveOptions {
+    /// Reuse the standard library modules a previous run checked, from a
+    /// snapshot in the cache directory (see [`proof_cache_dir`]). Without it,
+    /// every module is elaborated and checked by the kernel from source.
+    pub use_cache: bool,
+}
+
+impl Default for ProveOptions {
+    /// The cache is on unless `KOLLYX_PROOF_CACHE` is `0`, `off`, or `false`.
+    fn default() -> Self {
+        let disabled = std::env::var("KOLLYX_PROOF_CACHE").is_ok_and(|v| {
+            matches!(
+                v.to_ascii_lowercase().as_str(),
+                "0" | "off" | "false" | "no"
+            )
+        });
+        Self {
+            use_cache: !disabled,
+        }
+    }
+}
+
 /// Checks a local proof file and its imports in a fresh proof environment, on
-/// a thread with a large stack.
+/// a thread with a large stack, with the default [`ProveOptions`].
 pub fn check_file(path: &Path) -> Result<CheckedFile, FileError> {
+    check_file_with(path, ProveOptions::default())
+}
+
+/// [`check_file`] with explicit options.
+pub fn check_file_with(path: &Path, options: ProveOptions) -> Result<CheckedFile, FileError> {
     let owned = path.to_path_buf();
+    let thread_options = options.clone();
     let worker = std::thread::Builder::new()
         .name("kollyx-prove".into())
         .stack_size(PROOF_THREAD_STACK)
-        .spawn(move || check_file_on_this_thread(&owned, PROOF_STACK_BUDGET));
+        .spawn(move || check_file_on_this_thread(&owned, PROOF_STACK_BUDGET, &thread_options));
     match worker {
         Ok(handle) => match handle.join() {
             Ok(result) => result,
             Err(panic) => std::panic::resume_unwind(panic),
         },
         // No thread available: check here, with the default budget.
-        Err(_) => check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET),
+        Err(_) => check_file_on_this_thread(path, klx_kernel::DEFAULT_STACK_BUDGET, &options),
     }
 }
 
-fn check_file_on_this_thread(path: &Path, stack_budget: usize) -> Result<CheckedFile, FileError> {
+/// Every module the file needs, in the order they are checked: each after
+/// the modules it imports.
+fn modules_in_check_order(path: &Path) -> Result<Vec<(ModuleId, Module)>, FileError> {
     let root = path.canonicalize().map_err(|error| {
         FileError::single(
             path.to_path_buf(),
@@ -242,16 +274,9 @@ fn check_file_on_this_thread(path: &Path, stack_budget: usize) -> Result<Checked
     })?;
     let root = ModuleId::Local(root);
     let mut active = BTreeSet::from([root.clone()]);
-    let mut checked = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut stack = vec![(root.clone(), Module::load(&root, path.to_path_buf())?)];
-    let mut result = CheckedFile {
-        declarations: Vec::new(),
-        sources: Vec::new(),
-    };
-    let mut session = Session::new();
-    session.set_stack_budget(stack_budget);
-    let mut errors = Vec::new();
-
+    let mut order = Vec::new();
     while let Some((_, module)) = stack.last_mut() {
         if let Some(import) = module.imports.next() {
             let (id, display) = module.import(&import)?;
@@ -267,23 +292,72 @@ fn check_file_on_this_thread(path: &Path, stack_budget: usize) -> Result<Checked
                     format!("import cycle: {}", cycle.join(" -> ")),
                 )));
             }
-            if !checked.contains(&id) {
+            if !seen.contains(&id) {
                 active.insert(id.clone());
                 let module = Module::load(&id, display)?;
                 stack.push((id, module));
             }
         } else {
-            let (id, mut module) = stack.pop().unwrap();
-            let (declarations, elab_errors) =
-                session.check_declarations_recovering(&module.declarations);
-            let mut module_errors = core::mem::take(&mut module.parse_errors);
-            module_errors.extend(elab_errors);
-            module_errors.sort_by_key(|e| e.span.start);
-            errors.extend(module_errors.into_iter().map(|e| module.located(e)));
+            let (id, module) = stack.pop().unwrap();
             active.remove(&id);
-            checked.insert(id);
-            result.declarations.extend(declarations);
+            seen.insert(id.clone());
+            order.push((id, module));
+        }
+    }
+    Ok(order)
+}
+
+fn check_file_on_this_thread(
+    path: &Path,
+    stack_budget: usize,
+    options: &ProveOptions,
+) -> Result<CheckedFile, FileError> {
+    let order = modules_in_check_order(path)?;
+    // Standard modules checked before any local one: their result depends
+    // only on their sources, so a snapshot of it can be reused.
+    let prefix: Vec<&'static str> = order
+        .iter()
+        .map_while(|(id, _)| match id {
+            ModuleId::Standard(name) => Some(*name),
+            ModuleId::Local(_) => None,
+        })
+        .collect();
+    let cache = (options.use_cache && !prefix.is_empty())
+        .then(|| cache::StdCache::new(&prefix))
+        .flatten();
+
+    let mut result = CheckedFile {
+        declarations: Vec::new(),
+        sources: Vec::new(),
+    };
+    let mut session = Session::new();
+    let mut restored = false;
+    if let Some((cached, declarations)) = cache.as_ref().and_then(cache::StdCache::load) {
+        session = cached;
+        result.declarations = declarations;
+        restored = true;
+    }
+    session.set_stack_budget(stack_budget);
+    let mut errors = Vec::new();
+
+    for (position, (_, mut module)) in order.into_iter().enumerate() {
+        if restored && position < prefix.len() {
             result.sources.push(module.source);
+            continue;
+        }
+        let (declarations, elab_errors) =
+            session.check_declarations_recovering(&module.declarations);
+        let mut module_errors = core::mem::take(&mut module.parse_errors);
+        module_errors.extend(elab_errors);
+        module_errors.sort_by_key(|e| e.span.start);
+        errors.extend(module_errors.into_iter().map(|e| module.located(e)));
+        result.declarations.extend(declarations);
+        result.sources.push(module.source);
+        if position + 1 == prefix.len()
+            && errors.is_empty()
+            && let Some(cache) = &cache
+        {
+            cache.store(&session, &result.declarations);
         }
     }
     if errors.is_empty() {
@@ -293,5 +367,124 @@ fn check_file_on_this_thread(path: &Path, stack_budget: usize) -> Result<Checked
             errors,
             declarations: result.declarations,
         })
+    }
+}
+
+/// Directory of the proof cache: `KOLLYX_CACHE_DIR`, or `.kollyx/cache` in the
+/// user's home directory, with a `proofs` subdirectory.
+pub fn proof_cache_dir() -> Option<PathBuf> {
+    let base = match std::env::var_os("KOLLYX_CACHE_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => {
+            let home = std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))?;
+            PathBuf::from(home).join(".kollyx").join("cache")
+        }
+    };
+    Some(base.join("proofs"))
+}
+
+/// Snapshots of checked standard library modules.
+///
+/// A snapshot is keyed by the module sources, in check order, and by the size
+/// and modification time of the running executable, so a different
+/// elaborator or kernel never reuses another one's results. A trailing
+/// checksum detects damaged files, which are then ignored and rebuilt.
+mod cache {
+    use super::*;
+
+    /// Bumped whenever what a snapshot holds changes meaning.
+    const VERSION: &str = "kollyx-proof-cache-1";
+
+    pub(super) struct StdCache {
+        file: PathBuf,
+    }
+
+    /// FNV-1a, 64 bits: a fingerprint for keys and a corruption check, not a
+    /// defence against someone who can write to the cache directory.
+    fn fnv(seed: u64, parts: &[&[u8]]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ seed;
+        for part in parts {
+            for byte in part.iter().chain(&[0xff]) {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        hash
+    }
+
+    fn executable_fingerprint() -> Option<Vec<u8>> {
+        let exe = std::env::current_exe().ok()?;
+        let metadata = fs::metadata(exe).ok()?;
+        let modified = metadata
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let mut bytes = metadata.len().to_le_bytes().to_vec();
+        bytes.extend_from_slice(&modified.to_le_bytes());
+        Some(bytes)
+    }
+
+    impl StdCache {
+        pub(super) fn new(modules: &[&'static str]) -> Option<Self> {
+            let executable = executable_fingerprint()?;
+            let mut parts: Vec<&[u8]> = vec![VERSION.as_bytes(), &executable];
+            for name in modules {
+                let (_, text) = stdlib::source(name)?;
+                parts.push(name.as_bytes());
+                parts.push(text.as_bytes());
+            }
+            let key = format!("{:016x}{:016x}", fnv(1, &parts), fnv(2, &parts));
+            Some(Self {
+                file: proof_cache_dir()?.join(format!("std-{key}.snapshot")),
+            })
+        }
+
+        pub(super) fn load(&self) -> Option<(Session, Vec<Checked>)> {
+            let bytes = fs::read(&self.file).ok()?;
+            let (body, checksum) = bytes.split_at_checked(bytes.len().checked_sub(8)?)?;
+            if fnv(3, &[body]).to_le_bytes() != checksum {
+                let _ = fs::remove_file(&self.file);
+                return None;
+            }
+            match Session::read_snapshot(body) {
+                Ok(restored) => Some(restored),
+                Err(_) => {
+                    let _ = fs::remove_file(&self.file);
+                    None
+                }
+            }
+        }
+
+        /// Best effort: a cache that cannot be written only costs time.
+        pub(super) fn store(&self, session: &Session, declarations: &[Checked]) {
+            let Ok(mut bytes) = session.write_snapshot(declarations) else {
+                return;
+            };
+            let checksum = fnv(3, &[&bytes]);
+            bytes.extend_from_slice(&checksum.to_le_bytes());
+            let Some(dir) = self.file.parent() else {
+                return;
+            };
+            if fs::create_dir_all(dir).is_err() {
+                return;
+            }
+            // Written aside and renamed, so readers never see a partial file.
+            let temporary = dir.join(format!(
+                ".{}.{}.tmp",
+                self.file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("snapshot"),
+                std::process::id()
+            ));
+            if fs::write(&temporary, &bytes).is_ok() && fs::rename(&temporary, &self.file).is_err()
+            {
+                let _ = fs::remove_file(&temporary);
+            }
+        }
     }
 }

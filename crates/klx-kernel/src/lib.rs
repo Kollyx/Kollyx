@@ -25,6 +25,7 @@ mod level;
 mod nat;
 mod nbe;
 mod quot;
+pub mod snapshot;
 
 pub use inductive::{ConstructorDecl, ConstructorView, InductiveDecl, InductiveView};
 pub use level::Level;

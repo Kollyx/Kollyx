@@ -108,6 +108,8 @@ struct CliArgs {
     hash_alg: HashAlgorithm,
     dry_run: bool,
     solutions: bool,
+    /// `prove --no-cache`: check the standard library from source.
+    no_cache: bool,
     locked: bool,
     online: bool,
     fix: bool,
@@ -168,6 +170,7 @@ impl Default for CliArgs {
             hash_alg: HashAlgorithm::Blake3,
             dry_run: false,
             solutions: false,
+            no_cache: false,
             locked: false,
             online: true,
             fix: false,
@@ -507,6 +510,7 @@ fn apply_flag(
         "--anonymize" => cfg.anonymize = true,
         "--dark" => cfg.dark = true,
         "--solutions" => cfg.solutions = true,
+        "--no-cache" => cfg.no_cache = true,
         "--locked" => cfg.locked = true,
         "--online" => cfg.online = true,
         "--offline" => cfg.online = false,
@@ -626,6 +630,7 @@ fn apply_flag(
                 "--check",
                 "--anonymize",
                 "--solutions",
+                "--no-cache",
                 "--locked",
                 "--online",
                 "--offline",
@@ -2008,7 +2013,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 /// the native kernel; prints what was checked and the axioms each one uses.
 fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     let file = args.file.display().to_string();
-    match klx_proof::check_file(&args.file) {
+    let mut options = klx_proof::ProveOptions::default();
+    if args.no_cache {
+        options.use_cache = false;
+    }
+    match klx_proof::check_file_with(&args.file, options) {
         Ok(checked) => {
             for decl in &checked.declarations {
                 let kind = match decl.kind {

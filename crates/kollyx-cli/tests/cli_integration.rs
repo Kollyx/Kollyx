@@ -1218,3 +1218,95 @@ The assumed proposition holds.
     assert!(!out.status.success() && error.contains("E0343") && error.contains("foundation.kxp:1:21"), "{error}");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_prove_reuses_checked_standard_modules_from_the_cache() {
+    let tmp = fresh_tmp("klx_cli_proof_cache");
+    let cache = tmp.join("cache");
+    let entry = tmp.join("cached.kxp");
+    fs::write(
+        &entry,
+        "import \"std:arith\";\nclaim four: add(2, 2) = 4 { reflexive; }\n",
+    )
+    .unwrap();
+    let prove = |cache: &std::path::Path, extra: &[&str]| {
+        Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .env("KOLLYX_CACHE_DIR", cache)
+            .env_remove("KOLLYX_PROOF_CACHE")
+            .arg("prove")
+            .args(extra)
+            .arg("cached.kxp")
+            .output()
+            .unwrap()
+    };
+    let snapshots = |cache: &std::path::Path| -> Vec<PathBuf> {
+        fs::read_dir(cache.join("proofs"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "snapshot"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let succeeded = |out: &std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    // `--no-cache` checks from source and writes nothing.
+    let uncached = prove(&cache, &["--no-cache"]);
+    succeeded(&uncached);
+    assert!(snapshots(&cache).is_empty());
+
+    // The first run writes a snapshot; the next one reads it. Same output.
+    let cold = prove(&cache, &[]);
+    succeeded(&cold);
+    assert_eq!(snapshots(&cache).len(), 1);
+    let warm = prove(&cache, &[]);
+    succeeded(&warm);
+    assert_eq!(cold.stdout, uncached.stdout);
+    assert_eq!(warm.stdout, uncached.stdout);
+
+    // A damaged snapshot is ignored and rebuilt.
+    let file = snapshots(&cache).remove(0);
+    let mut bytes = fs::read(&file).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&file, &bytes).unwrap();
+    let repaired = prove(&cache, &[]);
+    succeeded(&repaired);
+    assert_eq!(repaired.stdout, uncached.stdout);
+    assert_ne!(fs::read(&file).unwrap(), bytes);
+
+    // Errors in the file itself are reported the same way with a warm cache.
+    fs::write(
+        &entry,
+        "import \"std:arith\";\nclaim five: add(2, 2) = 5 { reflexive; }\n",
+    )
+    .unwrap();
+    let warm_error = prove(&cache, &[]);
+    let source_error = prove(&cache, &["--no-cache"]);
+    assert!(!warm_error.status.success());
+    assert_eq!(warm_error.stderr, source_error.stderr);
+    assert_eq!(warm_error.stdout, source_error.stdout);
+
+    // `KOLLYX_PROOF_CACHE=off` disables it too.
+    let other = tmp.join("other-cache");
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .env("KOLLYX_CACHE_DIR", &other)
+        .env("KOLLYX_PROOF_CACHE", "off")
+        .args(["prove", "cached.kxp"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(snapshots(&other).is_empty());
+    let _ = fs::remove_dir_all(&tmp);
+}
