@@ -28,8 +28,8 @@ Passing `--anonymize` to `kollyx build` (or `kollyx check`) activates double-bli
 
 ## 3. Deterministic Builds & Lockfiles
 
-- **`SOURCE_DATE_EPOCH`**: Fixes the timestamp behind `build.*` variables for bit-for-bit reproducible outputs.
-- **Lockfiles (`kollyx.lock`, `vellyum.lock`)**: Pin resolved scientific providers (arXiv, DOI, ISBN, HAL, OEIS), package versions, BLAKE3/SHA-256 digests, and formal proof sets. Use `--locked` in CI to fail on any unexpected drift.
+- **`--reproducible` / `--epoch <UNIX_SEC>` / `SOURCE_DATE_EPOCH`**: Fixes the timestamp behind `build.*` variables for bit-for-bit reproducible outputs (`--reproducible` also enforces `--locked`).
+- **Lockfiles (`kollyx.lock`, `vellyum.lock`)**: Pin the compiler version, embedded stdlib version and BLAKE3 digest (`stdlib_version`, `stdlib_blake3`), resolved scientific providers (arXiv, DOI, ISBN, HAL, OEIS), package versions/digests, and formal proof sets. Under `--locked`, `describe_lockfile_drift` (`E0308`) and `E0995` report the exact stdlib, source, or package that changed since the lockfile was written.
 
 ---
 

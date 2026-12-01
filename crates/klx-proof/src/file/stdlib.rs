@@ -6,6 +6,12 @@ macro_rules! embedded_modules {
                 _ => None,
             }
         }
+
+        pub fn all_sources() -> &'static [(&'static str, &'static str)] {
+            &[
+                $(($module, include_str!(concat!("../../stdlib/", $module, ".kxp"))),)+
+            ]
+        }
     };
 }
 

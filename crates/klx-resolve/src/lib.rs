@@ -96,6 +96,8 @@ pub struct ResolvedSource {
 pub struct Lockfile {
     pub version: u32,
     pub compiler: String,
+    pub stdlib_version: String,
+    pub stdlib_blake3: String,
     pub dsl_blake3: String,
     pub sources: Vec<ResolvedSource>,
     pub formal_sets: Vec<LockedFormal>,
@@ -118,6 +120,8 @@ impl Lockfile {
         out.push_str("# It is not intended for manual editing.\n");
         out.push_str(&format!("version = {}\n", self.version));
         out.push_str(&format!("compiler = \"{}\"\n", self.compiler));
+        out.push_str(&format!("stdlib_version = \"{}\"\n", self.stdlib_version));
+        out.push_str(&format!("stdlib_blake3 = \"{}\"\n", self.stdlib_blake3));
         out.push_str(&format!("dsl_blake3 = \"{}\"\n\n", self.dsl_blake3));
 
         for src in &self.sources {
@@ -158,6 +162,142 @@ impl Lockfile {
 
         out
     }
+}
+
+/// Compares an existing `kollyx.lock` TOML string against the newly resolved `Lockfile`
+/// and returns human-readable descriptions of every dependency, stdlib, or spec change.
+pub fn describe_lockfile_drift(existing_toml: &str, expected: &Lockfile) -> Vec<String> {
+    fn extract_top_str(toml: &str, key: &str) -> Option<String> {
+        let prefix = format!("{key} = \"");
+        for line in toml.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix(&prefix)
+                && let Some(val) = rest.strip_suffix('"')
+            {
+                return Some(val.to_string());
+            }
+        }
+        None
+    }
+
+    fn extract_sources(toml: &str) -> BTreeMap<String, (Option<String>, String)> {
+        let mut map = BTreeMap::new();
+        let mut in_source = false;
+        let mut cur_id: Option<String> = None;
+        let mut cur_ver: Option<String> = None;
+        let mut cur_hash: Option<String> = None;
+        let flush = |map: &mut BTreeMap<String, (Option<String>, String)>,
+                     id: &mut Option<String>,
+                     ver: &mut Option<String>,
+                     hash: &mut Option<String>| {
+            if let Some(id_val) = id.take() {
+                map.insert(id_val, (ver.take(), hash.take().unwrap_or_default()));
+            }
+            *ver = None;
+            *hash = None;
+        };
+        for line in toml.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[[source]]" {
+                flush(&mut map, &mut cur_id, &mut cur_ver, &mut cur_hash);
+                in_source = true;
+                continue;
+            }
+            if trimmed.starts_with('[') {
+                flush(&mut map, &mut cur_id, &mut cur_ver, &mut cur_hash);
+                in_source = false;
+                continue;
+            }
+            if !in_source {
+                continue;
+            }
+            if let Some(v) = trimmed.strip_prefix("id = \"").and_then(|s| s.strip_suffix('"')) {
+                cur_id = Some(v.to_string());
+            } else if let Some(v) = trimmed
+                .strip_prefix("resolved_version = \"")
+                .and_then(|s| s.strip_suffix('"'))
+            {
+                cur_ver = Some(v.to_string());
+            } else if let Some(v) = trimmed.strip_prefix("blake3 = \"").and_then(|s| s.strip_suffix('"')) {
+                cur_hash = Some(v.to_string());
+            }
+        }
+        flush(&mut map, &mut cur_id, &mut cur_ver, &mut cur_hash);
+        map
+    }
+
+    let mut diffs = Vec::new();
+    let old_compiler = extract_top_str(existing_toml, "compiler");
+    if old_compiler.as_deref() != Some(expected.compiler.as_str()) {
+        diffs.push(format!(
+            "compiler changed: locked `{}` -> current `{}`",
+            old_compiler.as_deref().unwrap_or("<missing>"),
+            expected.compiler
+        ));
+    }
+
+    let old_stdlib_ver = extract_top_str(existing_toml, "stdlib_version");
+    let old_stdlib_hash = extract_top_str(existing_toml, "stdlib_blake3");
+    if old_stdlib_ver.as_deref() != Some(expected.stdlib_version.as_str())
+        || old_stdlib_hash.as_deref() != Some(expected.stdlib_blake3.as_str())
+    {
+        diffs.push(format!(
+            "stdlib changed: locked v{} ({}) -> current v{} ({})",
+            old_stdlib_ver.as_deref().unwrap_or("<missing>"),
+            old_stdlib_hash
+                .as_deref()
+                .map(|h| &h[..h.len().min(12)])
+                .unwrap_or("<missing>"),
+            expected.stdlib_version,
+            &expected.stdlib_blake3[..expected.stdlib_blake3.len().min(12)]
+        ));
+    }
+
+    let old_dsl = extract_top_str(existing_toml, "dsl_blake3");
+    if old_dsl.as_deref() != Some(expected.dsl_blake3.as_str()) {
+        diffs.push(format!(
+            "project specification (`kollyx.klx`) changed: locked `{}` -> current `{}`",
+            old_dsl
+                .as_deref()
+                .map(|h| &h[..h.len().min(12)])
+                .unwrap_or("<missing>"),
+            &expected.dsl_blake3[..expected.dsl_blake3.len().min(12)]
+        ));
+    }
+
+    let old_sources = extract_sources(existing_toml);
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for src in &expected.sources {
+        seen_ids.insert(src.id.clone());
+        match old_sources.get(&src.id) {
+            None => diffs.push(format!("source `{}` was added since lockfile was written", src.id)),
+            Some((old_ver, old_hash)) => {
+                if old_ver != &src.resolved_version || old_hash != &src.blake3 {
+                    diffs.push(format!(
+                        "source `{}` changed: locked {} ({}) -> current {} ({})",
+                        src.id,
+                        old_ver.as_deref().unwrap_or("-"),
+                        &old_hash[..old_hash.len().min(12)],
+                        src.resolved_version.as_deref().unwrap_or("-"),
+                        &src.blake3[..src.blake3.len().min(12)]
+                    ));
+                }
+            }
+        }
+    }
+    for old_id in old_sources.keys() {
+        if !seen_ids.contains(old_id) {
+            diffs.push(format!("source `{}` was removed since lockfile was written", old_id));
+        }
+    }
+
+    if diffs.is_empty() {
+        diffs.push("lockfile formatting or formal proof metadata differs from current build".to_string());
+    }
+    diffs
 }
 
 #[derive(Debug, Clone)]
@@ -229,9 +369,12 @@ pub fn resolve_plan(
         generated_bib_files.insert(rel_path, content);
     }
 
+    let (stdlib_ver, stdlib_hash) = klx_eval::stdlib_fingerprint();
     let lockfile = Lockfile {
         version: 1,
         compiler: env!("CARGO_PKG_VERSION").to_string(),
+        stdlib_version: stdlib_ver.to_string(),
+        stdlib_blake3: stdlib_hash,
         dsl_blake3: blake3_hex(dsl_source.as_bytes()),
         sources: resolved_sources,
         formal_sets,
@@ -687,5 +830,16 @@ mod tests {
         assert!(bib.contains("@misc{scholze_old"));
         assert!(bib.contains("@article{groth67"));
         assert!(bib.contains("@misc{catalan"));
+
+        // Lockfile pins stdlib version + blake3 and reports clear drift when stdlib or source changes
+        assert!(!report.lockfile.stdlib_version.is_empty());
+        assert_eq!(report.lockfile.stdlib_blake3.len(), 64);
+        let toml = report.lockfile.to_toml();
+        assert!(toml.contains("stdlib_version = "), "{toml}");
+        assert!(toml.contains("stdlib_blake3 = "), "{toml}");
+
+        let mutated = toml.replacen(&report.lockfile.stdlib_blake3, "000000000000dead", 1);
+        let diffs = describe_lockfile_drift(&mutated, &report.lockfile);
+        assert!(diffs.iter().any(|d| d.contains("stdlib changed:")), "{diffs:?}");
     }
 }

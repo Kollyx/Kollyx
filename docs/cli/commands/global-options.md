@@ -30,6 +30,8 @@ A plain argument (one that does not start with `-`) means:
 | `--solutions` | | Include solutions in exam variants. |
 | `--no-cache` | | `prove`: check the standard library from source instead of reusing a cached result. |
 | `--locked` | | Fail instead of updating `kollyx.lock` when it is out of date. |
+| `--reproducible` | | Deterministic build: enforces `--locked` and fixes `build.*` timestamp (`SOURCE_DATE_EPOCH` or `0`). |
+| `--epoch <sec>` | | Fix `build.*` timestamp to a specific Unix epoch in seconds. |
 | `--require-pqc` | | `install`: reject `.vlypkg` packages without a valid `SLH-DSA-SHA2-128s` signature. |
 | `--no-tofu` | | `install`: disable Trust-On-First-Use; accept only keys already pinned in the trust store. |
 | `--disable-compute` | | Block `compute.run` shell execution (`E0507`) when checking/building untrusted projects (`--no-compute` is an alias). |

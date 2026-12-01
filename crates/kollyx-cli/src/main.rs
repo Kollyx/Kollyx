@@ -30,8 +30,8 @@ use klx_backend::{
 use klx_eval::{ComputeIsolation, EvalContext, Evaluator, PackageKind, SecurityProfile};
 use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
 use klx_resolve::{
-    check_urls_online, collect_plan_urls, fetch_citation_metadata, insert_source_into_klx,
-    resolve_plan, verify_formal_provers, HashAlgorithm, ProverRunStatus,
+    check_urls_online, collect_plan_urls, describe_lockfile_drift, fetch_citation_metadata,
+    insert_source_into_klx, resolve_plan, verify_formal_provers, HashAlgorithm, ProverRunStatus,
 };
 use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
 
@@ -132,6 +132,8 @@ struct CliArgs {
     /// `prove --no-cache`: check the standard library from source.
     no_cache: bool,
     locked: bool,
+    reproducible: bool,
+    build_epoch: Option<i64>,
     update_hashes: bool,
     online: bool,
     fix: bool,
@@ -210,6 +212,8 @@ impl Default for CliArgs {
             solutions: false,
             no_cache: false,
             locked: false,
+            reproducible: false,
+            build_epoch: None,
             update_hashes: false,
             online: true,
             fix: false,
@@ -696,6 +700,26 @@ fn apply_flag(
         "--solutions" => cfg.solutions = true,
         "--no-cache" => cfg.no_cache = true,
         "--locked" => cfg.locked = true,
+        "--reproducible" => {
+            cfg.reproducible = true;
+            cfg.locked = true;
+            if cfg.build_epoch.is_none() {
+                let epoch = env::var("SOURCE_DATE_EPOCH")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
+                cfg.build_epoch = Some(epoch);
+            }
+        }
+        "--epoch" => {
+            let val = args.next().ok_or_else(|| {
+                Diagnostic::error("E0048", "cli", Span::NONE, "missing Unix timestamp after `--epoch`")
+            })?;
+            let ts = val.parse::<i64>().map_err(|_| {
+                Diagnostic::error("E0048", "cli", Span::NONE, format!("invalid `--epoch` timestamp `{}`", val))
+            })?;
+            cfg.build_epoch = Some(ts);
+        }
         "--update-hashes" => cfg.update_hashes = true,
         "--online" => cfg.online = true,
         "--offline" => cfg.online = false,
@@ -834,6 +858,8 @@ fn apply_flag(
                 "--solutions",
                 "--no-cache",
                 "--locked",
+                "--reproducible",
+                "--epoch",
                 "--online",
                 "--offline",
                 "--fix",
@@ -943,6 +969,8 @@ OPTIONS:\n  \
       --registry <URL>    Registry for `publish`, `install`, `login`, `logout`, ... [default: KOLLYX_REGISTRY or Vellyum]\n  \
       --token <TOKEN>     Registry token; default: KOLLYX_TOKEN, then the token saved by `kollyx login`\n  \
       --locked            Verify existing kollyx.lock without modifying it\n  \
+      --reproducible      Deterministic build: enforce `--locked` and fix `build.*` timestamp (`SOURCE_DATE_EPOCH` or 0)\n  \
+      --epoch <UNIX_SEC>  Fix `build.*` timestamp to a specific Unix epoch (seconds)\n  \
       --require-pqc       `install`: reject unsigned `.vlypkg` packages without a valid SLH-DSA signature\n  \
       --no-tofu           `install`: disable Trust-On-First-Use (only accept keys already pinned in trust store)\n  \
       --disable-compute   Block `compute.run` shell execution when checking/building untrusted projects\n  \
@@ -1692,7 +1720,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     eval_ctx.locked = args.locked;
     eval_ctx.offline = false;
     eval_ctx.defines = args.defines.clone();
-    eval_ctx.build_epoch = None;
+    eval_ctx.build_epoch = args.build_epoch;
     if args.disable_compute {
         eval_ctx.disable_compute = true;
     }
@@ -1806,15 +1834,17 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         })?;
         let expected = resolution.lockfile.to_toml();
         if existing.replace("\r\n", "\n") != expected.replace("\r\n", "\n") {
+            let mut diag = Diagnostic::error(
+                "E0308",
+                "kollyx.lock",
+                Span::NONE,
+                "`kollyx.lock` is out of sync with the current project/stdlib under `--locked`",
+            );
+            for diff in describe_lockfile_drift(&existing, &resolution.lockfile) {
+                diag = diag.with_note(diff);
+            }
             return Err((
-                Diagnostic::error(
-                    "E0308",
-                    "kollyx.lock",
-                    Span::NONE,
-                    "`kollyx.lock` is out of sync with `kollyx.klx` under `--locked`",
-                )
-                .with_note("the project specification, scientific sources, or formal proofs changed since `kollyx.lock` was generated")
-                .with_hint("run `kollyx lock` to refresh the lockfile"),
+                diag.with_hint("run `kollyx lock` to refresh `kollyx.lock`"),
                 dsl_source,
             ));
         }

@@ -8,6 +8,20 @@ pub use quantity::Quantity;
 pub use hir::*;
 pub use typed::CompiledTemplate;
 
+/// Computes a deterministic `(version, blake3_hex)` fingerprint of the embedded `klx-proof` stdlib.
+pub fn stdlib_fingerprint() -> (&'static str, String) {
+    let mut entries: Vec<(&str, &str)> = klx_proof::stdlib_sources().to_vec();
+    entries.sort_by_key(|(name, _)| *name);
+    let mut buf = Vec::new();
+    for (name, src) in entries {
+        buf.extend_from_slice(name.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(src.as_bytes());
+        buf.push(0);
+    }
+    (klx_proof::stdlib_version(), blake3::blake3_hex(&buf))
+}
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

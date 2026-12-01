@@ -16,7 +16,7 @@ use crate::{
     syntax::{Decl, Import, NotationRule, parse_file_with_notations, parse_imports},
 };
 
-mod stdlib;
+pub(crate) mod stdlib;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofSource {

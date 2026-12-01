@@ -380,6 +380,8 @@ fn compile_extract(
                     lockfile: klx_resolve::Lockfile {
                         version: 1,
                         compiler: "0.1.0".to_string(),
+                        stdlib_version: "0.1.0".to_string(),
+                        stdlib_blake3: String::new(),
                         dsl_blake3: String::new(),
                         sources: Vec::new(),
                         formal_sets: Vec::new(),

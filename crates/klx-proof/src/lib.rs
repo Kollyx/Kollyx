@@ -44,6 +44,17 @@ pub use file::{
     CheckedFile, FileError, Located, LocatedWarning, ProofSource, ProveOptions, check_file,
     check_file_with, check_file_with_session, proof_cache_dir,
 };
+
+/// Returns all embedded `std:*` module names and sources for lockfile fingerprinting.
+#[cfg(feature = "std")]
+pub fn stdlib_sources() -> &'static [(&'static str, &'static str)] {
+    file::stdlib::all_sources()
+}
+
+/// Returns the crate version of the embedded `klx-proof` standard library.
+pub fn stdlib_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 pub use klx_kernel::snapshot::SnapshotError;
 pub use syntax::{DeclKind, Span};
 
