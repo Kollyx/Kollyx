@@ -876,6 +876,43 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn cli_prove_uses_classes_instances_and_notation() {
+    let tmp = fresh_tmp("klx_cli_classes");
+    let entry = tmp.join("classes.kxp");
+    fs::write(
+        &entry,
+        "import \"std:int_ring\";
+        claim nat_sum: 2 + 3 = 5 { reflexive; }
+        claim int_arith: (2 : Int) * 3 - 7 = -1 { reflexive; }
+        claim int_square(a: Int, b: Int): (a + b) * (a + b) = a * a + (a * b + b * a) + b * b =>
+            CommRing.square_of_sum(a, b);
+        claim generic(A: Type, instance r: CommRing(A), a: A): a * 0 + a = a {
+            rewrite CommRing.mul_zero(a), CommRing.zero_add(a);
+        }
+        structure Point { x: Int; y: Int; }
+        define Point.add(p: Point, q: Point): Point => Point.mk(Point.x(p) + Point.x(q), Point.y(p) + Point.y(q));
+        instance Point.instAdd: Add(Point) => Add.mk(Point, Point.add);
+        claim point_x(p: Point, q: Point): Point.x(p + q) = Point.x(p) + Point.x(q) { reflexive; }
+",
+    )
+    .unwrap();
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "classes.kxp"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for name in ["nat_sum", "int_arith", "int_square", "generic", "point_x", "Int.commRing"] {
+        assert!(
+            stdout.lines().any(|l| l.contains(name) && l.contains("(no axioms)")),
+            "{name}: {stdout}"
+        );
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 /// Accepts `count` HTTP requests on a free local port, answers `200 OK`, and
 /// returns the port and a handle yielding each request's header block.
 fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {

@@ -127,6 +127,11 @@ claim from_conflict(P: Prop, Q: Prop, p: P, notP: Not(P)): Q {
 | `define name(x: A): T => term;` | Define a transparent constant. |
 | `define name: A -> B -> C \| p, q => term \| …;` | Define a function by pattern matching and structural recursion. See [Definitions by equations](#definitions-by-equations). `claim` accepts equations too. |
 | `claim name(x: A): P => proof_term;` | Check an opaque theorem with a proposition as its result. A brace-delimited proof block can also follow the result type. |
+| `structure S(A: Type) { x: A; y: A; }` | Declare a structure: a one-constructor family `S.mk` with a projection per field. See [Structures, classes, and notation](#structures-classes-and-notation). |
+| `class C(A: Type) { op: A -> A -> A; }` | Declare a class: a structure whose projections find their instance by search. |
+| `instance name: C(T) => term;` | Declare an instance that instance search may use. |
+| `(instance x: C(A))` | An instance parameter, inferred by instance search at call sites. |
+| `a + b`, `a * b`, `a - b`, `-a`, `0`, `1`, `2` | Notation for `Add.add`, `Mul.mul`, `Sub.sub`, `Neg.neg`, `Zero.zero`, `One.one`, and `OfNat.ofNat`. |
 | `assume name: T;` | Add an axiom. The verifier reports any declaration that depends on it. |
 | `primitive Quot;` | Load the kernel's quotient type, constructor and eliminators after declaring `Eq`. Import `std:quot` to use them with `Quot.sound` and `funext`. |
 | `(implicit A: Type, x: A)` | Mark inferred and explicit parameters in the same list. |
@@ -203,6 +208,51 @@ fn(m, x) => Nat.rec(m, fn(n, ih_n) => Nat.succ(ih_n), x)
 
 Because the result is built from recursors, a definition by equations computes by ι-reduction, so `reflexive` proves `plus(Nat.two, Nat.one) = Nat.succ(Nat.two)`. Its equations hold definitionally on constructors. Equations on indexed families (such as `Fin(n)` or vectors) may need the motive written by hand when a case changes an index.
 
+## Structures, classes, and notation
+
+**Structures.** `structure` declares a family with one constructor, `S.mk`, whose fields are written as `name: Type;`, and one transparent projection per field. A later field may mention earlier ones, and its projection's type refers to them through their projections. Without `: T`, a structure lives in `Type[max(u, …)]` of its universe parameters, or `Type` without any.
+
+```kxp
+import "std:naturals";
+
+structure Point(A: Type) { x: A; y: A; }
+structure Sized { size: Nat; positive: Nat.Lt(Nat.zero, size); }
+
+define corner: Point(Nat) => Point.mk(Nat, Nat.zero, Nat.one);
+claim corner_y: Point.y(corner) = Nat.one { reflexive; }
+claim sized(s: Sized): Nat.Lt(Nat.zero, Sized.size(s)) => Sized.positive(s);
+```
+
+The constructor takes the structure's parameters explicitly, as other constructors do (`Point.mk(Nat, …)`). The projections take them implicitly: `Point.x(p)`.
+
+**Classes and instances.** `class` declares a structure whose projections take the structure as an `instance` parameter. An `instance` declaration is a definition whose type is a class application. Instance search fills an `instance` parameter as soon as its type is known:
+
+1. by a local hypothesis of that type, innermost first, such as `instance r: CommRing(A)` in the statement;
+2. by a declared instance, latest first, whose conclusion unifies with it. The instance's own `instance` parameters are solved the same way, so `CommRing.toAdd` turns any `CommRing(A)` into `Add(A)`.
+
+```kxp
+import "std:naturals";
+
+class Monoid levels(u)(A: Type[u]) {
+    op: A -> A -> A;
+    unit: A;
+    unit_op: given(a: A) -> op(unit, a) = a;
+}
+
+instance Nat.addMonoid': Monoid(Nat) => Monoid.mk(Nat, add, Nat.zero, zero_add);
+
+claim generic(A: Type, instance m: Monoid(A), a: A): Monoid.op(Monoid.unit, a) = a => Monoid.unit_op(a);
+claim on_nat(n: Nat): Monoid.op(Monoid.unit, n) = n => Monoid.unit_op(n);
+```
+
+`explicit Monoid.op(A, m)` supplies the class argument by hand.
+
+**Notation.** The parser rewrites `a + b` to `Add.add(a, b)`, `a * b` to `Mul.mul(a, b)`, `a - b` to `Sub.sub(a, b)`, `-a` to `Neg.neg(a)`, `0` to `Zero.zero`, `1` to `One.one`, and a numeral `n` to `OfNat.ofNat(n)`, with `n` written in unary as a `Nat`. Precedence, from loosest to tightest: `->`, `=`, `+` and `-`, `*`, unary `-`, application. `+`, `-`, and `*` associate to the left. The classes, their `Nat` instances, and `CommRing` are in [`std:classes`](stdlib/classes.md). `Int` is an instance of `CommRing`, and `Rat` and `Real` have the notation instances.
+
+A numeral whose type nothing determines defaults to `Nat`, as in Lean, so `2 + 3 = 5` is a statement about naturals and `reflexive` proves it. Write `(2 : Int)` for another type. The statement of a declaration is resolved before its body, so the defaults are fixed before proof steps run.
+
+**Errors.** A missing instance reports `no instance of Add(Bool)`. An instance whose type stays unknown at the end of a declaration reports `cannot choose an instance`. An `instance` declaration whose type is not a class application is rejected.
+
 ## What the elaborator infers
 
 - **Implicit arguments.** The elaborator infers `implicit` parameters by pattern unification. It checks inferred terms and uses their types to solve universe constraints, such as the universe of `Eq` in `Eq.refl(n)`.
@@ -227,6 +277,7 @@ An incomplete proof block reports `unsolved goals` and shows the context and tar
 
 - Unification solves higher-order patterns, where metavariables are applied to distinct bound variables. Other arguments may need to be written explicitly.
 - `rewrite` works on the goal. `split` keeps the surrounding context and does not generalize hypotheses that depend on the variable being eliminated.
-- Pattern matching works in definitions by equations, with structural recursion. `match` expressions inside terms, recursion through nested patterns, well-founded recursion by equations, user-defined notation, local definitions, structures, and type classes are outside the current grammar.
+- Pattern matching works in definitions by equations, with structural recursion. `match` expressions inside terms, recursion through nested patterns, and well-founded recursion by equations are outside the current grammar.
+- Structures have no `extends` and no anonymous constructor syntax. Classes have no default fields, instance priorities, or outParams, and notation is fixed to the operators above (no user-defined notation). Local definitions are outside the current grammar.
 - The kernel supports direct and strictly positive function-valued recursive fields. Nested and mutual inductive families remain outside the current grammar.
 - The elaborator infers universe arguments at use sites.

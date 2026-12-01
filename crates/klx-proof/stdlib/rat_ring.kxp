@@ -251,3 +251,13 @@ claim Rat.neg_equiv(implicit a: Rat, implicit b: Rat, h: Rat.Equiv(a, b)): Rat.E
     rewrite Rat.den_neg(a), Rat.den_neg(b), Ring.neg_mul(Int.ring, Rat.num(a), Int.ofNat(Rat.den(b))),
         Ring.neg_mul(Int.ring, Rat.num(b), Int.ofNat(Rat.den(a))), h;
 }
+
+// Notation for the rationals. Rat is not a CommRing with the kernel's equality
+// (inverses hold up to Rat.Equiv), so it gets the notation classes directly.
+instance Rat.instZero: Zero(Rat) => Zero.mk(Rat, Rat.zero);
+instance Rat.instOne: One(Rat) => One.mk(Rat, Rat.one);
+instance Rat.instAdd: Add(Rat) => Add.mk(Rat, Rat.add);
+instance Rat.instMul: Mul(Rat) => Mul.mk(Rat, Rat.mul);
+instance Rat.instNeg: Neg(Rat) => Neg.mk(Rat, Rat.neg);
+instance Rat.instSub: Sub(Rat) => Sub.mk(Rat, Rat.sub);
+instance Rat.instOfNat: OfNat(Rat) => OfNat.mk(Rat, Rat.ofNat);

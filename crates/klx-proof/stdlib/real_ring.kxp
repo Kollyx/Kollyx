@@ -230,3 +230,12 @@ claim Real.cauchy_opposite(a: Real, h: Real.HasCauchyApproximants(a)): Real.HasC
 claim Real.approximants_cauchy(r: Real): Real.HasCauchyApproximants(r) =>
     explicit Real.rec(Real.HasCauchyApproximants, Real.cauchy_rational, fn(sequence, modulus, certificate) => certificate,
         Real.cauchy_sum, Real.cauchy_product, Real.cauchy_opposite, r);
+
+// Notation for Real expressions.
+instance Real.instZero: Zero(Real) => Zero.mk(Real, Real.zero);
+instance Real.instOne: One(Real) => One.mk(Real, Real.one);
+instance Real.instAdd: Add(Real) => Add.mk(Real, Real.add);
+instance Real.instMul: Mul(Real) => Mul.mk(Real, Real.mul);
+instance Real.instNeg: Neg(Real) => Neg.mk(Real, Real.neg);
+instance Real.instSub: Sub(Real) => Sub.mk(Real, Real.sub);
+instance Real.instOfNat: OfNat(Real) => OfNat.mk(Real, fn(n) => Real.ofRat(Rat.ofNat(n)));

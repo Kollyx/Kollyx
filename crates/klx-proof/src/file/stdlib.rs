@@ -42,5 +42,6 @@ embedded_modules!(
     "rat_bounds",
     "rat_value",
     "real_ring",
+    "classes",
     "real_value",
 );

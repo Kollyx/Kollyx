@@ -26,6 +26,15 @@ impl Span {
 pub enum Icit {
     Explicit,
     Implicit,
+    /// `instance x: C(A)`: inferred by instance search.
+    Instance,
+}
+
+impl Icit {
+    /// Whether the argument is inferred rather than written at call sites.
+    pub fn inferred(self) -> bool {
+        !matches!(self, Icit::Explicit)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -222,7 +231,17 @@ pub struct Decl {
     pub constructors: Vec<Constructor>,
     /// Equations of a definition by pattern matching; empty otherwise.
     pub equations: Vec<Equation>,
+    /// For `structure` and `class`: the fields, in order.
+    pub structure: Option<Structure>,
+    /// `instance`: a definition that instance search may use.
+    pub instance: bool,
     pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Structure {
+    pub fields: Vec<Binder>,
+    pub class: bool,
 }
 
 // --- Lexer -------------------------------------------------------------------
@@ -247,6 +266,8 @@ enum Tok {
     Plus,
     Semicolon,
     Bar,
+    Star,
+    Minus,
     Eof,
 }
 
@@ -335,10 +356,12 @@ fn lex(src: &str) -> Result<Vec<Lexed>, ElabError> {
             '+' => (Tok::Plus, 1),
             ';' => (Tok::Semicolon, 1),
             '|' => (Tok::Bar, 1),
+            '*' => (Tok::Star, 1),
             ':' => (Tok::Colon, 1),
             '=' if at(i + 1) == Some('>') => (Tok::FatArrow, 2),
             '=' => (Tok::Eq, 1),
             '-' if at(i + 1) == Some('>') => (Tok::Arrow, 2),
+            '-' => (Tok::Minus, 1),
             '→' => (Tok::Arrow, 1),
             c if c.is_ascii_digit() => {
                 let mut end = i + 1;
@@ -407,6 +430,9 @@ const KEYWORDS: &[&str] = &[
     "claim",
     "assume",
     "primitive",
+    "structure",
+    "class",
+    "instance",
     "levels",
     "implicit",
     "fn",
@@ -565,13 +591,21 @@ impl Parser {
             Tok::Ident(w) if w == "assume" => DeclKind::Axiom,
             Tok::Ident(w) if w == "data" => DeclKind::Inductive,
             Tok::Ident(w) if w == "primitive" => DeclKind::Primitive,
+            Tok::Ident(w) if w == "instance" => DeclKind::Def,
+            Tok::Ident(w) if w == "structure" || w == "class" => {
+                let class = w == "class";
+                self.bump();
+                return self.structure(start, class);
+            }
             _ => {
                 return Err(ElabError::new(
                     start,
-                    "expected a declaration (`data`, `define`, `claim`, `assume`, or `primitive`)",
+                    "expected a declaration (`data`, `structure`, `class`, `define`, `instance`, `claim`, \
+                     `assume`, or `primitive`)",
                 ));
             }
         };
+        let kind_is_instance = matches!(self.peek(), Tok::Ident(w) if w == "instance");
         self.bump();
         let (name, _) = self.ident("a declaration name")?;
         if kind == DeclKind::Primitive {
@@ -585,6 +619,8 @@ impl Parser {
                 body: None,
                 constructors: Vec::new(),
                 equations: Vec::new(),
+                structure: None,
+                instance: false,
                 span: start.to(self.prev_span()),
             });
         }
@@ -649,6 +685,8 @@ impl Parser {
                     body: None,
                     constructors: Vec::new(),
                     equations,
+                    structure: None,
+                    instance: kind_is_instance,
                     span: start.to(self.prev_span()),
                 });
             }
@@ -668,7 +706,87 @@ impl Parser {
             body,
             constructors,
             equations: Vec::new(),
+            structure: None,
+            instance: kind_is_instance,
             span: start.to(self.prev_span()),
+        })
+    }
+
+    /// `structure S levels(u)(params): Type { field: T; … }`, or the same with
+    /// `class`. It declares `data S(params) { mk(fields): S(params); }`; the
+    /// elaborator then adds one projection per field.
+    fn structure(&mut self, start: Span, class: bool) -> Result<Decl, ElabError> {
+        let (name, _) = self.ident("a structure name")?;
+        let universe_params = if self.keyword("levels") {
+            self.expect(Tok::LParen, "`(` after `levels`")?;
+            self.list(Tok::RParen, "`,` or `)` after a universe parameter", |p| {
+                p.ident("a universe parameter").map(|(name, _)| name)
+            })?
+        } else {
+            Vec::new()
+        };
+        let binders = self.optional_parameters()?;
+        // Without `: T`, a structure lives in `Type[max(levels…)]`, which holds
+        // fields from every universe it is parameterized by.
+        let ty = if self.eat(&Tok::Colon) {
+            self.expr()?
+        } else {
+            let span = self.span();
+            let level = universe_params
+                .iter()
+                .map(|u| LevelExpr::Param(u.clone(), span))
+                .reduce(|a, b| LevelExpr::Max(Box::new(a), Box::new(b)));
+            match level {
+                Some(level) => Expr::Sort(LevelExpr::Succ(Box::new(level), 1), span),
+                None => Expr::Sort(LevelExpr::Num(1), span),
+            }
+        };
+        self.expect(Tok::LBrace, "`{` and the fields")?;
+        let mut fields = Vec::new();
+        while !self.eat(&Tok::RBrace) {
+            let (field, field_span) = self.ident("a field name")?;
+            self.expect(Tok::Colon, "`:` and the field's type")?;
+            let field_ty = self.expr()?;
+            self.expect(Tok::Semicolon, "`;` after the field")?;
+            fields.push(Binder {
+                name: field,
+                icit: Icit::Explicit,
+                ty: Some(field_ty),
+                span: field_span,
+            });
+        }
+        let span = start.to(self.prev_span());
+        let params: Vec<Expr> = binders
+            .iter()
+            .filter(|b| b.icit == Icit::Explicit)
+            .map(|b| Expr::Var(b.name.clone(), span))
+            .collect();
+        let result = if params.is_empty() {
+            Expr::Var(name.clone(), span)
+        } else {
+            Expr::App(Box::new(Expr::Var(name.clone(), span)), params, span)
+        };
+        let ctor_ty = if fields.is_empty() {
+            result
+        } else {
+            Expr::Pi(fields.clone(), Box::new(result), span)
+        };
+        Ok(Decl {
+            kind: DeclKind::Inductive,
+            name: name.clone(),
+            universe_params,
+            binders,
+            ty,
+            body: None,
+            constructors: alloc::vec![Constructor {
+                name: format!("{name}.mk"),
+                ty: ctor_ty,
+                span,
+            }],
+            equations: Vec::new(),
+            structure: Some(Structure { fields, class }),
+            instance: false,
+            span,
         })
     }
 
@@ -727,6 +845,8 @@ impl Parser {
             let start = p.span();
             let icit = if p.keyword("implicit") {
                 Icit::Implicit
+            } else if p.keyword("instance") {
+                Icit::Instance
             } else {
                 Icit::Explicit
             };
@@ -791,13 +911,54 @@ impl Parser {
     }
 
     fn equality(&mut self) -> Result<Expr, ElabError> {
-        let left = self.application()?;
+        let left = self.sum()?;
         if !self.eat(&Tok::Eq) {
             return Ok(left);
         }
-        let right = self.application()?;
+        let right = self.sum()?;
         let span = left.span().to(right.span());
         Ok(Expr::Eq(Box::new(left), Box::new(right), span))
+    }
+
+    /// `a + b` is `Add.add(a, b)` and `a - b` is `Sub.sub(a, b)` (left-associative).
+    fn sum(&mut self) -> Result<Expr, ElabError> {
+        let mut left = self.product()?;
+        loop {
+            let op = match self.peek() {
+                Tok::Plus => "Add.add",
+                Tok::Minus => "Sub.sub",
+                _ => return Ok(left),
+            };
+            let op_span = self.bump();
+            let right = self.product()?;
+            left = binary(op, op_span, left, right);
+        }
+    }
+
+    /// `a * b` is `Mul.mul(a, b)` (left-associative).
+    fn product(&mut self) -> Result<Expr, ElabError> {
+        let mut left = self.unary()?;
+        while self.peek() == &Tok::Star {
+            let op_span = self.bump();
+            let right = self.unary()?;
+            left = binary("Mul.mul", op_span, left, right);
+        }
+        Ok(left)
+    }
+
+    /// `-a` is `Neg.neg(a)`.
+    fn unary(&mut self) -> Result<Expr, ElabError> {
+        if self.peek() == &Tok::Minus {
+            let start = self.bump();
+            let operand = self.unary()?;
+            let span = start.to(operand.span());
+            return Ok(Expr::App(
+                Box::new(Expr::Var("Neg.neg".into(), start)),
+                alloc::vec![operand],
+                span,
+            ));
+        }
+        self.application()
     }
 
     fn application(&mut self) -> Result<Expr, ElabError> {
@@ -879,6 +1040,10 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "`)` after the expression")?;
                 Ok(inner)
+            }
+            Tok::Num(n) => {
+                self.bump();
+                Ok(numeral(n, start))
             }
             _ => Err(ElabError::new(start, "expected an expression")),
         }
@@ -1128,5 +1293,26 @@ impl Parser {
             });
         }
         Ok(cases)
+    }
+}
+
+fn binary(op: &str, op_span: Span, left: Expr, right: Expr) -> Expr {
+    let span = left.span().to(right.span());
+    Expr::App(Box::new(Expr::Var(op.into(), op_span)), alloc::vec![left, right], span)
+}
+
+/// `0` is `Zero.zero`, `1` is `One.one`, and `n` is `OfNat.ofNat(n)` with `n`
+/// written in unary as a `Nat`.
+fn numeral(n: u32, span: Span) -> Expr {
+    match n {
+        0 => Expr::Var("Zero.zero".into(), span),
+        1 => Expr::Var("One.one".into(), span),
+        _ => {
+            let mut nat = Expr::Var("Nat.zero".into(), span);
+            for _ in 0..n {
+                nat = Expr::App(Box::new(Expr::Var("Nat.succ".into(), span)), alloc::vec![nat], span);
+            }
+            Expr::App(Box::new(Expr::Var("OfNat.ofNat".into(), span)), alloc::vec![nat], span)
+        }
     }
 }

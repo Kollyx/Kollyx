@@ -167,6 +167,12 @@ pub struct Elab {
     recording_assignments: bool,
     /// Universe parameter names of the declaration being elaborated.
     pub universe_names: Vec<String>,
+    /// Families declared with `class`.
+    pub classes: alloc::collections::BTreeSet<String>,
+    /// Definitions declared with `instance`, in declaration order.
+    pub instances: Vec<String>,
+    /// Instance arguments waiting for instance search.
+    pub(crate) pending_instances: Vec<crate::instances::Pending>,
 }
 
 impl Default for Elab {
@@ -185,6 +191,9 @@ impl Elab {
             assignments: Vec::new(),
             recording_assignments: false,
             universe_names: Vec::new(),
+            classes: alloc::collections::BTreeSet::new(),
+            instances: Vec::new(),
+            pending_instances: Vec::new(),
         }
     }
 
@@ -200,8 +209,10 @@ impl Elab {
             self.level_metas.len(),
             self.assignments.len(),
         );
+        let pending = self.pending_instances.len();
         let result = run(self);
         if result.is_err() {
+            self.pending_instances.truncate(pending);
             for assignment in self.assignments.drain(start..).rev() {
                 match assignment {
                     Assignment::Term(id) => self.metas[id].solution = None,
@@ -1071,10 +1082,10 @@ fn show_prec(names: &mut Vec<String>, t: &Tm, prec: u8) -> String {
             {
                 format!("{domain} -> {body}")
             } else {
-                let prefix = if *icit == Icit::Implicit {
-                    "implicit "
-                } else {
-                    ""
+                let prefix = match icit {
+                    Icit::Implicit => "implicit ",
+                    Icit::Instance => "instance ",
+                    Icit::Explicit => "",
                 };
                 format!("given({prefix}{name}: {domain}) -> {body}")
             };

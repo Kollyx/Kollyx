@@ -39,6 +39,7 @@ all ─┬─ core ─┬─ logic ── eq
      ├─ algebra ─┬─ logic
      │           └─ naturals
      ├─ groups ── algebra
+     ├─ classes ── groups
      ├─ sets ─┬─ logic
      │        └─ collections
      ├─ real ─┬─ logic
@@ -73,7 +74,8 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:wellfounded` | [wellfounded.md](wellfounded.md) | Accessibility and well-founded induction and recursion. |
 | `std:algebra`     | [algebra.md](algebra.md)         | Monoids, groups, rings, fields, and modules.                                                   |
 | `std:groups`      | [groups.md](groups.md)           | Group and ring theory, semirings, and homomorphisms.                                           |
-| `std:int_ring` | [integers.md](integers.md) | Integer ring laws. |
+| `std:classes`     | [classes.md](classes.md)         | Notation classes (`+`, `*`, `-`, `0`, `1`, numerals), `Nat` instances, and `CommRing`.          |
+| `std:int_ring` | [integers.md](integers.md) | Integer ring laws, and the instance `Int.commRing`. |
 | `std:rat_ring` | [rationals.md](rationals.md) | Ring laws and congruence for rational fractions. |
 | `std:rat_value` | [Rational values](rationals.md#rational-values) | Quotient ring of rational fractions. |
 | `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds. |

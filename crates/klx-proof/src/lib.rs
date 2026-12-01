@@ -27,6 +27,7 @@ extern crate std;
 mod elab;
 mod engine;
 mod equations;
+mod instances;
 #[cfg(feature = "std")]
 mod file;
 pub mod syntax;

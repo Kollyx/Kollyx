@@ -97,7 +97,7 @@ fn reports_missing_delimiters_and_legacy_declarations() {
         ),
         (
             "theorem bad : Prop := by rfl",
-            "expected a declaration (`data`, `define`, `claim`, `assume`, or `primitive`)",
+            "expected a declaration (`data`, `structure`, `class`, `define`, `instance`, `claim`, `assume`, or `primitive`)",
         ),
         (
             "primitive Quot",

@@ -2,6 +2,7 @@
 //! eliminator elaboration for recursors, and declarations sent to the kernel.
 
 use alloc::{
+    boxed::Box,
     format,
     rc::Rc,
     string::{String, ToString},
@@ -17,6 +18,7 @@ use crate::{
 };
 
 /// Names, types and values of the variables in scope (by de Bruijn level).
+#[derive(Clone)]
 pub(crate) struct Ctx {
     pub(crate) names: Vec<String>,
     pub(crate) types: Vec<V>,
@@ -164,7 +166,7 @@ impl Elab {
         match (e, &*forced) {
             (Expr::Lam(binders, body, span), Val::Pi(pi_name, icit, domain, clo)) => {
                 let binder = &binders[0];
-                if binder.icit == Icit::Explicit && *icit == Icit::Implicit {
+                if binder.icit == Icit::Explicit && icit.inferred() {
                     return self.implicit_lambda(ctx, e, pi_name, domain, clo_inst(self, clo, ctx));
                 }
                 if let Some(ty) = &binder.ty {
@@ -189,7 +191,7 @@ impl Elab {
                     Rc::new(body_tm?),
                 ))
             }
-            (_, Val::Pi(pi_name, Icit::Implicit, domain, clo)) if !matches!(e, Expr::Hole(_)) => {
+            (_, Val::Pi(pi_name, icit, domain, clo)) if icit.inferred() && !matches!(e, Expr::Hole(_)) => {
                 let body_ty = clo_inst(self, clo, ctx);
                 self.implicit_lambda(ctx, e, pi_name, domain, body_ty)
             }
@@ -205,8 +207,9 @@ impl Elab {
             }
             _ => {
                 let (t, ty) = self.infer(ctx, e)?;
-                let (t, ty) = self.insert_implicits(ctx, t, ty);
+                let (t, ty) = self.insert_implicits(ctx, t, ty, e.span());
                 self.unify_at(ctx, e.span(), &ty, expected)?;
+                self.resolve_instances(false)?;
                 Ok(t)
             }
         }
@@ -233,13 +236,17 @@ impl Elab {
         ))
     }
 
-    pub(crate) fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V) -> (Tm, V) {
+    pub(crate) fn insert_implicits(&mut self, ctx: &Ctx, mut t: Tm, mut ty: V, span: Span) -> (Tm, V) {
         loop {
             let forced = self.whnf(&ty);
-            let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
+            let Val::Pi(_, icit, domain, clo) = &*forced else {
                 return (t, ty);
             };
-            let meta = self.fresh_meta(&ctx.names, &ctx.types, domain);
+            let meta = match icit {
+                Icit::Explicit => return (t, ty),
+                Icit::Implicit => self.fresh_meta(&ctx.names, &ctx.types, domain),
+                Icit::Instance => self.instance_meta(ctx, domain, span),
+            };
             let value = self.eval_in(ctx, &meta);
             t = Tm::App(Rc::new(t), Rc::new(meta));
             ty = self.inst(clo, value);
@@ -384,6 +391,19 @@ impl Elab {
         span: Span,
         expected: Option<&V>,
     ) -> Result<(Tm, V), ElabError> {
+        let result = self.elab_app_args(ctx, head, args, span, expected)?;
+        self.resolve_instances(false)?;
+        Ok(result)
+    }
+
+    fn elab_app_args(
+        &mut self,
+        ctx: &mut Ctx,
+        head: &Expr,
+        args: &[Expr],
+        span: Span,
+        expected: Option<&V>,
+    ) -> Result<(Tm, V), ElabError> {
         if let (Expr::Var(name, _), Some(expected)) = (head, expected)
             && ctx.lookup(name).is_none()
             && self.sigs.get(name).is_some_and(|s| s.recursor.is_some())
@@ -421,8 +441,12 @@ impl Elab {
             loop {
                 let forced = self.whnf(&fty);
                 match &*forced {
-                    Val::Pi(_, Icit::Implicit, domain, clo) if !explicit => {
-                        let meta = self.fresh_meta(&ctx.names, &ctx.types, domain);
+                    Val::Pi(_, icit, domain, clo) if icit.inferred() && !explicit => {
+                        let meta = if *icit == Icit::Instance {
+                            self.instance_meta(ctx, domain, span)
+                        } else {
+                            self.fresh_meta(&ctx.names, &ctx.types, domain)
+                        };
                         let value = self.eval_in(ctx, &meta);
                         f = Tm::App(Rc::new(f), Rc::new(meta));
                         fty = self.inst(clo, value);
@@ -448,11 +472,11 @@ impl Elab {
             }
         }
         let keeps_implicits =
-            expected.is_some_and(|e| matches!(&*self.whnf(e), Val::Pi(_, Icit::Implicit, ..)));
+            expected.is_some_and(|e| matches!(&*self.whnf(e), Val::Pi(_, icit, ..) if icit.inferred()));
         let (f, fty) = if keeps_implicits {
             (f, fty)
         } else {
-            self.insert_implicits(ctx, f, fty)
+            self.insert_implicits(ctx, f, fty, span)
         };
         if let Some(expected) = expected {
             self.unify_at(ctx, span, &fty, expected)?;
@@ -479,8 +503,10 @@ impl Elab {
         args: &[Expr],
         expected: &V,
     ) -> Option<Result<(Tm, V), ElabError>> {
-        let keeps_implicits = matches!(&*self.whnf(expected), Val::Pi(_, Icit::Implicit, ..));
+        let keeps_implicits = matches!(&*self.whnf(expected), Val::Pi(_, icit, ..) if icit.inferred());
         let depth = ctx.depth();
+        let outer = ctx.clone();
+        let span = args.first().map_or(Span::default(), |a| a.span());
         let names = ctx.names.clone();
         let types = ctx.types.clone();
         let env = ctx.env.clone();
@@ -492,8 +518,12 @@ impl Elab {
                     loop {
                         let forced = this.whnf(&fty);
                         match &*forced {
-                            Val::Pi(_, Icit::Implicit, domain, clo) => {
-                                let meta = this.fresh_meta(&names, &types, domain);
+                            Val::Pi(_, icit, domain, clo) if icit.inferred() => {
+                                let meta = if *icit == Icit::Instance {
+                                    this.instance_meta(&outer, domain, span)
+                                } else {
+                                    this.fresh_meta(&names, &types, domain)
+                                };
                                 let value = this.eval(&env, &None, &meta);
                                 f = Tm::App(Rc::new(f), Rc::new(meta));
                                 fty = this.inst(clo, value);
@@ -513,10 +543,14 @@ impl Elab {
                 if !keeps_implicits {
                     loop {
                         let forced = this.whnf(&fty);
-                        let Val::Pi(_, Icit::Implicit, domain, clo) = &*forced else {
+                        let Val::Pi(_, icit, domain, clo) = &*forced else {
                             break;
                         };
-                        let meta = this.fresh_meta(&names, &types, domain);
+                        let meta = match icit {
+                            Icit::Explicit => break,
+                            Icit::Implicit => this.fresh_meta(&names, &types, domain),
+                            Icit::Instance => this.instance_meta(&outer, domain, span),
+                        };
                         let value = this.eval(&env, &None, &meta);
                         f = Tm::App(Rc::new(f), Rc::new(meta));
                         fty = this.inst(clo, value);
@@ -710,6 +744,7 @@ impl Elab {
         self.universe_names = d.universe_params.clone();
         self.metas.clear();
         self.level_metas.clear();
+        self.pending_instances.clear();
         if self.sigs.contains_key(&d.name) {
             return Err(ElabError::new(
                 d.span,
@@ -717,7 +752,15 @@ impl Elab {
             ));
         }
         if d.kind == DeclKind::Inductive {
-            return self.declare_inductive(d);
+            let mut checked = self.declare_inductive(d)?;
+            if let Some(structure) = &d.structure {
+                if structure.class {
+                    self.classes.insert(d.name.clone());
+                }
+                let projections = self.declare_projections(d, structure)?;
+                checked.declared.extend(projections);
+            }
+            return Ok(checked);
         }
         if d.kind == DeclKind::Primitive {
             return self.declare_primitive(d);
@@ -726,6 +769,8 @@ impl Elab {
         let mut ctx = Ctx::new();
         let telescope = self.binders(&mut ctx, &d.binders)?;
         let (ret, _) = self.check_type(&mut ctx, &d.ty)?;
+        // The statement is complete before the body: numerals default to Nat here.
+        self.resolve_instances(true)?;
         let compiled = if d.equations.is_empty() {
             None
         } else {
@@ -738,6 +783,7 @@ impl Elab {
             }
             None => None,
         };
+        self.resolve_instances(true)?;
         let ty = self.zonked(&pis(&telescope, ret), d.ty.span(), "the statement")?;
         let body = match body {
             Some((b, span)) => Some(self.zonked(&lams(&telescope, b), span, "the proof")?),
@@ -777,7 +823,98 @@ impl Elab {
                 constructor: None,
             },
         );
+        if d.instance {
+            let ty = self.sigs[&d.name].ty.clone();
+            let head = instance_head(&ty);
+            if !head.as_ref().is_some_and(|h| self.classes.contains(h)) {
+                self.sigs.remove(&d.name);
+                return Err(ElabError::new(
+                    d.ty.span(),
+                    "an instance must have a class type, such as `Add(Nat)`; declare the class with `class`",
+                ));
+            }
+            self.instances.push(d.name.clone());
+        }
         Ok(self.checked(d, alloc::vec![d.name.clone()]))
+    }
+
+    /// One transparent projection per field of a structure:
+    /// `define S.f(implicit params, self: S(params)): T => S.rec(fn(fields) => f, self);`
+    /// Later field types refer to earlier fields through their projections. For
+    /// a class, `self` is an `instance` argument.
+    fn declare_projections(&mut self, d: &Decl, structure: &crate::syntax::Structure) -> Result<Vec<String>, ElabError> {
+        let span = d.span;
+        let taken = |n: &str| d.binders.iter().any(|b| b.name == n) || structure.fields.iter().any(|f| f.name == n);
+        let self_name = if taken("self") { "self_".to_string() } else { "self".to_string() };
+        let mut params: Vec<Binder> = d.binders.clone();
+        for p in &mut params {
+            if p.icit == Icit::Explicit {
+                p.icit = Icit::Implicit;
+            }
+        }
+        let explicit_params: Vec<Expr> = d
+            .binders
+            .iter()
+            .filter(|b| b.icit == Icit::Explicit)
+            .map(|b| Expr::Var(b.name.clone(), span))
+            .collect();
+        let self_ty = if explicit_params.is_empty() {
+            Expr::Var(d.name.clone(), span)
+        } else {
+            Expr::App(Box::new(Expr::Var(d.name.clone(), span)), explicit_params, span)
+        };
+        let all_params: Vec<Expr> = d.binders.iter().map(|b| Expr::Var(b.name.clone(), span)).collect();
+        let mut declared = Vec::new();
+        let mut earlier: Vec<String> = Vec::new();
+        for (i, field) in structure.fields.iter().enumerate() {
+            let projection = |name: &str| {
+                let mut args = all_params.clone();
+                args.push(Expr::Var(self_name.clone(), span));
+                Expr::App(Box::new(Expr::Explicit(format!("{}.{name}", d.name), span)), args, span)
+            };
+            let field_ty = field.ty.clone().expect("structure fields have types");
+            let ty = crate::equations::map(&field_ty, &mut Vec::new(), &mut |e, bound| match e {
+                Expr::Var(n, _) if !bound.contains(n) && earlier.contains(n) => Some(projection(n)),
+                _ => None,
+            });
+            let mut binders = params.clone();
+            binders.push(Binder {
+                name: self_name.clone(),
+                icit: if structure.class { Icit::Instance } else { Icit::Explicit },
+                ty: Some(self_ty.clone()),
+                span,
+            });
+            let fields: Vec<Binder> = structure
+                .fields
+                .iter()
+                .map(|f| Binder { name: f.name.clone(), icit: Icit::Explicit, ty: None, span })
+                .collect();
+            let body = Expr::App(
+                Box::new(Expr::Var(format!("{}.rec", d.name), span)),
+                alloc::vec![
+                    Expr::Lam(fields, Box::new(Expr::Var(structure.fields[i].name.clone(), span)), span),
+                    Expr::Var(self_name.clone(), span),
+                ],
+                span,
+            );
+            let projection_decl = Decl {
+                kind: DeclKind::Def,
+                name: format!("{}.{}", d.name, field.name),
+                universe_params: d.universe_params.clone(),
+                binders,
+                ty,
+                body: Some(body),
+                constructors: Vec::new(),
+                equations: Vec::new(),
+                structure: None,
+                instance: false,
+                span: field.span,
+            };
+            let checked = self.declare(&projection_decl)?;
+            declared.extend(checked.declared);
+            earlier.push(field.name.clone());
+        }
+        Ok(declared)
     }
 
     fn checked(&self, d: &Decl, declared: Vec<String>) -> Checked {
@@ -993,4 +1130,14 @@ fn mark_binders(t: &Tm, names: &[String], icit: &dyn Fn(usize) -> Icit) -> Tm {
         }
     }
     go(t, names, icit, 0)
+}
+
+/// The constant at the head of a declaration's conclusion, under its binders.
+fn instance_head(ty: &Tm) -> Option<String> {
+    match ty {
+        Tm::Pi(_, _, _, body) => instance_head(body),
+        Tm::App(f, _) => instance_head(f),
+        Tm::Const(name, _) => Some(name.clone()),
+        _ => None,
+    }
 }

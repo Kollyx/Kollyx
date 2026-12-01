@@ -109,7 +109,7 @@ impl Elab {
                     ),
                 ));
             };
-            if *icit == Icit::Implicit {
+            if icit.inferred() {
                 return Err(ElabError::new(
                     d.ty.span(),
                     "equations match explicit arguments; move implicit parameters before `:`",
@@ -755,7 +755,7 @@ fn rename(body: &Expr, map_names: &BTreeMap<String, String>) -> Expr {
     })
 }
 
-type Callback<'c> = dyn FnMut(&Expr, &[String]) -> Option<Expr> + 'c;
+pub(crate) type Callback<'c> = dyn FnMut(&Expr, &[String]) -> Option<Expr> + 'c;
 
 fn visit(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) {
     let _ = map(e, bound, f);
@@ -763,7 +763,7 @@ fn visit(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) {
 
 /// Rebuilds `e`, replacing every subterm for which `f` returns `Some`.
 /// `bound` holds the names bound around the subterm (λ, Π, and proof-step names).
-fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Expr {
+pub(crate) fn map(e: &Expr, bound: &mut Vec<String>, f: &mut Callback<'_>) -> Expr {
     if let Some(replaced) = f(e, bound) {
         return replaced;
     }

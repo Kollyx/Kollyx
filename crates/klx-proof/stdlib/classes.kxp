@@ -1,0 +1,90 @@
+import "std:groups";
+
+// Notation classes. The parser turns `a + b` into `Add.add(a, b)`, `a * b` into
+// `Mul.mul(a, b)`, `a - b` into `Sub.sub(a, b)`, `-a` into `Neg.neg(a)`, `0` into
+// `Zero.zero`, `1` into `One.one`, and any other numeral `n` into `OfNat.ofNat(n)`.
+class Zero levels(u)(A: Type[u]) { zero: A; }
+class One levels(u)(A: Type[u]) { one: A; }
+class Add levels(u)(A: Type[u]) { add: A -> A -> A; }
+class Mul levels(u)(A: Type[u]) { mul: A -> A -> A; }
+class Neg levels(u)(A: Type[u]) { neg: A -> A; }
+class Sub levels(u)(A: Type[u]) { sub: A -> A -> A; }
+class OfNat levels(u)(A: Type[u]) { ofNat: Nat -> A; }
+
+// The natural numbers. Numerals are their own unary value: `3` is `Nat.succ(Nat.succ(Nat.succ(Nat.zero)))`.
+instance Nat.instZero: Zero(Nat) => Zero.mk(Nat, Nat.zero);
+instance Nat.instOne: One(Nat) => One.mk(Nat, Nat.one);
+instance Nat.instAdd: Add(Nat) => Add.mk(Nat, add);
+instance Nat.instMul: Mul(Nat) => Mul.mk(Nat, Nat.mul);
+instance Nat.instSub: Sub(Nat) => Sub.mk(Nat, Nat.sub);
+instance Nat.instOfNat: OfNat(Nat) => OfNat.mk(Nat, fn(n) => n);
+
+// Commutative rings, bundling the operations with the `Ring` laws of std:algebra.
+class CommRing levels(u)(A: Type[u]) {
+    add: A -> A -> A;
+    mul: A -> A -> A;
+    zero: A;
+    one: A;
+    neg: A -> A;
+    ring: Ring(A, add, mul, zero, one, neg);
+    mul_comm: given(a: A, b: A) -> mul(a, b) = mul(b, a);
+}
+
+instance CommRing.toAdd levels(u)(implicit A: Type[u], instance r: CommRing(A)): Add(A) => Add.mk(A, CommRing.add);
+instance CommRing.toMul levels(u)(implicit A: Type[u], instance r: CommRing(A)): Mul(A) => Mul.mk(A, CommRing.mul);
+instance CommRing.toZero levels(u)(implicit A: Type[u], instance r: CommRing(A)): Zero(A) => Zero.mk(A, CommRing.zero);
+instance CommRing.toOne levels(u)(implicit A: Type[u], instance r: CommRing(A)): One(A) => One.mk(A, CommRing.one);
+instance CommRing.toNeg levels(u)(implicit A: Type[u], instance r: CommRing(A)): Neg(A) => Neg.mk(A, CommRing.neg);
+instance CommRing.toSub levels(u)(implicit A: Type[u], instance r: CommRing(A)): Sub(A) =>
+    Sub.mk(A, fn(a, b) => CommRing.add(a, CommRing.neg(b)));
+// `n` is `1 + 1 + … + 1` in any commutative ring.
+instance CommRing.toOfNat levels(u)(implicit A: Type[u], instance r: CommRing(A)): OfNat(A) =>
+    OfNat.mk(A, fn(n) => Nat.rec(CommRing.zero, fn(k, ih) => CommRing.add(ih, CommRing.one), n));
+
+// The laws, with notation. Each holds for every instance of CommRing.
+claim CommRing.add_assoc levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    (a + b) + c = a + (b + c) => Monoid.assoc(Group.monoid(Ring.additive(CommRing.ring)), a, b, c);
+claim CommRing.add_comm levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a + b = b + a =>
+    Ring.add_comm(CommRing.ring, a, b);
+claim CommRing.zero_add levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 0 + a = a =>
+    Monoid.one_op(Group.monoid(Ring.additive(CommRing.ring)), a);
+claim CommRing.add_zero levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a + 0 = a =>
+    Monoid.op_one(Group.monoid(Ring.additive(CommRing.ring)), a);
+claim CommRing.neg_add_cancel levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): -a + a = 0 =>
+    Group.inv_op_self(Ring.additive(CommRing.ring), a);
+claim CommRing.sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a - a = 0 =>
+    Group.op_inv_self(Ring.additive(CommRing.ring), a);
+claim CommRing.neg_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): -(-a) = a =>
+    Group.inv_inv(Ring.additive(CommRing.ring), a);
+claim CommRing.add_left_cancel levels(u)(implicit A: Type[u], instance r: CommRing(A), implicit a: A, implicit b: A,
+    implicit c: A, h: a + b = a + c): b = c => Group.op_left_cancel(Ring.additive(CommRing.ring), h);
+
+claim CommRing.mul_assoc levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    (a * b) * c = a * (b * c) => Monoid.assoc(Ring.multiplicative(CommRing.ring), a, b, c);
+claim CommRing.mul_comm' levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a * b = b * a =>
+    CommRing.mul_comm(a, b);
+claim CommRing.one_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 1 * a = a =>
+    Monoid.one_op(Ring.multiplicative(CommRing.ring), a);
+claim CommRing.mul_one levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a * 1 = a =>
+    Monoid.op_one(Ring.multiplicative(CommRing.ring), a);
+claim CommRing.left_distrib levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    a * (b + c) = a * b + a * c => Ring.left_distrib(CommRing.ring, a, b, c);
+claim CommRing.right_distrib levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A, c: A):
+    (a + b) * c = a * c + b * c => Ring.right_distrib(CommRing.ring, a, b, c);
+claim CommRing.mul_zero levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a * 0 = 0 =>
+    Ring.mul_zero(CommRing.ring, a);
+claim CommRing.zero_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): 0 * a = 0 =>
+    Ring.zero_mul(CommRing.ring, a);
+claim CommRing.neg_mul levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): -a * b = -(a * b) =>
+    Ring.neg_mul(CommRing.ring, a, b);
+claim CommRing.mul_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): a * -b = -(a * b) =>
+    Ring.mul_neg(CommRing.ring, a, b);
+claim CommRing.neg_mul_neg levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A): -a * -b = a * b =>
+    Ring.neg_mul_neg(CommRing.ring, a, b);
+
+// A derived identity, proved once for every commutative ring.
+claim CommRing.square_of_sum levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A, b: A):
+    (a + b) * (a + b) = a * a + (a * b + b * a) + b * b {
+    rewrite CommRing.right_distrib(a, b, a + b), CommRing.left_distrib(a, a, b), CommRing.left_distrib(b, a, b),
+        reverse CommRing.add_assoc(a * a + a * b, b * a, b * b), CommRing.add_assoc(a * a, a * b, b * a);
+}

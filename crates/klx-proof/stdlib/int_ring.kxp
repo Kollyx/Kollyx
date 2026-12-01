@@ -1,6 +1,7 @@
 import "std:integers";
 import "std:order";
 import "std:groups";
+import "std:classes";
 
 // The integers form a commutative ring. Every integer is written as a difference
 // `Int.difference(Int.pos(z), Int.negPart(z))`, `Int.difference` respects
@@ -258,3 +259,8 @@ claim Int.mulMonoid: Monoid(Int, Int.mul, Int.one) =>
 claim Int.ring: Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg) =>
     Ring.laws(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg, Int.addGroup, Int.add_comm, Int.mulMonoid,
         Int.left_distrib, Int.right_distrib);
+
+// Int is an instance of CommRing, so `+`, `*`, `-`, `0`, `1` and numerals work on
+// integers and every CommRing lemma applies to them.
+instance Int.commRing: CommRing(Int) =>
+    CommRing.mk(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg, Int.ring, Int.mul_comm);
