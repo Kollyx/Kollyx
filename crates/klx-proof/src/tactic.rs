@@ -86,6 +86,8 @@ impl Elab {
                 Tactic::Rfl(_) => self.reflexivity(&ctx, id, &target, span),
                 Tactic::Recall(_) => self.recall(&ctx, id, &target, span),
                 Tactic::Construct(_) => self.construct(&ctx, id, &target, span),
+                Tactic::Left(_) => self.choose_constructor(&ctx, id, &target, 0, "left", span),
+                Tactic::Right(_) => self.choose_constructor(&ctx, id, &target, 1, "right", span),
                 Tactic::Reshape(ty, _) => self.check_type(&mut ctx, ty).and_then(|(term, _)| {
                     let reshaped = self.eval_in(&ctx, &term);
                     self.unify_at(&ctx, ty.span(), &reshaped, &target)?;
@@ -309,6 +311,44 @@ impl Elab {
             span,
             "`construct` found no constructor matching the goal",
         ))
+    }
+
+    fn choose_constructor(
+        &mut self,
+        ctx: &Ctx,
+        id: usize,
+        target: &V,
+        ctor_index: usize,
+        tactic_name: &str,
+        span: Span,
+    ) -> Result<(), ElabError> {
+        let forced = self.whnf(target);
+        let (family, view) = match &*forced {
+            Val::Rigid(Head::Const(family, _), _) => (
+                family.clone(),
+                self.kernel.inductive_view(family),
+            ),
+            _ => (String::new(), None),
+        };
+        let view = view.ok_or_else(|| {
+            ElabError::new(
+                span,
+                format!("`{tactic_name}` expected a two-constructor inductive goal"),
+            )
+        })?;
+        if view.constructors.len() != 2 {
+            return Err(ElabError::new(
+                span,
+                format!(
+                    "`{tactic_name}` expected a two-constructor inductive goal (such as `Or`), found `{family}` with {} constructor(s)",
+                    view.constructors.len()
+                ),
+            ));
+        }
+        let ctor = &view.constructors[ctor_index];
+        let (term, ty) = self.infer_name(&Ctx::new(), &ctor.name, span)?;
+        let proof = self.apply_to_goal(ctx, term, ty, target, span)?;
+        self.assign_goal(ctx, id, &proof, span)
     }
 
     fn intermediate(

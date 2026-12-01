@@ -108,10 +108,14 @@ pub enum Tactic {
     Apply(Expr, Span),
     /// `reflexive;`: close `a = a`.
     Rfl(Span),
-    /// `recall;`: close the goal with a hypothesis from the local context.
+    /// `recall;` / `assumption;`: close the goal with a hypothesis from the local context.
     Recall(Span),
     /// `construct;`: use the first constructor that matches the goal.
     Construct(Span),
+    /// `left;`: apply the first constructor of a two-constructor inductive goal (e.g. `Or.inl`).
+    Left(Span),
+    /// `right;`: apply the second constructor of a two-constructor inductive goal (e.g. `Or.inr`).
+    Right(Span),
     /// `reshape T;`: present the goal as a definitionally equal type.
     Reshape(Expr, Span),
     /// `derive h: P { ... }` or `derive h: P => term;`.
@@ -183,6 +187,8 @@ impl Tactic {
             | Tactic::Rfl(s)
             | Tactic::Recall(s)
             | Tactic::Construct(s)
+            | Tactic::Left(s)
+            | Tactic::Right(s)
             | Tactic::Reshape(_, s)
             | Tactic::Focus(_, s)
             | Tactic::Choose(_, s)
@@ -1451,12 +1457,13 @@ impl Parser {
                 let span = start.to(self.expect(Tok::Semicolon, "`;` after `reflexive`")?);
                 Tactic::Rfl(span)
             }
-            "recall" | "construct" => {
+            "recall" | "assumption" | "construct" | "left" | "right" => {
                 let span = start.to(self.expect(Tok::Semicolon, "`;` after the proof step")?);
-                if name == "recall" {
-                    Tactic::Recall(span)
-                } else {
-                    Tactic::Construct(span)
+                match name.as_str() {
+                    "recall" | "assumption" => Tactic::Recall(span),
+                    "left" => Tactic::Left(span),
+                    "right" => Tactic::Right(span),
+                    _ => Tactic::Construct(span),
                 }
             }
             "reshape" => {

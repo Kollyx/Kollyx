@@ -1088,6 +1088,8 @@ fn map_tactics(tactics: &[Tactic], bound: &mut Vec<String>, f: &mut Callback<'_>
             Tactic::Rfl(_)
             | Tactic::Recall(_)
             | Tactic::Construct(_)
+            | Tactic::Left(_)
+            | Tactic::Right(_)
             | Tactic::Contradict(_)
             | Tactic::Decide(_)
             | Tactic::Ring(_)

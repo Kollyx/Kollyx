@@ -53,6 +53,8 @@ A `claim` can put its proof steps directly inside braces. Use `proof { ... }` to
 | `reflexive;` | Close an equality whose sides are definitionally equal. |
 | `recall;` | Close the goal using a matching local hypothesis. The most recent hypothesis is tried first. |
 | `construct;` | Use the first constructor that matches the goal, in declaration order. Its unresolved fields become subgoals. |
+| `left;` / `right;` | Apply the first or second constructor of a two-constructor inductive goal (such as `Or`). |
+| `assumption;` | Alias for `recall;`: close the goal with a matching hypothesis from the local context. |
 | `reshape T;` | Change the written goal to a definitionally equal type. |
 | `derive h: P { ... }` | Prove an intermediate statement and bind the checked proof as `h` in the following steps. Use `derive h: P => term;` to supply a proof term. Its unresolved holes are queued before the continuation. |
 | `focus { ... }` | Solve the current goal and its subgoals inside the block, then resume the remaining goals. |

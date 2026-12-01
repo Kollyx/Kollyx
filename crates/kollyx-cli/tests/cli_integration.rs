@@ -1736,3 +1736,58 @@ claim plus_zero_right(n: MyNat): plus(n, MyNat.zero) = n {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_small_tactics_left_right_assumption_split_rewrite() {
+    let tmp = fresh_tmp("klx_cli_small_tactics");
+    let file = tmp.join("tactics.kxp");
+
+    fs::write(
+        &file,
+        r#"import "std:core";
+
+claim or_left(P: Prop, Q: Prop): P -> Or(P, Q) {
+    take hp;
+    left;
+    assumption;
+}
+
+claim or_right(P: Prop, Q: Prop): Q -> Or(P, Q) {
+    take hq;
+    right;
+    assumption;
+}
+
+claim or_comm_tactics(P: Prop, Q: Prop): Or(P, Q) -> Or(Q, P) {
+    take h;
+    split h {
+        case left(hp) {
+            right;
+            assumption;
+        }
+        case right(hq) {
+            left;
+            assumption;
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(kollyx_bin())
+        .current_dir(&tmp)
+        .args(["prove", "tactics.kxp"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "kollyx prove small tactics failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("or_left") && stdout.contains("or_right") && stdout.contains("or_comm_tactics"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
