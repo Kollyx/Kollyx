@@ -7,6 +7,7 @@
 - [Configuration Reference (`atlas` block)](configuration.md) — Every field, default value, type, and validation error (`E0320`, `E0321`, `E0322`).
 - [Docstrings & Input Scanning](docstrings.md) — How `//!`, `///`, `/** */`, doctest `#` lines, and `input_dir` files are collected and structured.
 - [Theming, Custom CSS & Color Modes](theming-and-modes.md) — Built-in `"default"` theme, `"custom"` theme with `styles`, and `modes` / `default_mode` switching.
+- [Creating a Custom CSS Theme (Full Reference)](custom-themes.md) — Complete guide with all CSS variables, colors, classes, selectors, and a copy-paste base theme template.
 - [Output Formats & Artifacts](outputs.md) — Details of `README.md`, `<name>.tex`, `<name>.pdf`, and `index.html`, plus `auto_toc`, `merge_bibliography`, and `unify_glossary`.
 
 ## Quick Example
