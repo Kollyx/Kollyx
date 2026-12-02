@@ -328,24 +328,24 @@ claim Nat.sub_le(m: Nat, n: Nat): Nat.Le(Nat.sub(m, n), m) =>
 
 define Nat.two: Nat => Nat.succ(Nat.one);
 
-// --- Merged from nat_basic.kxp ---
-claim Mathlib.Data.nat_add_comm(a: Nat, b: Nat): add(a, b) = add(b, a) => Nat.add_comm(a, b);
-claim Mathlib.Data.nat_mul_comm(a: Nat, b: Nat): Nat.mul(a, b) = Nat.mul(b, a) => Nat.mul_comm(a, b);
+// Section: nat_basic
+claim Data.nat_add_comm(a: Nat, b: Nat): add(a, b) = add(b, a) => Nat.add_comm(a, b);
+claim Data.nat_mul_comm(a: Nat, b: Nat): Nat.mul(a, b) = Nat.mul(b, a) => Nat.mul_comm(a, b);
 
-// --- Merged from nat_pow.kxp ---
-claim Mathlib.Data.pow_zero(a: Nat): Nat.pow(a, Nat.zero) = Nat.one { reflexive; }
-claim Mathlib.Data.pow_one(a: Nat): Nat.pow(a, Nat.one) = a => Nat.pow_one(a);
+// Section: nat_pow
+claim Data.pow_zero(a: Nat): Nat.pow(a, Nat.zero) = Nat.one { reflexive; }
+claim Data.pow_one(a: Nat): Nat.pow(a, Nat.one) = a => Nat.pow_one(a);
 
-// --- Merged from factorial.kxp ---
-define Mathlib.NumberTheory.fact(n: Nat): Nat =>
+// Section: factorial
+define NumberTheory.fact(n: Nat): Nat =>
     Nat.rec(Nat.one, fn(k, ih) => Nat.mul(Nat.succ(k), ih), n);
-claim Mathlib.NumberTheory.fact_zero: Mathlib.NumberTheory.fact(Nat.zero) = Nat.one { reflexive; }
+claim NumberTheory.fact_zero: NumberTheory.fact(Nat.zero) = Nat.one { reflexive; }
 
-// --- Merged from squares.kxp ---
-define Mathlib.NumberTheory.square(n: Nat): Nat => Nat.mul(n, n);
-claim Mathlib.NumberTheory.square_zero: Mathlib.NumberTheory.square(Nat.zero) = Nat.zero { reflexive; }
+// Section: squares
+define NumberTheory.square(n: Nat): Nat => Nat.mul(n, n);
+claim NumberTheory.square_zero: NumberTheory.square(Nat.zero) = Nat.zero { reflexive; }
 
-// --- Merged from pythagorean_triples.kxp ---
-define Mathlib.NumberTheory.IsPythagorean(a: Nat, b: Nat, c: Nat): Prop =>
+// Section: pythagorean_triples
+define NumberTheory.IsPythagorean(a: Nat, b: Nat, c: Nat): Prop =>
     add(Nat.mul(a, a), Nat.mul(b, b)) = Nat.mul(c, c);
-claim Mathlib.NumberTheory.triple_0_0_0: Mathlib.NumberTheory.IsPythagorean(Nat.zero, Nat.zero, Nat.zero) { reflexive; }
+claim NumberTheory.triple_0_0_0: NumberTheory.IsPythagorean(Nat.zero, Nat.zero, Nat.zero) { reflexive; }

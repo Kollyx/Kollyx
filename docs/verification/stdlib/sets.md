@@ -133,17 +133,13 @@ claim nat_le_preorder: Preorder(Nat, Nat.Le) =>
     Preorder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_refl, fn(a, b, c, h1, h2) => Nat.le_trans(h1, h2));
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:finsets`, `std:sets`:
+Additional declarations merged into `std:finsets`, `std:sets`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Set.finset_mem_insert` | Membership in `FinSet.insert(x, s)`. |
-| `define` | `Mathlib.Set.FinCard` | Finite set cardinality via `List.length`. |
-| `claim` | `Mathlib.Set.fincard_empty` | Cardinality of `FinSet.empty(A)` is `Nat.zero`. |
-| `define` | `Mathlib.Combinatorics.FinIndex` | Bounded natural index `Fin(n)`. |
-| `claim` | `Mathlib.Set.union_comm` | Commutativity of `Set.union` (`Set.Equiv`). |
-| `claim` | `Mathlib.Set.inter_union_distrib` | Distributivity of `Set.inter` over `Set.union` (`Set.Equiv`). |
-| `claim` | `Mathlib.Set.image_mono` | Monotonicity of `Set.image` under `Set.Subset`. |
-| `claim` | `Mathlib.Set.preimage_mono` | Monotonicity of `Set.preimage` under `Set.Subset`. |
+| `claim` | `Set.finset_mem_insert` | Membership in `FinSet.insert(x, s)`. |
+| `define` | `Set.FinCard` | Finite set cardinality via `List.length`. |
+| `claim` | `Set.fincard_empty` | Cardinality of `FinSet.empty(A)` is `Nat.zero`. |
+| `define` | `Combinatorics.FinIndex` | Bounded natural index `Fin(n)`. |

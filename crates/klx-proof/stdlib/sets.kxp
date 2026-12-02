@@ -141,20 +141,3 @@ claim Set.inter_empty levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.i
 
 claim Set.union_univ levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, Set.univ(A)), Set.univ(A)) =>
     fn(x) => Iff.intro(fn(h) => True.intro, fn(t) => Or.inr(t));
-
-// --- Merged from set_ops.kxp ---
-claim Mathlib.Set.union_comm levels(u)(A: Type[u], s: Set(A), t: Set(A)):
-    Set.Equiv(Set.union(s, t), Set.union(t, s)) => Set.union_comm(s, t);
-
-// --- Merged from set_algebra.kxp ---
-claim Mathlib.Set.inter_union_distrib levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A)):
-    Set.Equiv(Set.inter(s, Set.union(t, w)), Set.union(Set.inter(s, t), Set.inter(s, w))) =>
-    Set.inter_union_distrib(s, t, w);
-
-// --- Merged from set_image.kxp ---
-claim Mathlib.Set.image_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(A), t: Set(A),
-    h: Set.Subset(s, t)): Set.Subset(Set.image(f, s), Set.image(f, t)) => Set.image_mono(f, h);
-
-// --- Merged from set_preimage.kxp ---
-claim Mathlib.Set.preimage_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B), t: Set(B),
-    h: Set.Subset(s, t)): Set.Subset(Set.preimage(f, s), Set.preimage(f, t)) => Set.preimage_mono(f, h);

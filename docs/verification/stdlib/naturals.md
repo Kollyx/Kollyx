@@ -187,19 +187,19 @@ claim one_le_three: Nat.Le(Nat.one, Nat.succ(Nat.succ(Nat.one))) =>
 claim no_succ_zero(n: Nat, h: Nat.succ(n) = Nat.zero): False => Nat.succ_ne_zero(n, h);
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:naturals`:
+Additional declarations merged into `std:naturals`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.nat_add_comm` | Commutativity of `Nat` addition. |
-| `claim` | `Mathlib.Data.nat_mul_comm` | Commutativity of `Nat` multiplication. |
-| `claim` | `Mathlib.Data.pow_zero` | `Nat.pow(a, Nat.zero) = Nat.one`. |
-| `claim` | `Mathlib.Data.pow_one` | `Nat.pow(a, Nat.one) = a`. |
-| `define` | `Mathlib.NumberTheory.fact` | Recursive factorial function on `Nat`. |
-| `claim` | `Mathlib.NumberTheory.fact_zero` | `fact(Nat.zero) = Nat.one`. |
-| `define` | `Mathlib.NumberTheory.square` | Squaring function `mul(n, n)` on `Nat`. |
-| `claim` | `Mathlib.NumberTheory.square_zero` | `square(Nat.zero) = Nat.zero`. |
-| `define` | `Mathlib.NumberTheory.IsPythagorean` | Pythagorean triple predicate `a^2 + b^2 = c^2`. |
-| `claim` | `Mathlib.NumberTheory.triple_0_0_0` | `(0, 0, 0)` satisfies `IsPythagorean`. |
+| `claim` | `Data.nat_add_comm` | Commutativity of `Nat` addition. |
+| `claim` | `Data.nat_mul_comm` | Commutativity of `Nat` multiplication. |
+| `claim` | `Data.pow_zero` | `Nat.pow(a, Nat.zero) = Nat.one`. |
+| `claim` | `Data.pow_one` | `Nat.pow(a, Nat.one) = a`. |
+| `define` | `NumberTheory.fact` | Recursive factorial function on `Nat`. |
+| `claim` | `NumberTheory.fact_zero` | `fact(Nat.zero) = Nat.one`. |
+| `define` | `NumberTheory.square` | Squaring function `mul(n, n)` on `Nat`. |
+| `claim` | `NumberTheory.square_zero` | `square(Nat.zero) = Nat.zero`. |
+| `define` | `NumberTheory.IsPythagorean` | Pythagorean triple predicate `a^2 + b^2 = c^2`. |
+| `claim` | `NumberTheory.triple_0_0_0` | `(0, 0, 0)` satisfies `IsPythagorean`. |

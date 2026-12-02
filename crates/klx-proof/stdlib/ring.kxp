@@ -319,59 +319,59 @@ claim Ring.sound levels(u)(implicit A: Type[u], instance r: CommRing(A), ρ: Nat
 claim Ring.nat_eq(implicit a: Nat, implicit b: Nat, h: Int.ofNat(a) = Int.ofNat(b)): a = b =>
     Int.ofNat_injective(a, b, h);
 
-// --- Merged from ring_laws.kxp ---
-claim Mathlib.Algebra.ring_neg_mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
+// Section: ring_laws
+claim Algebra.ring_neg_mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
     implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A,
     h: Ring(A, plus, times, zero, one, neg), a: A, b: A): times(neg(a), neg(b)) = times(a, b) =>
     Ring.neg_mul_neg(h, a, b);
 
-// --- Merged from comm_ring_laws.kxp ---
-claim Mathlib.Algebra.comm_ring_sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A):
+// Section: comm_ring_laws
+claim Algebra.comm_ring_sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A):
     a - a = 0 => CommRing.sub_self(a);
 
-// --- Merged from field_laws.kxp ---
-claim Mathlib.Algebra.field_nontrivial levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
+// Section: field_laws
+claim Algebra.field_nontrivial levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
     implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A, implicit inv: A -> A,
     h: Field(A, plus, times, zero, one, neg, inv)): Not(zero = one) =>
     Field.rec(fn(r, mc, nt, iv) => nt, h);
 
-// --- Merged from module_laws.kxp ---
-claim Mathlib.Algebra.module_one_scale levels(u, v)(implicit R: Type[u], implicit V: Type[v],
+// Section: module_laws
+claim Algebra.module_one_scale levels(u, v)(implicit R: Type[u], implicit V: Type[v],
     implicit addR: R -> R -> R, implicit mulR: R -> R -> R, implicit zeroR: R, implicit oneR: R, implicit negR: R -> R,
     implicit addV: V -> V -> V, implicit zeroV: V, implicit negV: V -> V, implicit scale: R -> V -> V,
     h: Module(R, V, addR, mulR, zeroR, oneR, negR, addV, zeroV, negV, scale), a: V):
     scale(oneR, a) = a => Module.rec(fn(s, v, vc, os, ms, ads, sa) => os(a), h);
 
-// --- Merged from ring_hom.kxp ---
-define Mathlib.Algebra.RingHom levels(u, v)(implicit A: Type[u], implicit B: Type[v],
+// Section: ring_hom
+define Algebra.RingHom levels(u, v)(implicit A: Type[u], implicit B: Type[v],
     plusA: A -> A -> A, timesA: A -> A -> A, zeroA: A, oneA: A,
     plusB: B -> B -> B, timesB: B -> B -> B, zeroB: B, oneB: B, f: A -> B): Prop =>
     And(MonoidHom(plusA, zeroA, plusB, zeroB, f), MonoidHom(timesA, oneA, timesB, oneB, f));
 
-// --- Merged from ideals_def.kxp ---
-define Mathlib.Algebra.Ideal levels(u)(implicit A: Type[u], plus: A -> A -> A, times: A -> A -> A,
+// Section: ideals_def
+define Algebra.Ideal levels(u)(implicit A: Type[u], plus: A -> A -> A, times: A -> A -> A,
     zero: A, neg: A -> A, s: Set(A)): Prop =>
     And(s(zero), And(given(a: A, b: A) -> s(a) -> s(b) -> s(plus(a, b)),
         given(r: A, a: A) -> s(a) -> s(times(r, a))));
 
-// --- Merged from polynomial_eval.kxp ---
-claim Mathlib.Algebra.ring_square_sum(a: Int, b: Int):
+// Section: polynomial_eval
+claim Algebra.ring_square_sum(a: Int, b: Int):
     Int.mul(Int.add(a, b), Int.add(a, b)) =
     Int.add(Int.add(Int.mul(a, a), Int.add(Int.mul(a, b), Int.mul(a, b))), Int.mul(b, b)) {
     ring;
 }
 
-// --- Merged from binomial.kxp ---
-claim Mathlib.Algebra.diff_of_squares(a: Int, b: Int):
+// Section: binomial
+claim Algebra.diff_of_squares(a: Int, b: Int):
     Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) {
     ring;
 }
 
-// --- Merged from submonoids.kxp ---
-define Mathlib.Algebra.Submonoid levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, s: Set(A)): Prop =>
+// Section: submonoids
+define Algebra.Submonoid levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, s: Set(A)): Prop =>
     And(s(unit), given(a: A, b: A) -> s(a) -> s(b) -> s(op(a, b)));
 
-// --- Merged from subgroups.kxp ---
-define Mathlib.Algebra.Subgroup levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, inv: A -> A,
+// Section: subgroups
+define Algebra.Subgroup levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, inv: A -> A,
     s: Set(A)): Prop =>
     And(s(unit), And(given(a: A, b: A) -> s(a) -> s(b) -> s(op(a, b)), given(a: A) -> s(a) -> s(inv(a))));

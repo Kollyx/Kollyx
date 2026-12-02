@@ -101,17 +101,17 @@ claim minus_times_minus(A: Type, plus: A -> A -> A, times: A -> A -> A, zero: A,
 claim nat_semiring: Semiring(Nat, add, Nat.mul, Nat.zero, Nat.one) => Nat.semiring;
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:groups`:
+Additional declarations merged into `std:groups`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Algebra.monoid_unit_unique` | Uniqueness of two-sided identity in any `Monoid`. |
-| `claim` | `Mathlib.Algebra.nat_add_comm_monoid` | `Nat` addition forms a `Monoid`. |
-| `claim` | `Mathlib.Algebra.nat_mul_comm_monoid` | `Nat` multiplication forms a `Monoid`. |
-| `claim` | `Mathlib.Algebra.semiring_zero_mul` | Left annihilation `0 * a = 0` in a `Ring`. |
-| `claim` | `Mathlib.Algebra.monoid_hom_id` | Identity function preserves the monoid operation (`Function.id(op(a, b)) = op(...)`). |
-| `claim` | `Mathlib.Algebra.group_inv_inv` | Involution of group inverse: `inv(inv(a)) = a`. |
-| `claim` | `Mathlib.Algebra.group_inv_unit` | Group inverse of identity is identity: `inv(e) = e`. |
-| `define` | `Mathlib.Algebra.AbelianGroup` | Commutative group: `Group(A, op, e, inv)` together with `op(a, b) = op(b, a)`. |
+| `claim` | `Algebra.monoid_unit_unique` | Uniqueness of two-sided identity in any `Monoid`. |
+| `claim` | `Algebra.nat_add_comm_monoid` | `Nat` addition forms a `Monoid`. |
+| `claim` | `Algebra.nat_mul_comm_monoid` | `Nat` multiplication forms a `Monoid`. |
+| `claim` | `Algebra.semiring_zero_mul` | Left annihilation `0 * a = 0` in a `Ring`. |
+| `claim` | `Algebra.monoid_hom_id` | Identity function preserves the monoid operation (`Function.id(op(a, b)) = op(...)`). |
+| `claim` | `Algebra.group_inv_inv` | Involution of group inverse: `inv(inv(a)) = a`. |
+| `claim` | `Algebra.group_inv_unit` | Group inverse of identity is identity: `inv(e) = e`. |
+| `define` | `Algebra.AbelianGroup` | Commutative group: `Group(A, op, e, inv)` together with `op(a, b) = op(b, a)`. |

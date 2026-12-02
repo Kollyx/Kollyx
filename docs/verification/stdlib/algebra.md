@@ -105,10 +105,10 @@ claim group_unit(A: Type, op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e,
     Monoid.rec(fn(assoc, left, right) => left(a), Group.monoid(h));
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:algebra`:
+Additional declarations merged into `std:algebra`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Algebra.Semigroup` | Associative binary operation `(A, op)` without requiring an identity element. |
+| `data` | `Algebra.Semigroup` | Associative binary operation `(A, op)` without requiring an identity element. |

@@ -95,19 +95,19 @@ claim rectangular: Matrix.mul(Nat.zero, add, Nat.mul, row, column)(Fin.first(Nat
 
 The identity examples check each index by computation. A general statement such as `Vector.Equiv(Matrix.apply(…, Matrix.identity(…), v), v)` for every `n` needs induction over `Fin(n)` that also generalizes the bound proof, which `split` does not do yet (see the limits in the [proof language guide](/docs/verification/proof-language.md)).
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:linalg`:
+Additional declarations merged into `std:linalg`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.LinAlg.vec_add_idx` | Indexing into `Vector.add(u, v)` adds the corresponding entries. |
-| `claim` | `Mathlib.LinAlg.vec_equiv_refl` | Reflexivity of pointwise `Vector.Equiv`. |
-| `define` | `Mathlib.LinAlg.dot2` | 2D dot product `a1 * b1 + a2 * b2` over `Nat`. |
-| `define` | `Mathlib.LinAlg.BilinearForm` | Predicate for bilinear forms `B : V -> V -> R` over an `Add` + `Mul` structure. |
-| `define` | `Mathlib.LinAlg.LinearMap` | Predicate for linear maps `f : V -> W` preserving addition and scalar multiplication. |
-| `claim` | `Mathlib.LinAlg.mat_add_idx` | Indexing into `Matrix.add(A, B)` adds corresponding matrix entries. |
-| `claim` | `Mathlib.LinAlg.mat_equiv_refl` | Reflexivity of pointwise `Matrix.Equiv`. |
-| `claim` | `Mathlib.LinAlg.transpose_twice` | Double matrix transpose is `Matrix.Equiv` to the original matrix. |
-| `claim` | `Mathlib.LinAlg.vec_scale_idx` | Indexing into `Vector.scale(r, v)` scales the entry by `r`. |
-| `claim` | `Mathlib.LinAlg.mat_transpose_add` | Transpose distributes over matrix addition up to `Matrix.Equiv`. |
+| `claim` | `LinAlg.vec_add_idx` | Indexing into `Vector.add(u, v)` adds the corresponding entries. |
+| `claim` | `LinAlg.vec_equiv_refl` | Reflexivity of pointwise `Vector.Equiv`. |
+| `define` | `LinAlg.dot2` | 2D dot product `a1 * b1 + a2 * b2` over `Nat`. |
+| `define` | `LinAlg.BilinearForm` | Predicate for bilinear forms `B : V -> V -> R` over an `Add` + `Mul` structure. |
+| `define` | `LinAlg.LinearMap` | Predicate for linear maps `f : V -> W` preserving addition and scalar multiplication. |
+| `claim` | `LinAlg.mat_add_idx` | Indexing into `Matrix.add(A, B)` adds corresponding matrix entries. |
+| `claim` | `LinAlg.mat_equiv_refl` | Reflexivity of pointwise `Matrix.Equiv`. |
+| `claim` | `LinAlg.transpose_twice` | Double matrix transpose is `Matrix.Equiv` to the original matrix. |
+| `claim` | `LinAlg.vec_scale_idx` | Indexing into `Vector.scale(r, v)` scales the entry by `r`. |
+| `claim` | `LinAlg.mat_transpose_add` | Transpose distributes over matrix addition up to `Matrix.Equiv`. |

@@ -17,16 +17,16 @@ import "std:category";
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Category.Quiver` | Directed multigraph / quiver structure on `V` with `Hom : V -> V -> Type`. |
-| `define` | `Mathlib.Category.IdMap` | Identity morphism `A -> A` as `Function.id`. |
-| `define` | `Mathlib.Category.NaturalitySquare` | Pointwise equality `given(x: A) -> f(x) = g(x)` for commuting squares. |
+| `data` | `Category.Quiver` | Directed multigraph / quiver structure on `V` with `Hom : V -> V -> Type`. |
+| `define` | `Category.IdMap` | Identity morphism `A -> A` as `Function.id`. |
+| `define` | `Category.NaturalitySquare` | Pointwise equality `given(x: A) -> f(x) = g(x)` for commuting squares. |
 
 ## Examples
 
 ```kxp
 import "std:category";
 
-claim id_map_apply(A: Type, x: A): Mathlib.Category.IdMap(A)(x) = x {
+claim id_map_apply(A: Type, x: A): Category.IdMap(A)(x) = x {
     reflexive;
 }
 ```

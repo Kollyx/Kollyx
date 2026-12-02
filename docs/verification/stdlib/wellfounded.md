@@ -22,10 +22,10 @@ claim below_itself_is_impossible(n: Nat): Not(Nat.Lt(n, n)) =>
 
 These declarations use no axioms. [Module source](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/wellfounded.kxp)
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:wellfounded`:
+Additional declarations merged into `std:wellfounded`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Order.nat_lt_wf` | Well-foundedness of `Nat.Lt`. |
+| `claim` | `Order.nat_lt_wf` | Well-foundedness of `Nat.Lt`. |

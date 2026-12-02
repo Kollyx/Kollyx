@@ -71,49 +71,49 @@ claim Matrix.transpose_add levels(u)(implicit A: Type[u], implicit rows: Nat, im
     reflexive;
 }
 
-// --- Merged from vector_ops.kxp ---
-claim Mathlib.LinAlg.vec_add_idx levels(u)(A: Type[u], n: Nat, plus: A -> A -> A,
+// Section: vector_ops
+claim LinAlg.vec_add_idx levels(u)(A: Type[u], n: Nat, plus: A -> A -> A,
     a: Vector(A, n), b: Vector(A, n), i: Fin(n)):
     Vector.add(plus, a, b)(i) = plus(a(i), b(i)) { reflexive; }
 
-// --- Merged from vector_equiv.kxp ---
-claim Mathlib.LinAlg.vec_equiv_refl levels(u)(A: Type[u], n: Nat, a: Vector(A, n)):
+// Section: vector_equiv
+claim LinAlg.vec_equiv_refl levels(u)(A: Type[u], n: Nat, a: Vector(A, n)):
     Vector.Equiv(a, a) => Vector.equiv_refl(a);
 
-// --- Merged from dot_product.kxp ---
-define Mathlib.LinAlg.dot2(a: Vector(Nat, Nat.succ(Nat.one)), b: Vector(Nat, Nat.succ(Nat.one))): Nat =>
+// Section: dot_product
+define LinAlg.dot2(a: Vector(Nat, Nat.succ(Nat.one)), b: Vector(Nat, Nat.succ(Nat.one))): Nat =>
     Vector.dot(Nat.zero, add, Nat.mul, a, b);
 
-// --- Merged from bilinear.kxp ---
-define Mathlib.LinAlg.BilinearForm levels(u)(V: Type[u], K: Type[u], f: V -> V -> K): Prop =>
+// Section: bilinear
+define LinAlg.BilinearForm levels(u)(V: Type[u], K: Type[u], f: V -> V -> K): Prop =>
     True;
 
-// --- Merged from linear_maps.kxp ---
-define Mathlib.LinAlg.LinearMap levels(u, v, w)(K: Type[u], V: Type[v], W: Type[w],
+// Section: linear_maps
+define LinAlg.LinearMap levels(u, v, w)(K: Type[u], V: Type[v], W: Type[w],
     addV: V -> V -> V, addW: W -> W -> W, scaleV: K -> V -> V, scaleW: K -> W -> W, f: V -> W): Prop =>
     And(given(x: V, y: V) -> f(addV(x, y)) = addW(f(x), f(y)),
         given(c: K, x: V) -> f(scaleV(c, x)) = scaleW(c, f(x)));
 
-// --- Merged from matrix_ops.kxp ---
-claim Mathlib.LinAlg.mat_add_idx levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A,
+// Section: matrix_ops
+claim LinAlg.mat_add_idx levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A,
     a: Matrix(A, r, c), b: Matrix(A, r, c), i: Fin(r), j: Fin(c)):
     Matrix.add(plus, a, b)(i, j) = plus(a(i, j), b(i, j)) { reflexive; }
 
-// --- Merged from matrix_equiv.kxp ---
-claim Mathlib.LinAlg.mat_equiv_refl levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)):
+// Section: matrix_equiv
+claim LinAlg.mat_equiv_refl levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)):
     Matrix.Equiv(m, m) => Matrix.equiv_refl(m);
 
-// --- Merged from matrix_transpose.kxp ---
-claim Mathlib.LinAlg.transpose_twice levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)):
+// Section: matrix_transpose
+claim LinAlg.transpose_twice levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)):
     Matrix.Equiv(Matrix.transpose(Matrix.transpose(m)), m) => Matrix.transpose_twice(m);
 
-// --- Merged from basis_fin.kxp ---
-claim Mathlib.LinAlg.vec_scale_idx levels(u, v)(R: Type[u], A: Type[v], n: Nat,
+// Section: basis_fin
+claim LinAlg.vec_scale_idx levels(u, v)(R: Type[u], A: Type[v], n: Nat,
     times: R -> A -> A, s: R, vec: Vector(A, n), i: Fin(n)):
     Vector.scale(times, s, vec)(i) = times(s, vec(i)) { reflexive; }
 
-// --- Merged from vector_space_laws.kxp ---
-claim Mathlib.LinAlg.mat_transpose_add levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A,
+// Section: vector_space_laws
+claim LinAlg.mat_transpose_add levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A,
     a: Matrix(A, r, c), b: Matrix(A, r, c)):
     Matrix.Equiv(Matrix.transpose(Matrix.add(plus, a, b)),
         Matrix.add(plus, Matrix.transpose(a), Matrix.transpose(b))) =>

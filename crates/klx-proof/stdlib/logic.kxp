@@ -196,45 +196,45 @@ claim Eq.congr_left levels(u)(implicit A: Sort[u], implicit a: A, implicit b: A,
 claim ne_comm levels(u)(implicit A: Sort[u], implicit a: A, implicit b: A, h: Not(a = b)): Not(b = a) =>
     fn(e) => h(Eq.symm(e));
 
-// --- Merged from prop_basic.kxp ---
-claim Mathlib.Logic.true_imp(P: Prop): True -> P -> P => fn(ht, hp) => hp;
-claim Mathlib.Logic.imp_self(P: Prop): P -> P => fn(hp) => hp;
-claim Mathlib.Logic.imp_trans(P: Prop, Q: Prop, R: Prop, f: P -> Q, g: Q -> R): P -> R =>
+// Section: prop_basic
+claim Logic.true_imp(P: Prop): True -> P -> P => fn(ht, hp) => hp;
+claim Logic.imp_self(P: Prop): P -> P => fn(hp) => hp;
+claim Logic.imp_trans(P: Prop, Q: Prop, R: Prop, f: P -> Q, g: Q -> R): P -> R =>
     fn(hp) => g(f(hp));
 
-// --- Merged from conjunction.kxp ---
-claim Mathlib.Logic.and_comm(P: Prop, Q: Prop, h: And(P, Q)): And(Q, P) =>
+// Section: conjunction
+claim Logic.and_comm(P: Prop, Q: Prop, h: And(P, Q)): And(Q, P) =>
     And.mk(And.right(h), And.left(h));
-claim Mathlib.Logic.and_assoc_left(P: Prop, Q: Prop, R: Prop, h: And(And(P, Q), R)): And(P, And(Q, R)) =>
+claim Logic.and_assoc_left(P: Prop, Q: Prop, R: Prop, h: And(And(P, Q), R)): And(P, And(Q, R)) =>
     And.mk(And.left(And.left(h)), And.mk(And.right(And.left(h)), And.right(h)));
 
-// --- Merged from disjunction.kxp ---
-claim Mathlib.Logic.or_comm(P: Prop, Q: Prop, h: Or(P, Q)): Or(Q, P) => Or.symm(h);
-claim Mathlib.Logic.or_assoc_left(P: Prop, Q: Prop, R: Prop, h: Or(Or(P, Q), R)): Or(P, Or(Q, R)) =>
+// Section: disjunction
+claim Logic.or_comm(P: Prop, Q: Prop, h: Or(P, Q)): Or(Q, P) => Or.symm(h);
+claim Logic.or_assoc_left(P: Prop, Q: Prop, R: Prop, h: Or(Or(P, Q), R)): Or(P, Or(Q, R)) =>
     Or.elim(h, fn(pq) => Or.elim(pq, fn(p) => Or.inl(p), fn(q) => Or.inr(Or.inl(q))), fn(r) => Or.inr(Or.inr(r)));
 
-// --- Merged from negation.kxp ---
-claim Mathlib.Logic.dni(P: Prop, hp: P): Not(Not(P)) => not_not_intro(hp);
-claim Mathlib.Logic.contra(P: Prop, Q: Prop, h: P -> Q, nq: Not(Q)): Not(P) => mt(h, nq);
+// Section: negation
+claim Logic.dni(P: Prop, hp: P): Not(Not(P)) => not_not_intro(hp);
+claim Logic.contra(P: Prop, Q: Prop, h: P -> Q, nq: Not(Q)): Not(P) => mt(h, nq);
 
-// --- Merged from iff_laws.kxp ---
-claim Mathlib.Logic.iff_refl(P: Prop): Iff(P, P) => Iff.refl(P);
-claim Mathlib.Logic.iff_symm(P: Prop, Q: Prop, h: Iff(P, Q)): Iff(Q, P) => Iff.symm(h);
-claim Mathlib.Logic.iff_trans(P: Prop, Q: Prop, R: Prop, h1: Iff(P, Q), h2: Iff(Q, R)): Iff(P, R) =>
+// Section: iff_laws
+claim Logic.iff_refl(P: Prop): Iff(P, P) => Iff.refl(P);
+claim Logic.iff_symm(P: Prop, Q: Prop, h: Iff(P, Q)): Iff(Q, P) => Iff.symm(h);
+claim Logic.iff_trans(P: Prop, Q: Prop, R: Prop, h1: Iff(P, Q), h2: Iff(Q, R)): Iff(P, R) =>
     Iff.trans(h1, h2);
 
-// --- Merged from quantifiers.kxp ---
-claim Mathlib.Logic.exists_imp levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
+// Section: quantifiers
+claim Logic.exists_imp levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
     f: given(x: A) -> P(x) -> Q(x), h: Exists(A, P)): Exists(A, Q) =>
     Exists.imp(f, h);
 
-// --- Merged from equality_laws.kxp ---
-claim Mathlib.Logic.eq_symm levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, h: a = b): b = a =>
+// Section: equality_laws
+claim Logic.eq_symm levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, h: a = b): b = a =>
     Eq.symm(h);
-claim Mathlib.Logic.eq_trans levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, implicit c: A,
+claim Logic.eq_trans levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, implicit c: A,
     h1: a = b, h2: b = c): a = c => Eq.trans(h1, h2);
 
-// --- Merged from predicate_calculus.kxp ---
-claim Mathlib.Logic.forall_and levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
+// Section: predicate_calculus
+claim Logic.forall_and levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
     h: given(x: A) -> And(P(x), Q(x))): And(given(x: A) -> P(x), given(x: A) -> Q(x)) =>
     And.mk(fn(x) => And.left(h(x)), fn(x) => And.right(h(x)));

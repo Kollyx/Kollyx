@@ -53,6 +53,7 @@ embedded_modules!(
     "decidable",
     "ring",
     "real_value",
+    "finsets",
     "topology",
     "category",
 );

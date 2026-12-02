@@ -1,14 +1,14 @@
 import "std:logic";
 import "std:function";
 
-// --- Merged from category_basic.kxp ---
-data Mathlib.Category.Quiver levels(u)(Obj: Type[u], Hom: Obj -> Obj -> Type[u]): Prop {
-    mk: Mathlib.Category.Quiver(Obj, Hom);
+// Section: category_basic
+data Category.Quiver levels(u)(Obj: Type[u], Hom: Obj -> Obj -> Type[u]): Prop {
+    mk: Category.Quiver(Obj, Hom);
 }
 
-// --- Merged from functor_basic.kxp ---
-define Mathlib.Category.IdMap levels(u)(A: Type[u]): A -> A => Function.id;
+// Section: functor_basic
+define Category.IdMap levels(u)(A: Type[u]): A -> A => Function.id;
 
-// --- Merged from nat_trans.kxp ---
-define Mathlib.Category.NaturalitySquare levels(u)(A: Type[u], B: Type[u],
+// Section: nat_trans
+define Category.NaturalitySquare levels(u)(A: Type[u], B: Type[u],
     f: A -> B, g: A -> B): Prop => given(x: A) -> f(x) = g(x);

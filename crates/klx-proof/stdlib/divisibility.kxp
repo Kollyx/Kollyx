@@ -119,40 +119,40 @@ claim Nat.prime_two: Nat.Prime(Nat.two) =>
         ) : Nat.Dvd(d, Nat.two) -> Nat.Le(d, Nat.two) -> Or(d = Nat.one, d = Nat.two))
         (hd, Nat.le_of_dvd(Nat.zero_lt_succ(Nat.one), hd)));
 
-// --- Merged from nat_div.kxp ---
-claim Mathlib.Data.dvd_refl(a: Nat): Nat.Dvd(a, a) => Nat.dvd_refl(a);
-claim Mathlib.Data.one_dvd(a: Nat): Nat.Dvd(Nat.one, a) => Nat.one_dvd(a);
+// Section: nat_div
+claim Data.dvd_refl(a: Nat): Nat.Dvd(a, a) => Nat.dvd_refl(a);
+claim Data.one_dvd(a: Nat): Nat.Dvd(Nat.one, a) => Nat.one_dvd(a);
 
-// --- Merged from nat_parity.kxp ---
-define Mathlib.Data.IsEven(n: Nat): Prop => Nat.Even(n);
-define Mathlib.Data.IsOdd(n: Nat): Prop => Nat.Odd(n);
-claim Mathlib.Data.zero_even: Mathlib.Data.IsEven(Nat.zero) => Nat.even_zero;
+// Section: nat_parity
+define Data.IsEven(n: Nat): Prop => Nat.Even(n);
+define Data.IsOdd(n: Nat): Prop => Nat.Odd(n);
+claim Data.zero_even: Data.IsEven(Nat.zero) => Nat.even_zero;
 
-// --- Merged from divides_props.kxp ---
-claim Mathlib.NumberTheory.dvd_trans(a: Nat, b: Nat, c: Nat,
+// Section: divides_props
+claim NumberTheory.dvd_trans(a: Nat, b: Nat, c: Nat,
     hab: Nat.Dvd(a, b), hbc: Nat.Dvd(b, c)): Nat.Dvd(a, c) =>
     Nat.dvd_trans(hab, hbc);
 
-// --- Merged from divisibility_extra.kxp ---
-claim Mathlib.Algebra.dvd_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, c)): Nat.Dvd(a, c) =>
+// Section: divisibility_extra
+claim Algebra.dvd_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, c)): Nat.Dvd(a, c) =>
     Nat.dvd_trans(h1, h2);
 
-// --- Merged from even_odd.kxp ---
-claim Mathlib.NumberTheory.odd_one: Nat.Odd(Nat.one) => Nat.odd_one;
+// Section: even_odd
+claim NumberTheory.odd_one: Nat.Odd(Nat.one) => Nat.odd_one;
 
-// --- Merged from prime_basic.kxp ---
-define Mathlib.NumberTheory.IsPrime(p: Nat): Prop => Nat.Prime(p);
+// Section: prime_basic
+define NumberTheory.IsPrime(p: Nat): Prop => Nat.Prime(p);
 
-// --- Merged from coprime.kxp ---
-define Mathlib.NumberTheory.Coprime(a: Nat, b: Nat): Prop =>
+// Section: coprime
+define NumberTheory.Coprime(a: Nat, b: Nat): Prop =>
     given(d: Nat) -> Nat.Dvd(d, a) -> Nat.Dvd(d, b) -> d = Nat.one;
 
-// --- Merged from gcd_laws.kxp ---
-claim Mathlib.Algebra.dvd_zero(a: Nat): Nat.Dvd(a, Nat.zero) => Nat.dvd_zero(a);
+// Section: gcd_laws
+claim Algebra.dvd_zero(a: Nat): Nat.Dvd(a, Nat.zero) => Nat.dvd_zero(a);
 
-// --- Merged from modular_arith.kxp ---
-define Mathlib.Algebra.ModEq(n: Nat, a: Nat, b: Nat): Prop => Nat.mod(a, n) = Nat.mod(b, n);
-claim Mathlib.Algebra.modeq_refl(n: Nat, a: Nat): Mathlib.Algebra.ModEq(n, a, a) { reflexive; }
+// Section: modular_arith
+define Algebra.ModEq(n: Nat, a: Nat, b: Nat): Prop => Nat.mod(a, n) = Nat.mod(b, n);
+claim Algebra.modeq_refl(n: Nat, a: Nat): Algebra.ModEq(n, a, a) { reflexive; }
 
-// --- Merged from euler_totient_def.kxp ---
-define Mathlib.NumberTheory.DivisorCountSpec(n: Nat, d: Nat): Prop => Nat.Dvd(d, n);
+// Section: euler_totient_def
+define NumberTheory.DivisorCountSpec(n: Nat, d: Nat): Prop => Nat.Dvd(d, n);

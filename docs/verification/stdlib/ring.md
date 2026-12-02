@@ -68,29 +68,29 @@ claim naturals(m: Nat, n: Nat): (m + n) * (m + n) = m * m + 2 * (m * n) + n * n 
 claim linear(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:ring`:
+Additional declarations merged into `std:ring`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Algebra.ring_neg_mul_neg` | Proves `(-a) * (-b) = a * b` in any `Ring`. |
-| `claim` | `Mathlib.Algebra.comm_ring_sub_self` | Proves `a - a = 0` in any `CommRing` via `ring`. |
-| `claim` | `Mathlib.Algebra.field_nontrivial` | Every `Field` satisfies `Not(zero = one)`. |
-| `claim` | `Mathlib.Algebra.module_one_scale` | Unit scalar multiplication `scale(oneR, v) = v` in any `Module`. |
-| `define` | `Mathlib.Algebra.RingHom` | Predicate for ring homomorphisms preserving `1`, `+`, and `*`. |
-| `define` | `Mathlib.Algebra.Ideal` | Predicate for subsets closed under `0`, `+`, and left ring multiplication. |
-| `claim` | `Mathlib.Algebra.ring_square_sum` | Binomial expansion `(a + b)^2 = a^2 + a*b + a*b + b^2` on `Int` via `ring`. |
-| `claim` | `Mathlib.Algebra.diff_of_squares` | Difference of squares `(a + b) * (a - b) = a^2 - b^2` on `Int` via `ring`. |
-| `define` | `Mathlib.Algebra.Submonoid` | Predicate for subsets closed under `unit` and `op`. |
-| `define` | `Mathlib.Algebra.Subgroup` | Predicate for subsets closed under `unit`, `op`, and `inv`. |
+| `claim` | `Algebra.ring_neg_mul_neg` | Proves `(-a) * (-b) = a * b` in any `Ring`. |
+| `claim` | `Algebra.comm_ring_sub_self` | Proves `a - a = 0` in any `CommRing` via `ring`. |
+| `claim` | `Algebra.field_nontrivial` | Every `Field` satisfies `Not(zero = one)`. |
+| `claim` | `Algebra.module_one_scale` | Unit scalar multiplication `scale(oneR, v) = v` in any `Module`. |
+| `define` | `Algebra.RingHom` | Predicate for ring homomorphisms preserving `1`, `+`, and `*`. |
+| `define` | `Algebra.Ideal` | Predicate for subsets closed under `0`, `+`, and left ring multiplication. |
+| `claim` | `Algebra.ring_square_sum` | Binomial expansion `(a + b)^2 = a^2 + a*b + a*b + b^2` on `Int` via `ring`. |
+| `claim` | `Algebra.diff_of_squares` | Difference of squares `(a + b) * (a - b) = a^2 - b^2` on `Int` via `ring`. |
+| `define` | `Algebra.Submonoid` | Predicate for subsets closed under `unit` and `op`. |
+| `define` | `Algebra.Subgroup` | Predicate for subsets closed under `unit`, `op`, and `inv`. |
 
-### Mathlib extension example
+### Extended example
 
 ```kxp
 import "std:ring";
 
-claim mathlib_ring_demo(a: Int, b: Int):
-    Int.mul(Int.add(a, b), Int.sub(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) =>
-    Mathlib.Algebra.diff_of_squares(a, b);
+claim ext_ring_demo(a: Int, b: Int):
+    Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) =>
+    Algebra.diff_of_squares(a, b);
 ```

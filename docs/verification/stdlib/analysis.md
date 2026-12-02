@@ -56,27 +56,27 @@ claim equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
 
 All three claims check with `(no axioms)`.
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:analysis`:
+Additional declarations merged into `std:analysis`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Analysis.const_is_cauchy` | Every constant rational sequence `Real.constSeq(q)` satisfies `Real.IsCauchy`. |
-| `claim` | `Mathlib.Analysis.real_equiv_trans` | Transitivity of Cauchy equivalence `Real.Equiv`. |
-| `claim` | `Mathlib.Analysis.real_add_comm` | Commutativity of real addition up to `Real.Equiv`. |
-| `claim` | `Mathlib.Analysis.real_sub_self` | Subtracting a real from itself is `Real.Equiv` to `Real.zero`. |
-| `claim` | `Mathlib.Analysis.real_mul_one` | Multiplying a real by `Real.one` is `Real.Equiv` to itself. |
-| `claim` | `Mathlib.Analysis.const_tendsto` | Constant sequence `Real.constSeq(q)` converges to `q` with `Real.zeroModulus`. |
-| `define` | `Mathlib.Analysis.MetricBall` | Open rational metric ball `{ y | Rat.Lt(Rat.dist(x, y), r) }`. |
-| `define` | `Mathlib.Analysis.WithinEps` | Predicate asserting two rationals are within `eps`: `Rat.Lt(Rat.dist(x, y), eps)`. |
+| `claim` | `Analysis.const_is_cauchy` | Every constant rational sequence `Real.constSeq(q)` satisfies `Real.IsCauchy`. |
+| `claim` | `Analysis.real_equiv_trans` | Transitivity of Cauchy equivalence `Real.Equiv`. |
+| `claim` | `Analysis.real_add_comm` | Commutativity of real addition up to `Real.Equiv`. |
+| `claim` | `Analysis.real_sub_self` | Subtracting a real from itself is `Real.Equiv` to `Real.zero`. |
+| `claim` | `Analysis.real_mul_one` | Multiplying a real by `Real.one` is `Real.Equiv` to itself. |
+| `claim` | `Analysis.const_tendsto` | Constant sequence `Real.constSeq(q)` converges to `q` with `Real.zeroModulus`. |
+| `define` | `Analysis.MetricBall` | Open rational metric ball `{ y | Rat.Lt(Rat.dist(x, y), r) }`. |
+| `define` | `Analysis.WithinEps` | Predicate asserting two rationals are within `eps`: `Rat.Lt(Rat.dist(x, y), eps)`. |
 
-### Mathlib extension example
+### Extended example
 
 ```kxp
 import "std:analysis";
 
-claim mathlib_analysis_demo(q: Rat):
+claim ext_analysis_demo(q: Rat):
     Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
-    Mathlib.Analysis.const_tendsto(q);
+    Analysis.const_tendsto(q);
 ```

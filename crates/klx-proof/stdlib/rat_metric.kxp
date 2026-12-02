@@ -333,6 +333,6 @@ claim Rat.distance_add_lt(a: Rat, b: Rat, c: Rat, d: Rat, eps: Rat, positive: Ra
         Rat.distance_add_right_lt(a, b, c, Rat.half(eps), Rat.half_positive(positive), h),
         Rat.distance_add_left_lt(c, d, b, Rat.half(eps), Rat.half_positive(positive), k));
 
-// --- Merged from rat_distance.kxp ---
-claim Mathlib.Analysis.rat_dist_comm(a: Rat, b: Rat): Rat.distance(a, b) = Rat.distance(b, a) =>
+// Section: rat_distance
+claim Analysis.rat_dist_comm(a: Rat, b: Rat): Rat.distance(a, b) = Rat.distance(b, a) =>
     Rat.distance_comm(a, b);

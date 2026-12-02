@@ -219,7 +219,7 @@ claim List.take_append_drop levels(u)(implicit A: Type[u], n: Nat, xs: List(A)):
         n
     ) : given(ys: List(A)) -> List.append(List.take(n, ys), List.drop(n, ys)) = ys)(xs);
 
-// --- Merged from list_basic.kxp ---
-claim Mathlib.Data.list_length_nil levels(u)(A: Type[u]): List.length(List.nil(A)) = Nat.zero { reflexive; }
-claim Mathlib.Data.list_append_nil levels(u)(A: Type[u], xs: List(A)): List.append(xs, List.nil(A)) = xs =>
+// Section: list_basic
+claim Data.list_length_nil levels(u)(A: Type[u]): List.length(List.nil(A)) = Nat.zero { reflexive; }
+claim Data.list_append_nil levels(u)(A: Type[u], xs: List(A)): List.append(xs, List.nil(A)) = xs =>
     List.append_nil(xs);

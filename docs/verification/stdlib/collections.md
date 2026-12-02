@@ -144,12 +144,12 @@ claim changed: Array.get(updated, Fin.first(Nat.one)) = Nat.one { reflexive; }
 claim total: Fin.fold(Nat.zero, add, Nat.succ(Nat.one))(pair) = Nat.one { reflexive; }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:collections`:
+Additional declarations merged into `std:collections`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.option_none_not_some` | Proves `Option.isSome(Option.none(A)) = Bool.false`. |
-| `claim` | `Mathlib.Data.option_some_is_some` | Proves `Option.isSome(Option.some(A, a)) = Bool.true`. |
-| `data` | `Mathlib.Combinatorics.BinTree` | Polymorphic binary tree with `leaf` and `node(val, left, right)` constructors. |
+| `claim` | `Data.option_none_not_some` | Proves `Option.isSome(Option.none(A)) = Bool.false`. |
+| `claim` | `Data.option_some_is_some` | Proves `Option.isSome(Option.some(A, a)) = Bool.true`. |
+| `data` | `Combinatorics.BinTree` | Polymorphic binary tree with `leaf` and `node(val, left, right)` constructors. |

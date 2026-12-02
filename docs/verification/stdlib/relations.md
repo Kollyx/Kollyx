@@ -78,13 +78,13 @@ claim same_parity_is_equivalence(parity: Nat -> Bool): Equivalence(Nat, InvImage
     InvImage.equivalence(Eq.equivalence(Bool), parity);
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:relations`:
+Additional declarations merged into `std:relations`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Set.refl_trans_refl` | Reflexivity of `Rel.ReflTrans`. |
-| `claim` | `Mathlib.Set.refl_trans_trans` | Transitivity of `Rel.ReflTrans`. |
-| `claim` | `Mathlib.Set.refl_trans_single` | Single-step embedding into `Rel.ReflTrans`. |
-| `define` | `Mathlib.Combinatorics.SimpleGraph` | Irreflexive, symmetric adjacency relation on vertex type `V`. |
+| `claim` | `Set.refl_trans_refl` | Reflexivity of `Rel.ReflTrans`. |
+| `claim` | `Set.refl_trans_trans` | Transitivity of `Rel.ReflTrans`. |
+| `claim` | `Set.refl_trans_single` | Single-step embedding into `Rel.ReflTrans`. |
+| `define` | `Combinatorics.SimpleGraph` | Irreflexive, symmetric adjacency relation on vertex type `V`. |

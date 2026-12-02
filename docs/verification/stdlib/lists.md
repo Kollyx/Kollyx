@@ -91,11 +91,11 @@ claim split_and_join(xs: List(Nat)): List.append(List.take(Nat.one, xs), List.dr
     List.take_append_drop(Nat.one, xs);
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:lists`:
+Additional declarations merged into `std:lists`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.list_length_nil` | `List.length(List.nil(A)) = Nat.zero`. |
-| `claim` | `Mathlib.Data.list_append_nil` | `List.append(xs, List.nil(A)) = xs`. |
+| `claim` | `Data.list_length_nil` | `List.length(List.nil(A)) = Nat.zero`. |
+| `claim` | `Data.list_append_nil` | `List.append(xs, List.nil(A)) = xs`. |

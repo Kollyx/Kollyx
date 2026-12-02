@@ -79,8 +79,8 @@ instance Nat.decLe(implicit m: Nat, implicit n: Nat): Decidable(Nat.Le(m, n)) =>
 instance Nat.decLt(implicit m: Nat, implicit n: Nat): Decidable(Nat.Lt(m, n)) =>
     Decidable.mk(Nat.Lt(m, n), Nat.leb(Nat.succ(m), n), Nat.leb_iff_le(Nat.succ(m), n));
 
-// --- Merged from decidability.kxp ---
-define Mathlib.Logic.decide_and(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)):
+// Section: decidability
+define Logic.decide_and(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)):
     Decidable(And(P, Q)) => explicit Decidable.and(P, Q, dp, dq);
-define Mathlib.Logic.decide_or(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)):
+define Logic.decide_or(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)):
     Decidable(Or(P, Q)) => explicit Decidable.or(P, Q, dp, dq);

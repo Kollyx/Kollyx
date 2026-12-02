@@ -186,30 +186,30 @@ claim Semiring.mul_zero levels(u)(implicit A: Type[u], implicit plus: A -> A -> 
     times(a, zero) = zero =>
     Semiring.rec(fn(add, mul, ld, rd, zm, mz) => mz(a), h);
 
-// --- Merged from monoid_laws.kxp ---
-claim Mathlib.Algebra.monoid_unit_unique levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
+// Section: monoid_laws
+claim Algebra.monoid_unit_unique levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
     h: Monoid(A, op, e), e2: A, right: given(a: A) -> op(a, e2) = a): e2 = e =>
     Monoid.unit_unique(h, e2, right);
 
-// --- Merged from comm_monoid.kxp ---
-claim Mathlib.Algebra.nat_add_comm_monoid: CommMonoid(Nat, add, Nat.zero) => Nat.addCommMonoid;
-claim Mathlib.Algebra.nat_mul_comm_monoid: CommMonoid(Nat, Nat.mul, Nat.one) => Nat.mulCommMonoid;
+// Section: comm_monoid
+claim Algebra.nat_add_comm_monoid: CommMonoid(Nat, add, Nat.zero) => Nat.addCommMonoid;
+claim Algebra.nat_mul_comm_monoid: CommMonoid(Nat, Nat.mul, Nat.one) => Nat.mulCommMonoid;
 
-// --- Merged from semiring_laws.kxp ---
-claim Mathlib.Algebra.semiring_zero_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
+// Section: semiring_laws
+claim Algebra.semiring_zero_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A,
     implicit times: A -> A -> A, implicit zero: A, implicit one: A,
     h: Semiring(A, plus, times, zero, one), a: A): times(zero, a) = zero => Semiring.zero_mul(h, a);
 
-// --- Merged from homomorphisms.kxp ---
-claim Mathlib.Algebra.monoid_hom_id levels(u)(A: Type[u], op: A -> A -> A, unit: A):
+// Section: homomorphisms
+claim Algebra.monoid_hom_id levels(u)(A: Type[u], op: A -> A -> A, unit: A):
     MonoidHom(op, unit, op, unit, fn(a: A) => a) => MonoidHom.id(op, unit);
 
-// --- Merged from group_laws.kxp ---
-claim Mathlib.Algebra.group_inv_inv levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
+// Section: group_laws
+claim Algebra.group_inv_inv levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
     implicit inv: A -> A, h: Group(A, op, e, inv), a: A): inv(inv(a)) = a => Group.inv_inv(h, a);
-claim Mathlib.Algebra.group_inv_unit levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
+claim Algebra.group_inv_unit levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
     implicit inv: A -> A, h: Group(A, op, e, inv)): inv(e) = e => Group.inv_unit(h);
 
-// --- Merged from abelian_group.kxp ---
-define Mathlib.Algebra.AbelianGroup levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A): Prop =>
+// Section: abelian_group
+define Algebra.AbelianGroup levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A): Prop =>
     And(Group(A, op, unit, inv), given(a: A, b: A) -> op(a, b) = op(b, a));

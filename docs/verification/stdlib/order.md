@@ -109,21 +109,21 @@ claim everything_reached(n: Nat): True =>
     Nat.strong_induction(fn(k) => True, fn(k, below) => True.intro, n);
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:order`:
+Additional declarations merged into `std:order`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Order.preorder_refl` | Reflexivity of `Nat.Le`. |
-| `claim` | `Mathlib.Order.partial_antisymm` | Antisymmetry of `Nat.Le`. |
-| `claim` | `Mathlib.Order.total_dichotomy` | Totality (dichotomy) of `Nat.Le`. |
-| `claim` | `Mathlib.Order.nat_le_max_left` | `Nat.Le(a, Nat.max(a, b))`. |
-| `claim` | `Mathlib.Order.nat_min_le_right` | `Nat.Le(Nat.min(a, b), b)`. |
-| `define` | `Mathlib.Order.UpperBound` | Upper bound predicate `given(x: A) -> P(x) -> le(x, u)`. |
-| `define` | `Mathlib.Order.LowerBound` | Lower bound predicate `given(x: A) -> P(x) -> le(l, x)`. |
-| `define` | `Mathlib.Order.Monotone` | Monotonicity predicate for `f : A -> B` between ordered types. |
-| `claim` | `Mathlib.Order.monotone_id` | The identity function is monotone with respect to `Nat.Le`. |
-| `define` | `Mathlib.Order.GaloisConnection` | Galois connection `leB(l(a), b) <-> leA(a, u(b))`. |
-| `claim` | `Mathlib.Order.nat_le_antisymm` | Antisymmetry of `Nat.Le` in `Mathlib.Order`. |
-| `claim` | `Mathlib.Order.nat_lt_trans` | Transitivity of `Nat.Lt`. |
+| `claim` | `Order.preorder_refl` | Reflexivity of `Nat.Le`. |
+| `claim` | `Order.partial_antisymm` | Antisymmetry of `Nat.Le`. |
+| `claim` | `Order.total_dichotomy` | Totality (dichotomy) of `Nat.Le`. |
+| `claim` | `Order.nat_le_max_left` | `Nat.Le(a, Nat.max(a, b))`. |
+| `claim` | `Order.nat_min_le_right` | `Nat.Le(Nat.min(a, b), b)`. |
+| `define` | `Order.UpperBound` | Upper bound predicate `given(x: A) -> P(x) -> le(x, u)`. |
+| `define` | `Order.LowerBound` | Lower bound predicate `given(x: A) -> P(x) -> le(l, x)`. |
+| `define` | `Order.Monotone` | Monotonicity predicate for `f : A -> B` between ordered types. |
+| `claim` | `Order.monotone_id` | The identity function is monotone with respect to `Nat.Le`. |
+| `define` | `Order.GaloisConnection` | Galois connection `leB(l(a), b) <-> leA(a, u(b))`. |
+| `claim` | `Order.nat_le_antisymm` | Antisymmetry of `Nat.Le` in `Order`. |
+| `claim` | `Order.nat_lt_trans` | Transitivity of `Nat.Lt`. |

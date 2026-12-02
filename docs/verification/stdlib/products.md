@@ -110,12 +110,12 @@ define one: Positive => Subtype.mk(Nat, fn(n) => Nat.Lt(Nat.zero, n), Nat.one, N
 claim positive_value(p: Positive): Nat.Lt(Nat.zero, Subtype.val(p)) => Subtype.property(p);
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:products`:
+Additional declarations merged into `std:products`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.prod_swap_involutive` | `Prod.swap(Prod.swap(p)) = p`. |
-| `claim` | `Mathlib.Data.sum_swap_involutive` | `Sum.swap(Sum.swap(s)) = s`. |
-| `define` | `Mathlib.NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. |
+| `claim` | `Data.prod_swap_involutive` | `Prod.swap(Prod.swap(p)) = p`. |
+| `claim` | `Data.sum_swap_involutive` | `Sum.swap(Sum.swap(s)) = s`. |
+| `define` | `NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. |

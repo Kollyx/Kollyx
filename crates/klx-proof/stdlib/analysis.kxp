@@ -34,34 +34,34 @@ claim Real.mul_one_real(a: Real): Real.Equiv(Real.mul(a, Real.one), a) =>
 define Real.limit_of_cauchy(sequence: Nat -> Rat, modulus: Rat -> Nat,
     cert: Real.Cauchy(sequence, modulus)): Real => Real.limit(sequence, modulus, cert);
 
-// --- Merged from cauchy_seq.kxp ---
-claim Mathlib.Analysis.const_is_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus) =>
+// Section: cauchy_seq
+claim Analysis.const_is_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus) =>
     Real.const_cauchy(q);
 
-// --- Merged from real_equiv.kxp ---
-claim Mathlib.Analysis.real_equiv_trans(a: Real, b: Real, c: Real,
+// Section: real_equiv
+claim Analysis.real_equiv_trans(a: Real, b: Real, c: Real,
     hab: Real.Equiv(a, b), hbc: Real.Equiv(b, c)): Real.Equiv(a, c) =>
     Real.equiv_trans(hab, hbc);
 
-// --- Merged from real_add.kxp ---
-claim Mathlib.Analysis.real_add_comm(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a)) =>
+// Section: real_add
+claim Analysis.real_add_comm(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a)) =>
     Real.add_comm_real(a, b);
 
-// --- Merged from real_neg.kxp ---
-claim Mathlib.Analysis.real_sub_self(a: Real): Real.Equiv(Real.sub(a, a), Real.zero) => Real.sub_self(a);
+// Section: real_neg
+claim Analysis.real_sub_self(a: Real): Real.Equiv(Real.sub(a, a), Real.zero) => Real.sub_self(a);
 
-// --- Merged from real_mul.kxp ---
-claim Mathlib.Analysis.real_mul_one(a: Real): Real.Equiv(Real.mul(a, Real.one), a) =>
+// Section: real_mul
+claim Analysis.real_mul_one(a: Real): Real.Equiv(Real.mul(a, Real.one), a) =>
     Real.mul_one_real(a);
 
-// --- Merged from tendsto_basic.kxp ---
-claim Mathlib.Analysis.const_tendsto(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
+// Section: tendsto_basic
+claim Analysis.const_tendsto(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
     Real.const_tendsto(q);
 
-// --- Merged from metric_space.kxp ---
-define Mathlib.Analysis.MetricBall(center: Rat, radius: Rat, x: Rat): Prop =>
+// Section: metric_space
+define Analysis.MetricBall(center: Rat, radius: Rat, x: Rat): Prop =>
     Rat.Lt(Rat.distance(x, center), radius);
 
-// --- Merged from normed_helpers.kxp ---
-define Mathlib.Analysis.WithinEps(a: Rat, b: Rat, eps: Rat): Prop =>
+// Section: normed_helpers
+define Analysis.WithinEps(a: Rat, b: Rat, eps: Rat): Prop =>
     Rat.Lt(Rat.distance(a, b), eps);

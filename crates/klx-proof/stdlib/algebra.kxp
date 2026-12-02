@@ -52,7 +52,7 @@ claim Field.ring levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, impl
 claim Nat.addMonoid: Monoid(Nat, add, Nat.zero) =>
     Monoid.laws(Nat, add, Nat.zero, Nat.add_assoc, zero_add, add_zero);
 
-// --- Merged from semigroup.kxp ---
-data Mathlib.Algebra.Semigroup levels(u)(A: Type[u], op: A -> A -> A): Prop {
-    laws(assoc: given(a: A, b: A, c: A) -> op(op(a, b), c) = op(a, op(b, c))): Mathlib.Algebra.Semigroup(A, op);
+// Section: semigroup
+data Algebra.Semigroup levels(u)(A: Type[u], op: A -> A -> A): Prop {
+    laws(assoc: given(a: A, b: A, c: A) -> op(op(a, b), c) = op(a, op(b, c))): Algebra.Semigroup(A, op);
 }

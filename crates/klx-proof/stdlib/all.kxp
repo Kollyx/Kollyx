@@ -22,3 +22,7 @@ import "std:linalg";
 import "std:classical";
 import "std:quot";
 import "std:extensionality";
+import "std:category";
+import "std:finsets";
+import "std:nat";
+import "std:topology";

@@ -194,34 +194,34 @@ claim no_false: Not(False) {
 }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:logic`:
+Additional declarations merged into `std:logic`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Logic.true_imp` | `True -> P` yields `P`. |
-| `claim` | `Mathlib.Logic.imp_self` | Reflexivity of implication `P -> P`. |
-| `claim` | `Mathlib.Logic.imp_trans` | Transitivity of implication `(P -> Q) -> (Q -> R) -> P -> R`. |
-| `claim` | `Mathlib.Logic.and_comm` | Commutativity of conjunction `And(P, Q) -> And(Q, P)`. |
-| `claim` | `Mathlib.Logic.and_assoc_left` | Left-to-right associativity of `And`. |
-| `claim` | `Mathlib.Logic.or_comm` | Commutativity of disjunction `Or(P, Q) -> Or(Q, P)`. |
-| `claim` | `Mathlib.Logic.or_assoc_left` | Left-to-right associativity of `Or`. |
-| `claim` | `Mathlib.Logic.dni` | Double negation introduction `P -> Not(Not(P))`. |
-| `claim` | `Mathlib.Logic.contra` | Modus tollens: `(P -> Q) -> Not(Q) -> Not(P)`. |
-| `claim` | `Mathlib.Logic.iff_refl` | Reflexivity of logical equivalence `Iff(P, P)`. |
-| `claim` | `Mathlib.Logic.iff_symm` | Symmetry of `Iff`. |
-| `claim` | `Mathlib.Logic.iff_trans` | Transitivity of `Iff`. |
-| `claim` | `Mathlib.Logic.exists_imp` | Functoriality of `Exists` under pointwise implication. |
-| `claim` | `Mathlib.Logic.eq_symm` | Symmetry of kernel equality `a = b -> b = a`. |
-| `claim` | `Mathlib.Logic.eq_trans` | Transitivity of kernel equality `a = b -> b = c -> a = c`. |
-| `claim` | `Mathlib.Logic.forall_and` | Universal quantification distributes over conjunction. |
+| `claim` | `Logic.true_imp` | `True -> P` yields `P`. |
+| `claim` | `Logic.imp_self` | Reflexivity of implication `P -> P`. |
+| `claim` | `Logic.imp_trans` | Transitivity of implication `(P -> Q) -> (Q -> R) -> P -> R`. |
+| `claim` | `Logic.and_comm` | Commutativity of conjunction `And(P, Q) -> And(Q, P)`. |
+| `claim` | `Logic.and_assoc_left` | Left-to-right associativity of `And`. |
+| `claim` | `Logic.or_comm` | Commutativity of disjunction `Or(P, Q) -> Or(Q, P)`. |
+| `claim` | `Logic.or_assoc_left` | Left-to-right associativity of `Or`. |
+| `claim` | `Logic.dni` | Double negation introduction `P -> Not(Not(P))`. |
+| `claim` | `Logic.contra` | Modus tollens: `(P -> Q) -> Not(Q) -> Not(P)`. |
+| `claim` | `Logic.iff_refl` | Reflexivity of logical equivalence `Iff(P, P)`. |
+| `claim` | `Logic.iff_symm` | Symmetry of `Iff`. |
+| `claim` | `Logic.iff_trans` | Transitivity of `Iff`. |
+| `claim` | `Logic.exists_imp` | Functoriality of `Exists` under pointwise implication. |
+| `claim` | `Logic.eq_symm` | Symmetry of kernel equality `a = b -> b = a`. |
+| `claim` | `Logic.eq_trans` | Transitivity of kernel equality `a = b -> b = c -> a = c`. |
+| `claim` | `Logic.forall_and` | Universal quantification distributes over conjunction. |
 
-### Mathlib extension example
+### Extended example
 
 ```kxp
 import "std:logic";
 
-claim mathlib_logic_demo(P: Prop, Q: Prop, hp: P): Or(Q, P) =>
-    Mathlib.Logic.or_comm(P, Q, Or.inl(hp));
+claim ext_logic_demo(P: Prop, Q: Prop, hp: P): Or(Q, P) =>
+    Logic.or_comm(P, Q, Or.inl(hp));
 ```

@@ -73,5 +73,5 @@ claim WellFounded.no_descending_chain levels(u)(implicit A: Sort[u], implicit r:
     (Acc.rec(fn(z, hz, ih) => fn(n, e) => ih(chain(Nat.succ(n)), Eq.rec(down(n), e), Nat.succ(n), Eq.refl(chain(Nat.succ(n)))),
         wf(chain(Nat.zero))) : given(n: Nat) -> chain(n) = chain(Nat.zero) -> False)(Nat.zero, Eq.refl(chain(Nat.zero)));
 
-// --- Merged from wellfounded_extra.kxp ---
-claim Mathlib.Order.nat_lt_wf: WellFounded(Nat, Nat.Lt) => Nat.lt_wf;
+// Section: wellfounded_extra
+claim Order.nat_lt_wf: WellFounded(Nat, Nat.Lt) => Nat.lt_wf;

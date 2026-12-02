@@ -93,8 +93,8 @@ instance Rat.Value.commRing: CommRing(Rat.Value) =>
     CommRing.mk(Rat.Value, Rat.Value.add, Rat.Value.mul, Rat.Value.zero, Rat.Value.one, Rat.Value.neg,
         Rat.Value.ring, Rat.Value.mul_comm);
 
-// --- Merged from rat_basic.kxp ---
-claim Mathlib.Data.rat_add_comm(a: Rat.Value, b: Rat.Value): Rat.Value.add(a, b) = Rat.Value.add(b, a) =>
+// Section: rat_basic
+claim Data.rat_add_comm(a: Rat.Value, b: Rat.Value): Rat.Value.add(a, b) = Rat.Value.add(b, a) =>
     Rat.Value.add_comm(a, b);
-claim Mathlib.Data.rat_mul_comm(a: Rat.Value, b: Rat.Value): Rat.Value.mul(a, b) = Rat.Value.mul(b, a) =>
+claim Data.rat_mul_comm(a: Rat.Value, b: Rat.Value): Rat.Value.mul(a, b) = Rat.Value.mul(b, a) =>
     Rat.Value.mul_comm(a, b);

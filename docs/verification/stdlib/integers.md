@@ -93,16 +93,16 @@ claim below: Int.Lt(minusOne, Int.zero) { reflexive; }
 claim magnitude: Int.abs(Int.negSucc(Nat.one)) = Nat.succ(Nat.one) { reflexive; }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:int_ring`:
+Additional declarations merged into `std:int_ring`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.int_add_comm` | Commutativity of `Int.add`. |
-| `claim` | `Mathlib.Data.int_mul_comm` | Commutativity of `Int.mul`. |
-| `claim` | `Mathlib.Data.int_le_refl` | Reflexivity of `Int.Le`. |
-| `claim` | `Mathlib.Data.int_le_trans` | Transitivity of `Int.Le`. |
-| `claim` | `Mathlib.Order.int_le_antisymm` | Antisymmetry of `Int.Le`. |
-| `claim` | `Mathlib.Order.int_add_le_add` | Monotonicity of `Int.add` with respect to `Int.Le`. |
-| `claim` | `Mathlib.NumberTheory.int_sub_self` | Proves `Int.sub(a, a) = Int.zero` via `omega`. |
+| `claim` | `Data.int_add_comm` | Commutativity of `Int.add`. |
+| `claim` | `Data.int_mul_comm` | Commutativity of `Int.mul`. |
+| `claim` | `Data.int_le_refl` | Reflexivity of `Int.Le`. |
+| `claim` | `Data.int_le_trans` | Transitivity of `Int.Le`. |
+| `claim` | `Order.int_le_antisymm` | Antisymmetry of `Int.Le`. |
+| `claim` | `Order.int_add_le_add` | Monotonicity of `Int.add` with respect to `Int.Le`. |
+| `claim` | `NumberTheory.int_sub_self` | Proves `Int.sub(a, a) = Int.zero` via `omega`. |

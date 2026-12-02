@@ -105,13 +105,13 @@ claim no_division: Rat.div(Rat.one, Rat.zero) = Option.none(Rat) { reflexive; }
 claim make_zero: Rat.make(Int.one, Nat.zero) = Option.none(Rat) { reflexive; }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:rat_bounds`, `std:rat_metric`, `std:rat_value`:
+Additional declarations merged into `std:rat_bounds`, `std:rat_metric`, `std:rat_value`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Analysis.rat_dist_neg` | `Rat.dist` is invariant under simultaneous negation. |
-| `claim` | `Mathlib.Analysis.rat_dist_comm` | Symmetry of rational distance `Rat.dist(a, b) = Rat.dist(b, a)`. |
-| `claim` | `Mathlib.Data.rat_add_comm` | Commutativity of `Rat.Value.add`. |
-| `claim` | `Mathlib.Data.rat_mul_comm` | Commutativity of `Rat.Value.mul`. |
+| `claim` | `Analysis.rat_dist_neg` | `Rat.dist` is invariant under simultaneous negation. |
+| `claim` | `Analysis.rat_dist_comm` | Symmetry of rational distance `Rat.dist(a, b) = Rat.dist(b, a)`. |
+| `claim` | `Data.rat_add_comm` | Commutativity of `Rat.Value.add`. |
+| `claim` | `Data.rat_mul_comm` | Commutativity of `Rat.Value.mul`. |

@@ -13,22 +13,21 @@ import "std:topology";
 | **Used by** | — |
 | **Axioms** | none |
 
-## Mathlib extensions
+## Extended declarations
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Topology.Space` | Topological space structure (`isOpen`, `open_univ`, `open_inter`, `open_union`). |
-| `define` | `Mathlib.Topology.IsClosed` | Closed set predicate: complement `Set.compl(s)` is open. |
-| `define` | `Mathlib.Topology.Continuous` | Continuity predicate: preimages of open sets are open. |
+| `data` | `Topology.Space` | Topological space structure (`isOpen`, `open_univ`, `open_inter`, `open_union`). |
+| `define` | `Topology.IsClosed` | Closed set predicate: complement `Set.compl(s)` is open. |
+| `define` | `Topology.Continuous` | Continuity predicate: preimages of open sets are open. |
 
 ## Examples
 
 ```kxp
 import "std:topology";
 
-claim closed_def(X: Type, T: Mathlib.Topology.Space(X), S: Set(X)):
-    Mathlib.Topology.IsClosed(X, T, S) =
-    Mathlib.Topology.Space.isOpen(X, T, Set.compl(S)) {
+claim closed_def(X: Type, openX: Set(X) -> Prop, S: Set(X)):
+    Topology.IsClosed(openX, S) = openX(Set.compl(S)) {
     reflexive;
 }
 ```

@@ -141,14 +141,14 @@ claim Option.map_id levels(u)(implicit A: Type[u], o: Option(A)): Option.map(fn(
     }
 }
 
-// --- Merged from option_laws.kxp ---
-claim Mathlib.Data.option_none_not_some levels(u)(A: Type[u]):
+// Section: option_laws
+claim Data.option_none_not_some levels(u)(A: Type[u]):
     Option.isSome(Option.none(A)) = Bool.false { reflexive; }
-claim Mathlib.Data.option_some_is_some levels(u)(A: Type[u], a: A):
+claim Data.option_some_is_some levels(u)(A: Type[u], a: A):
     Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
 
-// --- Merged from tree_inductive.kxp ---
-data Mathlib.Combinatorics.BinTree levels(u)(A: Type[u]): Type[u] {
-    leaf(val: A): Mathlib.Combinatorics.BinTree(A);
-    node(left: Mathlib.Combinatorics.BinTree(A), right: Mathlib.Combinatorics.BinTree(A)): Mathlib.Combinatorics.BinTree(A);
+// Section: tree_inductive
+data Combinatorics.BinTree levels(u)(A: Type[u]): Type[u] {
+    leaf(val: A): Combinatorics.BinTree(A);
+    node(left: Combinatorics.BinTree(A), right: Combinatorics.BinTree(A)): Combinatorics.BinTree(A);
 }

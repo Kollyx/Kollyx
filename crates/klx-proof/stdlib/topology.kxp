@@ -1,18 +1,18 @@
 import "std:sets";
 
-// --- Merged from topological_space.kxp ---
-data Mathlib.Topology.Space levels(u)(X: Type[u], IsOpen: Set(X) -> Prop): Prop {
+// Section: topological_space
+data Topology.Space levels(u)(X: Type[u], IsOpen: Set(X) -> Prop): Prop {
     laws(openUniv: IsOpen(Set.univ(X)),
          openEmpty: IsOpen(Set.empty(X)),
          openInter: given(U: Set(X), V: Set(X)) -> IsOpen(U) -> IsOpen(V) -> IsOpen(Set.inter(U, V))):
-         Mathlib.Topology.Space(X, IsOpen);
+         Topology.Space(X, IsOpen);
 }
 
-// --- Merged from open_closed.kxp ---
-define Mathlib.Topology.IsClosed levels(u)(implicit X: Type[u], openX: Set(X) -> Prop, s: Set(X)): Prop =>
+// Section: open_closed
+define Topology.IsClosed levels(u)(implicit X: Type[u], openX: Set(X) -> Prop, s: Set(X)): Prop =>
     openX(Set.compl(s));
 
-// --- Merged from continuous_map.kxp ---
-define Mathlib.Topology.Continuous levels(u, v)(implicit X: Type[u], implicit Y: Type[v],
+// Section: continuous_map
+define Topology.Continuous levels(u, v)(implicit X: Type[u], implicit Y: Type[v],
     openX: Set(X) -> Prop, openY: Set(Y) -> Prop, f: X -> Y): Prop =>
     given(U: Set(Y)) -> openY(U) -> openX(Set.preimage(f, U));

@@ -53,11 +53,3 @@ claim true_is_true: True = True => eq_true_of(True.intro);
 ```
 
 `kollyx prove` reports `(axioms: Quot.sound, propext)` for `union_swap`, `(axioms: Quot.sound)` for `add_zero_fn`, and `(axioms: propext)` for `true_is_true`.
-
-## Mathlib extensions
-
-Additional Mathlib-style declarations merged into `std:extensionality`:
-
-| Kind | Name | Description |
-| --- | --- | --- |
-| `claim` | `Mathlib.Set.ext` | Set extensionality: `Set.Equiv(s, t)` implies `s = t` (uses `propext`, `Quot.sound`). |

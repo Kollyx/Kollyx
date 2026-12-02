@@ -54,11 +54,11 @@ claim ordered: (3 : Nat) ≤ 7 ∧ Nat.Lt(2, 9) { decide; }
 claim booleans: Bool.and(Bool.true, Bool.false) = Bool.false ∨ False { decide; }
 ```
 
-## Mathlib extensions
+## Extended declarations
 
-Additional Mathlib-style declarations merged into `std:decidable`:
+Additional declarations merged into `std:decidable`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| `define` | `Mathlib.Logic.decide_and` | Explicit `Decidable(And(P, Q))` instance combinator from `dp` and `dq`. |
-| `define` | `Mathlib.Logic.decide_or` | Explicit `Decidable(Or(P, Q))` instance combinator from `dp` and `dq`. |
+| `define` | `Logic.decide_and` | Explicit `Decidable(And(P, Q))` instance combinator from `dp` and `dq`. |
+| `define` | `Logic.decide_or` | Explicit `Decidable(Or(P, Q))` instance combinator from `dp` and `dq`. |
