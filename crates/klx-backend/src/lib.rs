@@ -58,8 +58,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{
-    AnthologyTarget, BuildPlan, ExamTarget, ExtractTarget, FragmentIr, JournalPreset, OutputFormat,
-    PaperTarget, SlidesTarget, TargetIr,
+    AnthologyTarget, AtlasTarget, BuildPlan, ExamTarget, ExtractTarget, FragmentIr, JournalPreset,
+    OutputFormat, PaperTarget, SlidesTarget, TargetIr,
 };
 use klx_pdf::{
     build_omr_answer_sheet_page, render_latex_to_pdf, render_latex_to_pdf_with_extra_pages,
@@ -123,6 +123,9 @@ pub fn compile_all_targets(
             }
             TargetIr::Slides(sl) => {
                 compile_slides(sl, &paper_map, plan, index, base_dir, &mut artifacts)?;
+            }
+            TargetIr::Atlas(at) => {
+                compile_atlas(at, plan, index, resolution, base_dir, target_filter, &mut artifacts)?;
             }
         }
     }
@@ -534,6 +537,94 @@ fn compile_anthology(
                 artifacts.push(EmittedArtifact {
                     target_name: anthology.name.clone(),
                     kind: "anthology-web-paper",
+                    path: html_path,
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn compile_atlas(
+    atlas: &AtlasTarget,
+    plan: &BuildPlan,
+    index: &DocumentIndex,
+    resolution: &ResolutionReport,
+    base_dir: &Path,
+    target_filter: Option<&str>,
+    artifacts: &mut Vec<EmittedArtifact>,
+) -> Result<(), Diagnostic> {
+    if let Some(filter) = target_filter {
+        let j_str = atlas.journal.as_str();
+        if filter != atlas.name && filter != j_str {
+            return Ok(());
+        }
+    }
+
+    let out_dir = base_dir.join(&atlas.out_dir);
+    let md_path = out_dir.join("README.md");
+    let md = docgen::render_atlas_markdown(atlas, plan, base_dir);
+    write_file_checked(&md_path, md.as_bytes())?;
+    artifacts.push(EmittedArtifact {
+        target_name: atlas.name.clone(),
+        kind: "atlas-markdown",
+        path: md_path,
+    });
+
+    let body = docgen::render_atlas_latex_body(atlas, plan, index, base_dir);
+    let combined_prelude = render_formal_directives_tex(index);
+    let bib_ref = if atlas.merge_bibliography {
+        Some("generated/refs")
+    } else {
+        None
+    };
+    let full_tex = render_latex_document(
+        atlas.journal,
+        &atlas.title,
+        &[],
+        false,
+        &combined_prelude,
+        &body,
+        bib_ref,
+    );
+    let tex_path = out_dir.join(format!("{}.tex", atlas.name));
+    write_file_checked(&tex_path, full_tex.as_bytes())?;
+    artifacts.push(EmittedArtifact {
+        target_name: atlas.name.clone(),
+        kind: "atlas-latex",
+        path: tex_path,
+    });
+
+    for fmt in &atlas.outputs {
+        match fmt {
+            OutputFormat::Pdf => {
+                let pdf_path = out_dir.join(format!("{}.pdf", atlas.name));
+                let pdf_bytes = synthesize_pdf_binary(
+                    &atlas.title,
+                    &[],
+                    false,
+                    false,
+                    atlas.journal,
+                    &full_tex,
+                    Some(resolution),
+                    None,
+                    None,
+                );
+                write_file_checked(&pdf_path, &pdf_bytes)?;
+                artifacts.push(EmittedArtifact {
+                    target_name: atlas.name.clone(),
+                    kind: "atlas-pdf",
+                    path: pdf_path,
+                });
+            }
+            OutputFormat::WebPaper => {
+                let html_path = out_dir.join("index.html");
+                let html = docgen::render_atlas_html(atlas, plan, index, resolution, base_dir)?;
+                write_file_checked(&html_path, html.as_bytes())?;
+                artifacts.push(EmittedArtifact {
+                    target_name: atlas.name.clone(),
+                    kind: "atlas-web-paper",
                     path: html_path,
                 });
             }

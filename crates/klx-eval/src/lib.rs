@@ -3524,6 +3524,88 @@ impl Evaluator {
                     style_source,
                 }));
             }
+            TargetKind::Atlas => {
+                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let theme = props
+                    .get("theme")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| "default".to_string());
+                let styles = props.get("styles").map(Value::as_string_vec).unwrap_or_default();
+                if theme == "custom" && styles.is_empty() {
+                    return Err(Diagnostic::error(
+                        "E0320",
+                        &self.cur_file,
+                        prop_spans.get("theme").copied().unwrap_or(t.span),
+                        format!(
+                            "atlas `{}` sets `theme: \"custom\"`, which requires a non-empty `styles: [...]` list",
+                            t.name
+                        ),
+                    ));
+                }
+                let modes = props
+                    .get("modes")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["light".to_string(), "dark".to_string()]);
+                let default_mode = props
+                    .get("default_mode")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| {
+                        if modes.iter().any(|m| m == "light") {
+                            "light".to_string()
+                        } else {
+                            modes.first().cloned().unwrap_or_else(|| "light".to_string())
+                        }
+                    });
+                if !modes.is_empty() && !modes.iter().any(|m| m == &default_mode) {
+                    return Err(Diagnostic::error(
+                        "E0321",
+                        &self.cur_file,
+                        prop_spans.get("default_mode").copied().unwrap_or(t.span),
+                        format!(
+                            "atlas `{}` sets `default_mode: \"{}\"`, which is not listed in `modes: {:?}`",
+                            t.name, default_mode, modes
+                        ),
+                    ));
+                }
+                let auto_toc = props.get("auto_toc").map(Value::as_bool).unwrap_or(true);
+                let merge_bibliography = props.get("merge_bibliography").map(Value::as_bool).unwrap_or(true);
+                let unify_glossary = props.get("unify_glossary").map(Value::as_bool).unwrap_or(true);
+                let journal = props
+                    .get("journal")
+                    .and_then(|v| JournalPreset::parse(&v.as_string()))
+                    .unwrap_or(JournalPreset::Ams);
+                let outputs = props
+                    .get("outputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_else(|| vec!["pdf".to_string(), "web-paper".to_string()])
+                    .into_iter()
+                    .filter_map(|s| OutputFormat::parse(&s))
+                    .collect();
+                let input_dir = props
+                    .get("input_dir")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| "docs/".to_string());
+                let out_dir = props
+                    .get("out_dir")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| format!("docs/atlas/{}", t.name));
+
+                self.plan.targets.push(TargetIr::Atlas(AtlasTarget {
+                    name: t.name.clone(),
+                    title,
+                    theme,
+                    styles,
+                    modes,
+                    default_mode,
+                    auto_toc,
+                    merge_bibliography,
+                    unify_glossary,
+                    journal,
+                    outputs,
+                    input_dir,
+                    out_dir,
+                }));
+            }
         }
         Ok(())
     }
@@ -3621,6 +3703,20 @@ impl Evaluator {
                 "style",
                 "outputs",
                 "out_file",
+            ],
+            TargetKind::Atlas => &[
+                "title",
+                "theme",
+                "styles",
+                "modes",
+                "default_mode",
+                "auto_toc",
+                "merge_bibliography",
+                "unify_glossary",
+                "journal",
+                "outputs",
+                "input_dir",
+                "out_dir",
             ],
         };
 

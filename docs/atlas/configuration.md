@@ -1,0 +1,105 @@
+# Atlas Configuration Reference
+
+An `atlas` block is a top-level (or scoped) compilation target in `.klx`:
+
+```klx
+atlas <target_name> {
+    // configuration properties
+}
+```
+
+Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s target property validator.
+
+---
+
+## Complete Field Reference
+
+### `title`
+
+- **Type:** `string`
+- **Default:** `<target_name>`
+- **Purpose:** Sets the title displayed in `README.md`, the LaTeX `\title{...}` / PDF cover header, and the `<title>` + `<h1>` of `index.html`.
+
+### `theme`
+
+- **Type:** `string`
+- **Default:** `"default"`
+- **Purpose:** Selects the visual theme for the generated Atlas HTML site.
+- **Special rule:** When `theme` is `"custom"`, the `styles` field becomes **mandatory** (`E0320`). For `"default"` (or any non-`"custom"` value), `styles` is optional.
+
+### `styles`
+
+- **Type:** `list<string>`
+- **Default:** `[]`
+- **Required:** Only when `theme: "custom"`
+- **Purpose:** Ordered list of `.css` file paths (relative to the project root) whose contents are read and embedded into `<style>` in `index.html`.
+- **Security:** Every path is resolved via `resolve_contained_path`, preventing directory traversal outside the project root.
+
+### `modes`
+
+- **Type:** `list<string>`
+- **Default:** `["light", "dark"]`
+- **Purpose:** Declares the available color modes in `index.html`. Each entry generates a mode-switcher button in the header that sets `document.documentElement.setAttribute('data-theme', mode)`.
+
+### `default_mode`
+
+- **Type:** `string`
+- **Default:** `"light"` if `"light"` is in `modes`, otherwise `modes[0]` (falling back to `"light"` if `modes` is empty)
+- **Purpose:** Sets the initial `data-theme="..."` attribute on `<html>`.
+- **Validation:** If `modes` is non-empty and `default_mode` is not contained in `modes`, evaluation fails with **`E0321`**.
+
+### `auto_toc`
+
+- **Type:** `bool`
+- **Default:** `true`
+- **Purpose:**
+  - **Markdown:** Adds `## Table of Contents` with section links.
+  - **LaTeX / PDF:** Prepends `\tableofcontents\n\newpage`.
+  - **HTML (`web-paper`):** Renders `<nav class="atlas-toc">` sidebar with links to Overview, each item section, Input Documentation, and Unified Glossary.
+
+### `merge_bibliography`
+
+- **Type:** `bool`
+- **Default:** `true`
+- **Purpose:** When `true`, passes `Some("generated/refs")` to `render_latex_document` so the project's merged bibliography is linked in the LaTeX/PDF output.
+
+### `unify_glossary`
+
+- **Type:** `bool`
+- **Default:** `true`
+- **Purpose:** When `true` and `index.symbols` is non-empty, appends a **Unified Notation Glossary** section to both LaTeX/PDF and HTML outputs listing every indexed symbol and its description.
+
+### `journal`
+
+- **Type:** `ident` or `string`
+- **Default:** `ams`
+- **Supported values:** `ams`, `arxiv`, `ieee`, `abnt`, `llncs`, `institutional`
+- **Purpose:** Controls the LaTeX `\documentclass` and PDF typesetting `LayoutPreset`.
+
+### `outputs`
+
+- **Type:** `list` of `pdf`, `web-paper`
+- **Default:** `[pdf, web-paper]`
+- **Purpose:** Selects which final rendered formats to emit alongside `README.md` and `<name>.tex`.
+
+### `input_dir`
+
+- **Type:** `string`
+- **Default:** `"docs/"`
+- **Purpose:** Directory (relative to the project root) scanned recursively for supplementary `.klx`, `.kxp`, and `.md` documentation files. Missing directories are safely ignored.
+
+### `out_dir`
+
+- **Type:** `string`
+- **Default:** `"docs/atlas/<target_name>"`
+- **Purpose:** Output directory where `README.md`, `<name>.tex`, `<name>.pdf`, and `index.html` are written. Directories are created automatically if missing.
+
+---
+
+## Validation Diagnostics
+
+| Code | Trigger | Meaning |
+| --- | --- | --- |
+| `E0320` | `theme: "custom"` with empty/missing `styles` | `styles: [...]` is required when `theme` is `"custom"`. |
+| `E0321` | `default_mode` not in `modes` | `default_mode` must match one of the declared `modes`. |
+| `E0322` | Invalid or unreadable path in `styles` | Path escapes the project root or the CSS file cannot be read. |

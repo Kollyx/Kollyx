@@ -170,6 +170,21 @@ slides seminar_talk {
     out_file: "dist/slides/seminar_talk";
 }
 
+atlas function_name {
+    title: "Function Name Atlas";
+    theme: "default";
+    styles: ["path/to/styles.css"];
+    modes: ["light", "dark"];
+    default_mode: "light";
+    auto_toc: true;
+    merge_bibliography: true;
+    unify_glossary: true;
+    journal: ams;
+    outputs: [pdf, web-paper];
+    input_dir: "docs/";
+    out_dir: "docs/atlas/";
+}
+
 for variant_id in 1..=4 {
     exam midterm_v {
         seed: 20261128 + variant_id;

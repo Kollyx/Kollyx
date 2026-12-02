@@ -575,6 +575,7 @@ pub enum TargetIr {
     Anthology(AnthologyTarget),
     Exam(ExamTarget),
     Slides(SlidesTarget),
+    Atlas(AtlasTarget),
 }
 
 impl TargetIr {
@@ -585,6 +586,7 @@ impl TargetIr {
             Self::Anthology(t) => &t.name,
             Self::Exam(t) => &t.name,
             Self::Slides(t) => &t.name,
+            Self::Atlas(t) => &t.name,
         }
     }
 }
@@ -669,6 +671,23 @@ pub struct AnthologyTarget {
     pub journal: JournalPreset,
     pub outputs: Vec<OutputFormat>,
     pub out_file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtlasTarget {
+    pub name: String,
+    pub title: String,
+    pub theme: String,
+    pub styles: Vec<String>,
+    pub modes: Vec<String>,
+    pub default_mode: String,
+    pub auto_toc: bool,
+    pub merge_bibliography: bool,
+    pub unify_glossary: bool,
+    pub journal: JournalPreset,
+    pub outputs: Vec<OutputFormat>,
+    pub input_dir: String,
+    pub out_dir: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

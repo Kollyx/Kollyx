@@ -340,6 +340,7 @@ pub enum TargetKind {
     Anthology,
     Exam,
     Slides,
+    Atlas,
 }
 
 impl TargetKind {
@@ -350,6 +351,7 @@ impl TargetKind {
             Self::Anthology => "anthology",
             Self::Exam => "exam",
             Self::Slides => "slides",
+            Self::Atlas => "atlas",
         }
     }
 }

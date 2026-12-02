@@ -212,7 +212,8 @@ impl Parser {
             | TokenKind::Extract
             | TokenKind::Anthology
             | TokenKind::Exam
-            | TokenKind::Slides => self.parse_target().map(Stmt::Target),
+            | TokenKind::Slides
+            | TokenKind::Atlas => self.parse_target().map(Stmt::Target),
             TokenKind::For => self.parse_for().map(Stmt::For),
             TokenKind::If => self.parse_if().map(Stmt::If),
             TokenKind::Ident(name) if name == "when" => self.parse_when().map(Stmt::When),
@@ -221,7 +222,7 @@ impl Parser {
             }
             TokenKind::Ident(bad_kw) => {
                 let top_keywords = [
-                    "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "for", "if",
+                    "import", "prelude", "sources", "paper", "extract", "anthology", "exam", "slides", "atlas", "for", "if",
                     "pub", "fn", "macro", "template", "struct", "enum", "let",
                 ];
                 let mut diag = self.error_here(format!(
@@ -752,6 +753,7 @@ impl Parser {
             TokenKind::Anthology => TargetKind::Anthology,
             TokenKind::Exam => TargetKind::Exam,
             TokenKind::Slides => TargetKind::Slides,
+            TokenKind::Atlas => TargetKind::Atlas,
             _ => unreachable!(),
         };
         let name = self.expect_ident("expected target identifier")?;
@@ -891,6 +893,7 @@ impl Parser {
             TokenKind::Anthology => Some("anthology".to_string()),
             TokenKind::Exam => Some("exam".to_string()),
             TokenKind::Slides => Some("slides".to_string()),
+            TokenKind::Atlas => Some("atlas".to_string()),
             TokenKind::Import => Some("import".to_string()),
             _ => None,
         }
@@ -1084,7 +1087,8 @@ impl Parser {
             | TokenKind::Extract
             | TokenKind::Anthology
             | TokenKind::Exam
-            | TokenKind::Slides => self.parse_stmt().map(ScopedItem::Stmt),
+            | TokenKind::Slides
+            | TokenKind::Atlas => self.parse_stmt().map(ScopedItem::Stmt),
             TokenKind::Prelude if self.peek_kind(1) != Some(&TokenKind::Colon) => {
                 self.parse_stmt().map(ScopedItem::Stmt)
             }

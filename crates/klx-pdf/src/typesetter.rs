@@ -2633,6 +2633,27 @@ impl<'a> PageEngine<'a> {
                     pos = next_pos;
                     continue;
                 }
+                // Advance past unrecognized backslash/escape sequences (e.g. `\#`, `\_`, `\&`)
+                // so `pos` always makes progress.
+                pos += 1;
+                if pos < bytes.len() && !bytes[pos].is_ascii_alphabetic() {
+                    let ch = text[pos..].chars().next().unwrap();
+                    let s = ch.to_string();
+                    let w = str_width_pt(&encode_win_ansi(&s), default_font, size_pt * active_scale);
+                    atoms.push(InlineAtom::Word {
+                        text: s,
+                        font: default_font,
+                        size_scale: active_scale,
+                        color: active_color,
+                        underline: false,
+                        strikethrough: false,
+                        raise_pt: 0.0,
+                        width: w,
+                        link: None,
+                    });
+                    pos += ch.len_utf8();
+                }
+                continue;
             }
 
             if bytes[pos].is_ascii_whitespace() {
