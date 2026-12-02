@@ -2830,7 +2830,20 @@ impl<'a> PageEngine<'a> {
             "texttt" | "url" => {
                 let (arg, after) = read_braced(after_cmd.trim_start())?;
                 let consumed = rest.len() - after.len();
-                let clean_arg = arg.trim().to_string();
+                let clean_arg = if cmd == "texttt" {
+                    arg.trim()
+                        .replace("\\textbackslash{}", "\\")
+                        .replace("\\textbackslash ", "\\")
+                        .replace("\\$", "$")
+                        .replace("\\_", "_")
+                        .replace("\\#", "#")
+                        .replace("\\&", "&")
+                        .replace("\\%", "%")
+                        .replace("\\{", "{")
+                        .replace("\\}", "}")
+                } else {
+                    arg.trim().to_string()
+                };
                 let w = str_width_pt(&encode_win_ansi(&clean_arg), FontId::Mono, size_pt * 0.92);
                 let link_target = if cmd == "url" {
                     Some(PdfLinkTarget::Uri(clean_arg.clone()))

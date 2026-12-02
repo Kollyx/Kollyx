@@ -73,6 +73,7 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
     out
 }
 
+
 /// Automatically scans `.klx` source files for docstrings (`//!`, `///`, `/** */`),
 /// generates per-file Markdown docs, `docs/api.md`, and `docs/index.md`,
 /// and returns `(archive_path, markdown_bytes)` pairs to be bundled inside `.vlypkg`.
@@ -426,6 +427,16 @@ struct AtlasDocEntry {
     body: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct AtlasInputPage {
+    pub rel_stem: String,
+    pub title: String,
+    pub source_file: String,
+    pub markdown: String,
+    pub latex_body: String,
+    pub html_body: String,
+}
+
 fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -510,12 +521,489 @@ fn collect_atlas_input_entries(atlas: &AtlasTarget, base_dir: &Path) -> Vec<Atla
     entries
 }
 
+/// Collects each `.klx`, `.kxp`, and `.md` file in `atlas.input_dir` as an independent
+/// output page preserving relative subdirectories under `out_dir`.
+pub fn collect_atlas_input_pages(atlas: &AtlasTarget, base_dir: &Path) -> Vec<AtlasInputPage> {
+    let mut pages = Vec::new();
+    let input_root = base_dir.join(&atlas.input_dir);
+    if !input_root.exists() {
+        return pages;
+    }
+    let out_root = base_dir.join(&atlas.out_dir);
+    let mut files = Vec::new();
+    collect_dir_files(&input_root, &mut files);
+    for path in files {
+        if path.starts_with(&out_root) {
+            continue;
+        }
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if !matches!(ext, "klx" | "kxp" | "md") {
+            continue;
+        }
+        let Ok(src) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel_to_input = path
+            .strip_prefix(&input_root)
+            .unwrap_or(&path)
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let rel_stem = if rel_to_input.eq_ignore_ascii_case("index")
+            || rel_to_input.eq_ignore_ascii_case("readme")
+            || rel_to_input.eq_ignore_ascii_case(&atlas.name)
+        {
+            format!("pages/{}", rel_to_input)
+        } else {
+            rel_to_input
+        };
+        let source_file = path
+            .strip_prefix(base_dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let default_title = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Document")
+            .to_string();
+
+        if ext == "md" {
+            let trimmed = src.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let title = trimmed
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("# ").map(str::trim))
+                .unwrap_or(&default_title)
+                .to_string();
+            let markdown = format!("{}\n\n- Source: `{}`\n", trimmed, source_file);
+            let latex_body = render_markdown_to_latex(trimmed);
+            let html_body = render_markdown_to_html(trimmed);
+            pages.push(AtlasInputPage {
+                rel_stem,
+                title,
+                source_file,
+                markdown,
+                latex_body,
+                html_body,
+            });
+            continue;
+        }
+
+        let docs = extract_doc_comments(&src);
+        let module_doc: Vec<&str> = docs
+            .iter()
+            .filter(|d| d.inner)
+            .map(|d| d.text.as_str())
+            .collect();
+        let item_docs: Vec<_> = docs.iter().filter(|d| !d.inner).collect();
+        if module_doc.is_empty() && item_docs.is_empty() {
+            continue;
+        }
+        let mut md = format!("# `{}`\n\n", source_file);
+        if !module_doc.is_empty() {
+            md.push_str(&strip_hidden_doctest_lines(&module_doc.join("\n\n")));
+            md.push_str("\n\n");
+        }
+        for d in &item_docs {
+            let sig = src[d.span.end..]
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("//"))
+                .unwrap_or("item")
+                .trim_end_matches('{')
+                .trim();
+            md.push_str(&format!(
+                "## `{}`\n\n{}\n\n",
+                sig,
+                strip_hidden_doctest_lines(&d.text)
+            ));
+        }
+        let latex_body = render_markdown_to_latex(&md);
+        let html_body = render_markdown_to_html(&md);
+        pages.push(AtlasInputPage {
+            rel_stem,
+            title: default_title,
+            source_file,
+            markdown: md,
+            latex_body,
+            html_body,
+        });
+    }
+    pages
+}
+
 fn escape_html_atlas(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+
+fn slugify_atlas_heading(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_dash = false;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+fn extract_on_this_page_toc(html: &str) -> String {
+    let mut items = Vec::new();
+    let mut rest = html;
+    while let Some(pos) = rest.find("<h2 id=\"") {
+        let after = &rest[pos + 8..];
+        let Some(id_end) = after.find('"') else { break; };
+        let id = &after[..id_end];
+        let Some(tag_close) = after[id_end..].find('>') else { break; };
+        let content_start = &after[id_end + tag_close + 1..];
+        let Some(h_end) = content_start.find("</h2>") else { break; };
+        let raw_title = &content_start[..h_end];
+        let clean_title = strip_html_tags_simple(raw_title);
+        if !clean_title.is_empty() {
+            items.push(format!(
+                "<li><a href=\"#{}\">{}</a></li>",
+                escape_html_atlas(id),
+                escape_html_atlas(&clean_title)
+            ));
+        }
+        rest = &content_start[h_end + 5..];
+    }
+    items.join("\n")
+}
+
+fn strip_html_tags_simple(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn render_inline_markdown(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Inline code: `...`
+        if bytes[i] == b'`' {
+            if let Some(end_rel) = input[i + 1..].find('`') {
+                let code = &input[i + 1..i + 1 + end_rel];
+                out.push_str("<code>");
+                out.push_str(&escape_html_atlas(code));
+                out.push_str("</code>");
+                i += 1 + end_rel + 1;
+                continue;
+            }
+        }
+        // Inline math: $...$ (not $$)
+        if bytes[i] == b'$' && !input[i..].starts_with("$$") {
+            if let Some(end_rel) = input[i + 1..].find('$') {
+                let math = &input[i + 1..i + 1 + end_rel];
+                if !math.is_empty() && !math.contains('\n') {
+                    out.push('$');
+                    out.push_str(&escape_html_atlas(math));
+                    out.push('$');
+                    i += 1 + end_rel + 1;
+                    continue;
+                }
+            }
+        }
+        // Inline math: \(...\)
+        if input[i..].starts_with("\\(") {
+            if let Some(end_rel) = input[i + 2..].find("\\)") {
+                let math = &input[i + 2..i + 2 + end_rel];
+                out.push_str("\\(");
+                out.push_str(&escape_html_atlas(math));
+                out.push_str("\\)");
+                i += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        // Markdown link: [label](url)
+        if bytes[i] == b'[' {
+            if let Some(close_br) = input[i + 1..].find(']') {
+                let after_br = i + 1 + close_br + 1;
+                if input[after_br..].starts_with('(') {
+                    if let Some(close_par) = input[after_br + 1..].find(')') {
+                        let label = &input[i + 1..i + 1 + close_br];
+                        let url = &input[after_br + 1..after_br + 1 + close_par];
+                        out.push_str("<a href=\"");
+                        out.push_str(&escape_html_atlas(url.trim()));
+                        out.push_str("\">");
+                        out.push_str(&render_inline_markdown(label));
+                        out.push_str("</a>");
+                        i = after_br + 1 + close_par + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Bold: **...**
+        if input[i..].starts_with("**") {
+            if let Some(end_rel) = input[i + 2..].find("**") {
+                let inner = &input[i + 2..i + 2 + end_rel];
+                out.push_str("<strong>");
+                out.push_str(&render_inline_markdown(inner));
+                out.push_str("</strong>");
+                i += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        // Italic: *...*
+        if bytes[i] == b'*' && !input[i..].starts_with("**") {
+            if let Some(end_rel) = input[i + 1..].find('*') {
+                let inner = &input[i + 1..i + 1 + end_rel];
+                if !inner.is_empty() {
+                    out.push_str("<em>");
+                    out.push_str(&render_inline_markdown(inner));
+                    out.push_str("</em>");
+                    i += 1 + end_rel + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+
+/// Renders Markdown (including `mermaid` fenced diagrams, MathJax `$...$`/`$$...$$`,
+/// tables, lists, blockquotes, and code blocks) into HTML for Atlas `web-paper` output.
+pub fn render_markdown_to_html(md: &str) -> String {
+    let lines: Vec<&str> = md.lines().collect();
+    let mut out = String::new();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        // Fenced code / mermaid blocks
+        if trimmed.starts_with("```") {
+            let lang = trimmed.trim_start_matches('`').trim();
+            i += 1;
+            let mut body = Vec::new();
+            while i < lines.len() && !lines[i].trim().starts_with("```") {
+                body.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            let joined = body.join("\n");
+            if lang.eq_ignore_ascii_case("mermaid") {
+                out.push_str("<div class=\"mermaid\">\n");
+                out.push_str(&escape_html_atlas(&joined));
+                out.push_str("\n</div>\n");
+            } else {
+                let display_lang = if lang.is_empty() { "text" } else { lang };
+                out.push_str("<div class=\"atlas-codeblock\"><div class=\"atlas-codehead\"><span class=\"atlas-dots\"><i></i><i></i><i></i></span><span class=\"atlas-lang\">");
+                out.push_str(&escape_html_atlas(display_lang));
+                out.push_str("</span><button type=\"button\" class=\"atlas-copy-btn\" onclick=\"copyAtlasCode(this)\">Copy</button></div><pre><code");
+                if !lang.is_empty() {
+                    out.push_str(" class=\"language-");
+                    out.push_str(&escape_html_atlas(lang));
+                    out.push('"');
+                }
+                out.push('>');
+                out.push_str(&escape_html_atlas(&joined));
+                out.push_str("</code></pre></div>\n");
+            }
+            continue;
+        }
+
+        // Display math block: $$...$$
+        if trimmed.starts_with("$$") {
+            if trimmed.len() > 4 && trimmed.ends_with("$$") {
+                let inner = &trimmed[2..trimmed.len() - 2];
+                out.push_str("<div class=\"atlas-math\">$$");
+                out.push_str(&escape_html_atlas(inner));
+                out.push_str("$$</div>\n");
+                i += 1;
+                continue;
+            }
+            i += 1;
+            let mut body = Vec::new();
+            while i < lines.len() && !lines[i].trim().starts_with("$$") {
+                body.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            out.push_str("<div class=\"atlas-math\">$$\n");
+            out.push_str(&escape_html_atlas(&body.join("\n")));
+            out.push_str("\n$$</div>\n");
+            continue;
+        }
+
+        // ATX Headings
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let hashes = 1 + rest.chars().take_while(|&c| c == '#').count();
+            if hashes <= 6 {
+                let heading_text = trimmed[hashes..].trim();
+                let slug = slugify_atlas_heading(heading_text);
+                out.push_str(&format!(
+                    "<h{lvl} id=\"{slug}\">{txt}</h{lvl}>\n",
+                    lvl = hashes,
+                    slug = escape_html_atlas(&slug),
+                    txt = render_inline_markdown(heading_text)
+                ));
+                i += 1;
+                continue;
+            }
+        }
+
+        // Blockquote
+        if trimmed.starts_with("> ") || trimmed == ">" {
+            let mut quote_lines = Vec::new();
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(q) = t.strip_prefix("> ") {
+                    quote_lines.push(q);
+                    i += 1;
+                } else if t == ">" {
+                    quote_lines.push("");
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("<blockquote>");
+            out.push_str(&render_markdown_to_html(&quote_lines.join("\n")));
+            out.push_str("</blockquote>\n");
+            continue;
+        }
+
+        // Markdown table
+        if trimmed.starts_with('|')
+            && i + 1 < lines.len()
+            && lines[i + 1].trim().starts_with('|')
+            && lines[i + 1].contains("---")
+        {
+            let parse_row = |r: &str| -> Vec<String> {
+                r.trim()
+                    .trim_matches('|')
+                    .split('|')
+                    .map(|c| render_inline_markdown(c.trim()))
+                    .collect()
+            };
+            let headers = parse_row(trimmed);
+            i += 2;
+            out.push_str("<table><thead><tr>");
+            for h in headers {
+                out.push_str(&format!("<th>{}</th>", h));
+            }
+            out.push_str("</tr></thead><tbody>\n");
+            while i < lines.len() && lines[i].trim().starts_with('|') {
+                let cols = parse_row(lines[i]);
+                out.push_str("<tr>");
+                for c in cols {
+                    out.push_str(&format!("<td>{}</td>", c));
+                }
+                out.push_str("</tr>\n");
+                i += 1;
+            }
+            out.push_str("</tbody></table>\n");
+            continue;
+        }
+
+        // Unordered list
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            out.push_str("<ul>\n");
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                    out.push_str(&format!("<li>{}</li>\n", render_inline_markdown(item)));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("</ul>\n");
+            continue;
+        }
+
+        // Ordered list
+        let is_ol = |s: &str| -> Option<usize> {
+            let digits = s.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0 && s[digits..].starts_with(". ") {
+                Some(digits + 2)
+            } else {
+                None
+            }
+        };
+        if is_ol(trimmed).is_some() {
+            out.push_str("<ol>\n");
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(off) = is_ol(t) {
+                    out.push_str(&format!("<li>{}</li>\n", render_inline_markdown(&t[off..])));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("</ol>\n");
+            continue;
+        }
+
+        // Paragraph
+        let mut para = Vec::new();
+        while i < lines.len() {
+            let t = lines[i].trim();
+            if t.is_empty()
+                || t.starts_with("```")
+                || t.starts_with("$$")
+                || t.starts_with('#')
+                || t.starts_with("> ")
+                || t.starts_with("- ")
+                || t.starts_with("* ")
+                || is_ol(t).is_some()
+            {
+                break;
+            }
+            para.push(t);
+            i += 1;
+        }
+        out.push_str("<p>");
+        out.push_str(&render_inline_markdown(&para.join(" ")));
+        out.push_str("</p>\n");
+    }
+
+    out
+}
+
 
 fn escape_tex_atlas(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -534,6 +1022,7 @@ fn escape_tex_atlas(s: &str) -> String {
     }
     out
 }
+
 
 fn load_atlas_custom_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<String, Diagnostic> {
     let mut css = String::new();
@@ -594,6 +1083,268 @@ pub fn render_atlas_markdown(atlas: &AtlasTarget, plan: &BuildPlan, base_dir: &P
     out
 }
 
+fn render_inline_markdown_to_latex(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Inline code: `...`
+        if bytes[i] == b'`' {
+            if let Some(end_rel) = input[i + 1..].find('`') {
+                let code = &input[i + 1..i + 1 + end_rel];
+                out.push_str("\\texttt{");
+                out.push_str(&escape_tex_atlas(code));
+                out.push('}');
+                i += 1 + end_rel + 1;
+                continue;
+            }
+        }
+        // Inline math: $...$ (preserved unescaped for klx-pdf math engine)
+        if bytes[i] == b'$' && !input[i..].starts_with("$$") {
+            if let Some(end_rel) = input[i + 1..].find('$') {
+                let math = &input[i + 1..i + 1 + end_rel];
+                if !math.is_empty() && !math.contains('\n') {
+                    out.push('$');
+                    out.push_str(math);
+                    out.push('$');
+                    i += 1 + end_rel + 1;
+                    continue;
+                }
+            }
+        }
+        // Inline math: \(...\)
+        if input[i..].starts_with("\\(") {
+            if let Some(end_rel) = input[i + 2..].find("\\)") {
+                let math = &input[i + 2..i + 2 + end_rel];
+                out.push('$');
+                out.push_str(math);
+                out.push('$');
+                i += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        // Markdown link: [label](url)
+        if bytes[i] == b'[' {
+            if let Some(close_br) = input[i + 1..].find(']') {
+                let after_br = i + 1 + close_br + 1;
+                if input[after_br..].starts_with('(') {
+                    if let Some(close_par) = input[after_br + 1..].find(')') {
+                        let label = &input[i + 1..i + 1 + close_br];
+                        let url = &input[after_br + 1..after_br + 1 + close_par];
+                        out.push_str(&render_inline_markdown_to_latex(label));
+                        out.push_str(" (\\texttt{");
+                        out.push_str(&escape_tex_atlas(url.trim()));
+                        out.push_str("})");
+                        i = after_br + 1 + close_par + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Bold: **...**
+        if input[i..].starts_with("**") {
+            if let Some(end_rel) = input[i + 2..].find("**") {
+                let inner = &input[i + 2..i + 2 + end_rel];
+                out.push_str("\\textbf{");
+                out.push_str(&render_inline_markdown_to_latex(inner));
+                out.push('}');
+                i += 2 + end_rel + 2;
+                continue;
+            }
+        }
+        // Italic: *...*
+        if bytes[i] == b'*' && !input[i..].starts_with("**") {
+            if let Some(end_rel) = input[i + 1..].find('*') {
+                let inner = &input[i + 1..i + 1 + end_rel];
+                if !inner.is_empty() {
+                    out.push_str("\\textit{");
+                    out.push_str(&render_inline_markdown_to_latex(inner));
+                    out.push('}');
+                    i += 1 + end_rel + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        match ch {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '_' => out.push_str("\\_"),
+            '&' => out.push_str("\\&"),
+            '%' => out.push_str("\\%"),
+            '#' => out.push_str("\\#"),
+            '$' => out.push_str("\\$"),
+            _ => out.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Converts Markdown (including `mermaid` blocks, `$...$`/`$$...$$` math, lists,
+/// headings, and code blocks) into LaTeX for Atlas `.tex` and `.pdf` output.
+pub fn render_markdown_to_latex(md: &str) -> String {
+    let lines: Vec<&str> = md.lines().collect();
+    let mut out = String::new();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        // Fenced code / mermaid blocks
+        if trimmed.starts_with("```") {
+            let lang = trimmed.trim_start_matches('`').trim();
+            i += 1;
+            let mut body = Vec::new();
+            while i < lines.len() && !lines[i].trim().starts_with("```") {
+                body.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            if lang.eq_ignore_ascii_case("mermaid") {
+                out.push_str("\\noindent\\textbf{[Mermaid Diagram]}\n");
+            }
+            out.push_str("\\begin{verbatim}\n");
+            out.push_str(&body.join("\n"));
+            out.push_str("\n\\end{verbatim}\n\n");
+            continue;
+        }
+
+        // Display math block: $$...$$ (preserved unescaped for klx-pdf)
+        if trimmed.starts_with("$$") {
+            if trimmed.len() > 4 && trimmed.ends_with("$$") {
+                let inner = &trimmed[2..trimmed.len() - 2];
+                out.push_str("$$\n");
+                out.push_str(inner);
+                out.push_str("\n$$\n\n");
+                i += 1;
+                continue;
+            }
+            i += 1;
+            let mut body = Vec::new();
+            while i < lines.len() && !lines[i].trim().starts_with("$$") {
+                body.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            out.push_str("$$\n");
+            out.push_str(&body.join("\n"));
+            out.push_str("\n$$\n\n");
+            continue;
+        }
+
+        // ATX Headings
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let hashes = 1 + rest.chars().take_while(|&c| c == '#').count();
+            if hashes <= 6 {
+                let heading_text = trimmed[hashes..].trim();
+                out.push_str(&format!(
+                    "\\subsubsection*{{{}}}\n\n",
+                    render_inline_markdown_to_latex(heading_text)
+                ));
+                i += 1;
+                continue;
+            }
+        }
+
+        // Blockquote
+        if trimmed.starts_with("> ") || trimmed == ">" {
+            let mut quote_lines = Vec::new();
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(q) = t.strip_prefix("> ") {
+                    quote_lines.push(q);
+                    i += 1;
+                } else if t == ">" {
+                    quote_lines.push("");
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("\\begin{quote}\n");
+            out.push_str(&render_markdown_to_latex(&quote_lines.join("\n")));
+            out.push_str("\\end{quote}\n\n");
+            continue;
+        }
+
+        // Unordered list
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            out.push_str("\\begin{itemize}\n");
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                    out.push_str(&format!("  \\item {}\n", render_inline_markdown_to_latex(item)));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("\\end{itemize}\n\n");
+            continue;
+        }
+
+        // Ordered list
+        let is_ol = |s: &str| -> Option<usize> {
+            let digits = s.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0 && s[digits..].starts_with(". ") {
+                Some(digits + 2)
+            } else {
+                None
+            }
+        };
+        if is_ol(trimmed).is_some() {
+            out.push_str("\\begin{enumerate}\n");
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if let Some(off) = is_ol(t) {
+                    out.push_str(&format!(
+                        "  \\item {}\n",
+                        render_inline_markdown_to_latex(&t[off..])
+                    ));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("\\end{enumerate}\n\n");
+            continue;
+        }
+
+        // Paragraph
+        let mut para = Vec::new();
+        while i < lines.len() {
+            let t = lines[i].trim();
+            if t.is_empty()
+                || t.starts_with("```")
+                || t.starts_with("$$")
+                || t.starts_with('#')
+                || t.starts_with("> ")
+                || t.starts_with("- ")
+                || t.starts_with("* ")
+                || is_ol(t).is_some()
+            {
+                break;
+            }
+            para.push(t);
+            i += 1;
+        }
+        out.push_str(&render_inline_markdown_to_latex(&para.join(" ")));
+        out.push_str("\n\n");
+    }
+
+    out
+}
+
 /// Renders LaTeX body for an `atlas` target from project docstrings and `input_dir`.
 pub fn render_atlas_latex_body(
     atlas: &AtlasTarget,
@@ -606,7 +1357,7 @@ pub fn render_atlas_latex_body(
         tex.push_str("\\tableofcontents\n\\newpage\n\n");
     }
     if let Some(module_doc) = &plan.module_doc {
-        tex.push_str(&format!("\\section{{Overview}}\n{}\n\n", escape_tex_atlas(module_doc)));
+        tex.push_str(&format!("\\section{{Overview}}\n{}\n\n", render_markdown_to_latex(module_doc)));
     }
     for (kind, title) in KIND_SECTIONS {
         let items: Vec<_> = plan.item_docs.iter().filter(|d| d.kind == *kind).collect();
@@ -623,7 +1374,7 @@ pub fn render_atlas_latex_body(
             tex.push_str(&format!(
                 "\\subsection{{{}}}\n{}\n\n",
                 escape_tex_atlas(&item.name),
-                escape_tex_atlas(&doc_text)
+                render_markdown_to_latex(&doc_text)
             ));
         }
     }
@@ -634,7 +1385,7 @@ pub fn render_atlas_latex_body(
             tex.push_str(&format!(
                 "\\subsection{{{}}}\n{}\n\n",
                 escape_tex_atlas(&e.heading),
-                escape_tex_atlas(&e.body)
+                render_markdown_to_latex(&e.body)
             ));
         }
     }
@@ -657,6 +1408,74 @@ pub fn render_atlas_latex_body(
     tex
 }
 
+fn build_atlas_sidebar_html(
+    atlas: &AtlasTarget,
+    pages: &[AtlasInputPage],
+    active_rel_stem: Option<&str>,
+    root_prefix: &str,
+) -> String {
+    let mut nav = String::new();
+    let ov_active = if active_rel_stem.is_none() { " active" } else { "" };
+    nav.push_str(&format!(
+        "<a class=\"atlas-nav-link{}\" href=\"{}index.html\" data-nav-label=\"overview\">Overview</a>\n",
+        ov_active, root_prefix
+    ));
+
+    // Group pages by top-level directory (if any) vs root-level pages
+    let mut root_pages = Vec::new();
+    let mut folders: std::collections::BTreeMap<String, Vec<&AtlasInputPage>> = std::collections::BTreeMap::new();
+    for p in pages {
+        if let Some((dir, _)) = p.rel_stem.split_once('/') {
+            folders.entry(dir.to_string()).or_default().push(p);
+        } else {
+            root_pages.push(p);
+        }
+    }
+
+    for p in root_pages {
+        let act = if active_rel_stem == Some(p.rel_stem.as_str()) { " active" } else { "" };
+        nav.push_str(&format!(
+            "<a class=\"atlas-nav-link{}\" href=\"{}{}.html\" data-nav-label=\"{}\">{}</a>\n",
+            act,
+            root_prefix,
+            escape_html_atlas(&p.rel_stem),
+            escape_html_atlas(&p.title.to_lowercase()),
+            escape_html_atlas(&p.title)
+        ));
+    }
+
+    for (folder, items) in folders {
+        let mut group_links = String::new();
+        for p in items {
+            let act = if active_rel_stem == Some(p.rel_stem.as_str()) { " active" } else { "" };
+            group_links.push_str(&format!(
+                "<a class=\"atlas-nav-link atlas-nav-sub{}\" href=\"{}{}.html\" data-nav-label=\"{} {}\">{}</a>\n",
+                act,
+                root_prefix,
+                escape_html_atlas(&p.rel_stem),
+                escape_html_atlas(&folder.to_lowercase()),
+                escape_html_atlas(&p.title.to_lowercase()),
+                escape_html_atlas(&p.title)
+            ));
+        }
+        let folder_label = {
+            let mut chars = folder.chars();
+            match chars.next() {
+                None => folder.clone(),
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        };
+        nav.push_str(&format!(
+            "<details class=\"atlas-nav-group\" open><summary>{}</summary><div class=\"atlas-nav-children\">{}</div></details>\n",
+            escape_html_atlas(&folder_label),
+            group_links
+        ));
+    }
+
+    let _ = atlas;
+    nav
+}
+
 /// Renders an interactive HTML `web-paper` Atlas site from project docstrings and `input_dir`.
 pub fn render_atlas_html(
     atlas: &AtlasTarget,
@@ -667,18 +1486,15 @@ pub fn render_atlas_html(
 ) -> Result<String, Diagnostic> {
     let custom_css = load_atlas_custom_styles(atlas, base_dir)?;
     let extra = collect_atlas_input_entries(atlas, base_dir);
+    let pages = collect_atlas_input_pages(atlas, base_dir);
 
-    let mut toc_html = String::new();
     let mut main_html = String::new();
 
     if let Some(module_doc) = &plan.module_doc {
         main_html.push_str(&format!(
-            "<section id=\"overview\"><h2>Overview</h2><p>{}</p></section>\n",
-            escape_html_atlas(module_doc)
+            "<section id=\"overview\"><h2 id=\"overview-heading\">Overview</h2><div class=\"atlas-doc\">{}</div></section>\n",
+            render_markdown_to_html(module_doc)
         ));
-        if atlas.auto_toc {
-            toc_html.push_str("<li><a href=\"#overview\">Overview</a></li>\n");
-        }
     }
 
     for (kind, title) in KIND_SECTIONS {
@@ -687,15 +1503,9 @@ pub fn render_atlas_html(
             continue;
         }
         let sec_id = format!("sec-{}", kind);
-        if atlas.auto_toc {
-            toc_html.push_str(&format!(
-                "<li><a href=\"#{}\">{}</a></li>\n",
-                sec_id,
-                escape_html_atlas(title)
-            ));
-        }
         main_html.push_str(&format!(
-            "<section id=\"{}\"><h2>{}</h2>\n",
+            "<section id=\"{}\"><h2 id=\"{}\">{}</h2>\n",
+            sec_id,
             sec_id,
             escape_html_atlas(title)
         ));
@@ -706,10 +1516,10 @@ pub fn render_atlas_html(
                 .map(strip_hidden_doctest_lines)
                 .unwrap_or_else(|| "Undocumented.".to_string());
             main_html.push_str(&format!(
-                "<article class=\"atlas-card\"><h3><code>{} {}</code></h3><p>{}</p><small>{}</small></article>\n",
+                "<article class=\"atlas-card\"><h3><code>{} {}</code></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>\n",
                 escape_html_atlas(&item.kind),
                 escape_html_atlas(&item.name),
-                escape_html_atlas(&doc),
+                render_markdown_to_html(&doc),
                 escape_html_atlas(&item.file.replace('\\', "/"))
             ));
         }
@@ -717,15 +1527,12 @@ pub fn render_atlas_html(
     }
 
     if !extra.is_empty() {
-        if atlas.auto_toc {
-            toc_html.push_str("<li><a href=\"#input-docs\">Input Documentation</a></li>\n");
-        }
-        main_html.push_str("<section id=\"input-docs\"><h2>Input Documentation</h2>\n");
+        main_html.push_str("<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n");
         for e in extra {
             main_html.push_str(&format!(
-                "<article class=\"atlas-card\"><h3>{}</h3><p>{}</p><small>{}</small></article>\n",
+                "<article class=\"atlas-card\"><h3>{}</h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>\n",
                 escape_html_atlas(&e.heading),
-                escape_html_atlas(&e.body),
+                render_markdown_to_html(&e.body),
                 escape_html_atlas(&e.source_file)
             ));
         }
@@ -733,10 +1540,7 @@ pub fn render_atlas_html(
     }
 
     if atlas.unify_glossary && !index.symbols.is_empty() {
-        if atlas.auto_toc {
-            toc_html.push_str("<li><a href=\"#glossary\">Unified Glossary</a></li>\n");
-        }
-        main_html.push_str("<section id=\"glossary\"><h2>Unified Notation Glossary</h2><ul>\n");
+        main_html.push_str("<section id=\"glossary\"><h2 id=\"glossary\">Unified Notation Glossary</h2><ul>\n");
         for (sym, entries) in &index.symbols {
             if let Some(first) = entries.first() {
                 let desc = first
@@ -753,12 +1557,82 @@ pub fn render_atlas_html(
         main_html.push_str("</ul></section>\n");
     }
 
+    let sidebar_nav = build_atlas_sidebar_html(atlas, &pages, None, "");
+    let on_this_page = if atlas.auto_toc {
+        extract_on_this_page_toc(&main_html)
+    } else {
+        String::new()
+    };
+
+    Ok(render_atlas_html_shell(
+        atlas,
+        &atlas.title,
+        &atlas.title,
+        "Docs › Overview",
+        "kollyx.klx",
+        "",
+        &sidebar_nav,
+        &on_this_page,
+        &main_html,
+        &custom_css,
+    ))
+}
+
+/// Renders an individual HTML page for an input file collected from `atlas.input_dir`.
+pub fn render_atlas_page_html(
+    atlas: &AtlasTarget,
+    page: &AtlasInputPage,
+    all_pages: &[AtlasInputPage],
+    base_dir: &Path,
+) -> Result<String, Diagnostic> {
+    let custom_css = load_atlas_custom_styles(atlas, base_dir)?;
+    let depth = page.rel_stem.matches('/').count();
+    let root_prefix = "../".repeat(depth);
+    let sidebar_nav = build_atlas_sidebar_html(atlas, all_pages, Some(&page.rel_stem), &root_prefix);
+    let main_html = format!("<div class=\"atlas-doc\">{}</div>", page.html_body);
+    let on_this_page = if atlas.auto_toc {
+        extract_on_this_page_toc(&main_html)
+    } else {
+        String::new()
+    };
+    let breadcrumb = format!(
+        "Docs › {}",
+        page.rel_stem.replace('/', " › ")
+    );
+    let full_title = format!("{} — {}", page.title, atlas.title);
+    Ok(render_atlas_html_shell(
+        atlas,
+        &full_title,
+        &page.title,
+        &breadcrumb,
+        &page.source_file,
+        &root_prefix,
+        &sidebar_nav,
+        &on_this_page,
+        &main_html,
+        &custom_css,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_atlas_html_shell(
+    atlas: &AtlasTarget,
+    head_title: &str,
+    page_heading: &str,
+    breadcrumb: &str,
+    source_file: &str,
+    root_prefix: &str,
+    sidebar_nav: &str,
+    on_this_page: &str,
+    main_html: &str,
+    custom_css: &str,
+) -> String {
     let mode_buttons: String = atlas
         .modes
         .iter()
         .map(|m| {
             format!(
-                "<button type=\"button\" onclick=\"document.documentElement.setAttribute('data-theme','{}')\">{}</button>",
+                "<button type=\"button\" class=\"atlas-btn\" onclick=\"setAtlasMode('{}')\">{}</button>",
                 escape_html_atlas(m),
                 escape_html_atlas(m)
             )
@@ -766,52 +1640,231 @@ pub fn render_atlas_html(
         .collect::<Vec<_>>()
         .join(" ");
 
-    let toc_nav = if atlas.auto_toc && !toc_html.is_empty() {
-        format!("<nav class=\"atlas-toc\"><h2>Contents</h2><ul>{}</ul></nav>", toc_html)
+    let right_toc = if atlas.auto_toc && !on_this_page.is_empty() {
+        format!(
+            "<aside class=\"atlas-right\"><div class=\"atlas-onthispage\"><h3>On this page</h3><ul>{}</ul></div></aside>",
+            on_this_page
+        )
     } else {
-        String::new()
+        "<aside class=\"atlas-right\"></aside>".to_string()
     };
 
-    Ok(format!(
+    format!(
         r#"<!doctype html>
 <html lang="en" data-theme="{default_mode}" data-atlas-theme="{theme}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{title}</title>
+<title>{head_title}</title>
+<script>
+window.MathJax = {{
+  tex: {{
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$'], ['\\[', '\\]']]
+  }}
+}};
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 <style>
-:root {{ --bg: #ffffff; --fg: #1a1f24; --card: #f6f8fa; --border: #d0d7de; --accent: #0969da; }}
-:root[data-theme="dark"] {{ --bg: #0d1117; --fg: #e6edf3; --card: #161b22; --border: #30363d; --accent: #58a6ff; }}
-body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.6; }}
-header {{ display: flex; justify-content: space-between; align-items: center; padding: 1rem 2rem; border-bottom: 1px solid var(--border); }}
-.atlas-layout {{ display: grid; grid-template-columns: 260px 1fr; gap: 2rem; max-width: 1200px; margin: 0 auto; padding: 2rem; }}
-.atlas-toc ul {{ list-style: none; padding-left: 0; }}
-.atlas-toc a {{ color: var(--accent); text-decoration: none; }}
-.atlas-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }}
+:root {{
+  --bg: #ffffff;
+  --surface: #f8fafc;
+  --surface-2: #f1f5f9;
+  --fg: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --accent: #6366f1;
+  --accent-soft: rgba(99, 102, 241, 0.12);
+  --code-pill-bg: rgba(99, 102, 241, 0.10);
+  --code-pill-fg: #4338ca;
+}}
+:root[data-theme="dark"] {{
+  --bg: #0b0d12;
+  --surface: #11141b;
+  --surface-2: #161a23;
+  --fg: #e2e8f0;
+  --muted: #94a3b8;
+  --border: #1e2430;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.14);
+  --code-pill-bg: rgba(99, 102, 241, 0.18);
+  --code-pill-fg: #a5b4fc;
+}}
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.65; }}
+.atlas-topbar {{
+  position: sticky; top: 0; z-index: 30;
+  display: flex; justify-content: space-between; align-items: center;
+  height: 56px; padding: 0 1.5rem;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}}
+.atlas-brand {{ display: flex; align-items: center; gap: 0.75rem; font-weight: 700; font-size: 1rem; color: var(--fg); text-decoration: none; }}
+.atlas-badge {{ font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; padding: 0.15rem 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--code-pill-fg); }}
+.atlas-top-actions {{ display: flex; align-items: center; gap: 0.5rem; }}
+.atlas-btn {{
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.35rem 0.7rem; border-radius: 6px; font-size: 0.8rem; font-weight: 500;
+  border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+  cursor: pointer; text-decoration: none;
+}}
+.atlas-btn:hover {{ border-color: var(--accent); }}
+.atlas-shell {{
+  display: grid; grid-template-columns: 260px minmax(0, 1fr) 220px;
+  max-width: 1440px; margin: 0 auto; min-height: calc(100vh - 56px);
+}}
+.atlas-left {{
+  position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto;
+  padding: 1.25rem 1rem; border-right: 1px solid var(--border);
+}}
+.atlas-filter {{
+  width: 100%; padding: 0.5rem 0.75rem; margin-bottom: 1rem;
+  border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--fg); font-size: 0.85rem; outline: none;
+}}
+.atlas-filter:focus {{ border-color: var(--accent); }}
+.atlas-nav-link {{
+  display: block; padding: 0.38rem 0.65rem; border-radius: 6px;
+  color: var(--muted); text-decoration: none; font-size: 0.875rem; margin-bottom: 2px;
+}}
+.atlas-nav-link:hover {{ color: var(--fg); background: var(--surface); }}
+.atlas-nav-link.active {{ color: var(--fg); background: var(--accent-soft); font-weight: 600; }}
+.atlas-nav-group {{ margin: 0.35rem 0; }}
+.atlas-nav-group summary {{
+  cursor: pointer; padding: 0.38rem 0.65rem; font-size: 0.875rem; font-weight: 500;
+  color: var(--muted); list-style: none; border-radius: 6px;
+}}
+.atlas-nav-group summary:hover {{ color: var(--fg); }}
+.atlas-nav-children {{ padding-left: 0.75rem; border-left: 1px solid var(--border); margin-left: 0.65rem; }}
+.atlas-center {{ padding: 2rem 3rem; max-width: 880px; width: 100%; margin: 0 auto; }}
+.atlas-page-meta {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }}
+.atlas-breadcrumb {{ font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; }}
+.atlas-source-path {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.75rem; color: var(--muted); }}
+.atlas-page-title {{ font-size: 2.15rem; line-height: 1.2; margin: 0.5rem 0 1.25rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }}
+.atlas-right {{ position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; padding: 1.75rem 1.25rem; }}
+.atlas-onthispage h3 {{ font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 0.75rem; }}
+.atlas-onthispage ul {{ list-style: none; padding: 0; margin: 0; border-left: 1px solid var(--border); }}
+.atlas-onthispage li a {{ display: block; padding: 0.25rem 0 0.25rem 0.85rem; font-size: 0.82rem; color: var(--muted); text-decoration: none; }}
+.atlas-onthispage li a:hover {{ color: var(--accent); }}
+.atlas-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }}
+.atlas-doc h2 {{ margin-top: 2rem; font-size: 1.35rem; }}
+.atlas-doc h3 {{ margin-top: 1.4rem; font-size: 1.1rem; }}
+.atlas-doc a {{ color: var(--accent); text-decoration: none; }}
+.atlas-doc a:hover {{ text-decoration: underline; }}
+.atlas-doc code {{ background: var(--code-pill-bg); color: var(--code-pill-fg); padding: 0.14rem 0.4rem; border-radius: 4px; font-size: 0.88em; font-family: ui-monospace, SFMono-Regular, monospace; }}
+.atlas-codeblock {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin: 1rem 0; }}
+.atlas-codehead {{ display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.85rem; background: var(--surface-2); border-bottom: 1px solid var(--border); }}
+.atlas-dots {{ display: inline-flex; gap: 5px; margin-right: 0.35rem; }}
+.atlas-dots i {{ width: 9px; height: 9px; border-radius: 50%; background: var(--border); display: inline-block; }}
+.atlas-lang {{ font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-right: auto; }}
+.atlas-copy-btn {{ background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; padding: 0.15rem 0.5rem; font-size: 0.72rem; cursor: pointer; }}
+.atlas-copy-btn:hover {{ color: var(--fg); border-color: var(--accent); }}
+.atlas-codeblock pre {{ margin: 0; padding: 0.9rem 1rem; overflow-x: auto; background: transparent; }}
+.atlas-codeblock pre code {{ background: transparent; color: var(--fg); padding: 0; font-size: 0.86rem; }}
+.atlas-doc blockquote {{ border-left: 3px solid var(--accent); margin: 0.85rem 0; padding: 0.25rem 1rem; color: var(--muted); }}
+.atlas-doc table {{ border-collapse: collapse; width: 100%; margin: 1rem 0; }}
+.atlas-doc th, .atlas-doc td {{ border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }}
+.atlas-math {{ overflow-x: auto; padding: 0.4rem 0; }}
+.mermaid {{ margin: 1rem 0; text-align: center; }}
+@media (max-width: 1100px) {{
+  .atlas-shell {{ grid-template-columns: 240px minmax(0, 1fr); }}
+  .atlas-right {{ display: none; }}
+}}
+@media (max-width: 780px) {{
+  .atlas-shell {{ grid-template-columns: 1fr; }}
+  .atlas-left {{ position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }}
+  .atlas-center {{ padding: 1.25rem; }}
+}}
 {custom_css}
 </style>
 </head>
 <body>
-<header>
-  <div><h1>{title}</h1><small>Atlas · theme: {theme} · journal: {journal}</small></div>
-  <div class="atlas-modes">{mode_buttons}</div>
+<header class="atlas-topbar">
+  <a class="atlas-brand" href="{root_prefix}index.html">
+    <span>{atlas_title}</span>
+    <span class="atlas-badge">DOCS</span>
+  </a>
+  <div class="atlas-top-actions">
+    {mode_buttons}
+    <a class="atlas-btn" href="{root_prefix}index.html">← Home</a>
+  </div>
 </header>
-<div class="atlas-layout">
-  {toc_nav}
-  <main>{main_html}</main>
+<div class="atlas-shell">
+  <aside class="atlas-left">
+    <input type="search" class="atlas-filter" placeholder="Filter docs..." oninput="filterAtlasNav(this.value)" />
+    <nav id="atlas-sidebar-nav">{sidebar_nav}</nav>
+  </aside>
+  <main class="atlas-center">
+    <div class="atlas-page-meta">
+      <div>
+        <div class="atlas-breadcrumb">{breadcrumb}</div>
+        <div class="atlas-source-path">{source_file}</div>
+      </div>
+      <button type="button" class="atlas-btn" onclick="copyAtlasPage(this)">Copy page</button>
+    </div>
+    <h1 class="atlas-page-title">{page_heading}</h1>
+    {main_html}
+  </main>
+  {right_toc}
 </div>
+<script>
+window.filterAtlasNav = (q) => {{
+  const needle = (q || '').trim().toLowerCase();
+  document.querySelectorAll('#atlas-sidebar-nav .atlas-nav-link').forEach((el) => {{
+    const label = el.dataset.navLabel || el.textContent.toLowerCase();
+    el.style.display = (!needle || label.includes(needle)) ? '' : 'none';
+  }});
+}};
+window.copyAtlasCode = (btn) => {{
+  const code = btn.closest('.atlas-codeblock')?.querySelector('code')?.textContent || '';
+  navigator.clipboard?.writeText(code);
+  const prev = btn.textContent;
+  btn.textContent = 'Copied';
+  setTimeout(() => {{ btn.textContent = prev; }}, 1200);
+}};
+window.copyAtlasPage = (btn) => {{
+  const text = document.querySelector('.atlas-center')?.innerText || '';
+  navigator.clipboard?.writeText(text);
+  const prev = btn.textContent;
+  btn.textContent = 'Copied!';
+  setTimeout(() => {{ btn.textContent = prev; }}, 1200);
+}};
+</script>
+<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+const nodes = Array.from(document.querySelectorAll('.mermaid'));
+nodes.forEach((n, idx) => {{ n.dataset.src = n.textContent; n.id = 'atlas-mmd-' + idx; }});
+async function renderMermaid() {{
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  mermaid.initialize({{ startOnLoad: false, theme: dark ? 'dark' : 'default' }});
+  for (const n of nodes) {{
+    n.removeAttribute('data-processed');
+    n.textContent = n.dataset.src || '';
+  }}
+  if (nodes.length > 0) await mermaid.run({{ nodes }});
+}}
+window.setAtlasMode = (mode) => {{
+  document.documentElement.setAttribute('data-theme', mode);
+  renderMermaid();
+}};
+renderMermaid();
+</script>
 </body>
 </html>
 "#,
         default_mode = escape_html_atlas(&atlas.default_mode),
         theme = escape_html_atlas(&atlas.theme),
-        title = escape_html_atlas(&atlas.title),
-        journal = escape_html_atlas(atlas.journal.as_str()),
+        head_title = escape_html_atlas(head_title),
+        atlas_title = escape_html_atlas(&atlas.title),
+        page_heading = escape_html_atlas(page_heading),
+        breadcrumb = escape_html_atlas(breadcrumb),
+        source_file = escape_html_atlas(source_file),
+        root_prefix = escape_html_atlas(root_prefix),
         custom_css = custom_css,
         mode_buttons = mode_buttons,
-        toc_nav = toc_nav,
+        sidebar_nav = sidebar_nav,
+        right_toc = right_toc,
         main_html = main_html,
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -1025,6 +2078,74 @@ atlas custom_atlas {
         crate::compile_all_targets(&plan_custom, &index_custom, &res_custom, &dir, None).unwrap();
         let custom_html = fs::read_to_string(dir.join("docs/custom_atlas/index.html")).unwrap();
         assert!(custom_html.contains("border-top: 4px solid #ff00aa"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atlas_renders_markdown_mermaid_and_mathjax() {
+        let dir = std::env::temp_dir().join(format!("klx_atlas_rich_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("docs")).unwrap();
+        fs::write(
+            dir.join("docs/arch.md"),
+            "# Architecture\n\n**Flow** with $E = mc^2$:\n\n```mermaid\nflowchart LR\n  A[Docstrings] --> B[Atlas]\n```\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n\n- Item one\n- [Docs](https://example.com)\n",
+        )
+        .unwrap();
+
+        let src = r#"
+/// Computes **square** $x^2$.
+fn sq(x: int) {
+    return x * x;
+}
+
+atlas rich_atlas {
+    title: "Rich Atlas";
+    outputs: [pdf, web-paper];
+    input_dir: "docs/";
+    out_dir: "dist/rich/";
+}
+"#;
+        let program = parse_str(src, "kollyx.klx").unwrap();
+        let ev = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx");
+        let plan = ev.eval_program(&program).unwrap();
+        let res = klx_resolve::resolve_plan(&plan, src, "kollyx.klx", &dir, true).unwrap();
+        let (index, _) = klx_analyze::analyze_plan(&plan, &dir).unwrap();
+        crate::compile_all_targets(&plan, &index, &res, &dir, None).unwrap();
+
+        let tex = fs::read_to_string(dir.join("dist/rich/rich_atlas.tex")).unwrap();
+        assert!(tex.contains(r"\subsubsection*{Architecture}"));
+        assert!(tex.contains(r"\textbf{Flow}"));
+        assert!(tex.contains("$E = mc^2$"));
+        assert!(tex.contains(r"\textbf{[Mermaid Diagram]}"));
+        assert!(tex.contains(r"\begin{itemize}"));
+        assert!(dir.join("dist/rich/rich_atlas.pdf").exists());
+
+        // Per-file outputs generated from `input_dir` (`docs/arch.md`)
+        assert!(dir.join("dist/rich/arch.md").exists());
+        assert!(dir.join("dist/rich/arch.tex").exists());
+        assert!(dir.join("dist/rich/arch.pdf").exists());
+        let page_html = fs::read_to_string(dir.join("dist/rich/arch.html")).unwrap();
+        assert!(page_html.contains(r#"<h1 id="architecture">Architecture</h1>"#));
+        assert!(page_html.contains("index.html"));
+
+        let html = fs::read_to_string(dir.join("dist/rich/index.html")).unwrap();
+        assert!(html.contains(r#"<h1 id="architecture">Architecture</h1>"#));
+        assert!(html.contains("Filter docs..."));
+        assert!(html.contains("Copy page"));
+        assert!(html.contains("On this page"));
+        assert!(html.contains("<strong>Flow</strong>"));
+        assert!(html.contains("<strong>square</strong>"));
+        assert!(html.contains(r#"<div class="mermaid">"#));
+        assert!(html.contains("A[Docstrings] --&gt; B[Atlas]"));
+        assert!(html.contains("$E = mc^2$"));
+        assert!(html.contains(r#"<div class="atlas-math">"#));
+        assert!(html.contains(r#"\int_0^1 x^2\,dx = \frac{1}{3}"#));
+        assert!(html.contains("<ul>"));
+        assert!(html.contains(r#"<a href="https://example.com">Docs</a>"#));
+        assert!(html.contains("window.MathJax"));
+        assert!(html.contains("tex-chtml.js"));
+        assert!(html.contains("mermaid.esm.min.mjs"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -631,6 +631,70 @@ fn compile_atlas(
         }
     }
 
+    // Emit dedicated per-file outputs for each file discovered in `atlas.input_dir`.
+    let input_pages = docgen::collect_atlas_input_pages(atlas, base_dir);
+    for page in &input_pages {
+        let page_md_path = out_dir.join(format!("{}.md", page.rel_stem));
+        write_file_checked(&page_md_path, page.markdown.as_bytes())?;
+        artifacts.push(EmittedArtifact {
+            target_name: atlas.name.clone(),
+            kind: "atlas-markdown",
+            path: page_md_path,
+        });
+
+        let page_tex = render_latex_document(
+            atlas.journal,
+            &page.title,
+            &[],
+            false,
+            &combined_prelude,
+            &page.latex_body,
+            bib_ref,
+        );
+        let page_tex_path = out_dir.join(format!("{}.tex", page.rel_stem));
+        write_file_checked(&page_tex_path, page_tex.as_bytes())?;
+        artifacts.push(EmittedArtifact {
+            target_name: atlas.name.clone(),
+            kind: "atlas-latex",
+            path: page_tex_path,
+        });
+
+        for fmt in &atlas.outputs {
+            match fmt {
+                OutputFormat::Pdf => {
+                    let page_pdf_path = out_dir.join(format!("{}.pdf", page.rel_stem));
+                    let pdf_bytes = synthesize_pdf_binary(
+                        &page.title,
+                        &[],
+                        false,
+                        false,
+                        atlas.journal,
+                        &page_tex,
+                        Some(resolution),
+                        None,
+                        None,
+                    );
+                    write_file_checked(&page_pdf_path, &pdf_bytes)?;
+                    artifacts.push(EmittedArtifact {
+                        target_name: atlas.name.clone(),
+                        kind: "atlas-pdf",
+                        path: page_pdf_path,
+                    });
+                }
+                OutputFormat::WebPaper => {
+                    let page_html_path = out_dir.join(format!("{}.html", page.rel_stem));
+                    let html = docgen::render_atlas_page_html(atlas, page, &input_pages, base_dir)?;
+                    write_file_checked(&page_html_path, html.as_bytes())?;
+                    artifacts.push(EmittedArtifact {
+                        target_name: atlas.name.clone(),
+                        kind: "atlas-web-paper",
+                        path: page_html_path,
+                    });
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 
