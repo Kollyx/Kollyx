@@ -58,7 +58,7 @@ claim booleans: Bool.and(Bool.true, Bool.false) = Bool.false ∨ False { decide;
 
 Additional Mathlib-style declarations merged into `std:decidable`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `define` | `Mathlib.Logic.decide_and` | `define Mathlib.Logic.decide_and(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)): Decidable(And(P, Q))` |
-| `define` | `Mathlib.Logic.decide_or` | `define Mathlib.Logic.decide_or(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)): Decidable(Or(P, Q))` |
+| `define` | `Mathlib.Logic.decide_and` | Explicit `Decidable(And(P, Q))` instance combinator from `dp` and `dq`. |
+| `define` | `Mathlib.Logic.decide_or` | Explicit `Decidable(Or(P, Q))` instance combinator from `dp` and `dq`. |

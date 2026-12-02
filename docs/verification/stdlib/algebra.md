@@ -109,6 +109,6 @@ claim group_unit(A: Type, op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e,
 
 Additional Mathlib-style declarations merged into `std:algebra`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Algebra.Semigroup` | `data Mathlib.Algebra.Semigroup levels(u)(A: Type[u], op: A -> A -> A): Prop` |
+| `data` | `Mathlib.Algebra.Semigroup` | Associative binary operation `(A, op)` without requiring an identity element. |

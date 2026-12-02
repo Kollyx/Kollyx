@@ -109,9 +109,9 @@ claim make_zero: Rat.make(Int.one, Nat.zero) = Option.none(Rat) { reflexive; }
 
 Additional Mathlib-style declarations merged into `std:rat_bounds`, `std:rat_metric`, `std:rat_value`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Analysis.rat_dist_neg` | `claim Mathlib.Analysis.rat_dist_neg(a: Rat, b: Rat): Rat.distance(Rat.neg(a), Rat.neg(b)) = Rat.distance(a, b)` |
-| `claim` | `Mathlib.Analysis.rat_dist_comm` | `claim Mathlib.Analysis.rat_dist_comm(a: Rat, b: Rat): Rat.distance(a, b) = Rat.distance(b, a)` |
-| `claim` | `Mathlib.Data.rat_add_comm` | `claim Mathlib.Data.rat_add_comm(a: Rat.Value, b: Rat.Value): Rat.Value.add(a, b) = Rat.Value.add(b, a)` |
-| `claim` | `Mathlib.Data.rat_mul_comm` | `claim Mathlib.Data.rat_mul_comm(a: Rat.Value, b: Rat.Value): Rat.Value.mul(a, b) = Rat.Value.mul(b, a)` |
+| `claim` | `Mathlib.Analysis.rat_dist_neg` | `Rat.dist` is invariant under simultaneous negation. |
+| `claim` | `Mathlib.Analysis.rat_dist_comm` | Symmetry of rational distance `Rat.dist(a, b) = Rat.dist(b, a)`. |
+| `claim` | `Mathlib.Data.rat_add_comm` | Commutativity of `Rat.Value.add`. |
+| `claim` | `Mathlib.Data.rat_mul_comm` | Commutativity of `Rat.Value.mul`. |

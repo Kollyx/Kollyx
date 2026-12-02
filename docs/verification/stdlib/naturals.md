@@ -191,15 +191,15 @@ claim no_succ_zero(n: Nat, h: Nat.succ(n) = Nat.zero): False => Nat.succ_ne_zero
 
 Additional Mathlib-style declarations merged into `std:naturals`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.nat_add_comm` | `claim Mathlib.Data.nat_add_comm(a: Nat, b: Nat): add(a, b) = add(b, a)` |
-| `claim` | `Mathlib.Data.nat_mul_comm` | `claim Mathlib.Data.nat_mul_comm(a: Nat, b: Nat): Nat.mul(a, b) = Nat.mul(b, a)` |
-| `claim` | `Mathlib.Data.pow_zero` | `claim Mathlib.Data.pow_zero(a: Nat): Nat.pow(a, Nat.zero) = Nat.one` |
-| `claim` | `Mathlib.Data.pow_one` | `claim Mathlib.Data.pow_one(a: Nat): Nat.pow(a, Nat.one) = a` |
-| `define` | `Mathlib.NumberTheory.fact` | `define Mathlib.NumberTheory.fact(n: Nat): Nat` |
-| `claim` | `Mathlib.NumberTheory.fact_zero` | `claim Mathlib.NumberTheory.fact_zero: Mathlib.NumberTheory.fact(Nat.zero) = Nat.one` |
-| `define` | `Mathlib.NumberTheory.square` | `define Mathlib.NumberTheory.square(n: Nat): Nat` |
-| `claim` | `Mathlib.NumberTheory.square_zero` | `claim Mathlib.NumberTheory.square_zero: Mathlib.NumberTheory.square(Nat.zero) = Nat.zero` |
-| `define` | `Mathlib.NumberTheory.IsPythagorean` | `define Mathlib.NumberTheory.IsPythagorean(a: Nat, b: Nat, c: Nat): Prop` |
-| `claim` | `Mathlib.NumberTheory.triple_0_0_0` | `claim Mathlib.NumberTheory.triple_0_0_0: Mathlib.NumberTheory.IsPythagorean(Nat.zero, Nat.zero, Nat.zero)` |
+| `claim` | `Mathlib.Data.nat_add_comm` | Commutativity of `Nat` addition. |
+| `claim` | `Mathlib.Data.nat_mul_comm` | Commutativity of `Nat` multiplication. |
+| `claim` | `Mathlib.Data.pow_zero` | `Nat.pow(a, Nat.zero) = Nat.one`. |
+| `claim` | `Mathlib.Data.pow_one` | `Nat.pow(a, Nat.one) = a`. |
+| `define` | `Mathlib.NumberTheory.fact` | Recursive factorial function on `Nat`. |
+| `claim` | `Mathlib.NumberTheory.fact_zero` | `fact(Nat.zero) = Nat.one`. |
+| `define` | `Mathlib.NumberTheory.square` | Squaring function `mul(n, n)` on `Nat`. |
+| `claim` | `Mathlib.NumberTheory.square_zero` | `square(Nat.zero) = Nat.zero`. |
+| `define` | `Mathlib.NumberTheory.IsPythagorean` | Pythagorean triple predicate `a^2 + b^2 = c^2`. |
+| `claim` | `Mathlib.NumberTheory.triple_0_0_0` | `(0, 0, 0)` satisfies `IsPythagorean`. |

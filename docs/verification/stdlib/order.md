@@ -113,17 +113,17 @@ claim everything_reached(n: Nat): True =>
 
 Additional Mathlib-style declarations merged into `std:order`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Order.preorder_refl` | `claim Mathlib.Order.preorder_refl levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop, h: Preorder(A, le), a: A): le(a, a)` |
-| `claim` | `Mathlib.Order.partial_antisymm` | `claim Mathlib.Order.partial_antisymm levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop, h: PartialOrder(A, le), a: A, b: A, h1: le(a, b), h2: le(b, a)): a = b` |
-| `claim` | `Mathlib.Order.total_dichotomy` | `claim Mathlib.Order.total_dichotomy levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop, h: TotalOrder(A, le), a: A, b: A): Or(le(a, b), le(b, a))` |
-| `claim` | `Mathlib.Order.nat_le_max_left` | `claim Mathlib.Order.nat_le_max_left(m: Nat, n: Nat): Nat.Le(m, Nat.max(m, n))` |
-| `claim` | `Mathlib.Order.nat_min_le_right` | `claim Mathlib.Order.nat_min_le_right(m: Nat, n: Nat): Nat.Le(Nat.min(m, n), n)` |
-| `define` | `Mathlib.Order.UpperBound` | `define Mathlib.Order.UpperBound levels(u)(implicit A: Type[u], le: A -> A -> Prop, s: Set(A), b: A): Prop` |
-| `define` | `Mathlib.Order.LowerBound` | `define Mathlib.Order.LowerBound levels(u)(implicit A: Type[u], le: A -> A -> Prop, s: Set(A), b: A): Prop` |
-| `define` | `Mathlib.Order.Monotone` | `define Mathlib.Order.Monotone levels(u, v)(implicit A: Type[u], implicit B: Type[v], leA: A -> A -> Prop, leB: B -> B -> Prop, f: A -> B): Prop` |
-| `claim` | `Mathlib.Order.monotone_id` | `claim Mathlib.Order.monotone_id levels(u)(A: Type[u], le: A -> A -> Prop): Mathlib.Order.Monotone(le, le, fn(x: A)` |
-| `define` | `Mathlib.Order.GaloisConnection` | `define Mathlib.Order.GaloisConnection levels(u, v)(implicit A: Type[u], implicit B: Type[v], leA: A -> A -> Prop, leB: B -> B -> Prop, l: A -> B, uFn: B -> A): Prop` |
-| `claim` | `Mathlib.Order.nat_le_antisymm` | `claim Mathlib.Order.nat_le_antisymm(a: Nat, b: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, a)): a = b` |
-| `claim` | `Mathlib.Order.nat_lt_trans` | `claim Mathlib.Order.nat_lt_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, c)): Nat.Lt(a, c)` |
+| `claim` | `Mathlib.Order.preorder_refl` | Reflexivity of `Nat.Le`. |
+| `claim` | `Mathlib.Order.partial_antisymm` | Antisymmetry of `Nat.Le`. |
+| `claim` | `Mathlib.Order.total_dichotomy` | Totality (dichotomy) of `Nat.Le`. |
+| `claim` | `Mathlib.Order.nat_le_max_left` | `Nat.Le(a, Nat.max(a, b))`. |
+| `claim` | `Mathlib.Order.nat_min_le_right` | `Nat.Le(Nat.min(a, b), b)`. |
+| `define` | `Mathlib.Order.UpperBound` | Upper bound predicate `given(x: A) -> P(x) -> le(x, u)`. |
+| `define` | `Mathlib.Order.LowerBound` | Lower bound predicate `given(x: A) -> P(x) -> le(l, x)`. |
+| `define` | `Mathlib.Order.Monotone` | Monotonicity predicate for `f : A -> B` between ordered types. |
+| `claim` | `Mathlib.Order.monotone_id` | The identity function is monotone with respect to `Nat.Le`. |
+| `define` | `Mathlib.Order.GaloisConnection` | Galois connection `leB(l(a), b) <-> leA(a, u(b))`. |
+| `claim` | `Mathlib.Order.nat_le_antisymm` | Antisymmetry of `Nat.Le` in `Mathlib.Order`. |
+| `claim` | `Mathlib.Order.nat_lt_trans` | Transitivity of `Nat.Lt`. |

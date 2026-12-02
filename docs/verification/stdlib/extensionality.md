@@ -58,6 +58,6 @@ claim true_is_true: True = True => eq_true_of(True.intro);
 
 Additional Mathlib-style declarations merged into `std:extensionality`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Set.ext` | `claim Mathlib.Set.ext levels(u)(A: Type[u], s: Set(A), t: Set(A), h: Set.Equiv(s, t)): s = t` |
+| `claim` | `Mathlib.Set.ext` | Set extensionality: `Set.Equiv(s, t)` implies `s = t` (uses `propext`, `Quot.sound`). |

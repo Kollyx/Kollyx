@@ -137,13 +137,13 @@ claim nat_le_preorder: Preorder(Nat, Nat.Le) =>
 
 Additional Mathlib-style declarations merged into `std:finsets`, `std:sets`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Set.finset_mem_insert` | `claim Mathlib.Set.finset_mem_insert levels(u)(A: Type[u], x: A, xs: FinSet(A)): FinSet.Mem(x, FinSet.insert(x, xs))` |
-| `define` | `Mathlib.Set.FinCard` | `define Mathlib.Set.FinCard levels(u)(implicit A: Type[u], xs: FinSet(A)): Nat` |
-| `claim` | `Mathlib.Set.fincard_empty` | `claim Mathlib.Set.fincard_empty levels(u)(A: Type[u]): Mathlib.Set.FinCard(FinSet.empty(A)) = Nat.zero` |
-| `define` | `Mathlib.Combinatorics.FinIndex` | `define Mathlib.Combinatorics.FinIndex(n: Nat): Type` |
-| `claim` | `Mathlib.Set.union_comm` | `claim Mathlib.Set.union_comm levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Equiv(Set.union(s, t), Set.union(t, s))` |
-| `claim` | `Mathlib.Set.inter_union_distrib` | `claim Mathlib.Set.inter_union_distrib levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A)): Set.Equiv(Set.inter(s, Set.union(t, w)), Set.union(Set.inter(s, t), Set.inter(s, w)))` |
-| `claim` | `Mathlib.Set.image_mono` | `claim Mathlib.Set.image_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(A), t: Set(A), h: Set.Subset(s, t)): Set.Subset(Set.image(f, s), Set.image(f, t))` |
-| `claim` | `Mathlib.Set.preimage_mono` | `claim Mathlib.Set.preimage_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B), t: Set(B), h: Set.Subset(s, t)): Set.Subset(Set.preimage(f, s), Set.preimage(f, t))` |
+| `claim` | `Mathlib.Set.finset_mem_insert` | Membership in `FinSet.insert(x, s)`. |
+| `define` | `Mathlib.Set.FinCard` | Finite set cardinality via `List.length`. |
+| `claim` | `Mathlib.Set.fincard_empty` | Cardinality of `FinSet.empty(A)` is `Nat.zero`. |
+| `define` | `Mathlib.Combinatorics.FinIndex` | Bounded natural index `Fin(n)`. |
+| `claim` | `Mathlib.Set.union_comm` | Commutativity of `Set.union` (`Set.Equiv`). |
+| `claim` | `Mathlib.Set.inter_union_distrib` | Distributivity of `Set.inter` over `Set.union` (`Set.Equiv`). |
+| `claim` | `Mathlib.Set.image_mono` | Monotonicity of `Set.image` under `Set.Subset`. |
+| `claim` | `Mathlib.Set.preimage_mono` | Monotonicity of `Set.preimage` under `Set.Subset`. |

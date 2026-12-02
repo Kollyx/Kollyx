@@ -15,11 +15,11 @@ import "std:topology";
 
 ## Mathlib extensions
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Topology.Space` | `data Mathlib.Topology.Space levels(u)(X: Type[u], IsOpen: Set(X) -> Prop): Prop` |
-| `define` | `Mathlib.Topology.IsClosed` | `define Mathlib.Topology.IsClosed levels(u)(implicit X: Type[u], openX: Set(X) -> Prop, s: Set(X)): Prop` |
-| `define` | `Mathlib.Topology.Continuous` | `define Mathlib.Topology.Continuous levels(u, v)(implicit X: Type[u], implicit Y: Type[v], openX: Set(X) -> Prop, openY: Set(Y) -> Prop, f: X -> Y): Prop` |
+| `data` | `Mathlib.Topology.Space` | Topological space structure (`isOpen`, `open_univ`, `open_inter`, `open_union`). |
+| `define` | `Mathlib.Topology.IsClosed` | Closed set predicate: complement `Set.compl(s)` is open. |
+| `define` | `Mathlib.Topology.Continuous` | Continuity predicate: preimages of open sets are open. |
 
 ## Examples
 

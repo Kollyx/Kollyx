@@ -99,15 +99,15 @@ The identity examples check each index by computation. A general statement such 
 
 Additional Mathlib-style declarations merged into `std:linalg`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.LinAlg.vec_add_idx` | `claim Mathlib.LinAlg.vec_add_idx levels(u)(A: Type[u], n: Nat, plus: A -> A -> A, a: Vector(A, n), b: Vector(A, n), i: Fin(n)): Vector.add(plus, a, b)(i) = plus(a(i), b(i))` |
-| `claim` | `Mathlib.LinAlg.vec_equiv_refl` | `claim Mathlib.LinAlg.vec_equiv_refl levels(u)(A: Type[u], n: Nat, a: Vector(A, n)): Vector.Equiv(a, a)` |
-| `define` | `Mathlib.LinAlg.dot2` | `define Mathlib.LinAlg.dot2(a: Vector(Nat, Nat.succ(Nat.one)), b: Vector(Nat, Nat.succ(Nat.one))): Nat` |
-| `define` | `Mathlib.LinAlg.BilinearForm` | `define Mathlib.LinAlg.BilinearForm levels(u)(V: Type[u], K: Type[u], f: V -> V -> K): Prop` |
-| `define` | `Mathlib.LinAlg.LinearMap` | `define Mathlib.LinAlg.LinearMap levels(u, v, w)(K: Type[u], V: Type[v], W: Type[w], addV: V -> V -> V, addW: W -> W -> W, scaleV: K -> V -> V, scaleW: K -> W -> W, f: V -> W): Prop` |
-| `claim` | `Mathlib.LinAlg.mat_add_idx` | `claim Mathlib.LinAlg.mat_add_idx levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A, a: Matrix(A, r, c), b: Matrix(A, r, c), i: Fin(r), j: Fin(c)): Matrix.add(plus, a, b)(i, j) = plus(a(i, j), b(i, j))` |
-| `claim` | `Mathlib.LinAlg.mat_equiv_refl` | `claim Mathlib.LinAlg.mat_equiv_refl levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)): Matrix.Equiv(m, m)` |
-| `claim` | `Mathlib.LinAlg.transpose_twice` | `claim Mathlib.LinAlg.transpose_twice levels(u)(A: Type[u], r: Nat, c: Nat, m: Matrix(A, r, c)): Matrix.Equiv(Matrix.transpose(Matrix.transpose(m)), m)` |
-| `claim` | `Mathlib.LinAlg.vec_scale_idx` | `claim Mathlib.LinAlg.vec_scale_idx levels(u, v)(R: Type[u], A: Type[v], n: Nat, times: R -> A -> A, s: R, vec: Vector(A, n), i: Fin(n)): Vector.scale(times, s, vec)(i) = times(s, vec(i))` |
-| `claim` | `Mathlib.LinAlg.mat_transpose_add` | `claim Mathlib.LinAlg.mat_transpose_add levels(u)(A: Type[u], r: Nat, c: Nat, plus: A -> A -> A, a: Matrix(A, r, c), b: Matrix(A, r, c)): Matrix.Equiv(Matrix.transpose(Matrix.add(plus, a, b)), Matrix.add(plus, Matrix.transpose(a), Matrix.transpose(b)))` |
+| `claim` | `Mathlib.LinAlg.vec_add_idx` | Indexing into `Vector.add(u, v)` adds the corresponding entries. |
+| `claim` | `Mathlib.LinAlg.vec_equiv_refl` | Reflexivity of pointwise `Vector.Equiv`. |
+| `define` | `Mathlib.LinAlg.dot2` | 2D dot product `a1 * b1 + a2 * b2` over `Nat`. |
+| `define` | `Mathlib.LinAlg.BilinearForm` | Predicate for bilinear forms `B : V -> V -> R` over an `Add` + `Mul` structure. |
+| `define` | `Mathlib.LinAlg.LinearMap` | Predicate for linear maps `f : V -> W` preserving addition and scalar multiplication. |
+| `claim` | `Mathlib.LinAlg.mat_add_idx` | Indexing into `Matrix.add(A, B)` adds corresponding matrix entries. |
+| `claim` | `Mathlib.LinAlg.mat_equiv_refl` | Reflexivity of pointwise `Matrix.Equiv`. |
+| `claim` | `Mathlib.LinAlg.transpose_twice` | Double matrix transpose is `Matrix.Equiv` to the original matrix. |
+| `claim` | `Mathlib.LinAlg.vec_scale_idx` | Indexing into `Vector.scale(r, v)` scales the entry by `r`. |
+| `claim` | `Mathlib.LinAlg.mat_transpose_add` | Transpose distributes over matrix addition up to `Matrix.Equiv`. |

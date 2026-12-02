@@ -95,7 +95,7 @@ claim split_and_join(xs: List(Nat)): List.append(List.take(Nat.one, xs), List.dr
 
 Additional Mathlib-style declarations merged into `std:lists`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.list_length_nil` | `claim Mathlib.Data.list_length_nil levels(u)(A: Type[u]): List.length(List.nil(A)) = Nat.zero` |
-| `claim` | `Mathlib.Data.list_append_nil` | `claim Mathlib.Data.list_append_nil levels(u)(A: Type[u], xs: List(A)): List.append(xs, List.nil(A)) = xs` |
+| `claim` | `Mathlib.Data.list_length_nil` | `List.length(List.nil(A)) = Nat.zero`. |
+| `claim` | `Mathlib.Data.list_append_nil` | `List.append(xs, List.nil(A)) = xs`. |

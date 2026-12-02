@@ -86,8 +86,8 @@ claim intuitionistic(P: Prop, h: P): Not(Not(P)) => not_not_intro(h);
 
 Additional Mathlib-style declarations merged into `std:classical`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Logic.em` | `claim Mathlib.Logic.em(P: Prop): Or(P, Not(P))` |
-| `claim` | `Mathlib.Logic.dne` | `claim Mathlib.Logic.dne(P: Prop, h: Not(Not(P))): P` |
-| `claim` | `Mathlib.Logic.peirce` | `claim Mathlib.Logic.peirce(P: Prop, Q: Prop, h: (P -> Q) -> P): P` |
+| `claim` | `Mathlib.Logic.em` | Law of excluded middle `Or(P, Not(P))` (uses `Classical.em`). |
+| `claim` | `Mathlib.Logic.dne` | Double negation elimination `Not(Not(P)) -> P` (uses `Classical.em`). |
+| `claim` | `Mathlib.Logic.peirce` | Peirce's law `((P -> Q) -> P) -> P` (uses `Classical.em`). |

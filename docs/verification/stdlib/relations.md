@@ -82,9 +82,9 @@ claim same_parity_is_equivalence(parity: Nat -> Bool): Equivalence(Nat, InvImage
 
 Additional Mathlib-style declarations merged into `std:relations`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Set.refl_trans_refl` | `claim Mathlib.Set.refl_trans_refl levels(u)(A: Type[u], r: A -> A -> Prop): Reflexive(ReflTransGen(A, r))` |
-| `claim` | `Mathlib.Set.refl_trans_trans` | `claim Mathlib.Set.refl_trans_trans levels(u)(A: Type[u], r: A -> A -> Prop): Transitive(ReflTransGen(A, r))` |
-| `claim` | `Mathlib.Set.refl_trans_single` | `claim Mathlib.Set.refl_trans_single levels(u)(A: Type[u], r: A -> A -> Prop, a: A, b: A, h: r(a, b)): ReflTransGen(A, r, a, b)` |
-| `define` | `Mathlib.Combinatorics.SimpleGraph` | `define Mathlib.Combinatorics.SimpleGraph levels(u)(V: Type[u], adj: V -> V -> Prop): Prop` |
+| `claim` | `Mathlib.Set.refl_trans_refl` | Reflexivity of `Rel.ReflTrans`. |
+| `claim` | `Mathlib.Set.refl_trans_trans` | Transitivity of `Rel.ReflTrans`. |
+| `claim` | `Mathlib.Set.refl_trans_single` | Single-step embedding into `Rel.ReflTrans`. |
+| `define` | `Mathlib.Combinatorics.SimpleGraph` | Irreflexive, symmetric adjacency relation on vertex type `V`. |

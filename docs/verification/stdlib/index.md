@@ -49,6 +49,8 @@ all ─┬─ core ─┬─ logic ── eq
      ├─ linalg ─┬─ algebra
      │          └─ collections
      ├─ classical ── logic
+     ├─ topology ── sets
+     ├─ category ── logic
      └─ extensionality ─┬─ sets
                         └─ function
 ```

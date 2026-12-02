@@ -60,13 +60,23 @@ All three claims check with `(no axioms)`.
 
 Additional Mathlib-style declarations merged into `std:analysis`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Analysis.const_is_cauchy` | `claim Mathlib.Analysis.const_is_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus)` |
-| `claim` | `Mathlib.Analysis.real_equiv_trans` | `claim Mathlib.Analysis.real_equiv_trans(a: Real, b: Real, c: Real, hab: Real.Equiv(a, b), hbc: Real.Equiv(b, c)): Real.Equiv(a, c)` |
-| `claim` | `Mathlib.Analysis.real_add_comm` | `claim Mathlib.Analysis.real_add_comm(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a))` |
-| `claim` | `Mathlib.Analysis.real_sub_self` | `claim Mathlib.Analysis.real_sub_self(a: Real): Real.Equiv(Real.sub(a, a), Real.zero)` |
-| `claim` | `Mathlib.Analysis.real_mul_one` | `claim Mathlib.Analysis.real_mul_one(a: Real): Real.Equiv(Real.mul(a, Real.one), a)` |
-| `claim` | `Mathlib.Analysis.const_tendsto` | `claim Mathlib.Analysis.const_tendsto(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus)` |
-| `define` | `Mathlib.Analysis.MetricBall` | `define Mathlib.Analysis.MetricBall(center: Rat, radius: Rat, x: Rat): Prop` |
-| `define` | `Mathlib.Analysis.WithinEps` | `define Mathlib.Analysis.WithinEps(a: Rat, b: Rat, eps: Rat): Prop` |
+| `claim` | `Mathlib.Analysis.const_is_cauchy` | Every constant rational sequence `Real.constSeq(q)` satisfies `Real.IsCauchy`. |
+| `claim` | `Mathlib.Analysis.real_equiv_trans` | Transitivity of Cauchy equivalence `Real.Equiv`. |
+| `claim` | `Mathlib.Analysis.real_add_comm` | Commutativity of real addition up to `Real.Equiv`. |
+| `claim` | `Mathlib.Analysis.real_sub_self` | Subtracting a real from itself is `Real.Equiv` to `Real.zero`. |
+| `claim` | `Mathlib.Analysis.real_mul_one` | Multiplying a real by `Real.one` is `Real.Equiv` to itself. |
+| `claim` | `Mathlib.Analysis.const_tendsto` | Constant sequence `Real.constSeq(q)` converges to `q` with `Real.zeroModulus`. |
+| `define` | `Mathlib.Analysis.MetricBall` | Open rational metric ball `{ y | Rat.Lt(Rat.dist(x, y), r) }`. |
+| `define` | `Mathlib.Analysis.WithinEps` | Predicate asserting two rationals are within `eps`: `Rat.Lt(Rat.dist(x, y), eps)`. |
+
+### Mathlib extension example
+
+```kxp
+import "std:analysis";
+
+claim mathlib_analysis_demo(q: Rat):
+    Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus) =>
+    Mathlib.Analysis.const_tendsto(q);
+```

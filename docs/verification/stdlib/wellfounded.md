@@ -26,6 +26,6 @@ These declarations use no axioms. [Module source](https://github.com/Kollyx/koll
 
 Additional Mathlib-style declarations merged into `std:wellfounded`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Order.nat_lt_wf` | `claim Mathlib.Order.nat_lt_wf: WellFounded(Nat, Nat.Lt)` |
+| `claim` | `Mathlib.Order.nat_lt_wf` | Well-foundedness of `Nat.Lt`. |

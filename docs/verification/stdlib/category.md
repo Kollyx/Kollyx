@@ -15,11 +15,11 @@ import "std:category";
 
 ## Declarations
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `data` | `Mathlib.Category.Quiver` | `data Mathlib.Category.Quiver levels(u)(Obj: Type[u], Hom: Obj -> Obj -> Type[u]): Prop` |
-| `define` | `Mathlib.Category.IdMap` | `define Mathlib.Category.IdMap levels(u)(A: Type[u]): A -> A` |
-| `define` | `Mathlib.Category.NaturalitySquare` | `define Mathlib.Category.NaturalitySquare levels(u)(A: Type[u], B: Type[u], f: A -> B, g: A -> B): Prop` |
+| `data` | `Mathlib.Category.Quiver` | Directed multigraph / quiver structure on `V` with `Hom : V -> V -> Type`. |
+| `define` | `Mathlib.Category.IdMap` | Identity morphism `A -> A` as `Function.id`. |
+| `define` | `Mathlib.Category.NaturalitySquare` | Pointwise equality `given(x: A) -> f(x) = g(x)` for commuting squares. |
 
 ## Examples
 

@@ -72,15 +72,25 @@ claim linear(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
 
 Additional Mathlib-style declarations merged into `std:ring`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Algebra.ring_neg_mul_neg` | `claim Mathlib.Algebra.ring_neg_mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A): times(neg(a), neg(b)) = times(a, b)` |
-| `claim` | `Mathlib.Algebra.comm_ring_sub_self` | `claim Mathlib.Algebra.comm_ring_sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a - a = 0` |
-| `claim` | `Mathlib.Algebra.field_nontrivial` | `claim Mathlib.Algebra.field_nontrivial levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A, implicit inv: A -> A, h: Field(A, plus, times, zero, one, neg, inv)): Not(zero = one)` |
-| `claim` | `Mathlib.Algebra.module_one_scale` | `claim Mathlib.Algebra.module_one_scale levels(u, v)(implicit R: Type[u], implicit V: Type[v], implicit addR: R -> R -> R, implicit mulR: R -> R -> R, implicit zeroR: R, implicit oneR: R, implicit negR: R -> R, implicit addV: V -> V -> V, implicit zeroV: V, implicit negV: V -> V, implicit scale: R -> V -> V, h: Module(R, V, addR, mulR, zeroR, oneR, negR, addV, zeroV, negV, scale), a: V): scale(oneR, a) = a` |
-| `define` | `Mathlib.Algebra.RingHom` | `define Mathlib.Algebra.RingHom levels(u, v)(implicit A: Type[u], implicit B: Type[v], plusA: A -> A -> A, timesA: A -> A -> A, zeroA: A, oneA: A, plusB: B -> B -> B, timesB: B -> B -> B, zeroB: B, oneB: B, f: A -> B): Prop` |
-| `define` | `Mathlib.Algebra.Ideal` | `define Mathlib.Algebra.Ideal levels(u)(implicit A: Type[u], plus: A -> A -> A, times: A -> A -> A, zero: A, neg: A -> A, s: Set(A)): Prop` |
-| `claim` | `Mathlib.Algebra.ring_square_sum` | `claim Mathlib.Algebra.ring_square_sum(a: Int, b: Int): Int.mul(Int.add(a, b), Int.add(a, b)) = Int.add(Int.add(Int.mul(a, a), Int.add(Int.mul(a, b), Int.mul(a, b))), Int.mul(b, b))` |
-| `claim` | `Mathlib.Algebra.diff_of_squares` | `claim Mathlib.Algebra.diff_of_squares(a: Int, b: Int): Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b))` |
-| `define` | `Mathlib.Algebra.Submonoid` | `define Mathlib.Algebra.Submonoid levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, s: Set(A)): Prop` |
-| `define` | `Mathlib.Algebra.Subgroup` | `define Mathlib.Algebra.Subgroup levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, inv: A -> A, s: Set(A)): Prop` |
+| `claim` | `Mathlib.Algebra.ring_neg_mul_neg` | Proves `(-a) * (-b) = a * b` in any `Ring`. |
+| `claim` | `Mathlib.Algebra.comm_ring_sub_self` | Proves `a - a = 0` in any `CommRing` via `ring`. |
+| `claim` | `Mathlib.Algebra.field_nontrivial` | Every `Field` satisfies `Not(zero = one)`. |
+| `claim` | `Mathlib.Algebra.module_one_scale` | Unit scalar multiplication `scale(oneR, v) = v` in any `Module`. |
+| `define` | `Mathlib.Algebra.RingHom` | Predicate for ring homomorphisms preserving `1`, `+`, and `*`. |
+| `define` | `Mathlib.Algebra.Ideal` | Predicate for subsets closed under `0`, `+`, and left ring multiplication. |
+| `claim` | `Mathlib.Algebra.ring_square_sum` | Binomial expansion `(a + b)^2 = a^2 + a*b + a*b + b^2` on `Int` via `ring`. |
+| `claim` | `Mathlib.Algebra.diff_of_squares` | Difference of squares `(a + b) * (a - b) = a^2 - b^2` on `Int` via `ring`. |
+| `define` | `Mathlib.Algebra.Submonoid` | Predicate for subsets closed under `unit` and `op`. |
+| `define` | `Mathlib.Algebra.Subgroup` | Predicate for subsets closed under `unit`, `op`, and `inv`. |
+
+### Mathlib extension example
+
+```kxp
+import "std:ring";
+
+claim mathlib_ring_demo(a: Int, b: Int):
+    Int.mul(Int.add(a, b), Int.sub(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) =>
+    Mathlib.Algebra.diff_of_squares(a, b);
+```

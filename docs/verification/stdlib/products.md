@@ -114,8 +114,8 @@ claim positive_value(p: Positive): Nat.Lt(Nat.zero, Subtype.val(p)) => Subtype.p
 
 Additional Mathlib-style declarations merged into `std:products`:
 
-| Kind | Name | Signature |
+| Kind | Name | Description |
 | --- | --- | --- |
-| `claim` | `Mathlib.Data.prod_swap_involutive` | `claim Mathlib.Data.prod_swap_involutive levels(u, v)(A: Type[u], B: Type[v], p: Prod(A, B)): Prod.swap(Prod.swap(p)) = p` |
-| `claim` | `Mathlib.Data.sum_swap_involutive` | `claim Mathlib.Data.sum_swap_involutive levels(u, v)(A: Type[u], B: Type[v], s: Sum(A, B)): Sum.swap(Sum.swap(s)) = s` |
-| `define` | `Mathlib.NumberTheory.fib_step` | `define Mathlib.NumberTheory.fib_step(p: Prod(Nat, Nat)): Prod(Nat, Nat)` |
+| `claim` | `Mathlib.Data.prod_swap_involutive` | `Prod.swap(Prod.swap(p)) = p`. |
+| `claim` | `Mathlib.Data.sum_swap_involutive` | `Sum.swap(Sum.swap(s)) = s`. |
+| `define` | `Mathlib.NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. |
