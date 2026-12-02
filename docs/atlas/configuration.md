@@ -32,8 +32,8 @@ Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s targe
 - **Type:** `list<string>`
 - **Default:** `[]`
 - **Required:** Only when `theme: "custom"`
-- **Purpose:** Ordered list of `.css` file paths (relative to the project root) whose contents are read and embedded into `<style>` in `index.html`.
-- **Security:** Every path is resolved via `resolve_contained_path`, preventing directory traversal outside the project root.
+- **Purpose:** Ordered list of local `.css` file paths (relative to the project root) and/or remote `https://` / `http://` CSS URLs. Local files are embedded into `<style>` in `index.html`; remote URLs are emitted as `<link rel="stylesheet" href="..." />` in `<head>`.
+- **Security:** Local paths are resolved via `resolve_contained_path`, preventing directory traversal outside the project root.
 
 ### `modes`
 

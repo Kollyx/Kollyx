@@ -29,7 +29,7 @@ atlas custom_docs {
 ```
 
 - **Mandatory `styles`:** If `theme == "custom"` and `styles` is omitted or empty (`[]`), evaluation fails immediately with **`E0320`**.
-- **Containment & Loading:** Each entry in `styles` is resolved relative to the project root (`resolve_contained_path`). Disallowed/escaping paths fail with **`E0322`**; if a valid path cannot be found on disk, Atlas emits a **`W0322` warning** and skips that stylesheet without aborting the build.
+- **Containment & Loading:** Local entries in `styles` are resolved relative to the project root (`resolve_contained_path`). Disallowed/escaping paths fail with **`E0322`**; if a valid local path cannot be found on disk, Atlas emits a **`W0322` warning** and skips that stylesheet without aborting the build. Remote `https://` and `http://` CSS URLs are emitted as `<link rel="stylesheet" href="..." />` tags in `<head>` after the base `<style>`.
 - **Order of Injection:** Files in `styles` are concatenated in the exact order listed (with `/* <path> */` comments) inside `<style>` after `:root` defaults, allowing targeted overrides or full restyling.
 - The `<html>` root also receives `data-atlas-theme="<theme>"` for CSS attribute selectors.
 

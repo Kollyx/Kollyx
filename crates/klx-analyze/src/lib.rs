@@ -819,6 +819,9 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
             }
             TargetIr::Atlas(atlas) => {
                 for rel in &atlas.styles {
+                    if rel.starts_with("https://") || rel.starts_with("http://") {
+                        continue;
+                    }
                     let rel_path = Path::new(rel);
                     let escapes = rel_path.is_absolute()
                         || rel_path.components().any(|c| {

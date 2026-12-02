@@ -1024,6 +1024,10 @@ fn escape_tex_atlas(s: &str) -> String {
 }
 
 
+fn is_remote_style_url(s: &str) -> bool {
+    s.starts_with("https://") || s.starts_with("http://")
+}
+
 fn resolve_atlas_style_path(
     atlas: &AtlasTarget,
     base_dir: &Path,
@@ -1060,10 +1064,13 @@ fn resolve_atlas_style_path(
     }
 }
 
-/// Returns `W0322` warning messages for any `atlas.styles` entries that cannot be read.
+/// Returns `W0322` warning messages for any local `atlas.styles` entries that cannot be read.
 pub fn collect_missing_atlas_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<Vec<String>, Diagnostic> {
     let mut warnings = Vec::new();
     for rel in &atlas.styles {
+        if is_remote_style_url(rel) {
+            continue;
+        }
         match resolve_atlas_style_path(atlas, base_dir, rel)? {
             Ok(path) => {
                 if let Err(e) = fs::read_to_string(&path) {
@@ -1082,21 +1089,37 @@ pub fn collect_missing_atlas_styles(atlas: &AtlasTarget, base_dir: &Path) -> Res
     Ok(warnings)
 }
 
-fn load_atlas_custom_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<String, Diagnostic> {
-    let mut css = String::new();
+struct LoadedAtlasStyles {
+    inline_css: String,
+    remote_links_html: String,
+}
+
+fn load_atlas_custom_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<LoadedAtlasStyles, Diagnostic> {
+    let mut inline_css = String::new();
+    let mut remote_links_html = String::new();
     for rel in &atlas.styles {
+        if is_remote_style_url(rel) {
+            remote_links_html.push_str(&format!(
+                "<link rel=\"stylesheet\" href=\"{}\" />\n",
+                escape_html_atlas(rel)
+            ));
+            continue;
+        }
         match resolve_atlas_style_path(atlas, base_dir, rel)? {
             Ok(path) => match fs::read_to_string(&path) {
-                Ok(content) => css.push_str(&format!("/* {} */\n{}\n", rel, content)),
-                Err(e) => css.push_str(&format!(
+                Ok(content) => inline_css.push_str(&format!("/* {} */\n{}\n", rel, content)),
+                Err(e) => inline_css.push_str(&format!(
                     "/* warning[W0322]: missing style `{}` ({}) */\n",
                     rel, e
                 )),
             },
-            Err(w) => css.push_str(&format!("/* {} */\n", w)),
+            Err(w) => inline_css.push_str(&format!("/* {} */\n", w)),
         }
     }
-    Ok(css)
+    Ok(LoadedAtlasStyles {
+        inline_css,
+        remote_links_html,
+    })
 }
 
 /// Renders Markdown documentation for an `atlas` target from project docstrings and `input_dir`.
@@ -1671,7 +1694,7 @@ fn render_atlas_html_shell(
     sidebar_nav: &str,
     on_this_page: &str,
     main_html: &str,
-    custom_css: &str,
+    styles: &LoadedAtlasStyles,
 ) -> String {
     let mode_buttons: String = atlas
         .modes
@@ -1822,7 +1845,7 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 }}
 {custom_css}
 </style>
-</head>
+{remote_links_html}</head>
 <body>
 <header class="atlas-topbar">
   <a class="atlas-brand" href="{root_prefix}index.html">
@@ -1905,7 +1928,8 @@ renderMermaid();
         breadcrumb = escape_html_atlas(breadcrumb),
         source_file = escape_html_atlas(source_file),
         root_prefix = escape_html_atlas(root_prefix),
-        custom_css = custom_css,
+        custom_css = styles.inline_css,
+        remote_links_html = styles.remote_links_html,
         mode_buttons = mode_buttons,
         sidebar_nav = sidebar_nav,
         right_toc = right_toc,
@@ -2112,7 +2136,7 @@ let magic = 7;
 atlas custom_atlas {
     title: "Custom Atlas";
     theme: "custom";
-    styles: ["custom.css"];
+    styles: ["custom.css", "https://cdn.example.com/atlas-theme.css"];
     outputs: [web-paper];
     out_dir: "docs/custom_atlas/";
 }
@@ -2121,10 +2145,12 @@ atlas custom_atlas {
         let ev_custom = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx");
         let plan_custom = ev_custom.eval_program(&prog_custom).unwrap();
         let res_custom = klx_resolve::resolve_plan(&plan_custom, src_custom, "kollyx.klx", &dir, true).unwrap();
-        let (index_custom, _) = klx_analyze::analyze_plan(&plan_custom, &dir).unwrap();
+        let (index_custom, diags_custom) = klx_analyze::analyze_plan(&plan_custom, &dir).unwrap();
+        assert!(diags_custom.iter().all(|d| d.code != "W0322"));
         crate::compile_all_targets(&plan_custom, &index_custom, &res_custom, &dir, None).unwrap();
         let custom_html = fs::read_to_string(dir.join("docs/custom_atlas/index.html")).unwrap();
         assert!(custom_html.contains("border-top: 4px solid #ff00aa"));
+        assert!(custom_html.contains(r#"<link rel="stylesheet" href="https://cdn.example.com/atlas-theme.css" />"#));
 
         // 4. missing style file emits W0322 warning without failing the build
         let src_missing_file = r#"

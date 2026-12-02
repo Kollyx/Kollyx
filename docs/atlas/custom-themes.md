@@ -12,7 +12,10 @@ Set `theme: "custom"` and provide one or more CSS paths in `styles` (required wh
 atlas my_docs {
     title: "My Custom Atlas";
     theme: "custom";
-    styles: ["styles/atlas-theme.css"];
+    styles: [
+        "styles/atlas-theme.css",
+        "https://cdn.example.com/atlas-extra.css"
+    ];
     modes: ["light", "dark"];
     default_mode: "dark";
     outputs: [web-paper];
@@ -20,6 +23,8 @@ atlas my_docs {
     out_dir: "docs/atlas/";
 }
 ```
+
+Local `.css` paths are inlined into `<style>`, and remote `https://` / `http://` URLs are emitted as `<link rel="stylesheet" href="..." />` in `<head>`.
 
 ---
 
