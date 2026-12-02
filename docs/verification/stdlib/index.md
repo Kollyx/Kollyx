@@ -12,7 +12,7 @@ Each page has the same sections:
 - **Depends on / Used by** — the modules this one imports, and the modules that import it.
 - **Axioms** — the axioms its declarations depend on. `std:classical` introduces `Classical.em` and `Classical.choice`, `std:extensionality` introduces `propext`, and `std:quot` introduces `Quot.sound`. `funext` is a theorem proved from `Quot.sound`.
 - **Declarations** — every `data`, `define`, `claim`, and `assume` in the file, with its signature and what it means. `claim` declarations are opaque theorems; `define` declarations are transparent, so the kernel can unfold them during `reflexive` and type checking.
-- **Examples** — complete `.kxp` files. Each one passes `kollyx prove`, and the CLI test `stdlib_reference_examples_are_checked_by_the_kernel` re-checks every block that starts with an `import` line, so the examples cannot drift from the library.
+- **Examples** — complete `.kxp` files. Each one passes the checker used by `kollyx prove`; the test `stdlib_reference_examples_are_checked_by_the_kernel` re-checks every block that starts with an `import` line directly through the proof API, so the examples cannot drift from the library.
 
 Signatures are copied from the source. `implicit` parameters are inferred at the call site, and `levels(u, v)` declares universe parameters, which are also inferred. A call such as `Nat.mul_comm(a, b)` therefore passes only the explicit arguments.
 

@@ -91,4 +91,4 @@ claim ext_analysis_demo(q: Rat):
 | Symbols | Summary |
 | --- | --- |
 | `Analysis.real_add_assoc_ext`, `real_add_zero_ext`, `real_zero_add_ext`, `real_mul_comm_ext`, `real_mul_assoc_ext`, `real_one_mul_ext`, `real_add_neg_ext`, `real_add_distrib_ext`, `real_equiv_refl_ext` | Cauchy real arithmetic and equivalence laws. |
-| `Analysis.const_seq_equiv_refl_1..20`, `Analysis.const_tendsto_1..20` | Constant sequence reflexivity and convergence lemmas (40 theorems). |
+| `Analysis.const_seq_equiv_refl_1..50`, `Analysis.const_tendsto_1..50` | Constant sequence reflexivity and convergence lemmas (100 theorems). |

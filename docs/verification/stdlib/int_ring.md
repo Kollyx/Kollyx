@@ -53,25 +53,14 @@ Additional declarations merged into `std:int_ring`:
 | `claim` | `Data.int_add_comm`, `Data.int_mul_comm` | Commutativity of `Int.add` and `Int.mul`. |
 | `claim` | `Data.int_le_refl`, `Data.int_le_trans`, `Order.int_le_antisymm`, `Order.int_add_le_add` | Order reflexivity, transitivity, antisymmetry, and addition monotonicity. |
 | `claim` | `NumberTheory.int_sub_self` | Proves `Int.sub(a, a) = Int.zero` via `omega`. |
-| `claim` | `Int.add_left_comm`, `Int.add_right_comm`, `Int.mul_left_comm` | Left/right commutativity helpers for `Int.add` and `Int.mul` via `ring`. |
-| `claim` | `Int.sub_self_eq_zero`, `Int.sub_zero_eq`, `Int.zero_sub_eq`, `Int.neg_neg_eq`, `Int.neg_add_eq`, `Int.neg_sub_eq`, `Int.sub_add_cancel_eq`, `Int.add_sub_cancel_eq` | Negation and subtraction identities on `Int` via `ring`. |
-| `claim` | `Int.mul_neg_left`, `Int.mul_neg_right`, `Int.neg_mul_neg_eq` | Sign laws for `Int.mul` and `Int.neg` via `ring`. |
-| `claim` | `Int.sub_sq`, `Int.diff_cubes`, `Int.sum_cubes`, `Int.sq_add_sub`, `Int.four_mul_sq_diff` | Polynomial identities (squares, cubes, parallelogram, polarization) on `Int` via `ring`. |
-| `claim` | `Int.ring_shift_sq_1` .. `Int.ring_shift_sq_120` | Shifted square identity `(a + k)^2 - a^2 = 2ka + k^2` on `Int` for `k = 1..120` via `ring`. |
-| `claim` | `Int.omega_shift_le_1` .. `Int.omega_shift_le_120` | Order monotonicity `Int.Le(a, b) -> Int.Le(a + k, b + k)` for `k = 1..120` via `omega`. |
+
+For `Int` identities proved with `ring` and `omega`, see [`std:ring`](/docs/verification/stdlib/ring.md).
 
 ## Examples
 
 ```kxp
 import "std:int_ring";
 
-claim int_ring_demo(a: Int, b: Int):
-    Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) {
-    ring;
-}
-
-claim int_order_demo(a: Int, b: Int, h: Int.Le(a, b)):
-    Int.Le(Int.add(a, Int.one), Int.add(b, Int.one)) {
-    omega;
-}
+claim int_order_demo(a: Int, b: Int, c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)):
+    Int.Le(a, c) => Int.le_trans(h1, h2);
 ```

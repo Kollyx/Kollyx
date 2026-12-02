@@ -128,4 +128,4 @@ Additional declarations merged into `std:groups`:
 | --- | --- |
 | `Group.op_left_cancel_ext`, `op_right_cancel_ext`, `inv_inv_ext`, `inv_op_rev`, `inv_unit_ext` | Group cancellation and inverse laws. |
 | `Monoid.assoc_ext`, `left_id_ext`, `right_id_ext`, `Ring.mul_zero_ext`, `zero_mul_ext` | Monoid identity/associativity and ring zero-annihilation laws. |
-| `Group.inv_eq_of_op_left_1..20`, `Group.eq_of_inv_eq_1..20` | Indexed uniqueness-of-inverse and injectivity-of-inverse theorems (40 theorems). |
+| `Group.inv_eq_of_op_left_1..70`, `Group.eq_of_inv_eq_1..70` | Indexed uniqueness-of-inverse and injectivity-of-inverse theorems (140 theorems). |

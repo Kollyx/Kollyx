@@ -156,4 +156,4 @@ Additional declarations merged into [`std:finsets`](/docs/verification/stdlib/fi
 | `Set.subset_refl_ext`, `subset_trans_ext`, `subset_union_left/right_ext`, `inter_subset_left/right_ext`, `empty_subset_ext`, `subset_univ_ext` | Subset inclusion and lattice order laws. |
 | `Set.union_assoc_ext`, `inter_assoc_ext`, `union_self_ext`, `inter_self_ext`, `union_empty_ext`, `inter_univ_ext`, `compl_empty_ext`, `compl_univ_ext` | Boolean set-algebra equivalences. |
 | `Set.image_union_ext`, `preimage_union_ext`, `preimage_inter_ext`, `preimage_compl_ext` | Image and preimage preservation over union, intersection, and complement. |
-| `Set.mem_union_left_1..20`, `Set.mem_inter_left_1..20` | Indexed union/intersection membership helpers (40 theorems). |
+| `Set.mem_union_left_1..100`, `Set.mem_inter_left_1..100` | Indexed union/intersection membership helpers (200 theorems). |

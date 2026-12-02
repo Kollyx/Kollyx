@@ -1,4 +1,5 @@
 import "std:sets";
+import "std:function";
 
 // Section: topological_space
 data Topology.Space levels(u)(X: Type[u], IsOpen: Set(X) -> Prop): Prop {
@@ -29,9 +30,9 @@ claim Topology.continuous_comp levels(u, v, w)(X: Type[u], Y: Type[v], Z: Type[w
     Topology.Continuous(openX, openZ, Function.comp(g, f)) =>
     fn(U, hU) => hf(Set.preimage(g, U), hg(U, hU));
 claim Topology.open_univ_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
-    T: Topology.Space(X, openX)): openX(Set.univ(X)) => Topology.Space.openUniv(T);
+    T: Topology.Space(X, openX)): openX(Set.univ(X)) => Topology.Space.rec(fn(u, e, i) => u, T);
 claim Topology.open_empty_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
-    T: Topology.Space(X, openX)): openX(Set.empty(X)) => Topology.Space.openEmpty(T);
+    T: Topology.Space(X, openX)): openX(Set.empty(X)) => Topology.Space.rec(fn(u, e, i) => e, T);
 claim Topology.open_inter_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
     T: Topology.Space(X, openX), U: Set(X), V: Set(X), hU: openX(U), hV: openX(V)):
-    openX(Set.inter(U, V)) => Topology.Space.openInter(T, U, V, hU, hV);
+    openX(Set.inter(U, V)) => Topology.Space.rec(fn(u, e, i) => i(U, V, hU, hV), T);

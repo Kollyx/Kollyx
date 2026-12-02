@@ -119,3 +119,9 @@ Additional declarations merged into `std:products`:
 | `claim` | `Data.prod_swap_involutive` | `Prod.swap(Prod.swap(p)) = p`. |
 | `claim` | `Data.sum_swap_involutive` | `Sum.swap(Sum.swap(s)) = s`. |
 | `define` | `NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. See [fibonacci.md](fibonacci.md). |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Prod.fst_mk_1..20`, `Prod.snd_mk_1..20` | Indexed pair projection reduction lemmas (40 theorems). |

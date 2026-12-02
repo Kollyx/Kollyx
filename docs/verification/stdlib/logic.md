@@ -247,4 +247,4 @@ claim ext_logic_demo(P: Prop, Q: Prop, hp: P): Or(Q, P) =>
 | `Logic.iff_and_comm`, `iff_or_comm`, `iff_true_intro`, `iff_false_intro`, `iff_not_congr`, `iff_and_congr`, `iff_or_congr` | Logical equivalence (`Iff`) congruences and identities. |
 | `Logic.exists_and_left(_rev)`, `exists_or_distrib`, `forall_imp_distrib`, `not_exists_of_forall_not`, `forall_not_of_not_exists` | Quantifier distribution and negation lemmas. |
 | `Logic.eq_trans_refl_left`, `eq_trans_assoc`, `congr_arg2`, `ne_symm`, `eq_of_eq_true` | Equality congruence, symmetry of inequality, and `P = True -> P`. |
-| `Logic.and_proj_r_1..40`, `Logic.or_inj_r_1..40` | Indexed right-projection and right-injection combinators (80 theorems). |
+| `Logic.and_proj_r_1..40`, `or_inj_r_1..40`, `and_proj_l_41..140`, `or_inj_l_41..140` (280 theorems) | Indexed right-projection and right-injection combinators (80 theorems). |

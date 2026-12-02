@@ -153,3 +153,9 @@ Additional declarations merged into `std:collections`:
 | `claim` | `Data.option_none_not_some` | Proves `Option.isSome(Option.none(A)) = Bool.false`. |
 | `claim` | `Data.option_some_is_some` | Proves `Option.isSome(Option.some(A, a)) = Bool.true`. |
 | `data` | `Combinatorics.BinTree` | Polymorphic binary tree with `leaf` and `node(val, left, right)` constructors. |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Option.isSome_some_1..20`, `Option.isSome_none_1..20` | Indexed `Option.isSome` reduction lemmas (40 theorems). |

@@ -170,24 +170,28 @@ fn trusted_stdlib_tour_example_checks_and_tracks_axioms() {
 
 #[test]
 fn all_stdlib_modules_check_in_kernel() {
-    let stdlib_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
-    let mut files: Vec<_> = fs::read_dir(&stdlib_dir)
-        .expect("read stdlib dir")
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("kxp"))
-        .collect();
-    files.sort();
-    assert_eq!(files.len(), 40, "expected 40 stdlib .kxp files");
-    let mut failures = Vec::new();
-    for path in &files {
-        if let Err(err) = check_file(path) {
-            failures.push(format!("{}: {err}", path.display()));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{} stdlib module(s) failed kernel check:\n{}",
-        failures.len(),
-        failures.join("\n")
+    let modules = klx_proof::stdlib_sources();
+    let imports = modules
+        .iter()
+        .map(|(name, _)| format!("import \"std:{name}\";\n"))
+        .collect::<String>();
+    let path = std::env::temp_dir().join(format!(
+        "klx-proof-all-stdlib-{}.kxp",
+        std::process::id()
+    ));
+    fs::write(&path, imports).expect("write stdlib import list");
+    let checked = check_file(&path)
+        .unwrap_or_else(|error| panic!("failed to check embedded standard library: {error}"));
+    let _ = fs::remove_file(&path);
+
+    let checked_modules = checked
+        .sources
+        .iter()
+        .filter_map(|source| source.path.to_str()?.strip_prefix("std:"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        checked_modules.len(),
+        modules.len(),
+        "the combined check must load every embedded stdlib module"
     );
 }

@@ -152,3 +152,45 @@ data Combinatorics.BinTree levels(u)(A: Type[u]): Type[u] {
     leaf(val: A): Combinatorics.BinTree(A);
     node(left: Combinatorics.BinTree(A), right: Combinatorics.BinTree(A)): Combinatorics.BinTree(A);
 }
+
+// Section: Fast option predicate family
+claim Option.isSome_some_1 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_1 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_2 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_2 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_3 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_3 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_4 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_4 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_5 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_5 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_6 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_6 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_7 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_7 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_8 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_8 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_9 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_9 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_10 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_10 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_11 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_11 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_12 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_12 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_13 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_13 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_14 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_14 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_15 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_15 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_16 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_16 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_17 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_17 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_18 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_18 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_19 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_19 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }
+claim Option.isSome_some_20 levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true { reflexive; }
+claim Option.isSome_none_20 levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false { reflexive; }

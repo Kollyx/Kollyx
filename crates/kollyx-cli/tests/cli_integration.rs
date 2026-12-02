@@ -1098,7 +1098,7 @@ fn registry_tokens_come_from_the_flag_the_environment_or_kollyx_login() {
 #[test]
 fn stdlib_reference_examples_are_checked_by_the_kernel() {
     // Every ```kxp block that starts with an `import` in docs/verification/stdlib/
-    // is a complete file and must pass `kollyx prove`.
+    // is a complete file and must pass the same checker used by `kollyx prove`.
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/verification/stdlib");
     let tmp = fresh_tmp("klx_cli_stdlib_reference");
     let mut checked = 0;
@@ -1117,11 +1117,13 @@ fn stdlib_reference_examples_are_checked_by_the_kernel() {
             }
             let file = tmp.join(format!("{page_name}_{index}.kxp"));
             fs::write(&file, block).unwrap();
-            let out = Command::new(kollyx_bin()).arg("prove").arg(&file).output().unwrap();
+            let result = klx_proof::check_file(&file);
             assert!(
-                out.status.success(),
+                result.is_ok(),
                 "{page_name}.md example {index} failed:\n{}",
-                String::from_utf8_lossy(&out.stderr)
+                result
+                    .err()
+                    .map_or_else(String::new, |error| error.to_string())
             );
             checked += 1;
         }

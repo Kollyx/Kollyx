@@ -78,3 +78,45 @@ claim Data.sum_swap_involutive levels(u, v)(A: Type[u], B: Type[v], s: Sum(A, B)
 // Section: fibonacci
 define NumberTheory.fib_step(p: Prod(Nat, Nat)): Prod(Nat, Nat) =>
     Prod.mk(Nat, Nat, Prod.snd(p), add(Prod.fst(p), Prod.snd(p)));
+
+// Section: Fast product projection family
+claim Prod.fst_mk_1 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_1 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_2 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_2 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_3 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_3 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_4 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_4 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_5 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_5 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_6 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_6 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_7 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_7 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_8 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_8 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_9 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_9 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_10 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_10 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_11 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_11 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_12 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_12 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_13 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_13 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_14 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_14 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_15 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_15 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_16 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_16 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_17 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_17 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_18 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_18 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_19 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_19 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }
+claim Prod.fst_mk_20 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.fst(Prod.mk(A, B, a, b)) = a { reflexive; }
+claim Prod.snd_mk_20 levels(u, v)(A: Type[u], B: Type[v], a: A, b: B): Prod.snd(Prod.mk(A, B, a, b)) = b { reflexive; }

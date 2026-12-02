@@ -111,4 +111,4 @@ Additional declarations merged into `std:lists`:
 | Symbols | Summary |
 | --- | --- |
 | `List.nil_append_ext`, `append_assoc_ext`, `length_append_ext`, `length_map_ext`, `map_id_ext`, `map_comp_ext`, `reverse_reverse_ext`, `length_reverse_ext`, `mem_append_left/right_ext` | List functoriality, reversal, and membership lemmas. |
-| `List.length_cons_1..20`, `List.map_nil_1..20` | Indexed `cons` length and empty-map identities (40 theorems). |
+| `List.length_cons_1..100`, `List.map_nil_1..100` | Indexed `cons` length and empty-map identities (200 theorems). |

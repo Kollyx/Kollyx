@@ -125,4 +125,4 @@ claim ext_div_demo(a: Nat, b: Nat, c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, c))
 | Symbols | Summary |
 | --- | --- |
 | `Divisibility.dvd_add_ext`, `dvd_mul_left/right_ext`, `dvd_antisymm_ext`, `even_add_ext`, `even_mul_left/right_ext`, `odd_succ_even_ext`, `even_succ_odd_ext`, `even_or_odd_ext` | Divisibility and parity closure theorems. |
-| `Divisibility.modeq_refl_1..20`, `Divisibility.dvd_zero_1..20` | Concrete modular reflexivity and divisibility-of-zero lemmas (40 theorems). |
+| `Divisibility.modeq_refl_1..70`, `Divisibility.dvd_zero_1..70` | Concrete modular reflexivity and divisibility-of-zero lemmas (140 theorems). |
