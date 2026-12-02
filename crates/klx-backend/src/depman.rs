@@ -53,6 +53,7 @@ pub enum DependencySource {
 pub struct DependencyManifest {
     pub name: Option<String>,
     pub version: Option<String>,
+    pub readme: Option<String>,
     pub dependencies: BTreeMap<String, DependencySource>,
     pub slices: BTreeMap<String, Vec<String>>,
 }
@@ -135,6 +136,7 @@ impl DependencyManifest {
                 "package" => match key.as_str() {
                     "name" => manifest.name = Some(unquote(value)),
                     "version" => manifest.version = Some(unquote(value)),
+                    "readme" => manifest.readme = Some(unquote(value)),
                     _ => {}
                 },
                 "dependencies" => {
@@ -185,13 +187,16 @@ impl DependencyManifest {
 
     pub fn to_toml(&self) -> String {
         let mut out = String::new();
-        if self.name.is_some() || self.version.is_some() {
+        if self.name.is_some() || self.version.is_some() || self.readme.is_some() {
             out.push_str("[package]\n");
             if let Some(n) = &self.name {
                 out.push_str(&format!("name = \"{}\"\n", n));
             }
             if let Some(v) = &self.version {
                 out.push_str(&format!("version = \"{}\"\n", v));
+            }
+            if let Some(r) = &self.readme {
+                out.push_str(&format!("readme = \"{}\"\n", r));
             }
             out.push('\n');
         }
@@ -847,5 +852,15 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
         assert!(toml.contains("[slices]\nlogic = [\"eq.kxp\", \"logic.kxp\"]"), "{toml}");
         let parsed = DependencyManifest::parse(&toml).unwrap();
         assert_eq!(parsed.slices, m.slices);
+    }
+
+    #[test]
+    fn package_readme_round_trips_in_vellyum_toml() {
+        let raw = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nreadme = \"docs/README.md\"\n\n[dependencies]\n";
+        let parsed = DependencyManifest::parse(raw).unwrap();
+        assert_eq!(parsed.readme.as_deref(), Some("docs/README.md"));
+        let reserialized = parsed.to_toml();
+        assert!(reserialized.contains("readme = \"docs/README.md\""));
+        assert_eq!(DependencyManifest::parse(&reserialized).unwrap(), parsed);
     }
 }

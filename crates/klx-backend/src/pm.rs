@@ -796,6 +796,36 @@ pub fn publish_project(
             payload.push((extra.to_string(), b));
         }
     }
+    if let Ok(Some(toml_manifest)) = crate::depman::DependencyManifest::load(base_dir) {
+        if let Ok(raw_toml) = fs::read(base_dir.join(crate::depman::MANIFEST_FILE)) {
+            payload.push((crate::depman::MANIFEST_FILE.to_string(), raw_toml));
+        }
+        if let Some(readme_rel) = &toml_manifest.readme {
+            let readme_path = klx_syntax::resolve_contained_path(base_dir, readme_rel).map_err(|e| {
+                Diagnostic::error(
+                    "E0992",
+                    "vellyum.toml",
+                    Span::NONE,
+                    format!("invalid `package.readme` path `{}`: {}", readme_rel, e),
+                )
+            })?;
+            let readme_bytes = fs::read(&readme_path).map_err(|e| {
+                Diagnostic::error(
+                    "E0992",
+                    "vellyum.toml",
+                    Span::NONE,
+                    format!("could not read `package.readme` `{}`: {}", readme_rel, e),
+                )
+            })?;
+            let norm = readme_rel.replace('\\', "/");
+            if !payload.iter().any(|(p, _)| p == &norm) {
+                payload.push((norm, readme_bytes.clone()));
+            }
+            if !payload.iter().any(|(p, _)| p == "README.md") {
+                payload.push(("README.md".to_string(), readme_bytes));
+            }
+        }
+    }
 
     // Include `shared/*.klx`
     let shared_dir = base_dir.join("shared");
