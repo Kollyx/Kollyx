@@ -24,3 +24,12 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
+
+# Proof elaboration and kernel checking normalize large terms in the test suite.
+# Optimize these crates in test builds so the stdlib and tactic integration
+# tests exercise the same algorithms without debug-build runtime overhead.
+[profile.test.package.klx-kernel]
+opt-level = 2
+
+[profile.test.package.klx-proof]
+opt-level = 2
