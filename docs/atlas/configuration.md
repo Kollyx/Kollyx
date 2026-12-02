@@ -102,4 +102,5 @@ Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s targe
 | --- | --- | --- |
 | `E0320` | `theme: "custom"` with empty/missing `styles` | `styles: [...]` is required when `theme` is `"custom"`. |
 | `E0321` | `default_mode` not in `modes` | `default_mode` must match one of the declared `modes`. |
-| `E0322` | Invalid or unreadable path in `styles` | Path escapes the project root or the CSS file cannot be read. |
+| `E0322` | Invalid or unsafe path in `styles` | Path escapes the project root (`resolve_contained_path`). |
+| `W0322` | Style file in `styles` not found on disk | Emits a warning and skips the missing CSS file without aborting the build. |

@@ -817,6 +817,37 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                     }
                 }
             }
+            TargetIr::Atlas(atlas) => {
+                for rel in &atlas.styles {
+                    let rel_path = Path::new(rel);
+                    let escapes = rel_path.is_absolute()
+                        || rel_path.components().any(|c| {
+                            matches!(
+                                c,
+                                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+                            )
+                        });
+                    if !escapes && !base_dir.join(rel).exists() {
+                        let atlas_file = plan
+                            .item_docs
+                            .iter()
+                            .find(|d| d.kind == "atlas" && d.name == atlas.name)
+                            .map(|d| d.file.as_str())
+                            .unwrap_or("kollyx.klx");
+                        diagnostics.push(
+                            Diagnostic::warning(
+                                "W0322",
+                                atlas_file,
+                                Span::NONE,
+                                format!("atlas `{}` could not find style `{}`", atlas.name, rel),
+                            )
+                            .with_hint(
+                                "check the `styles` path or remove it if not using `theme: \"custom\"`",
+                            ),
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }

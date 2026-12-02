@@ -1024,31 +1024,77 @@ fn escape_tex_atlas(s: &str) -> String {
 }
 
 
+fn resolve_atlas_style_path(
+    atlas: &AtlasTarget,
+    base_dir: &Path,
+    rel: &str,
+) -> Result<Result<PathBuf, String>, Diagnostic> {
+    let rel_path = Path::new(rel);
+    let has_parent_escape = rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)));
+    if has_parent_escape {
+        return Err(Diagnostic::error(
+            "E0322",
+            "atlas",
+            Span::NONE,
+            format!(
+                "atlas `{}` invalid style path `{}`: path must stay inside project root",
+                atlas.name, rel
+            ),
+        ));
+    }
+    match klx_syntax::resolve_contained_path(base_dir, rel) {
+        Ok(p) => Ok(Ok(p)),
+        Err(e) if !base_dir.join(rel).exists() => Ok(Err(format!(
+            "warning[W0322]: atlas `{}` could not find style `{}`: {}",
+            atlas.name, rel, e
+        ))),
+        Err(e) => Err(Diagnostic::error(
+            "E0322",
+            "atlas",
+            Span::NONE,
+            format!("atlas `{}` invalid style path `{}`: {}", atlas.name, rel, e),
+        )),
+    }
+}
+
+/// Returns `W0322` warning messages for any `atlas.styles` entries that cannot be read.
+pub fn collect_missing_atlas_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<Vec<String>, Diagnostic> {
+    let mut warnings = Vec::new();
+    for rel in &atlas.styles {
+        match resolve_atlas_style_path(atlas, base_dir, rel)? {
+            Ok(path) => {
+                if let Err(e) = fs::read_to_string(&path) {
+                    warnings.push(format!(
+                        "warning[W0322]: atlas `{}` could not read style `{}` ({}): {}",
+                        atlas.name,
+                        rel,
+                        path.display(),
+                        e
+                    ));
+                }
+            }
+            Err(w) => warnings.push(w),
+        }
+    }
+    Ok(warnings)
+}
+
 fn load_atlas_custom_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<String, Diagnostic> {
     let mut css = String::new();
     for rel in &atlas.styles {
-        let path = klx_syntax::resolve_contained_path(base_dir, rel).map_err(|e| {
-            Diagnostic::error(
-                "E0322",
-                "atlas",
-                Span::NONE,
-                format!("atlas `{}` invalid style path `{}`: {}", atlas.name, rel, e),
-            )
-        })?;
-        let content = fs::read_to_string(&path).map_err(|e| {
-            Diagnostic::error(
-                "E0322",
-                "atlas",
-                Span::NONE,
-                format!(
-                    "atlas `{}` could not read style `{}`: {}",
-                    atlas.name,
-                    path.display(),
-                    e
-                ),
-            )
-        })?;
-        css.push_str(&format!("/* {} */\n{}\n", rel, content));
+        match resolve_atlas_style_path(atlas, base_dir, rel)? {
+            Ok(path) => match fs::read_to_string(&path) {
+                Ok(content) => css.push_str(&format!("/* {} */\n{}\n", rel, content)),
+                Err(e) => css.push_str(&format!(
+                    "/* warning[W0322]: missing style `{}` ({}) */\n",
+                    rel, e
+                )),
+            },
+            Err(w) => css.push_str(&format!("/* {} */\n", w)),
+        }
     }
     Ok(css)
 }
@@ -2079,6 +2125,28 @@ atlas custom_atlas {
         crate::compile_all_targets(&plan_custom, &index_custom, &res_custom, &dir, None).unwrap();
         let custom_html = fs::read_to_string(dir.join("docs/custom_atlas/index.html")).unwrap();
         assert!(custom_html.contains("border-top: 4px solid #ff00aa"));
+
+        // 4. missing style file emits W0322 warning without failing the build
+        let src_missing_file = r#"
+atlas warn_atlas {
+    title: "Warn Atlas";
+    theme: "custom";
+    styles: ["does_not_exist.css"];
+    outputs: [web-paper];
+    out_dir: "docs/warn_atlas/";
+}
+"#;
+        let prog_warn = parse_str(src_missing_file, "kollyx.klx").unwrap();
+        let ev_warn = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx");
+        let plan_warn = ev_warn.eval_program(&prog_warn).unwrap();
+        let res_warn = klx_resolve::resolve_plan(&plan_warn, src_missing_file, "kollyx.klx", &dir, true).unwrap();
+        let (index_warn, _) = klx_analyze::analyze_plan(&plan_warn, &dir).unwrap();
+        crate::compile_all_targets(&plan_warn, &index_warn, &res_warn, &dir, None).unwrap();
+        let TargetIr::Atlas(ref atlas_warn) = plan_warn.targets[0] else { panic!("expected atlas") };
+        let warnings = collect_missing_atlas_styles(atlas_warn, &dir).unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("W0322"));
+        assert!(warnings[0].contains("does_not_exist.css"));
 
         let _ = fs::remove_dir_all(&dir);
     }
