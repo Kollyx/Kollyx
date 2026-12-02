@@ -91,6 +91,8 @@ Like the structures of [`std:algebra`](/docs/verification/stdlib/algebra.md), th
 | `Set.union_comm`, `Set.inter_comm`, `Set.union_assoc`, `Set.inter_assoc` | Commutativity and associativity, up to `Set.Equiv`. |
 | `Set.inter_union_distrib`, `Set.union_inter_distrib` | Distributivity. |
 | `Set.union_empty`, `Set.inter_univ` | Units. |
+| `Set.union_self`, `Set.inter_self` | Idempotence of union and intersection. |
+| `Set.inter_empty`, `Set.union_univ`, `Set.diff_subset` | Absorption and difference subset. |
 | `Set.compl_union` | De Morgan: the complement of a union is the intersection of the complements. |
 | `Set.inter_compl_self`, `Set.disjoint_compl` | A set and its complement do not meet. |
 | `Set.preimage_union`, `Set.preimage_inter`, `Set.preimage_mono` | Preimages preserve unions, intersections, and inclusion. |

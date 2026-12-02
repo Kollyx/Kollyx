@@ -72,7 +72,7 @@ Denominators are positive, so cross multiplication preserves the order and the c
 
 ## Rational values
 
-`std:rat_value` provides `Rat.Value`, the quotient of fractions by `Rat.Equiv`. `Rat.Value.ofFraction(q)` embeds a fraction and `Rat.Value.sound` turns a proof of rational equivalence into an equation. `Rat.Value.ring` assembles the laws for `Rat.Value.add`, `Rat.Value.mul`, `Rat.Value.neg`, `Rat.Value.zero`, and `Rat.Value.one`. Quotient arithmetic uses `Quot.sound`. Reciprocal and division are available on fractions through `Rat.reciprocal` and `Rat.div`.
+`std:rat_value` provides `Rat.Value`, the quotient of fractions by `Rat.Equiv`. `Rat.Value.ofFraction(q)` embeds a fraction and `Rat.Value.sound` turns a proof of rational equivalence into an equation. `Rat.Value.ring` assembles the laws for `Rat.Value.add`, `Rat.Value.mul`, `Rat.Value.neg`, `Rat.Value.sub`, `Rat.Value.zero`, and `Rat.Value.one`, and `Rat.Value.commRing` provides the `CommRing(Rat.Value)` instance for `ring`. Quotient arithmetic uses `Quot.sound`. Reciprocal and division are available on fractions through `Rat.reciprocal` and `Rat.div`.
 
 ```kxp
 import "std:rat_value";

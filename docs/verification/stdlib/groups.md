@@ -80,6 +80,8 @@ define MonoidHom levels(u, v)(implicit A: Type[u], implicit B: Type[v], opA: A -
 | `MonoidHom.id(op, unit)` | The identity is a homomorphism. |
 | `MonoidHom.comp(hg, hf)` | Homomorphisms compose. |
 | `Group.hom_inv(gA, gB, hf, a)` | A monoid homomorphism between groups preserves inverses: `f(invA(a)) = invB(f(a))`. |
+| `Group.inv_unit(h)` | The inverse of the identity is the identity: `inv(e) = e`. |
+| `Semiring.additive`, `Semiring.add_comm`, `Semiring.zero_mul`, `Semiring.mul_zero` | Additive `CommMonoid` projection and semiring zero laws. |
 
 ## Examples
 

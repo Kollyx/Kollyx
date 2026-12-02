@@ -40,3 +40,33 @@ claim Matrix.transpose_twice levels(u)(implicit A: Type[u], implicit rows: Nat, 
 define VectorSpace levels(u, v)(K: Type[u], V: Type[v], addK: K -> K -> K, mulK: K -> K -> K,
     zeroK: K, oneK: K, negK: K -> K, invK: K -> K, addV: V -> V -> V, zeroV: V, negV: V -> V, scale: K -> V -> V): Prop =>
     And(Field(K, addK, mulK, zeroK, oneK, negK, invK), Module(K, V, addK, mulK, zeroK, oneK, negK, addV, zeroV, negV, scale));
+
+claim Vector.equiv_refl levels(u)(implicit A: Type[u], implicit n: Nat, a: Vector(A, n)):
+    Vector.Equiv(a, a) => fn(i) => Eq.refl(a(i));
+
+claim Vector.equiv_symm levels(u)(implicit A: Type[u], implicit n: Nat, implicit a: Vector(A, n), implicit b: Vector(A, n),
+    h: Vector.Equiv(a, b)): Vector.Equiv(b, a) => fn(i) => Eq.symm(h(i));
+
+claim Vector.equiv_trans levels(u)(implicit A: Type[u], implicit n: Nat, implicit a: Vector(A, n), implicit b: Vector(A, n),
+    implicit c: Vector(A, n), h1: Vector.Equiv(a, b), h2: Vector.Equiv(b, c)): Vector.Equiv(a, c) =>
+    fn(i) => Eq.trans(h1(i), h2(i));
+
+claim Matrix.equiv_refl levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    a: Matrix(A, rows, cols)): Matrix.Equiv(a, a) => fn(i, j) => Eq.refl(a(i, j));
+
+claim Matrix.equiv_symm levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    implicit a: Matrix(A, rows, cols), implicit b: Matrix(A, rows, cols),
+    h: Matrix.Equiv(a, b)): Matrix.Equiv(b, a) => fn(i, j) => Eq.symm(h(i, j));
+
+claim Matrix.equiv_trans levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    implicit a: Matrix(A, rows, cols), implicit b: Matrix(A, rows, cols), implicit c: Matrix(A, rows, cols),
+    h1: Matrix.Equiv(a, b), h2: Matrix.Equiv(b, c)): Matrix.Equiv(a, c) =>
+    fn(i, j) => Eq.trans(h1(i, j), h2(i, j));
+
+claim Matrix.transpose_add levels(u)(implicit A: Type[u], implicit rows: Nat, implicit cols: Nat,
+    plus: A -> A -> A, a: Matrix(A, rows, cols), b: Matrix(A, rows, cols)):
+    Matrix.Equiv(Matrix.transpose(Matrix.add(plus, a, b)),
+        Matrix.add(plus, Matrix.transpose(a), Matrix.transpose(b))) {
+    take i, j;
+    reflexive;
+}

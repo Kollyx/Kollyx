@@ -75,7 +75,7 @@ Because `Int.Le` and `Int.Lt` are equations between booleans, a closed compariso
 
 ## Current scope
 
-Import `std:int_ring` for the additive group, the multiplicative monoid and both distributive laws. `Int.ring` packages them as `Ring(Int, Int.add, Int.mul, Int.zero, Int.one, Int.neg)`. `Int.mul_comm` proves commutativity of multiplication. These claims use no axioms. [Integer ring laws](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/int_ring.kxp)
+Import `std:int_ring` for the additive group, the multiplicative monoid, both distributive laws, and constructive linear-order lemmas. `Int.ring` packages the ring laws, `Int.commRing` provides the `CommRing(Int)` instance for `ring`, and `Int.le_refl`, `Int.le_of_eq`, `Int.le_antisymm`, `Int.le_trans`, `Int.le_of_lt`, `Int.lt_of_add_one_le`, `Int.not_one_le_zero`, `Int.add_le_add_left`, `Int.add_le_add_right`, `Int.add_le_add`, `Int.le_of_add_le_add_right`, `Int.mul_nonneg_le_mul_left`, and `Int.le_add_of_nat` power `omega` on `Int`. These claims use no axioms. [Integer ring laws](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/int_ring.kxp)
 
 ## Examples
 

@@ -126,3 +126,18 @@ claim Set.image_subset_iff levels(u, v)(implicit A: Type[u], implicit B: Type[v]
     Iff.intro(
         fn(h, a, ha) => h(f(a), Set.mem_image_of_mem(f, ha)),
         fn(h, b, hb) => Exists.elim(hb, fn(a, ha) => Eq.rec(h(a, And.left(ha)), And.right(ha))));
+
+claim Set.diff_subset levels(u)(implicit A: Type[u], s: Set(A), t: Set(A)):
+    Set.Subset(Set.diff(s, t), s) => fn(x, hx) => And.left(hx);
+
+claim Set.union_self levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, s), s) =>
+    fn(x) => Iff.intro(fn(h) => Or.elim(h, fn(a) => a, fn(b) => b), fn(a) => Or.inl(a));
+
+claim Set.inter_self levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, s), s) =>
+    fn(x) => Iff.intro(fn(h) => And.left(h), fn(a) => And.mk(a, a));
+
+claim Set.inter_empty levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, Set.empty(A)), Set.empty(A)) =>
+    fn(x) => Iff.intro(fn(h) => And.right(h), fn(f) => False.elim(f));
+
+claim Set.union_univ levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, Set.univ(A)), Set.univ(A)) =>
+    fn(x) => Iff.intro(fn(h) => True.intro, fn(t) => Or.inr(t));

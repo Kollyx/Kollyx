@@ -162,3 +162,26 @@ claim Group.hom_inv levels(u, v)(implicit A: Type[u], implicit B: Type[v], impli
     hf: MonoidHom(opA, eA, opB, eB, f), a: A): f(invA(a)) = invB(f(a)) =>
     Group.inv_eq_of_op_eq_one(gB,
         Eq.trans(Eq.symm(And.right(hf)(invA(a), a)), Eq.trans(congrArg(f, Group.inv_op_self(gA, a)), And.left(hf))));
+
+claim Group.inv_unit levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A,
+    implicit inv: A -> A, h: Group(A, op, e, inv)): inv(e) = e =>
+    Eq.symm(Group.inv_eq_of_op_eq_one(h, Monoid.one_op(Group.monoid(h), e)));
+
+claim Semiring.additive levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, h: Semiring(A, plus, times, zero, one)): CommMonoid(A, plus, zero) =>
+    Semiring.rec(fn(add, mul, ld, rd, zm, mz) => add, h);
+
+claim Semiring.add_comm levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, h: Semiring(A, plus, times, zero, one), a: A, b: A):
+    plus(a, b) = plus(b, a) =>
+    CommMonoid.rec(fn(m, c) => c(a, b), Semiring.additive(h));
+
+claim Semiring.zero_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, h: Semiring(A, plus, times, zero, one), a: A):
+    times(zero, a) = zero =>
+    Semiring.rec(fn(add, mul, ld, rd, zm, mz) => zm(a), h);
+
+claim Semiring.mul_zero levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A,
+    implicit zero: A, implicit one: A, h: Semiring(A, plus, times, zero, one), a: A):
+    times(a, zero) = zero =>
+    Semiring.rec(fn(add, mul, ld, rd, zm, mz) => mz(a), h);

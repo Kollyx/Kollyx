@@ -47,6 +47,9 @@ The scalar operations are not fixed: every operation takes the `zero`, `plus`, a
 | Lemma | Statement |
 | --- | --- |
 | `Matrix.transpose_twice(m)` | `Matrix.Equiv(Matrix.transpose(Matrix.transpose(m)), m)`. It holds pointwise by computation (`take i, j; reflexive;`). |
+| `Vector.equiv_refl`, `Vector.equiv_symm`, `Vector.equiv_trans` | `Vector.Equiv` is an equivalence relation. |
+| `Matrix.equiv_refl`, `Matrix.equiv_symm`, `Matrix.equiv_trans` | `Matrix.Equiv` is an equivalence relation. |
+| `Matrix.transpose_add(plus, a, b)` | `Matrix.Equiv(Matrix.transpose(Matrix.add(plus, a, b)), Matrix.add(plus, Matrix.transpose(a), Matrix.transpose(b)))`. |
 
 Matrices are functions, so equality of two matrices with `=` would need function extensionality; use `Matrix.Equiv` and `Vector.Equiv`.
 
