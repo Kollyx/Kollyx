@@ -92,3 +92,17 @@ claim subtract: Int.sub(Int.one, two) = minusOne { reflexive; }
 claim below: Int.Lt(minusOne, Int.zero) { reflexive; }
 claim magnitude: Int.abs(Int.negSucc(Nat.one)) = Nat.succ(Nat.one) { reflexive; }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:int_ring`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Data.int_add_comm` | `claim Mathlib.Data.int_add_comm(a: Int, b: Int): Int.add(a, b) = Int.add(b, a)` |
+| `claim` | `Mathlib.Data.int_mul_comm` | `claim Mathlib.Data.int_mul_comm(a: Int, b: Int): Int.mul(a, b) = Int.mul(b, a)` |
+| `claim` | `Mathlib.Data.int_le_refl` | `claim Mathlib.Data.int_le_refl(a: Int): Int.Le(a, a)` |
+| `claim` | `Mathlib.Data.int_le_trans` | `claim Mathlib.Data.int_le_trans(a: Int, b: Int, c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)): Int.Le(a, c)` |
+| `claim` | `Mathlib.Order.int_le_antisymm` | `claim Mathlib.Order.int_le_antisymm(a: Int, b: Int, h1: Int.Le(a, b), h2: Int.Le(b, a)): a = b` |
+| `claim` | `Mathlib.Order.int_add_le_add` | `claim Mathlib.Order.int_add_le_add(a: Int, b: Int, c: Int, d: Int, h1: Int.Le(a, b), h2: Int.Le(c, d)): Int.Le(Int.add(a, c), Int.add(b, d))` |
+| `claim` | `Mathlib.NumberTheory.int_sub_self` | `claim Mathlib.NumberTheory.int_sub_self(a: Int): Int.sub(a, a) = Int.zero` |

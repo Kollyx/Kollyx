@@ -132,3 +132,18 @@ claim zero_member: FinSet.Mem(Nat.zero, Small) {
 claim nat_le_preorder: Preorder(Nat, Nat.Le) =>
     Preorder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_refl, fn(a, b, c, h1, h2) => Nat.le_trans(h1, h2));
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:finsets`, `std:sets`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Set.finset_mem_insert` | `claim Mathlib.Set.finset_mem_insert levels(u)(A: Type[u], x: A, xs: FinSet(A)): FinSet.Mem(x, FinSet.insert(x, xs))` |
+| `define` | `Mathlib.Set.FinCard` | `define Mathlib.Set.FinCard levels(u)(implicit A: Type[u], xs: FinSet(A)): Nat` |
+| `claim` | `Mathlib.Set.fincard_empty` | `claim Mathlib.Set.fincard_empty levels(u)(A: Type[u]): Mathlib.Set.FinCard(FinSet.empty(A)) = Nat.zero` |
+| `define` | `Mathlib.Combinatorics.FinIndex` | `define Mathlib.Combinatorics.FinIndex(n: Nat): Type` |
+| `claim` | `Mathlib.Set.union_comm` | `claim Mathlib.Set.union_comm levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Equiv(Set.union(s, t), Set.union(t, s))` |
+| `claim` | `Mathlib.Set.inter_union_distrib` | `claim Mathlib.Set.inter_union_distrib levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A)): Set.Equiv(Set.inter(s, Set.union(t, w)), Set.union(Set.inter(s, t), Set.inter(s, w)))` |
+| `claim` | `Mathlib.Set.image_mono` | `claim Mathlib.Set.image_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(A), t: Set(A), h: Set.Subset(s, t)): Set.Subset(Set.image(f, s), Set.image(f, t))` |
+| `claim` | `Mathlib.Set.preimage_mono` | `claim Mathlib.Set.preimage_mono levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B), t: Set(B), h: Set.Subset(s, t)): Set.Subset(Set.preimage(f, s), Set.preimage(f, t))` |

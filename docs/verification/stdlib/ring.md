@@ -67,3 +67,20 @@ claim generic(A: Type, instance r: CommRing(A), x: A, y: A): (x - y) * (x + y) +
 claim naturals(m: Nat, n: Nat): (m + n) * (m + n) = m * m + 2 * (m * n) + n * n { ring; }
 claim linear(x: Nat, y: Nat, h1: x + y ≤ 10, h2: 3 ≤ x): y ≤ 7 { omega; }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:ring`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Algebra.ring_neg_mul_neg` | `claim Mathlib.Algebra.ring_neg_mul_neg levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A, b: A): times(neg(a), neg(b)) = times(a, b)` |
+| `claim` | `Mathlib.Algebra.comm_ring_sub_self` | `claim Mathlib.Algebra.comm_ring_sub_self levels(u)(implicit A: Type[u], instance r: CommRing(A), a: A): a - a = 0` |
+| `claim` | `Mathlib.Algebra.field_nontrivial` | `claim Mathlib.Algebra.field_nontrivial levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A, implicit zero: A, implicit one: A, implicit neg: A -> A, implicit inv: A -> A, h: Field(A, plus, times, zero, one, neg, inv)): Not(zero = one)` |
+| `claim` | `Mathlib.Algebra.module_one_scale` | `claim Mathlib.Algebra.module_one_scale levels(u, v)(implicit R: Type[u], implicit V: Type[v], implicit addR: R -> R -> R, implicit mulR: R -> R -> R, implicit zeroR: R, implicit oneR: R, implicit negR: R -> R, implicit addV: V -> V -> V, implicit zeroV: V, implicit negV: V -> V, implicit scale: R -> V -> V, h: Module(R, V, addR, mulR, zeroR, oneR, negR, addV, zeroV, negV, scale), a: V): scale(oneR, a) = a` |
+| `define` | `Mathlib.Algebra.RingHom` | `define Mathlib.Algebra.RingHom levels(u, v)(implicit A: Type[u], implicit B: Type[v], plusA: A -> A -> A, timesA: A -> A -> A, zeroA: A, oneA: A, plusB: B -> B -> B, timesB: B -> B -> B, zeroB: B, oneB: B, f: A -> B): Prop` |
+| `define` | `Mathlib.Algebra.Ideal` | `define Mathlib.Algebra.Ideal levels(u)(implicit A: Type[u], plus: A -> A -> A, times: A -> A -> A, zero: A, neg: A -> A, s: Set(A)): Prop` |
+| `claim` | `Mathlib.Algebra.ring_square_sum` | `claim Mathlib.Algebra.ring_square_sum(a: Int, b: Int): Int.mul(Int.add(a, b), Int.add(a, b)) = Int.add(Int.add(Int.mul(a, a), Int.add(Int.mul(a, b), Int.mul(a, b))), Int.mul(b, b))` |
+| `claim` | `Mathlib.Algebra.diff_of_squares` | `claim Mathlib.Algebra.diff_of_squares(a: Int, b: Int): Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b))` |
+| `define` | `Mathlib.Algebra.Submonoid` | `define Mathlib.Algebra.Submonoid levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, s: Set(A)): Prop` |
+| `define` | `Mathlib.Algebra.Subgroup` | `define Mathlib.Algebra.Subgroup levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, inv: A -> A, s: Set(A)): Prop` |

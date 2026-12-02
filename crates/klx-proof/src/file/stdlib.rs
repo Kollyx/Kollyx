@@ -53,4 +53,6 @@ embedded_modules!(
     "decidable",
     "ring",
     "real_value",
+    "topology",
+    "category",
 );

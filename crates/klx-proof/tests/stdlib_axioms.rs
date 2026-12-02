@@ -167,3 +167,27 @@ fn trusted_stdlib_tour_example_checks_and_tracks_axioms() {
     let cls = checked.declarations.iter().find(|d| d.name == "ex_classical_dne").unwrap();
     assert_eq!(cls.axioms, vec!["Classical.em".to_string()]);
 }
+
+#[test]
+fn all_stdlib_modules_check_in_kernel() {
+    let stdlib_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    let mut files: Vec<_> = fs::read_dir(&stdlib_dir)
+        .expect("read stdlib dir")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("kxp"))
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 40, "expected 40 stdlib .kxp files");
+    let mut failures = Vec::new();
+    for path in &files {
+        if let Err(err) = check_file(path) {
+            failures.push(format!("{}: {err}", path.display()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} stdlib module(s) failed kernel check:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

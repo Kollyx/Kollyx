@@ -104,3 +104,14 @@ claim half_below_one: Rat.Lt(half, Rat.one) { reflexive; }
 claim no_division: Rat.div(Rat.one, Rat.zero) = Option.none(Rat) { reflexive; }
 claim make_zero: Rat.make(Int.one, Nat.zero) = Option.none(Rat) { reflexive; }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:rat_bounds`, `std:rat_metric`, `std:rat_value`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Analysis.rat_dist_neg` | `claim Mathlib.Analysis.rat_dist_neg(a: Rat, b: Rat): Rat.distance(Rat.neg(a), Rat.neg(b)) = Rat.distance(a, b)` |
+| `claim` | `Mathlib.Analysis.rat_dist_comm` | `claim Mathlib.Analysis.rat_dist_comm(a: Rat, b: Rat): Rat.distance(a, b) = Rat.distance(b, a)` |
+| `claim` | `Mathlib.Data.rat_add_comm` | `claim Mathlib.Data.rat_add_comm(a: Rat.Value, b: Rat.Value): Rat.Value.add(a, b) = Rat.Value.add(b, a)` |
+| `claim` | `Mathlib.Data.rat_mul_comm` | `claim Mathlib.Data.rat_mul_comm(a: Rat.Value, b: Rat.Value): Rat.Value.mul(a, b) = Rat.Value.mul(b, a)` |

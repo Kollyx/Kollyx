@@ -145,3 +145,7 @@ claim Rat.eventuallyBounded_binary(implicit a: Nat -> Rat, implicit b: Nat -> Ra
             Exists.intro(Nat, _, combine(A, B), Exists.intro(Nat, _, Nat.max(i, j), fn(n, after) =>
                 preserve(a(n), b(n), A, B, ba(n, Nat.le_trans(Nat.le_max_left(i, j), after)),
                     bb(n, Nat.le_trans(Nat.le_max_right(i, j), after)))))))));
+
+// --- Merged from rat_bounds_extra.kxp ---
+claim Mathlib.Analysis.rat_dist_neg(a: Rat, b: Rat): Rat.distance(Rat.neg(a), Rat.neg(b)) = Rat.distance(a, b) =>
+    Rat.distance_neg(a, b);

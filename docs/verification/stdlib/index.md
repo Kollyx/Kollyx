@@ -87,6 +87,8 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:real`                           | [real.md](real.md)                                  | Cauchy reals as certified expressions.                                                                    |
 | `std:real_ring`, `std:real_value`  | [Ring laws](real.md#ring-laws)                      | Cauchy equivalence and arithmetic on real values.                                                         |
 | `std:analysis`                       | [analysis.md](analysis.md)                          | Constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), constant sequences, and Cauchy lemmas. |
+| `std:topology`                       | [topology.md](topology.md)                          | Topological spaces, closed sets, and continuous maps.                                                     |
+| `std:category`                       | [category.md](category.md)                          | Quivers, identity maps, and naturality squares.                                                           |
 | `std:linalg`                         | [linalg.md](linalg.md)                              | Vectors, matrices, and vector spaces.                                                                     |
 | `std:quot`                           | [quot.md](quot.md)                                  | Quotient computation, induction, and `funext`.                                                          |
 | `std:extensionality`                 | [extensionality.md](extensionality.md)              | `propext`, `funext`, and equality of sets.                                                            |

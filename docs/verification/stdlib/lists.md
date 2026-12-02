@@ -90,3 +90,12 @@ claim sum_of_digits: List.sum(digits) = Nat.succ(Nat.two) { reflexive; }
 claim split_and_join(xs: List(Nat)): List.append(List.take(Nat.one, xs), List.drop(Nat.one, xs)) = xs =>
     List.take_append_drop(Nat.one, xs);
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:lists`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Data.list_length_nil` | `claim Mathlib.Data.list_length_nil levels(u)(A: Type[u]): List.length(List.nil(A)) = Nat.zero` |
+| `claim` | `Mathlib.Data.list_append_nil` | `claim Mathlib.Data.list_append_nil levels(u)(A: Type[u], xs: List(A)): List.append(xs, List.nil(A)) = xs` |

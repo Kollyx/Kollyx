@@ -83,3 +83,24 @@ claim two_is_prime: Nat.Prime(Nat.two) => Nat.prime_two;
 claim divisors_of_two(d: Nat, h: Nat.Dvd(d, Nat.two)): Or(d = Nat.one, d = Nat.two) =>
     Nat.Prime.eq_one_or_self_of_dvd(Nat.prime_two, d, h);
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:divisibility`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Data.dvd_refl` | `claim Mathlib.Data.dvd_refl(a: Nat): Nat.Dvd(a, a)` |
+| `claim` | `Mathlib.Data.one_dvd` | `claim Mathlib.Data.one_dvd(a: Nat): Nat.Dvd(Nat.one, a)` |
+| `define` | `Mathlib.Data.IsEven` | `define Mathlib.Data.IsEven(n: Nat): Prop` |
+| `define` | `Mathlib.Data.IsOdd` | `define Mathlib.Data.IsOdd(n: Nat): Prop` |
+| `claim` | `Mathlib.Data.zero_even` | `claim Mathlib.Data.zero_even: Mathlib.Data.IsEven(Nat.zero)` |
+| `claim` | `Mathlib.NumberTheory.dvd_trans` | `claim Mathlib.NumberTheory.dvd_trans(a: Nat, b: Nat, c: Nat, hab: Nat.Dvd(a, b), hbc: Nat.Dvd(b, c)): Nat.Dvd(a, c)` |
+| `claim` | `Mathlib.Algebra.dvd_trans` | `claim Mathlib.Algebra.dvd_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, c)): Nat.Dvd(a, c)` |
+| `claim` | `Mathlib.NumberTheory.odd_one` | `claim Mathlib.NumberTheory.odd_one: Nat.Odd(Nat.one)` |
+| `define` | `Mathlib.NumberTheory.IsPrime` | `define Mathlib.NumberTheory.IsPrime(p: Nat): Prop` |
+| `define` | `Mathlib.NumberTheory.Coprime` | `define Mathlib.NumberTheory.Coprime(a: Nat, b: Nat): Prop` |
+| `claim` | `Mathlib.Algebra.dvd_zero` | `claim Mathlib.Algebra.dvd_zero(a: Nat): Nat.Dvd(a, Nat.zero)` |
+| `define` | `Mathlib.Algebra.ModEq` | `define Mathlib.Algebra.ModEq(n: Nat, a: Nat, b: Nat): Prop` |
+| `claim` | `Mathlib.Algebra.modeq_refl` | `claim Mathlib.Algebra.modeq_refl(n: Nat, a: Nat): Mathlib.Algebra.ModEq(n, a, a)` |
+| `define` | `Mathlib.NumberTheory.DivisorCountSpec` | `define Mathlib.NumberTheory.DivisorCountSpec(n: Nat, d: Nat): Prop` |

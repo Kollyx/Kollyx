@@ -1,0 +1,13 @@
+import "std:sets";
+import "std:collections";
+
+// --- Merged from finset_ops.kxp ---
+claim Mathlib.Set.finset_mem_insert levels(u)(A: Type[u], x: A, xs: FinSet(A)):
+    FinSet.Mem(x, FinSet.insert(x, xs)) { use Or.left; reflexive; }
+
+// --- Merged from cardinal_finite.kxp ---
+define Mathlib.Set.FinCard levels(u)(implicit A: Type[u], xs: FinSet(A)): Nat => List.length(xs);
+claim Mathlib.Set.fincard_empty levels(u)(A: Type[u]): Mathlib.Set.FinCard(FinSet.empty(A)) = Nat.zero { reflexive; }
+
+// --- Merged from pigeonhole_helpers.kxp ---
+define Mathlib.Combinatorics.FinIndex(n: Nat): Type => Fin(n);

@@ -173,3 +173,45 @@ claim Nat.le_partialOrder: PartialOrder(Nat, Nat.Le) =>
         fn(a, b, h1, h2) => Nat.le_antisymm(h1, h2));
 claim Nat.le_totalOrder: TotalOrder(Nat, Nat.Le) =>
     TotalOrder.laws(Nat, fn(a, b) => Nat.Le(a, b), Nat.le_partialOrder, Nat.le_total);
+
+// --- Merged from preorder.kxp ---
+claim Mathlib.Order.preorder_refl levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop,
+    h: Preorder(A, le), a: A): le(a, a) => Preorder.rec(fn(r, t) => r(a), h);
+
+// --- Merged from partial_order.kxp ---
+claim Mathlib.Order.partial_antisymm levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop,
+    h: PartialOrder(A, le), a: A, b: A, h1: le(a, b), h2: le(b, a)): a = b =>
+    PartialOrder.rec(fn(p, anti) => anti(a, b, h1, h2), h);
+
+// --- Merged from total_order.kxp ---
+claim Mathlib.Order.total_dichotomy levels(u)(implicit A: Type[u], implicit le: A -> A -> Prop,
+    h: TotalOrder(A, le), a: A, b: A): Or(le(a, b), le(b, a)) =>
+    TotalOrder.rec(fn(po, tot) => tot(a, b), h);
+
+// --- Merged from lattice.kxp ---
+claim Mathlib.Order.nat_le_max_left(m: Nat, n: Nat): Nat.Le(m, Nat.max(m, n)) => Nat.le_max_left(m, n);
+claim Mathlib.Order.nat_min_le_right(m: Nat, n: Nat): Nat.Le(Nat.min(m, n), n) => Nat.min_le_right(m, n);
+
+// --- Merged from bounds.kxp ---
+define Mathlib.Order.UpperBound levels(u)(implicit A: Type[u], le: A -> A -> Prop, s: Set(A), b: A): Prop =>
+    given(x: A) -> s(x) -> le(x, b);
+define Mathlib.Order.LowerBound levels(u)(implicit A: Type[u], le: A -> A -> Prop, s: Set(A), b: A): Prop =>
+    given(x: A) -> s(x) -> le(b, x);
+
+// --- Merged from monotone.kxp ---
+define Mathlib.Order.Monotone levels(u, v)(implicit A: Type[u], implicit B: Type[v],
+    leA: A -> A -> Prop, leB: B -> B -> Prop, f: A -> B): Prop =>
+    given(x: A, y: A) -> leA(x, y) -> leB(f(x), f(y));
+claim Mathlib.Order.monotone_id levels(u)(A: Type[u], le: A -> A -> Prop):
+    Mathlib.Order.Monotone(le, le, fn(x: A) => x) => fn(x, y, h) => h;
+
+// --- Merged from galois.kxp ---
+define Mathlib.Order.GaloisConnection levels(u, v)(implicit A: Type[u], implicit B: Type[v],
+    leA: A -> A -> Prop, leB: B -> B -> Prop, l: A -> B, uFn: B -> A): Prop =>
+    given(a: A, b: B) -> Iff(leB(l(a), b), leA(a, uFn(b)));
+
+// --- Merged from nat_order.kxp ---
+claim Mathlib.Order.nat_le_antisymm(a: Nat, b: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, a)): a = b =>
+    Nat.le_antisymm(h1, h2);
+claim Mathlib.Order.nat_lt_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, c)): Nat.Lt(a, c) =>
+    Nat.lt_trans(h1, h2);

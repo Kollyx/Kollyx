@@ -69,3 +69,19 @@ claim ReflTransGen.reflexive levels(u)(implicit A: Type[u], r: A -> A -> Prop): 
     fn(a) => ReflTransGen.refl(A, r, a);
 claim ReflTransGen.transitive levels(u)(implicit A: Type[u], r: A -> A -> Prop): Transitive(ReflTransGen(A, r)) =>
     fn(a, b, c, h1, h2) => ReflTransGen.trans(h1, h2);
+
+// --- Merged from relations_basic.kxp ---
+claim Mathlib.Set.refl_trans_refl levels(u)(A: Type[u], r: A -> A -> Prop):
+    Reflexive(ReflTransGen(A, r)) => ReflTransGen.reflexive(r);
+
+// --- Merged from equivalence_rel.kxp ---
+claim Mathlib.Set.refl_trans_trans levels(u)(A: Type[u], r: A -> A -> Prop):
+    Transitive(ReflTransGen(A, r)) => ReflTransGen.transitive(r);
+
+// --- Merged from closure_laws.kxp ---
+claim Mathlib.Set.refl_trans_single levels(u)(A: Type[u], r: A -> A -> Prop, a: A, b: A, h: r(a, b)):
+    ReflTransGen(A, r, a, b) => ReflTransGen.single(h);
+
+// --- Merged from graph_basic.kxp ---
+define Mathlib.Combinatorics.SimpleGraph levels(u)(V: Type[u], adj: V -> V -> Prop): Prop =>
+    And(Irreflexive(adj), Symmetric(adj));

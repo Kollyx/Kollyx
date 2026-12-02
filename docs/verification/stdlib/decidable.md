@@ -53,3 +53,12 @@ claim small: 2 + 3 = 5 ∧ ¬(4 = 5) { decide; }
 claim ordered: (3 : Nat) ≤ 7 ∧ Nat.Lt(2, 9) { decide; }
 claim booleans: Bool.and(Bool.true, Bool.false) = Bool.false ∨ False { decide; }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:decidable`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `define` | `Mathlib.Logic.decide_and` | `define Mathlib.Logic.decide_and(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)): Decidable(And(P, Q))` |
+| `define` | `Mathlib.Logic.decide_or` | `define Mathlib.Logic.decide_or(P: Prop, Q: Prop, dp: Decidable(P), dq: Decidable(Q)): Decidable(Or(P, Q))` |

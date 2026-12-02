@@ -77,3 +77,14 @@ claim two_steps(n: Nat): ReflTransGen(Nat, Step, n, Nat.succ(Nat.succ(n))) =>
 claim same_parity_is_equivalence(parity: Nat -> Bool): Equivalence(Nat, InvImage(fn(a: Bool, b: Bool) => a = b, parity)) =>
     InvImage.equivalence(Eq.equivalence(Bool), parity);
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:relations`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Set.refl_trans_refl` | `claim Mathlib.Set.refl_trans_refl levels(u)(A: Type[u], r: A -> A -> Prop): Reflexive(ReflTransGen(A, r))` |
+| `claim` | `Mathlib.Set.refl_trans_trans` | `claim Mathlib.Set.refl_trans_trans levels(u)(A: Type[u], r: A -> A -> Prop): Transitive(ReflTransGen(A, r))` |
+| `claim` | `Mathlib.Set.refl_trans_single` | `claim Mathlib.Set.refl_trans_single levels(u)(A: Type[u], r: A -> A -> Prop, a: A, b: A, h: r(a, b)): ReflTransGen(A, r, a, b)` |
+| `define` | `Mathlib.Combinatorics.SimpleGraph` | `define Mathlib.Combinatorics.SimpleGraph levels(u)(V: Type[u], adj: V -> V -> Prop): Prop` |

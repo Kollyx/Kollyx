@@ -81,3 +81,13 @@ claim intuitionistic(P: Prop, h: P): Not(Not(P)) => not_not_intro(h);
 ```
 
 `dne` and `peirce` report `(axioms: Classical.em)`. `intuitionistic` reports `(no axioms)` even though the file imports `std:classical`: axioms are tracked per declaration, not per file.
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:classical`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Logic.em` | `claim Mathlib.Logic.em(P: Prop): Or(P, Not(P))` |
+| `claim` | `Mathlib.Logic.dne` | `claim Mathlib.Logic.dne(P: Prop, h: Not(Not(P))): P` |
+| `claim` | `Mathlib.Logic.peirce` | `claim Mathlib.Logic.peirce(P: Prop, Q: Prop, h: (P -> Q) -> P): P` |

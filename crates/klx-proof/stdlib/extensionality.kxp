@@ -35,3 +35,7 @@ claim Set.subsetPartialOrder levels(u)(A: Type[u]): PartialOrder(Set(A), Set.Sub
 // A left inverse composes to the identity function.
 claim Function.LeftInverse.comp_eq_id levels(u, v)(implicit A: Sort[u], implicit B: Sort[v], implicit g: B -> A,
     implicit f: A -> B, h: Function.LeftInverse(g, f)): Function.comp(g, f) = Function.id => funext(h);
+
+// --- Merged from zorn_axioms.kxp ---
+claim Mathlib.Set.ext levels(u)(A: Type[u], s: Set(A), t: Set(A), h: Set.Equiv(s, t)): s = t =>
+    Set.ext(h);

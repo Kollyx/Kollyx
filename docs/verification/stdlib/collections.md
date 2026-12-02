@@ -143,3 +143,13 @@ claim second: Array.get(pair, Fin.last(Nat.one)) = Nat.one { reflexive; }
 claim changed: Array.get(updated, Fin.first(Nat.one)) = Nat.one { reflexive; }
 claim total: Fin.fold(Nat.zero, add, Nat.succ(Nat.one))(pair) = Nat.one { reflexive; }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:collections`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Data.option_none_not_some` | `claim Mathlib.Data.option_none_not_some levels(u)(A: Type[u]): Option.isSome(Option.none(A)) = Bool.false` |
+| `claim` | `Mathlib.Data.option_some_is_some` | `claim Mathlib.Data.option_some_is_some levels(u)(A: Type[u], a: A): Option.isSome(Option.some(A, a)) = Bool.true` |
+| `data` | `Mathlib.Combinatorics.BinTree` | `data Mathlib.Combinatorics.BinTree levels(u)(A: Type[u]): Type[u]` |

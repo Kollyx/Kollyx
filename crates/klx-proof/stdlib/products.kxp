@@ -1,3 +1,4 @@
+import "std:naturals";
 import "std:logic";
 
 // Unit, Empty, pairs, tagged unions, dependent pairs and subtypes.
@@ -67,3 +68,13 @@ claim Unit.eta(u: Unit): u = Unit.unit {
     split u;
     reflexive;
 }
+
+// --- Merged from prod_sum.kxp ---
+claim Mathlib.Data.prod_swap_involutive levels(u, v)(A: Type[u], B: Type[v], p: Prod(A, B)):
+    Prod.swap(Prod.swap(p)) = p => Prod.swap_swap(p);
+claim Mathlib.Data.sum_swap_involutive levels(u, v)(A: Type[u], B: Type[v], s: Sum(A, B)):
+    Sum.swap(Sum.swap(s)) = s => Sum.swap_swap(s);
+
+// --- Merged from fibonacci.kxp ---
+define Mathlib.NumberTheory.fib_step(p: Prod(Nat, Nat)): Prod(Nat, Nat) =>
+    Prod.mk(Nat, Nat, Prod.snd(p), add(Prod.fst(p), Prod.snd(p)));

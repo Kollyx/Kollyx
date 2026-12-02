@@ -57,3 +57,8 @@ claim Classical.exists_or_forall_not levels(u)(A: Type[u], P: A -> Prop):
 
 // Choice: a second axiom, as in Lean. `kollyx prove` lists it where it is used.
 assume Classical.choice levels(u)(implicit A: Sort[u], h: Nonempty(A)): A;
+
+// --- Merged from classical_tautologies.kxp ---
+claim Mathlib.Logic.em(P: Prop): Or(P, Not(P)) => Classical.em(P);
+claim Mathlib.Logic.dne(P: Prop, h: Not(Not(P))): P => Classical.not_not(h);
+claim Mathlib.Logic.peirce(P: Prop, Q: Prop, h: (P -> Q) -> P): P => Classical.peirce(P, Q, h);

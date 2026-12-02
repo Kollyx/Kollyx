@@ -558,3 +558,21 @@ claim Int.lt_of_add_one_le(implicit a: Int, implicit b: Int, h: Int.Le(Int.add(a
                 Eq.symm(Int.zero_add(a)))))),
         v
     ) : given(v: Bool) -> Int.leb(b, a) = v -> Int.Lt(a, b))(Int.leb(b, a), Eq.refl(Int.leb(b, a)));
+
+// --- Merged from int_basic.kxp ---
+claim Mathlib.Data.int_add_comm(a: Int, b: Int): Int.add(a, b) = Int.add(b, a) => Int.add_comm(a, b);
+claim Mathlib.Data.int_mul_comm(a: Int, b: Int): Int.mul(a, b) = Int.mul(b, a) => Int.mul_comm(a, b);
+
+// --- Merged from int_order.kxp ---
+claim Mathlib.Data.int_le_refl(a: Int): Int.Le(a, a) => Int.le_refl(a);
+claim Mathlib.Data.int_le_trans(a: Int, b: Int, c: Int, h1: Int.Le(a, b), h2: Int.Le(b, c)): Int.Le(a, c) =>
+    Int.le_trans(h1, h2);
+
+// --- Merged from int_lemmas.kxp ---
+claim Mathlib.Order.int_le_antisymm(a: Int, b: Int, h1: Int.Le(a, b), h2: Int.Le(b, a)): a = b =>
+    Int.le_antisymm(h1, h2);
+claim Mathlib.Order.int_add_le_add(a: Int, b: Int, c: Int, d: Int, h1: Int.Le(a, b), h2: Int.Le(c, d)):
+    Int.Le(Int.add(a, c), Int.add(b, d)) => Int.add_le_add(h1, h2);
+
+// --- Merged from bezout_helpers.kxp ---
+claim Mathlib.NumberTheory.int_sub_self(a: Int): Int.sub(a, a) = Int.zero => Int.add_right_neg(a);

@@ -104,3 +104,11 @@ claim group_unit(A: Type, op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e,
     op(e, a) = a =>
     Monoid.rec(fn(assoc, left, right) => left(a), Group.monoid(h));
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:algebra`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `data` | `Mathlib.Algebra.Semigroup` | `data Mathlib.Algebra.Semigroup levels(u)(A: Type[u], op: A -> A -> A): Prop` |

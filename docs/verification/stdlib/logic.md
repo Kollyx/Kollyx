@@ -193,3 +193,26 @@ claim no_false: Not(False) {
     recall;
 }
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:logic`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Logic.true_imp` | `claim Mathlib.Logic.true_imp(P: Prop): True -> P -> P` |
+| `claim` | `Mathlib.Logic.imp_self` | `claim Mathlib.Logic.imp_self(P: Prop): P -> P` |
+| `claim` | `Mathlib.Logic.imp_trans` | `claim Mathlib.Logic.imp_trans(P: Prop, Q: Prop, R: Prop, f: P -> Q, g: Q -> R): P -> R` |
+| `claim` | `Mathlib.Logic.and_comm` | `claim Mathlib.Logic.and_comm(P: Prop, Q: Prop, h: And(P, Q)): And(Q, P)` |
+| `claim` | `Mathlib.Logic.and_assoc_left` | `claim Mathlib.Logic.and_assoc_left(P: Prop, Q: Prop, R: Prop, h: And(And(P, Q), R)): And(P, And(Q, R))` |
+| `claim` | `Mathlib.Logic.or_comm` | `claim Mathlib.Logic.or_comm(P: Prop, Q: Prop, h: Or(P, Q)): Or(Q, P)` |
+| `claim` | `Mathlib.Logic.or_assoc_left` | `claim Mathlib.Logic.or_assoc_left(P: Prop, Q: Prop, R: Prop, h: Or(Or(P, Q), R)): Or(P, Or(Q, R))` |
+| `claim` | `Mathlib.Logic.dni` | `claim Mathlib.Logic.dni(P: Prop, hp: P): Not(Not(P))` |
+| `claim` | `Mathlib.Logic.contra` | `claim Mathlib.Logic.contra(P: Prop, Q: Prop, h: P -> Q, nq: Not(Q)): Not(P)` |
+| `claim` | `Mathlib.Logic.iff_refl` | `claim Mathlib.Logic.iff_refl(P: Prop): Iff(P, P)` |
+| `claim` | `Mathlib.Logic.iff_symm` | `claim Mathlib.Logic.iff_symm(P: Prop, Q: Prop, h: Iff(P, Q)): Iff(Q, P)` |
+| `claim` | `Mathlib.Logic.iff_trans` | `claim Mathlib.Logic.iff_trans(P: Prop, Q: Prop, R: Prop, h1: Iff(P, Q), h2: Iff(Q, R)): Iff(P, R)` |
+| `claim` | `Mathlib.Logic.exists_imp` | `claim Mathlib.Logic.exists_imp levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop, f: given(x: A) -> P(x) -> Q(x), h: Exists(A, P)): Exists(A, Q)` |
+| `claim` | `Mathlib.Logic.eq_symm` | `claim Mathlib.Logic.eq_symm levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, h: a = b): b = a` |
+| `claim` | `Mathlib.Logic.eq_trans` | `claim Mathlib.Logic.eq_trans levels(u)(implicit A: Type[u], implicit a: A, implicit b: A, implicit c: A, h1: a = b, h2: b = c): a = c` |
+| `claim` | `Mathlib.Logic.forall_and` | `claim Mathlib.Logic.forall_and levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop, h: given(x: A) -> And(P(x), Q(x))): And(given(x: A) -> P(x), given(x: A) -> Q(x))` |

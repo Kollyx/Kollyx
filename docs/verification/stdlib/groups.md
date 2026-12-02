@@ -100,3 +100,18 @@ claim minus_times_minus(A: Type, plus: A -> A -> A, times: A -> A -> A, zero: A,
 
 claim nat_semiring: Semiring(Nat, add, Nat.mul, Nat.zero, Nat.one) => Nat.semiring;
 ```
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:groups`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Algebra.monoid_unit_unique` | `claim Mathlib.Algebra.monoid_unit_unique levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, h: Monoid(A, op, e), e2: A, right: given(a: A) -> op(a, e2) = a): e2 = e` |
+| `claim` | `Mathlib.Algebra.nat_add_comm_monoid` | `claim Mathlib.Algebra.nat_add_comm_monoid: CommMonoid(Nat, add, Nat.zero)` |
+| `claim` | `Mathlib.Algebra.nat_mul_comm_monoid` | `claim Mathlib.Algebra.nat_mul_comm_monoid: CommMonoid(Nat, Nat.mul, Nat.one)` |
+| `claim` | `Mathlib.Algebra.semiring_zero_mul` | `claim Mathlib.Algebra.semiring_zero_mul levels(u)(implicit A: Type[u], implicit plus: A -> A -> A, implicit times: A -> A -> A, implicit zero: A, implicit one: A, h: Semiring(A, plus, times, zero, one), a: A): times(zero, a) = zero` |
+| `claim` | `Mathlib.Algebra.monoid_hom_id` | `claim Mathlib.Algebra.monoid_hom_id levels(u)(A: Type[u], op: A -> A -> A, unit: A): MonoidHom(op, unit, op, unit, fn(a: A)` |
+| `claim` | `Mathlib.Algebra.group_inv_inv` | `claim Mathlib.Algebra.group_inv_inv levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A, h: Group(A, op, e, inv), a: A): inv(inv(a)) = a` |
+| `claim` | `Mathlib.Algebra.group_inv_unit` | `claim Mathlib.Algebra.group_inv_unit levels(u)(implicit A: Type[u], implicit op: A -> A -> A, implicit e: A, implicit inv: A -> A, h: Group(A, op, e, inv)): inv(e) = e` |
+| `define` | `Mathlib.Algebra.AbelianGroup` | `define Mathlib.Algebra.AbelianGroup levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A): Prop` |

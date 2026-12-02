@@ -55,3 +55,18 @@ claim equiv_refl(x: Real): Real.Equiv(x, x) => Real.equiv_refl(x);
 ```
 
 All three claims check with `(no axioms)`.
+
+## Mathlib extensions
+
+Additional Mathlib-style declarations merged into `std:analysis`:
+
+| Kind | Name | Signature |
+| --- | --- | --- |
+| `claim` | `Mathlib.Analysis.const_is_cauchy` | `claim Mathlib.Analysis.const_is_cauchy(q: Rat): Real.Cauchy(Real.constSeq(q), Real.zeroModulus)` |
+| `claim` | `Mathlib.Analysis.real_equiv_trans` | `claim Mathlib.Analysis.real_equiv_trans(a: Real, b: Real, c: Real, hab: Real.Equiv(a, b), hbc: Real.Equiv(b, c)): Real.Equiv(a, c)` |
+| `claim` | `Mathlib.Analysis.real_add_comm` | `claim Mathlib.Analysis.real_add_comm(a: Real, b: Real): Real.Equiv(Real.add(a, b), Real.add(b, a))` |
+| `claim` | `Mathlib.Analysis.real_sub_self` | `claim Mathlib.Analysis.real_sub_self(a: Real): Real.Equiv(Real.sub(a, a), Real.zero)` |
+| `claim` | `Mathlib.Analysis.real_mul_one` | `claim Mathlib.Analysis.real_mul_one(a: Real): Real.Equiv(Real.mul(a, Real.one), a)` |
+| `claim` | `Mathlib.Analysis.const_tendsto` | `claim Mathlib.Analysis.const_tendsto(q: Rat): Real.Tendsto(Real.constSeq(q), q, Real.zeroModulus)` |
+| `define` | `Mathlib.Analysis.MetricBall` | `define Mathlib.Analysis.MetricBall(center: Rat, radius: Rat, x: Rat): Prop` |
+| `define` | `Mathlib.Analysis.WithinEps` | `define Mathlib.Analysis.WithinEps(a: Rat, b: Rat, eps: Rat): Prop` |
