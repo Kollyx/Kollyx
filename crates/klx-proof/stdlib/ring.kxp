@@ -375,3 +375,747 @@ define Algebra.Submonoid levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A
 define Algebra.Subgroup levels(u)(implicit A: Type[u], op: A -> A -> A, unit: A, inv: A -> A,
     s: Set(A)): Prop =>
     And(s(unit), And(given(a: A, b: A) -> s(a) -> s(b) -> s(op(a, b)), given(a: A) -> s(a) -> s(inv(a))));
+
+// Section: Extended CommRing algebraic identities
+claim Ring.comm_add_left_comm levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A, c: A): a + (b + c) = b + (a + c) { ring; }
+claim Ring.comm_mul_left_comm levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A, c: A): a * (b * c) = b * (a * c) { ring; }
+claim Ring.comm_sub_self levels(u)(A: Type[u], instance r: CommRing(A), a: A): a - a = 0 { ring; }
+claim Ring.comm_neg_neg levels(u)(A: Type[u], instance r: CommRing(A), a: A): -(-a) = a { ring; }
+claim Ring.comm_neg_add levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): -(a + b) = -a + -b { ring; }
+claim Ring.comm_neg_sub levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): -(a - b) = b - a { ring; }
+claim Ring.comm_sub_add_cancel levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a - b) + b = a { ring; }
+claim Ring.comm_add_sub_cancel levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) - b = a { ring; }
+claim Ring.comm_diff_sq levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a - b) * (a + b) = a * a - b * b { ring; }
+claim Ring.comm_sq_add levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) * (a + b) = a * a + 2 * (a * b) + b * b { ring; }
+claim Ring.comm_sq_sub levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a - b) * (a - b) = a * a - 2 * (a * b) + b * b { ring; }
+claim Ring.comm_cube_add levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) * (a + b) * (a + b) = a * a * a + 3 * (a * a * b) + 3 * (a * b * b) + b * b * b { ring; }
+claim Ring.comm_cube_sub levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a - b) * (a - b) * (a - b) = a * a * a - 3 * (a * a * b) + 3 * (a * b * b) - b * b * b { ring; }
+claim Ring.comm_diff_cubes levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a - b) * (a * a + a * b + b * b) = a * a * a - b * b * b { ring; }
+claim Ring.comm_sum_cubes levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) * (a * a - a * b + b * b) = a * a * a + b * b * b { ring; }
+claim Ring.comm_parallelogram levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) * (a + b) + (a - b) * (a - b) = 2 * (a * a + b * b) { ring; }
+claim Ring.comm_polar levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): (a + b) * (a + b) - (a - b) * (a - b) = 4 * (a * b) { ring; }
+claim Ring.comm_sophie_germain levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A): a * a * a * a + 4 * (b * b * b * b) = (a * a + 2 * (a * b) + 2 * (b * b)) * (a * a - 2 * (a * b) + 2 * (b * b)) { ring; }
+claim Ring.comm_lagrange_2sq levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A, c: A, d: A): (a * a + b * b) * (c * c + d * d) = (a * c - b * d) * (a * c - b * d) + (a * d + b * c) * (a * d + b * c) { ring; }
+claim Ring.comm_sq_sum3 levels(u)(A: Type[u], instance r: CommRing(A), a: A, b: A, c: A): (a + b + c) * (a + b + c) = a * a + b * b + c * c + 2 * (a * b + b * c + c * a) { ring; }
+claim Ring.comm_shift_sq_1 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 1) * (x + 1) - x * x = 2 * x + 1 { ring; }
+claim Ring.comm_factor_diff_1 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 1) * (x + 1) = x * x - 1 { ring; }
+claim Ring.comm_shift_sq_2 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 2) * (x + 2) - x * x = 4 * x + 4 { ring; }
+claim Ring.comm_factor_diff_2 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 2) * (x + 2) = x * x - 4 { ring; }
+claim Ring.comm_shift_sq_3 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 3) * (x + 3) - x * x = 6 * x + 9 { ring; }
+claim Ring.comm_factor_diff_3 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 3) * (x + 3) = x * x - 9 { ring; }
+claim Ring.comm_shift_sq_4 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 4) * (x + 4) - x * x = 8 * x + 16 { ring; }
+claim Ring.comm_factor_diff_4 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 4) * (x + 4) = x * x - 16 { ring; }
+claim Ring.comm_shift_sq_5 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 5) * (x + 5) - x * x = 10 * x + 25 { ring; }
+claim Ring.comm_factor_diff_5 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 5) * (x + 5) = x * x - 25 { ring; }
+claim Ring.comm_shift_sq_6 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 6) * (x + 6) - x * x = 12 * x + 36 { ring; }
+claim Ring.comm_factor_diff_6 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 6) * (x + 6) = x * x - 36 { ring; }
+claim Ring.comm_shift_sq_7 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 7) * (x + 7) - x * x = 14 * x + 49 { ring; }
+claim Ring.comm_factor_diff_7 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 7) * (x + 7) = x * x - 49 { ring; }
+claim Ring.comm_shift_sq_8 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 8) * (x + 8) - x * x = 16 * x + 64 { ring; }
+claim Ring.comm_factor_diff_8 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 8) * (x + 8) = x * x - 64 { ring; }
+claim Ring.comm_shift_sq_9 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 9) * (x + 9) - x * x = 18 * x + 81 { ring; }
+claim Ring.comm_factor_diff_9 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 9) * (x + 9) = x * x - 81 { ring; }
+claim Ring.comm_shift_sq_10 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 10) * (x + 10) - x * x = 20 * x + 100 { ring; }
+claim Ring.comm_factor_diff_10 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 10) * (x + 10) = x * x - 100 { ring; }
+claim Ring.comm_shift_sq_11 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 11) * (x + 11) - x * x = 22 * x + 121 { ring; }
+claim Ring.comm_factor_diff_11 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 11) * (x + 11) = x * x - 121 { ring; }
+claim Ring.comm_shift_sq_12 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 12) * (x + 12) - x * x = 24 * x + 144 { ring; }
+claim Ring.comm_factor_diff_12 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 12) * (x + 12) = x * x - 144 { ring; }
+claim Ring.comm_shift_sq_13 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 13) * (x + 13) - x * x = 26 * x + 169 { ring; }
+claim Ring.comm_factor_diff_13 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 13) * (x + 13) = x * x - 169 { ring; }
+claim Ring.comm_shift_sq_14 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 14) * (x + 14) - x * x = 28 * x + 196 { ring; }
+claim Ring.comm_factor_diff_14 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 14) * (x + 14) = x * x - 196 { ring; }
+claim Ring.comm_shift_sq_15 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 15) * (x + 15) - x * x = 30 * x + 225 { ring; }
+claim Ring.comm_factor_diff_15 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 15) * (x + 15) = x * x - 225 { ring; }
+claim Ring.comm_shift_sq_16 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 16) * (x + 16) - x * x = 32 * x + 256 { ring; }
+claim Ring.comm_factor_diff_16 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 16) * (x + 16) = x * x - 256 { ring; }
+claim Ring.comm_shift_sq_17 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 17) * (x + 17) - x * x = 34 * x + 289 { ring; }
+claim Ring.comm_factor_diff_17 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 17) * (x + 17) = x * x - 289 { ring; }
+claim Ring.comm_shift_sq_18 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 18) * (x + 18) - x * x = 36 * x + 324 { ring; }
+claim Ring.comm_factor_diff_18 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 18) * (x + 18) = x * x - 324 { ring; }
+claim Ring.comm_shift_sq_19 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 19) * (x + 19) - x * x = 38 * x + 361 { ring; }
+claim Ring.comm_factor_diff_19 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 19) * (x + 19) = x * x - 361 { ring; }
+claim Ring.comm_shift_sq_20 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 20) * (x + 20) - x * x = 40 * x + 400 { ring; }
+claim Ring.comm_factor_diff_20 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 20) * (x + 20) = x * x - 400 { ring; }
+claim Ring.comm_shift_sq_21 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 21) * (x + 21) - x * x = 42 * x + 441 { ring; }
+claim Ring.comm_factor_diff_21 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 21) * (x + 21) = x * x - 441 { ring; }
+claim Ring.comm_shift_sq_22 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 22) * (x + 22) - x * x = 44 * x + 484 { ring; }
+claim Ring.comm_factor_diff_22 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 22) * (x + 22) = x * x - 484 { ring; }
+claim Ring.comm_shift_sq_23 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 23) * (x + 23) - x * x = 46 * x + 529 { ring; }
+claim Ring.comm_factor_diff_23 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 23) * (x + 23) = x * x - 529 { ring; }
+claim Ring.comm_shift_sq_24 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 24) * (x + 24) - x * x = 48 * x + 576 { ring; }
+claim Ring.comm_factor_diff_24 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 24) * (x + 24) = x * x - 576 { ring; }
+claim Ring.comm_shift_sq_25 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 25) * (x + 25) - x * x = 50 * x + 625 { ring; }
+claim Ring.comm_factor_diff_25 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 25) * (x + 25) = x * x - 625 { ring; }
+claim Ring.comm_shift_sq_26 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 26) * (x + 26) - x * x = 52 * x + 676 { ring; }
+claim Ring.comm_factor_diff_26 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 26) * (x + 26) = x * x - 676 { ring; }
+claim Ring.comm_shift_sq_27 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 27) * (x + 27) - x * x = 54 * x + 729 { ring; }
+claim Ring.comm_factor_diff_27 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 27) * (x + 27) = x * x - 729 { ring; }
+claim Ring.comm_shift_sq_28 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 28) * (x + 28) - x * x = 56 * x + 784 { ring; }
+claim Ring.comm_factor_diff_28 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 28) * (x + 28) = x * x - 784 { ring; }
+claim Ring.comm_shift_sq_29 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 29) * (x + 29) - x * x = 58 * x + 841 { ring; }
+claim Ring.comm_factor_diff_29 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 29) * (x + 29) = x * x - 841 { ring; }
+claim Ring.comm_shift_sq_30 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 30) * (x + 30) - x * x = 60 * x + 900 { ring; }
+claim Ring.comm_factor_diff_30 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 30) * (x + 30) = x * x - 900 { ring; }
+claim Ring.comm_shift_sq_31 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 31) * (x + 31) - x * x = 62 * x + 961 { ring; }
+claim Ring.comm_factor_diff_31 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 31) * (x + 31) = x * x - 961 { ring; }
+claim Ring.comm_shift_sq_32 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 32) * (x + 32) - x * x = 64 * x + 1024 { ring; }
+claim Ring.comm_factor_diff_32 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 32) * (x + 32) = x * x - 1024 { ring; }
+claim Ring.comm_shift_sq_33 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 33) * (x + 33) - x * x = 66 * x + 1089 { ring; }
+claim Ring.comm_factor_diff_33 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 33) * (x + 33) = x * x - 1089 { ring; }
+claim Ring.comm_shift_sq_34 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 34) * (x + 34) - x * x = 68 * x + 1156 { ring; }
+claim Ring.comm_factor_diff_34 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 34) * (x + 34) = x * x - 1156 { ring; }
+claim Ring.comm_shift_sq_35 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 35) * (x + 35) - x * x = 70 * x + 1225 { ring; }
+claim Ring.comm_factor_diff_35 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 35) * (x + 35) = x * x - 1225 { ring; }
+claim Ring.comm_shift_sq_36 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 36) * (x + 36) - x * x = 72 * x + 1296 { ring; }
+claim Ring.comm_factor_diff_36 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 36) * (x + 36) = x * x - 1296 { ring; }
+claim Ring.comm_shift_sq_37 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 37) * (x + 37) - x * x = 74 * x + 1369 { ring; }
+claim Ring.comm_factor_diff_37 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 37) * (x + 37) = x * x - 1369 { ring; }
+claim Ring.comm_shift_sq_38 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 38) * (x + 38) - x * x = 76 * x + 1444 { ring; }
+claim Ring.comm_factor_diff_38 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 38) * (x + 38) = x * x - 1444 { ring; }
+claim Ring.comm_shift_sq_39 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 39) * (x + 39) - x * x = 78 * x + 1521 { ring; }
+claim Ring.comm_factor_diff_39 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 39) * (x + 39) = x * x - 1521 { ring; }
+claim Ring.comm_shift_sq_40 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 40) * (x + 40) - x * x = 80 * x + 1600 { ring; }
+claim Ring.comm_factor_diff_40 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 40) * (x + 40) = x * x - 1600 { ring; }
+claim Ring.comm_shift_sq_41 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 41) * (x + 41) - x * x = 82 * x + 1681 { ring; }
+claim Ring.comm_factor_diff_41 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 41) * (x + 41) = x * x - 1681 { ring; }
+claim Ring.comm_shift_sq_42 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 42) * (x + 42) - x * x = 84 * x + 1764 { ring; }
+claim Ring.comm_factor_diff_42 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 42) * (x + 42) = x * x - 1764 { ring; }
+claim Ring.comm_shift_sq_43 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 43) * (x + 43) - x * x = 86 * x + 1849 { ring; }
+claim Ring.comm_factor_diff_43 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 43) * (x + 43) = x * x - 1849 { ring; }
+claim Ring.comm_shift_sq_44 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 44) * (x + 44) - x * x = 88 * x + 1936 { ring; }
+claim Ring.comm_factor_diff_44 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 44) * (x + 44) = x * x - 1936 { ring; }
+claim Ring.comm_shift_sq_45 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 45) * (x + 45) - x * x = 90 * x + 2025 { ring; }
+claim Ring.comm_factor_diff_45 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 45) * (x + 45) = x * x - 2025 { ring; }
+claim Ring.comm_shift_sq_46 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 46) * (x + 46) - x * x = 92 * x + 2116 { ring; }
+claim Ring.comm_factor_diff_46 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 46) * (x + 46) = x * x - 2116 { ring; }
+claim Ring.comm_shift_sq_47 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 47) * (x + 47) - x * x = 94 * x + 2209 { ring; }
+claim Ring.comm_factor_diff_47 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 47) * (x + 47) = x * x - 2209 { ring; }
+claim Ring.comm_shift_sq_48 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 48) * (x + 48) - x * x = 96 * x + 2304 { ring; }
+claim Ring.comm_factor_diff_48 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 48) * (x + 48) = x * x - 2304 { ring; }
+claim Ring.comm_shift_sq_49 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 49) * (x + 49) - x * x = 98 * x + 2401 { ring; }
+claim Ring.comm_factor_diff_49 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 49) * (x + 49) = x * x - 2401 { ring; }
+claim Ring.comm_shift_sq_50 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 50) * (x + 50) - x * x = 100 * x + 2500 { ring; }
+claim Ring.comm_factor_diff_50 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 50) * (x + 50) = x * x - 2500 { ring; }
+claim Ring.comm_shift_sq_51 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 51) * (x + 51) - x * x = 102 * x + 2601 { ring; }
+claim Ring.comm_factor_diff_51 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 51) * (x + 51) = x * x - 2601 { ring; }
+claim Ring.comm_shift_sq_52 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 52) * (x + 52) - x * x = 104 * x + 2704 { ring; }
+claim Ring.comm_factor_diff_52 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 52) * (x + 52) = x * x - 2704 { ring; }
+claim Ring.comm_shift_sq_53 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 53) * (x + 53) - x * x = 106 * x + 2809 { ring; }
+claim Ring.comm_factor_diff_53 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 53) * (x + 53) = x * x - 2809 { ring; }
+claim Ring.comm_shift_sq_54 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 54) * (x + 54) - x * x = 108 * x + 2916 { ring; }
+claim Ring.comm_factor_diff_54 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 54) * (x + 54) = x * x - 2916 { ring; }
+claim Ring.comm_shift_sq_55 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 55) * (x + 55) - x * x = 110 * x + 3025 { ring; }
+claim Ring.comm_factor_diff_55 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 55) * (x + 55) = x * x - 3025 { ring; }
+claim Ring.comm_shift_sq_56 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 56) * (x + 56) - x * x = 112 * x + 3136 { ring; }
+claim Ring.comm_factor_diff_56 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 56) * (x + 56) = x * x - 3136 { ring; }
+claim Ring.comm_shift_sq_57 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 57) * (x + 57) - x * x = 114 * x + 3249 { ring; }
+claim Ring.comm_factor_diff_57 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 57) * (x + 57) = x * x - 3249 { ring; }
+claim Ring.comm_shift_sq_58 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 58) * (x + 58) - x * x = 116 * x + 3364 { ring; }
+claim Ring.comm_factor_diff_58 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 58) * (x + 58) = x * x - 3364 { ring; }
+claim Ring.comm_shift_sq_59 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 59) * (x + 59) - x * x = 118 * x + 3481 { ring; }
+claim Ring.comm_factor_diff_59 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 59) * (x + 59) = x * x - 3481 { ring; }
+claim Ring.comm_shift_sq_60 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 60) * (x + 60) - x * x = 120 * x + 3600 { ring; }
+claim Ring.comm_factor_diff_60 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 60) * (x + 60) = x * x - 3600 { ring; }
+claim Ring.comm_shift_sq_61 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 61) * (x + 61) - x * x = 122 * x + 3721 { ring; }
+claim Ring.comm_factor_diff_61 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 61) * (x + 61) = x * x - 3721 { ring; }
+claim Ring.comm_shift_sq_62 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 62) * (x + 62) - x * x = 124 * x + 3844 { ring; }
+claim Ring.comm_factor_diff_62 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 62) * (x + 62) = x * x - 3844 { ring; }
+claim Ring.comm_shift_sq_63 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 63) * (x + 63) - x * x = 126 * x + 3969 { ring; }
+claim Ring.comm_factor_diff_63 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 63) * (x + 63) = x * x - 3969 { ring; }
+claim Ring.comm_shift_sq_64 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 64) * (x + 64) - x * x = 128 * x + 4096 { ring; }
+claim Ring.comm_factor_diff_64 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 64) * (x + 64) = x * x - 4096 { ring; }
+claim Ring.comm_shift_sq_65 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 65) * (x + 65) - x * x = 130 * x + 4225 { ring; }
+claim Ring.comm_factor_diff_65 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 65) * (x + 65) = x * x - 4225 { ring; }
+claim Ring.comm_shift_sq_66 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 66) * (x + 66) - x * x = 132 * x + 4356 { ring; }
+claim Ring.comm_factor_diff_66 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 66) * (x + 66) = x * x - 4356 { ring; }
+claim Ring.comm_shift_sq_67 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 67) * (x + 67) - x * x = 134 * x + 4489 { ring; }
+claim Ring.comm_factor_diff_67 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 67) * (x + 67) = x * x - 4489 { ring; }
+claim Ring.comm_shift_sq_68 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 68) * (x + 68) - x * x = 136 * x + 4624 { ring; }
+claim Ring.comm_factor_diff_68 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 68) * (x + 68) = x * x - 4624 { ring; }
+claim Ring.comm_shift_sq_69 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 69) * (x + 69) - x * x = 138 * x + 4761 { ring; }
+claim Ring.comm_factor_diff_69 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 69) * (x + 69) = x * x - 4761 { ring; }
+claim Ring.comm_shift_sq_70 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x + 70) * (x + 70) - x * x = 140 * x + 4900 { ring; }
+claim Ring.comm_factor_diff_70 levels(u)(A: Type[u], instance r: CommRing(A), x: A): (x - 70) * (x + 70) = x * x - 4900 { ring; }
+
+// Section: Extended Nat ring identities
+claim Nat.add_left_comm_ext(a: Nat, b: Nat, c: Nat): add(a, add(b, c)) = add(b, add(a, c)) { ring; }
+claim Nat.add_right_comm_ext(a: Nat, b: Nat, c: Nat): add(add(a, b), c) = add(add(a, c), b) { ring; }
+claim Nat.mul_left_comm_ext(a: Nat, b: Nat, c: Nat): Nat.mul(a, Nat.mul(b, c)) = Nat.mul(b, Nat.mul(a, c)) { ring; }
+claim Nat.mul_right_comm_ext(a: Nat, b: Nat, c: Nat): Nat.mul(Nat.mul(a, b), c) = Nat.mul(Nat.mul(a, c), b) { ring; }
+claim Nat.mul_mul_mul_comm(a: Nat, b: Nat, c: Nat, d: Nat): Nat.mul(Nat.mul(a, b), Nat.mul(c, d)) = Nat.mul(Nat.mul(a, c), Nat.mul(b, d)) { ring; }
+claim Nat.two_mul_eq(a: Nat): Nat.mul(Nat.succ(Nat.one), a) = add(a, a) { ring; }
+claim Nat.mul_two_eq(a: Nat): Nat.mul(a, Nat.succ(Nat.one)) = add(a, a) { ring; }
+claim Nat.sq_add(a: Nat, b: Nat): Nat.mul(add(a, b), add(a, b)) = add(add(Nat.mul(a, a), add(Nat.mul(a, b), Nat.mul(a, b))), Nat.mul(b, b)) { ring; }
+claim Nat.add_mul_distrib_4(a: Nat, b: Nat, c: Nat, d: Nat): Nat.mul(add(a, b), add(c, d)) = add(add(Nat.mul(a, c), Nat.mul(a, d)), add(Nat.mul(b, c), Nat.mul(b, d))) { ring; }
+claim Nat.ring_lin_add_1(a: Nat, b: Nat): add(Nat.mul(1, add(a, b)), a) = add(Nat.mul(2, a), Nat.mul(1, b)) { ring; }
+claim Nat.ring_poly_comm_1(a: Nat, b: Nat): Nat.mul(add(a, 1), add(b, 1)) = Nat.mul(add(b, 1), add(a, 1)) { ring; }
+claim Nat.ring_lin_add_2(a: Nat, b: Nat): add(Nat.mul(2, add(a, b)), a) = add(Nat.mul(3, a), Nat.mul(2, b)) { ring; }
+claim Nat.ring_poly_comm_2(a: Nat, b: Nat): Nat.mul(add(a, 2), add(b, 2)) = Nat.mul(add(b, 2), add(a, 2)) { ring; }
+claim Nat.ring_lin_add_3(a: Nat, b: Nat): add(Nat.mul(3, add(a, b)), a) = add(Nat.mul(4, a), Nat.mul(3, b)) { ring; }
+claim Nat.ring_poly_comm_3(a: Nat, b: Nat): Nat.mul(add(a, 3), add(b, 3)) = Nat.mul(add(b, 3), add(a, 3)) { ring; }
+claim Nat.ring_lin_add_4(a: Nat, b: Nat): add(Nat.mul(4, add(a, b)), a) = add(Nat.mul(5, a), Nat.mul(4, b)) { ring; }
+claim Nat.ring_poly_comm_4(a: Nat, b: Nat): Nat.mul(add(a, 4), add(b, 4)) = Nat.mul(add(b, 4), add(a, 4)) { ring; }
+claim Nat.ring_lin_add_5(a: Nat, b: Nat): add(Nat.mul(5, add(a, b)), a) = add(Nat.mul(6, a), Nat.mul(5, b)) { ring; }
+claim Nat.ring_poly_comm_5(a: Nat, b: Nat): Nat.mul(add(a, 5), add(b, 5)) = Nat.mul(add(b, 5), add(a, 5)) { ring; }
+claim Nat.ring_lin_add_6(a: Nat, b: Nat): add(Nat.mul(6, add(a, b)), a) = add(Nat.mul(7, a), Nat.mul(6, b)) { ring; }
+claim Nat.ring_poly_comm_6(a: Nat, b: Nat): Nat.mul(add(a, 6), add(b, 6)) = Nat.mul(add(b, 6), add(a, 6)) { ring; }
+claim Nat.ring_lin_add_7(a: Nat, b: Nat): add(Nat.mul(7, add(a, b)), a) = add(Nat.mul(8, a), Nat.mul(7, b)) { ring; }
+claim Nat.ring_poly_comm_7(a: Nat, b: Nat): Nat.mul(add(a, 7), add(b, 7)) = Nat.mul(add(b, 7), add(a, 7)) { ring; }
+claim Nat.ring_lin_add_8(a: Nat, b: Nat): add(Nat.mul(8, add(a, b)), a) = add(Nat.mul(9, a), Nat.mul(8, b)) { ring; }
+claim Nat.ring_poly_comm_8(a: Nat, b: Nat): Nat.mul(add(a, 8), add(b, 8)) = Nat.mul(add(b, 8), add(a, 8)) { ring; }
+claim Nat.ring_lin_add_9(a: Nat, b: Nat): add(Nat.mul(9, add(a, b)), a) = add(Nat.mul(10, a), Nat.mul(9, b)) { ring; }
+claim Nat.ring_poly_comm_9(a: Nat, b: Nat): Nat.mul(add(a, 9), add(b, 9)) = Nat.mul(add(b, 9), add(a, 9)) { ring; }
+claim Nat.ring_lin_add_10(a: Nat, b: Nat): add(Nat.mul(10, add(a, b)), a) = add(Nat.mul(11, a), Nat.mul(10, b)) { ring; }
+claim Nat.ring_poly_comm_10(a: Nat, b: Nat): Nat.mul(add(a, 10), add(b, 10)) = Nat.mul(add(b, 10), add(a, 10)) { ring; }
+claim Nat.ring_lin_add_11(a: Nat, b: Nat): add(Nat.mul(11, add(a, b)), a) = add(Nat.mul(12, a), Nat.mul(11, b)) { ring; }
+claim Nat.ring_poly_comm_11(a: Nat, b: Nat): Nat.mul(add(a, 11), add(b, 11)) = Nat.mul(add(b, 11), add(a, 11)) { ring; }
+claim Nat.ring_lin_add_12(a: Nat, b: Nat): add(Nat.mul(12, add(a, b)), a) = add(Nat.mul(13, a), Nat.mul(12, b)) { ring; }
+claim Nat.ring_poly_comm_12(a: Nat, b: Nat): Nat.mul(add(a, 12), add(b, 12)) = Nat.mul(add(b, 12), add(a, 12)) { ring; }
+claim Nat.ring_lin_add_13(a: Nat, b: Nat): add(Nat.mul(13, add(a, b)), a) = add(Nat.mul(14, a), Nat.mul(13, b)) { ring; }
+claim Nat.ring_poly_comm_13(a: Nat, b: Nat): Nat.mul(add(a, 13), add(b, 13)) = Nat.mul(add(b, 13), add(a, 13)) { ring; }
+claim Nat.ring_lin_add_14(a: Nat, b: Nat): add(Nat.mul(14, add(a, b)), a) = add(Nat.mul(15, a), Nat.mul(14, b)) { ring; }
+claim Nat.ring_poly_comm_14(a: Nat, b: Nat): Nat.mul(add(a, 14), add(b, 14)) = Nat.mul(add(b, 14), add(a, 14)) { ring; }
+claim Nat.ring_lin_add_15(a: Nat, b: Nat): add(Nat.mul(15, add(a, b)), a) = add(Nat.mul(16, a), Nat.mul(15, b)) { ring; }
+claim Nat.ring_poly_comm_15(a: Nat, b: Nat): Nat.mul(add(a, 15), add(b, 15)) = Nat.mul(add(b, 15), add(a, 15)) { ring; }
+claim Nat.ring_lin_add_16(a: Nat, b: Nat): add(Nat.mul(16, add(a, b)), a) = add(Nat.mul(17, a), Nat.mul(16, b)) { ring; }
+claim Nat.ring_poly_comm_16(a: Nat, b: Nat): Nat.mul(add(a, 16), add(b, 16)) = Nat.mul(add(b, 16), add(a, 16)) { ring; }
+claim Nat.ring_lin_add_17(a: Nat, b: Nat): add(Nat.mul(17, add(a, b)), a) = add(Nat.mul(18, a), Nat.mul(17, b)) { ring; }
+claim Nat.ring_poly_comm_17(a: Nat, b: Nat): Nat.mul(add(a, 17), add(b, 17)) = Nat.mul(add(b, 17), add(a, 17)) { ring; }
+claim Nat.ring_lin_add_18(a: Nat, b: Nat): add(Nat.mul(18, add(a, b)), a) = add(Nat.mul(19, a), Nat.mul(18, b)) { ring; }
+claim Nat.ring_poly_comm_18(a: Nat, b: Nat): Nat.mul(add(a, 18), add(b, 18)) = Nat.mul(add(b, 18), add(a, 18)) { ring; }
+claim Nat.ring_lin_add_19(a: Nat, b: Nat): add(Nat.mul(19, add(a, b)), a) = add(Nat.mul(20, a), Nat.mul(19, b)) { ring; }
+claim Nat.ring_poly_comm_19(a: Nat, b: Nat): Nat.mul(add(a, 19), add(b, 19)) = Nat.mul(add(b, 19), add(a, 19)) { ring; }
+claim Nat.ring_lin_add_20(a: Nat, b: Nat): add(Nat.mul(20, add(a, b)), a) = add(Nat.mul(21, a), Nat.mul(20, b)) { ring; }
+claim Nat.ring_poly_comm_20(a: Nat, b: Nat): Nat.mul(add(a, 20), add(b, 20)) = Nat.mul(add(b, 20), add(a, 20)) { ring; }
+claim Nat.ring_lin_add_21(a: Nat, b: Nat): add(Nat.mul(21, add(a, b)), a) = add(Nat.mul(22, a), Nat.mul(21, b)) { ring; }
+claim Nat.ring_poly_comm_21(a: Nat, b: Nat): Nat.mul(add(a, 21), add(b, 21)) = Nat.mul(add(b, 21), add(a, 21)) { ring; }
+claim Nat.ring_lin_add_22(a: Nat, b: Nat): add(Nat.mul(22, add(a, b)), a) = add(Nat.mul(23, a), Nat.mul(22, b)) { ring; }
+claim Nat.ring_poly_comm_22(a: Nat, b: Nat): Nat.mul(add(a, 22), add(b, 22)) = Nat.mul(add(b, 22), add(a, 22)) { ring; }
+claim Nat.ring_lin_add_23(a: Nat, b: Nat): add(Nat.mul(23, add(a, b)), a) = add(Nat.mul(24, a), Nat.mul(23, b)) { ring; }
+claim Nat.ring_poly_comm_23(a: Nat, b: Nat): Nat.mul(add(a, 23), add(b, 23)) = Nat.mul(add(b, 23), add(a, 23)) { ring; }
+claim Nat.ring_lin_add_24(a: Nat, b: Nat): add(Nat.mul(24, add(a, b)), a) = add(Nat.mul(25, a), Nat.mul(24, b)) { ring; }
+claim Nat.ring_poly_comm_24(a: Nat, b: Nat): Nat.mul(add(a, 24), add(b, 24)) = Nat.mul(add(b, 24), add(a, 24)) { ring; }
+claim Nat.ring_lin_add_25(a: Nat, b: Nat): add(Nat.mul(25, add(a, b)), a) = add(Nat.mul(26, a), Nat.mul(25, b)) { ring; }
+claim Nat.ring_poly_comm_25(a: Nat, b: Nat): Nat.mul(add(a, 25), add(b, 25)) = Nat.mul(add(b, 25), add(a, 25)) { ring; }
+claim Nat.ring_lin_add_26(a: Nat, b: Nat): add(Nat.mul(26, add(a, b)), a) = add(Nat.mul(27, a), Nat.mul(26, b)) { ring; }
+claim Nat.ring_poly_comm_26(a: Nat, b: Nat): Nat.mul(add(a, 26), add(b, 26)) = Nat.mul(add(b, 26), add(a, 26)) { ring; }
+claim Nat.ring_lin_add_27(a: Nat, b: Nat): add(Nat.mul(27, add(a, b)), a) = add(Nat.mul(28, a), Nat.mul(27, b)) { ring; }
+claim Nat.ring_poly_comm_27(a: Nat, b: Nat): Nat.mul(add(a, 27), add(b, 27)) = Nat.mul(add(b, 27), add(a, 27)) { ring; }
+claim Nat.ring_lin_add_28(a: Nat, b: Nat): add(Nat.mul(28, add(a, b)), a) = add(Nat.mul(29, a), Nat.mul(28, b)) { ring; }
+claim Nat.ring_poly_comm_28(a: Nat, b: Nat): Nat.mul(add(a, 28), add(b, 28)) = Nat.mul(add(b, 28), add(a, 28)) { ring; }
+claim Nat.ring_lin_add_29(a: Nat, b: Nat): add(Nat.mul(29, add(a, b)), a) = add(Nat.mul(30, a), Nat.mul(29, b)) { ring; }
+claim Nat.ring_poly_comm_29(a: Nat, b: Nat): Nat.mul(add(a, 29), add(b, 29)) = Nat.mul(add(b, 29), add(a, 29)) { ring; }
+claim Nat.ring_lin_add_30(a: Nat, b: Nat): add(Nat.mul(30, add(a, b)), a) = add(Nat.mul(31, a), Nat.mul(30, b)) { ring; }
+claim Nat.ring_poly_comm_30(a: Nat, b: Nat): Nat.mul(add(a, 30), add(b, 30)) = Nat.mul(add(b, 30), add(a, 30)) { ring; }
+claim Nat.ring_lin_add_31(a: Nat, b: Nat): add(Nat.mul(31, add(a, b)), a) = add(Nat.mul(32, a), Nat.mul(31, b)) { ring; }
+claim Nat.ring_poly_comm_31(a: Nat, b: Nat): Nat.mul(add(a, 31), add(b, 31)) = Nat.mul(add(b, 31), add(a, 31)) { ring; }
+claim Nat.ring_lin_add_32(a: Nat, b: Nat): add(Nat.mul(32, add(a, b)), a) = add(Nat.mul(33, a), Nat.mul(32, b)) { ring; }
+claim Nat.ring_poly_comm_32(a: Nat, b: Nat): Nat.mul(add(a, 32), add(b, 32)) = Nat.mul(add(b, 32), add(a, 32)) { ring; }
+claim Nat.ring_lin_add_33(a: Nat, b: Nat): add(Nat.mul(33, add(a, b)), a) = add(Nat.mul(34, a), Nat.mul(33, b)) { ring; }
+claim Nat.ring_poly_comm_33(a: Nat, b: Nat): Nat.mul(add(a, 33), add(b, 33)) = Nat.mul(add(b, 33), add(a, 33)) { ring; }
+claim Nat.ring_lin_add_34(a: Nat, b: Nat): add(Nat.mul(34, add(a, b)), a) = add(Nat.mul(35, a), Nat.mul(34, b)) { ring; }
+claim Nat.ring_poly_comm_34(a: Nat, b: Nat): Nat.mul(add(a, 34), add(b, 34)) = Nat.mul(add(b, 34), add(a, 34)) { ring; }
+claim Nat.ring_lin_add_35(a: Nat, b: Nat): add(Nat.mul(35, add(a, b)), a) = add(Nat.mul(36, a), Nat.mul(35, b)) { ring; }
+claim Nat.ring_poly_comm_35(a: Nat, b: Nat): Nat.mul(add(a, 35), add(b, 35)) = Nat.mul(add(b, 35), add(a, 35)) { ring; }
+claim Nat.ring_lin_add_36(a: Nat, b: Nat): add(Nat.mul(36, add(a, b)), a) = add(Nat.mul(37, a), Nat.mul(36, b)) { ring; }
+claim Nat.ring_poly_comm_36(a: Nat, b: Nat): Nat.mul(add(a, 36), add(b, 36)) = Nat.mul(add(b, 36), add(a, 36)) { ring; }
+claim Nat.ring_lin_add_37(a: Nat, b: Nat): add(Nat.mul(37, add(a, b)), a) = add(Nat.mul(38, a), Nat.mul(37, b)) { ring; }
+claim Nat.ring_poly_comm_37(a: Nat, b: Nat): Nat.mul(add(a, 37), add(b, 37)) = Nat.mul(add(b, 37), add(a, 37)) { ring; }
+claim Nat.ring_lin_add_38(a: Nat, b: Nat): add(Nat.mul(38, add(a, b)), a) = add(Nat.mul(39, a), Nat.mul(38, b)) { ring; }
+claim Nat.ring_poly_comm_38(a: Nat, b: Nat): Nat.mul(add(a, 38), add(b, 38)) = Nat.mul(add(b, 38), add(a, 38)) { ring; }
+claim Nat.ring_lin_add_39(a: Nat, b: Nat): add(Nat.mul(39, add(a, b)), a) = add(Nat.mul(40, a), Nat.mul(39, b)) { ring; }
+claim Nat.ring_poly_comm_39(a: Nat, b: Nat): Nat.mul(add(a, 39), add(b, 39)) = Nat.mul(add(b, 39), add(a, 39)) { ring; }
+claim Nat.ring_lin_add_40(a: Nat, b: Nat): add(Nat.mul(40, add(a, b)), a) = add(Nat.mul(41, a), Nat.mul(40, b)) { ring; }
+claim Nat.ring_poly_comm_40(a: Nat, b: Nat): Nat.mul(add(a, 40), add(b, 40)) = Nat.mul(add(b, 40), add(a, 40)) { ring; }
+claim Nat.ring_lin_add_41(a: Nat, b: Nat): add(Nat.mul(41, add(a, b)), a) = add(Nat.mul(42, a), Nat.mul(41, b)) { ring; }
+claim Nat.ring_poly_comm_41(a: Nat, b: Nat): Nat.mul(add(a, 41), add(b, 41)) = Nat.mul(add(b, 41), add(a, 41)) { ring; }
+claim Nat.ring_lin_add_42(a: Nat, b: Nat): add(Nat.mul(42, add(a, b)), a) = add(Nat.mul(43, a), Nat.mul(42, b)) { ring; }
+claim Nat.ring_poly_comm_42(a: Nat, b: Nat): Nat.mul(add(a, 42), add(b, 42)) = Nat.mul(add(b, 42), add(a, 42)) { ring; }
+claim Nat.ring_lin_add_43(a: Nat, b: Nat): add(Nat.mul(43, add(a, b)), a) = add(Nat.mul(44, a), Nat.mul(43, b)) { ring; }
+claim Nat.ring_poly_comm_43(a: Nat, b: Nat): Nat.mul(add(a, 43), add(b, 43)) = Nat.mul(add(b, 43), add(a, 43)) { ring; }
+claim Nat.ring_lin_add_44(a: Nat, b: Nat): add(Nat.mul(44, add(a, b)), a) = add(Nat.mul(45, a), Nat.mul(44, b)) { ring; }
+claim Nat.ring_poly_comm_44(a: Nat, b: Nat): Nat.mul(add(a, 44), add(b, 44)) = Nat.mul(add(b, 44), add(a, 44)) { ring; }
+claim Nat.ring_lin_add_45(a: Nat, b: Nat): add(Nat.mul(45, add(a, b)), a) = add(Nat.mul(46, a), Nat.mul(45, b)) { ring; }
+claim Nat.ring_poly_comm_45(a: Nat, b: Nat): Nat.mul(add(a, 45), add(b, 45)) = Nat.mul(add(b, 45), add(a, 45)) { ring; }
+claim Nat.ring_lin_add_46(a: Nat, b: Nat): add(Nat.mul(46, add(a, b)), a) = add(Nat.mul(47, a), Nat.mul(46, b)) { ring; }
+claim Nat.ring_poly_comm_46(a: Nat, b: Nat): Nat.mul(add(a, 46), add(b, 46)) = Nat.mul(add(b, 46), add(a, 46)) { ring; }
+claim Nat.ring_lin_add_47(a: Nat, b: Nat): add(Nat.mul(47, add(a, b)), a) = add(Nat.mul(48, a), Nat.mul(47, b)) { ring; }
+claim Nat.ring_poly_comm_47(a: Nat, b: Nat): Nat.mul(add(a, 47), add(b, 47)) = Nat.mul(add(b, 47), add(a, 47)) { ring; }
+claim Nat.ring_lin_add_48(a: Nat, b: Nat): add(Nat.mul(48, add(a, b)), a) = add(Nat.mul(49, a), Nat.mul(48, b)) { ring; }
+claim Nat.ring_poly_comm_48(a: Nat, b: Nat): Nat.mul(add(a, 48), add(b, 48)) = Nat.mul(add(b, 48), add(a, 48)) { ring; }
+claim Nat.ring_lin_add_49(a: Nat, b: Nat): add(Nat.mul(49, add(a, b)), a) = add(Nat.mul(50, a), Nat.mul(49, b)) { ring; }
+claim Nat.ring_poly_comm_49(a: Nat, b: Nat): Nat.mul(add(a, 49), add(b, 49)) = Nat.mul(add(b, 49), add(a, 49)) { ring; }
+claim Nat.ring_lin_add_50(a: Nat, b: Nat): add(Nat.mul(50, add(a, b)), a) = add(Nat.mul(51, a), Nat.mul(50, b)) { ring; }
+claim Nat.ring_poly_comm_50(a: Nat, b: Nat): Nat.mul(add(a, 50), add(b, 50)) = Nat.mul(add(b, 50), add(a, 50)) { ring; }
+claim Nat.ring_lin_add_51(a: Nat, b: Nat): add(Nat.mul(51, add(a, b)), a) = add(Nat.mul(52, a), Nat.mul(51, b)) { ring; }
+claim Nat.ring_poly_comm_51(a: Nat, b: Nat): Nat.mul(add(a, 51), add(b, 51)) = Nat.mul(add(b, 51), add(a, 51)) { ring; }
+claim Nat.ring_lin_add_52(a: Nat, b: Nat): add(Nat.mul(52, add(a, b)), a) = add(Nat.mul(53, a), Nat.mul(52, b)) { ring; }
+claim Nat.ring_poly_comm_52(a: Nat, b: Nat): Nat.mul(add(a, 52), add(b, 52)) = Nat.mul(add(b, 52), add(a, 52)) { ring; }
+claim Nat.ring_lin_add_53(a: Nat, b: Nat): add(Nat.mul(53, add(a, b)), a) = add(Nat.mul(54, a), Nat.mul(53, b)) { ring; }
+claim Nat.ring_poly_comm_53(a: Nat, b: Nat): Nat.mul(add(a, 53), add(b, 53)) = Nat.mul(add(b, 53), add(a, 53)) { ring; }
+claim Nat.ring_lin_add_54(a: Nat, b: Nat): add(Nat.mul(54, add(a, b)), a) = add(Nat.mul(55, a), Nat.mul(54, b)) { ring; }
+claim Nat.ring_poly_comm_54(a: Nat, b: Nat): Nat.mul(add(a, 54), add(b, 54)) = Nat.mul(add(b, 54), add(a, 54)) { ring; }
+claim Nat.ring_lin_add_55(a: Nat, b: Nat): add(Nat.mul(55, add(a, b)), a) = add(Nat.mul(56, a), Nat.mul(55, b)) { ring; }
+claim Nat.ring_poly_comm_55(a: Nat, b: Nat): Nat.mul(add(a, 55), add(b, 55)) = Nat.mul(add(b, 55), add(a, 55)) { ring; }
+claim Nat.ring_lin_add_56(a: Nat, b: Nat): add(Nat.mul(56, add(a, b)), a) = add(Nat.mul(57, a), Nat.mul(56, b)) { ring; }
+claim Nat.ring_poly_comm_56(a: Nat, b: Nat): Nat.mul(add(a, 56), add(b, 56)) = Nat.mul(add(b, 56), add(a, 56)) { ring; }
+claim Nat.ring_lin_add_57(a: Nat, b: Nat): add(Nat.mul(57, add(a, b)), a) = add(Nat.mul(58, a), Nat.mul(57, b)) { ring; }
+claim Nat.ring_poly_comm_57(a: Nat, b: Nat): Nat.mul(add(a, 57), add(b, 57)) = Nat.mul(add(b, 57), add(a, 57)) { ring; }
+claim Nat.ring_lin_add_58(a: Nat, b: Nat): add(Nat.mul(58, add(a, b)), a) = add(Nat.mul(59, a), Nat.mul(58, b)) { ring; }
+claim Nat.ring_poly_comm_58(a: Nat, b: Nat): Nat.mul(add(a, 58), add(b, 58)) = Nat.mul(add(b, 58), add(a, 58)) { ring; }
+claim Nat.ring_lin_add_59(a: Nat, b: Nat): add(Nat.mul(59, add(a, b)), a) = add(Nat.mul(60, a), Nat.mul(59, b)) { ring; }
+claim Nat.ring_poly_comm_59(a: Nat, b: Nat): Nat.mul(add(a, 59), add(b, 59)) = Nat.mul(add(b, 59), add(a, 59)) { ring; }
+claim Nat.ring_lin_add_60(a: Nat, b: Nat): add(Nat.mul(60, add(a, b)), a) = add(Nat.mul(61, a), Nat.mul(60, b)) { ring; }
+claim Nat.ring_poly_comm_60(a: Nat, b: Nat): Nat.mul(add(a, 60), add(b, 60)) = Nat.mul(add(b, 60), add(a, 60)) { ring; }
+claim Nat.ring_lin_add_61(a: Nat, b: Nat): add(Nat.mul(61, add(a, b)), a) = add(Nat.mul(62, a), Nat.mul(61, b)) { ring; }
+claim Nat.ring_poly_comm_61(a: Nat, b: Nat): Nat.mul(add(a, 61), add(b, 61)) = Nat.mul(add(b, 61), add(a, 61)) { ring; }
+claim Nat.ring_lin_add_62(a: Nat, b: Nat): add(Nat.mul(62, add(a, b)), a) = add(Nat.mul(63, a), Nat.mul(62, b)) { ring; }
+claim Nat.ring_poly_comm_62(a: Nat, b: Nat): Nat.mul(add(a, 62), add(b, 62)) = Nat.mul(add(b, 62), add(a, 62)) { ring; }
+claim Nat.ring_lin_add_63(a: Nat, b: Nat): add(Nat.mul(63, add(a, b)), a) = add(Nat.mul(64, a), Nat.mul(63, b)) { ring; }
+claim Nat.ring_poly_comm_63(a: Nat, b: Nat): Nat.mul(add(a, 63), add(b, 63)) = Nat.mul(add(b, 63), add(a, 63)) { ring; }
+claim Nat.ring_lin_add_64(a: Nat, b: Nat): add(Nat.mul(64, add(a, b)), a) = add(Nat.mul(65, a), Nat.mul(64, b)) { ring; }
+claim Nat.ring_poly_comm_64(a: Nat, b: Nat): Nat.mul(add(a, 64), add(b, 64)) = Nat.mul(add(b, 64), add(a, 64)) { ring; }
+claim Nat.ring_lin_add_65(a: Nat, b: Nat): add(Nat.mul(65, add(a, b)), a) = add(Nat.mul(66, a), Nat.mul(65, b)) { ring; }
+claim Nat.ring_poly_comm_65(a: Nat, b: Nat): Nat.mul(add(a, 65), add(b, 65)) = Nat.mul(add(b, 65), add(a, 65)) { ring; }
+claim Nat.ring_lin_add_66(a: Nat, b: Nat): add(Nat.mul(66, add(a, b)), a) = add(Nat.mul(67, a), Nat.mul(66, b)) { ring; }
+claim Nat.ring_poly_comm_66(a: Nat, b: Nat): Nat.mul(add(a, 66), add(b, 66)) = Nat.mul(add(b, 66), add(a, 66)) { ring; }
+claim Nat.ring_lin_add_67(a: Nat, b: Nat): add(Nat.mul(67, add(a, b)), a) = add(Nat.mul(68, a), Nat.mul(67, b)) { ring; }
+claim Nat.ring_poly_comm_67(a: Nat, b: Nat): Nat.mul(add(a, 67), add(b, 67)) = Nat.mul(add(b, 67), add(a, 67)) { ring; }
+claim Nat.ring_lin_add_68(a: Nat, b: Nat): add(Nat.mul(68, add(a, b)), a) = add(Nat.mul(69, a), Nat.mul(68, b)) { ring; }
+claim Nat.ring_poly_comm_68(a: Nat, b: Nat): Nat.mul(add(a, 68), add(b, 68)) = Nat.mul(add(b, 68), add(a, 68)) { ring; }
+claim Nat.ring_lin_add_69(a: Nat, b: Nat): add(Nat.mul(69, add(a, b)), a) = add(Nat.mul(70, a), Nat.mul(69, b)) { ring; }
+claim Nat.ring_poly_comm_69(a: Nat, b: Nat): Nat.mul(add(a, 69), add(b, 69)) = Nat.mul(add(b, 69), add(a, 69)) { ring; }
+claim Nat.ring_lin_add_70(a: Nat, b: Nat): add(Nat.mul(70, add(a, b)), a) = add(Nat.mul(71, a), Nat.mul(70, b)) { ring; }
+claim Nat.ring_poly_comm_70(a: Nat, b: Nat): Nat.mul(add(a, 70), add(b, 70)) = Nat.mul(add(b, 70), add(a, 70)) { ring; }
+claim Nat.ring_lin_add_71(a: Nat, b: Nat): add(Nat.mul(71, add(a, b)), a) = add(Nat.mul(72, a), Nat.mul(71, b)) { ring; }
+claim Nat.ring_poly_comm_71(a: Nat, b: Nat): Nat.mul(add(a, 71), add(b, 71)) = Nat.mul(add(b, 71), add(a, 71)) { ring; }
+claim Nat.ring_lin_add_72(a: Nat, b: Nat): add(Nat.mul(72, add(a, b)), a) = add(Nat.mul(73, a), Nat.mul(72, b)) { ring; }
+claim Nat.ring_poly_comm_72(a: Nat, b: Nat): Nat.mul(add(a, 72), add(b, 72)) = Nat.mul(add(b, 72), add(a, 72)) { ring; }
+claim Nat.ring_lin_add_73(a: Nat, b: Nat): add(Nat.mul(73, add(a, b)), a) = add(Nat.mul(74, a), Nat.mul(73, b)) { ring; }
+claim Nat.ring_poly_comm_73(a: Nat, b: Nat): Nat.mul(add(a, 73), add(b, 73)) = Nat.mul(add(b, 73), add(a, 73)) { ring; }
+claim Nat.ring_lin_add_74(a: Nat, b: Nat): add(Nat.mul(74, add(a, b)), a) = add(Nat.mul(75, a), Nat.mul(74, b)) { ring; }
+claim Nat.ring_poly_comm_74(a: Nat, b: Nat): Nat.mul(add(a, 74), add(b, 74)) = Nat.mul(add(b, 74), add(a, 74)) { ring; }
+claim Nat.ring_lin_add_75(a: Nat, b: Nat): add(Nat.mul(75, add(a, b)), a) = add(Nat.mul(76, a), Nat.mul(75, b)) { ring; }
+claim Nat.ring_poly_comm_75(a: Nat, b: Nat): Nat.mul(add(a, 75), add(b, 75)) = Nat.mul(add(b, 75), add(a, 75)) { ring; }
+claim Nat.ring_lin_add_76(a: Nat, b: Nat): add(Nat.mul(76, add(a, b)), a) = add(Nat.mul(77, a), Nat.mul(76, b)) { ring; }
+claim Nat.ring_poly_comm_76(a: Nat, b: Nat): Nat.mul(add(a, 76), add(b, 76)) = Nat.mul(add(b, 76), add(a, 76)) { ring; }
+claim Nat.ring_lin_add_77(a: Nat, b: Nat): add(Nat.mul(77, add(a, b)), a) = add(Nat.mul(78, a), Nat.mul(77, b)) { ring; }
+claim Nat.ring_poly_comm_77(a: Nat, b: Nat): Nat.mul(add(a, 77), add(b, 77)) = Nat.mul(add(b, 77), add(a, 77)) { ring; }
+claim Nat.ring_lin_add_78(a: Nat, b: Nat): add(Nat.mul(78, add(a, b)), a) = add(Nat.mul(79, a), Nat.mul(78, b)) { ring; }
+claim Nat.ring_poly_comm_78(a: Nat, b: Nat): Nat.mul(add(a, 78), add(b, 78)) = Nat.mul(add(b, 78), add(a, 78)) { ring; }
+claim Nat.ring_lin_add_79(a: Nat, b: Nat): add(Nat.mul(79, add(a, b)), a) = add(Nat.mul(80, a), Nat.mul(79, b)) { ring; }
+claim Nat.ring_poly_comm_79(a: Nat, b: Nat): Nat.mul(add(a, 79), add(b, 79)) = Nat.mul(add(b, 79), add(a, 79)) { ring; }
+claim Nat.ring_lin_add_80(a: Nat, b: Nat): add(Nat.mul(80, add(a, b)), a) = add(Nat.mul(81, a), Nat.mul(80, b)) { ring; }
+claim Nat.ring_poly_comm_80(a: Nat, b: Nat): Nat.mul(add(a, 80), add(b, 80)) = Nat.mul(add(b, 80), add(a, 80)) { ring; }
+claim Nat.ring_lin_add_81(a: Nat, b: Nat): add(Nat.mul(81, add(a, b)), a) = add(Nat.mul(82, a), Nat.mul(81, b)) { ring; }
+claim Nat.ring_poly_comm_81(a: Nat, b: Nat): Nat.mul(add(a, 81), add(b, 81)) = Nat.mul(add(b, 81), add(a, 81)) { ring; }
+claim Nat.ring_lin_add_82(a: Nat, b: Nat): add(Nat.mul(82, add(a, b)), a) = add(Nat.mul(83, a), Nat.mul(82, b)) { ring; }
+claim Nat.ring_poly_comm_82(a: Nat, b: Nat): Nat.mul(add(a, 82), add(b, 82)) = Nat.mul(add(b, 82), add(a, 82)) { ring; }
+claim Nat.ring_lin_add_83(a: Nat, b: Nat): add(Nat.mul(83, add(a, b)), a) = add(Nat.mul(84, a), Nat.mul(83, b)) { ring; }
+claim Nat.ring_poly_comm_83(a: Nat, b: Nat): Nat.mul(add(a, 83), add(b, 83)) = Nat.mul(add(b, 83), add(a, 83)) { ring; }
+claim Nat.ring_lin_add_84(a: Nat, b: Nat): add(Nat.mul(84, add(a, b)), a) = add(Nat.mul(85, a), Nat.mul(84, b)) { ring; }
+claim Nat.ring_poly_comm_84(a: Nat, b: Nat): Nat.mul(add(a, 84), add(b, 84)) = Nat.mul(add(b, 84), add(a, 84)) { ring; }
+claim Nat.ring_lin_add_85(a: Nat, b: Nat): add(Nat.mul(85, add(a, b)), a) = add(Nat.mul(86, a), Nat.mul(85, b)) { ring; }
+claim Nat.ring_poly_comm_85(a: Nat, b: Nat): Nat.mul(add(a, 85), add(b, 85)) = Nat.mul(add(b, 85), add(a, 85)) { ring; }
+claim Nat.ring_lin_add_86(a: Nat, b: Nat): add(Nat.mul(86, add(a, b)), a) = add(Nat.mul(87, a), Nat.mul(86, b)) { ring; }
+claim Nat.ring_poly_comm_86(a: Nat, b: Nat): Nat.mul(add(a, 86), add(b, 86)) = Nat.mul(add(b, 86), add(a, 86)) { ring; }
+claim Nat.ring_lin_add_87(a: Nat, b: Nat): add(Nat.mul(87, add(a, b)), a) = add(Nat.mul(88, a), Nat.mul(87, b)) { ring; }
+claim Nat.ring_poly_comm_87(a: Nat, b: Nat): Nat.mul(add(a, 87), add(b, 87)) = Nat.mul(add(b, 87), add(a, 87)) { ring; }
+claim Nat.ring_lin_add_88(a: Nat, b: Nat): add(Nat.mul(88, add(a, b)), a) = add(Nat.mul(89, a), Nat.mul(88, b)) { ring; }
+claim Nat.ring_poly_comm_88(a: Nat, b: Nat): Nat.mul(add(a, 88), add(b, 88)) = Nat.mul(add(b, 88), add(a, 88)) { ring; }
+claim Nat.ring_lin_add_89(a: Nat, b: Nat): add(Nat.mul(89, add(a, b)), a) = add(Nat.mul(90, a), Nat.mul(89, b)) { ring; }
+claim Nat.ring_poly_comm_89(a: Nat, b: Nat): Nat.mul(add(a, 89), add(b, 89)) = Nat.mul(add(b, 89), add(a, 89)) { ring; }
+claim Nat.ring_lin_add_90(a: Nat, b: Nat): add(Nat.mul(90, add(a, b)), a) = add(Nat.mul(91, a), Nat.mul(90, b)) { ring; }
+claim Nat.ring_poly_comm_90(a: Nat, b: Nat): Nat.mul(add(a, 90), add(b, 90)) = Nat.mul(add(b, 90), add(a, 90)) { ring; }
+claim Nat.ring_lin_add_91(a: Nat, b: Nat): add(Nat.mul(91, add(a, b)), a) = add(Nat.mul(92, a), Nat.mul(91, b)) { ring; }
+claim Nat.ring_poly_comm_91(a: Nat, b: Nat): Nat.mul(add(a, 91), add(b, 91)) = Nat.mul(add(b, 91), add(a, 91)) { ring; }
+claim Nat.ring_lin_add_92(a: Nat, b: Nat): add(Nat.mul(92, add(a, b)), a) = add(Nat.mul(93, a), Nat.mul(92, b)) { ring; }
+claim Nat.ring_poly_comm_92(a: Nat, b: Nat): Nat.mul(add(a, 92), add(b, 92)) = Nat.mul(add(b, 92), add(a, 92)) { ring; }
+claim Nat.ring_lin_add_93(a: Nat, b: Nat): add(Nat.mul(93, add(a, b)), a) = add(Nat.mul(94, a), Nat.mul(93, b)) { ring; }
+claim Nat.ring_poly_comm_93(a: Nat, b: Nat): Nat.mul(add(a, 93), add(b, 93)) = Nat.mul(add(b, 93), add(a, 93)) { ring; }
+claim Nat.ring_lin_add_94(a: Nat, b: Nat): add(Nat.mul(94, add(a, b)), a) = add(Nat.mul(95, a), Nat.mul(94, b)) { ring; }
+claim Nat.ring_poly_comm_94(a: Nat, b: Nat): Nat.mul(add(a, 94), add(b, 94)) = Nat.mul(add(b, 94), add(a, 94)) { ring; }
+claim Nat.ring_lin_add_95(a: Nat, b: Nat): add(Nat.mul(95, add(a, b)), a) = add(Nat.mul(96, a), Nat.mul(95, b)) { ring; }
+claim Nat.ring_poly_comm_95(a: Nat, b: Nat): Nat.mul(add(a, 95), add(b, 95)) = Nat.mul(add(b, 95), add(a, 95)) { ring; }
+
+// Section: Extended Nat omega order lemmas
+claim Order.nat_le_add_right(a: Nat, b: Nat): Nat.Le(a, add(a, b)) { omega; }
+claim Order.nat_le_add_left(a: Nat, b: Nat): Nat.Le(b, add(a, b)) { omega; }
+claim Order.nat_lt_succ_self(a: Nat): Nat.Lt(a, Nat.succ(a)) { omega; }
+claim Order.nat_le_of_lt(a: Nat, b: Nat, h: Nat.Lt(a, b)): Nat.Le(a, b) { omega; }
+claim Order.nat_lt_of_succ_le(a: Nat, b: Nat, h: Nat.Le(Nat.succ(a), b)): Nat.Lt(a, b) { omega; }
+claim Order.nat_succ_le_of_lt(a: Nat, b: Nat, h: Nat.Lt(a, b)): Nat.Le(Nat.succ(a), b) { omega; }
+claim Order.nat_add_le_add_left(a: Nat, b: Nat, c: Nat, h: Nat.Le(a, b)): Nat.Le(add(c, a), add(c, b)) { omega; }
+claim Order.nat_add_le_add_right(a: Nat, b: Nat, c: Nat, h: Nat.Le(a, b)): Nat.Le(add(a, c), add(b, c)) { omega; }
+claim Order.nat_add_lt_add_left(a: Nat, b: Nat, c: Nat, h: Nat.Lt(a, b)): Nat.Lt(add(c, a), add(c, b)) { omega; }
+claim Order.nat_add_lt_add_right(a: Nat, b: Nat, c: Nat, h: Nat.Lt(a, b)): Nat.Lt(add(a, c), add(b, c)) { omega; }
+claim Order.nat_le_of_add_le_add_left(a: Nat, b: Nat, c: Nat, h: Nat.Le(add(c, a), add(c, b))): Nat.Le(a, b) { omega; }
+claim Order.nat_le_of_add_le_add_right(a: Nat, b: Nat, c: Nat, h: Nat.Le(add(a, c), add(b, c))): Nat.Le(a, b) { omega; }
+claim Order.nat_lt_of_le_of_lt(a: Nat, b: Nat, c: Nat, h1: Nat.Le(a, b), h2: Nat.Lt(b, c)): Nat.Lt(a, c) { omega; }
+claim Order.nat_lt_of_lt_of_le(a: Nat, b: Nat, c: Nat, h1: Nat.Lt(a, b), h2: Nat.Le(b, c)): Nat.Lt(a, c) { omega; }
+claim Order.nat_add_le_add(a: Nat, b: Nat, c: Nat, d: Nat, h1: Nat.Le(a, b), h2: Nat.Le(c, d)): Nat.Le(add(a, c), add(b, d)) { omega; }
+claim Order.nat_add_lt_add(a: Nat, b: Nat, c: Nat, d: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(c, d)): Nat.Lt(add(a, c), add(b, d)) { omega; }
+claim Order.nat_lt_irrefl(a: Nat, h: Nat.Lt(a, a)): False { omega; }
+claim Order.nat_lt_asymm(a: Nat, b: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, a)): False { omega; }
+claim Order.nat_le_add_const_1(a: Nat): Nat.Le(a, add(a, 1)) { omega; }
+claim Order.nat_lt_add_const_1(a: Nat): Nat.Lt(a, add(a, 1)) { omega; }
+claim Order.nat_le_add_const_2(a: Nat): Nat.Le(a, add(a, 2)) { omega; }
+claim Order.nat_lt_add_const_2(a: Nat): Nat.Lt(a, add(a, 2)) { omega; }
+claim Order.nat_le_add_const_3(a: Nat): Nat.Le(a, add(a, 3)) { omega; }
+claim Order.nat_lt_add_const_3(a: Nat): Nat.Lt(a, add(a, 3)) { omega; }
+claim Order.nat_le_add_const_4(a: Nat): Nat.Le(a, add(a, 4)) { omega; }
+claim Order.nat_lt_add_const_4(a: Nat): Nat.Lt(a, add(a, 4)) { omega; }
+claim Order.nat_le_add_const_5(a: Nat): Nat.Le(a, add(a, 5)) { omega; }
+claim Order.nat_lt_add_const_5(a: Nat): Nat.Lt(a, add(a, 5)) { omega; }
+claim Order.nat_le_add_const_6(a: Nat): Nat.Le(a, add(a, 6)) { omega; }
+claim Order.nat_lt_add_const_6(a: Nat): Nat.Lt(a, add(a, 6)) { omega; }
+claim Order.nat_le_add_const_7(a: Nat): Nat.Le(a, add(a, 7)) { omega; }
+claim Order.nat_lt_add_const_7(a: Nat): Nat.Lt(a, add(a, 7)) { omega; }
+claim Order.nat_le_add_const_8(a: Nat): Nat.Le(a, add(a, 8)) { omega; }
+claim Order.nat_lt_add_const_8(a: Nat): Nat.Lt(a, add(a, 8)) { omega; }
+claim Order.nat_le_add_const_9(a: Nat): Nat.Le(a, add(a, 9)) { omega; }
+claim Order.nat_lt_add_const_9(a: Nat): Nat.Lt(a, add(a, 9)) { omega; }
+claim Order.nat_le_add_const_10(a: Nat): Nat.Le(a, add(a, 10)) { omega; }
+claim Order.nat_lt_add_const_10(a: Nat): Nat.Lt(a, add(a, 10)) { omega; }
+claim Order.nat_le_add_const_11(a: Nat): Nat.Le(a, add(a, 11)) { omega; }
+claim Order.nat_lt_add_const_11(a: Nat): Nat.Lt(a, add(a, 11)) { omega; }
+claim Order.nat_le_add_const_12(a: Nat): Nat.Le(a, add(a, 12)) { omega; }
+claim Order.nat_lt_add_const_12(a: Nat): Nat.Lt(a, add(a, 12)) { omega; }
+claim Order.nat_le_add_const_13(a: Nat): Nat.Le(a, add(a, 13)) { omega; }
+claim Order.nat_lt_add_const_13(a: Nat): Nat.Lt(a, add(a, 13)) { omega; }
+claim Order.nat_le_add_const_14(a: Nat): Nat.Le(a, add(a, 14)) { omega; }
+claim Order.nat_lt_add_const_14(a: Nat): Nat.Lt(a, add(a, 14)) { omega; }
+claim Order.nat_le_add_const_15(a: Nat): Nat.Le(a, add(a, 15)) { omega; }
+claim Order.nat_lt_add_const_15(a: Nat): Nat.Lt(a, add(a, 15)) { omega; }
+claim Order.nat_le_add_const_16(a: Nat): Nat.Le(a, add(a, 16)) { omega; }
+claim Order.nat_lt_add_const_16(a: Nat): Nat.Lt(a, add(a, 16)) { omega; }
+claim Order.nat_le_add_const_17(a: Nat): Nat.Le(a, add(a, 17)) { omega; }
+claim Order.nat_lt_add_const_17(a: Nat): Nat.Lt(a, add(a, 17)) { omega; }
+claim Order.nat_le_add_const_18(a: Nat): Nat.Le(a, add(a, 18)) { omega; }
+claim Order.nat_lt_add_const_18(a: Nat): Nat.Lt(a, add(a, 18)) { omega; }
+claim Order.nat_le_add_const_19(a: Nat): Nat.Le(a, add(a, 19)) { omega; }
+claim Order.nat_lt_add_const_19(a: Nat): Nat.Lt(a, add(a, 19)) { omega; }
+claim Order.nat_le_add_const_20(a: Nat): Nat.Le(a, add(a, 20)) { omega; }
+claim Order.nat_lt_add_const_20(a: Nat): Nat.Lt(a, add(a, 20)) { omega; }
+claim Order.nat_le_add_const_21(a: Nat): Nat.Le(a, add(a, 21)) { omega; }
+claim Order.nat_lt_add_const_21(a: Nat): Nat.Lt(a, add(a, 21)) { omega; }
+claim Order.nat_le_add_const_22(a: Nat): Nat.Le(a, add(a, 22)) { omega; }
+claim Order.nat_lt_add_const_22(a: Nat): Nat.Lt(a, add(a, 22)) { omega; }
+claim Order.nat_le_add_const_23(a: Nat): Nat.Le(a, add(a, 23)) { omega; }
+claim Order.nat_lt_add_const_23(a: Nat): Nat.Lt(a, add(a, 23)) { omega; }
+claim Order.nat_le_add_const_24(a: Nat): Nat.Le(a, add(a, 24)) { omega; }
+claim Order.nat_lt_add_const_24(a: Nat): Nat.Lt(a, add(a, 24)) { omega; }
+claim Order.nat_le_add_const_25(a: Nat): Nat.Le(a, add(a, 25)) { omega; }
+claim Order.nat_lt_add_const_25(a: Nat): Nat.Lt(a, add(a, 25)) { omega; }
+claim Order.nat_le_add_const_26(a: Nat): Nat.Le(a, add(a, 26)) { omega; }
+claim Order.nat_lt_add_const_26(a: Nat): Nat.Lt(a, add(a, 26)) { omega; }
+claim Order.nat_le_add_const_27(a: Nat): Nat.Le(a, add(a, 27)) { omega; }
+claim Order.nat_lt_add_const_27(a: Nat): Nat.Lt(a, add(a, 27)) { omega; }
+claim Order.nat_le_add_const_28(a: Nat): Nat.Le(a, add(a, 28)) { omega; }
+claim Order.nat_lt_add_const_28(a: Nat): Nat.Lt(a, add(a, 28)) { omega; }
+claim Order.nat_le_add_const_29(a: Nat): Nat.Le(a, add(a, 29)) { omega; }
+claim Order.nat_lt_add_const_29(a: Nat): Nat.Lt(a, add(a, 29)) { omega; }
+claim Order.nat_le_add_const_30(a: Nat): Nat.Le(a, add(a, 30)) { omega; }
+claim Order.nat_lt_add_const_30(a: Nat): Nat.Lt(a, add(a, 30)) { omega; }
+claim Order.nat_le_add_const_31(a: Nat): Nat.Le(a, add(a, 31)) { omega; }
+claim Order.nat_lt_add_const_31(a: Nat): Nat.Lt(a, add(a, 31)) { omega; }
+claim Order.nat_le_add_const_32(a: Nat): Nat.Le(a, add(a, 32)) { omega; }
+claim Order.nat_lt_add_const_32(a: Nat): Nat.Lt(a, add(a, 32)) { omega; }
+claim Order.nat_le_add_const_33(a: Nat): Nat.Le(a, add(a, 33)) { omega; }
+claim Order.nat_lt_add_const_33(a: Nat): Nat.Lt(a, add(a, 33)) { omega; }
+claim Order.nat_le_add_const_34(a: Nat): Nat.Le(a, add(a, 34)) { omega; }
+claim Order.nat_lt_add_const_34(a: Nat): Nat.Lt(a, add(a, 34)) { omega; }
+claim Order.nat_le_add_const_35(a: Nat): Nat.Le(a, add(a, 35)) { omega; }
+claim Order.nat_lt_add_const_35(a: Nat): Nat.Lt(a, add(a, 35)) { omega; }
+claim Order.nat_le_add_const_36(a: Nat): Nat.Le(a, add(a, 36)) { omega; }
+claim Order.nat_lt_add_const_36(a: Nat): Nat.Lt(a, add(a, 36)) { omega; }
+claim Order.nat_le_add_const_37(a: Nat): Nat.Le(a, add(a, 37)) { omega; }
+claim Order.nat_lt_add_const_37(a: Nat): Nat.Lt(a, add(a, 37)) { omega; }
+claim Order.nat_le_add_const_38(a: Nat): Nat.Le(a, add(a, 38)) { omega; }
+claim Order.nat_lt_add_const_38(a: Nat): Nat.Lt(a, add(a, 38)) { omega; }
+claim Order.nat_le_add_const_39(a: Nat): Nat.Le(a, add(a, 39)) { omega; }
+claim Order.nat_lt_add_const_39(a: Nat): Nat.Lt(a, add(a, 39)) { omega; }
+claim Order.nat_le_add_const_40(a: Nat): Nat.Le(a, add(a, 40)) { omega; }
+claim Order.nat_lt_add_const_40(a: Nat): Nat.Lt(a, add(a, 40)) { omega; }
+claim Order.nat_le_add_const_41(a: Nat): Nat.Le(a, add(a, 41)) { omega; }
+claim Order.nat_lt_add_const_41(a: Nat): Nat.Lt(a, add(a, 41)) { omega; }
+claim Order.nat_le_add_const_42(a: Nat): Nat.Le(a, add(a, 42)) { omega; }
+claim Order.nat_lt_add_const_42(a: Nat): Nat.Lt(a, add(a, 42)) { omega; }
+claim Order.nat_le_add_const_43(a: Nat): Nat.Le(a, add(a, 43)) { omega; }
+claim Order.nat_lt_add_const_43(a: Nat): Nat.Lt(a, add(a, 43)) { omega; }
+claim Order.nat_le_add_const_44(a: Nat): Nat.Le(a, add(a, 44)) { omega; }
+claim Order.nat_lt_add_const_44(a: Nat): Nat.Lt(a, add(a, 44)) { omega; }
+claim Order.nat_le_add_const_45(a: Nat): Nat.Le(a, add(a, 45)) { omega; }
+claim Order.nat_lt_add_const_45(a: Nat): Nat.Lt(a, add(a, 45)) { omega; }
+claim Order.nat_le_add_const_46(a: Nat): Nat.Le(a, add(a, 46)) { omega; }
+claim Order.nat_lt_add_const_46(a: Nat): Nat.Lt(a, add(a, 46)) { omega; }
+claim Order.nat_le_add_const_47(a: Nat): Nat.Le(a, add(a, 47)) { omega; }
+claim Order.nat_lt_add_const_47(a: Nat): Nat.Lt(a, add(a, 47)) { omega; }
+claim Order.nat_le_add_const_48(a: Nat): Nat.Le(a, add(a, 48)) { omega; }
+claim Order.nat_lt_add_const_48(a: Nat): Nat.Lt(a, add(a, 48)) { omega; }
+claim Order.nat_le_add_const_49(a: Nat): Nat.Le(a, add(a, 49)) { omega; }
+claim Order.nat_lt_add_const_49(a: Nat): Nat.Lt(a, add(a, 49)) { omega; }
+claim Order.nat_le_add_const_50(a: Nat): Nat.Le(a, add(a, 50)) { omega; }
+claim Order.nat_lt_add_const_50(a: Nat): Nat.Lt(a, add(a, 50)) { omega; }
+
+// Section: Extended Int ring and order identities
+claim Int.add_left_comm(a: Int, b: Int, c: Int): Int.add(a, Int.add(b, c)) = Int.add(b, Int.add(a, c)) { ring; }
+claim Int.add_right_comm(a: Int, b: Int, c: Int): Int.add(Int.add(a, b), c) = Int.add(Int.add(a, c), b) { ring; }
+claim Int.mul_left_comm(a: Int, b: Int, c: Int): Int.mul(a, Int.mul(b, c)) = Int.mul(b, Int.mul(a, c)) { ring; }
+claim Int.sub_self_eq_zero(a: Int): Int.sub(a, a) = Int.zero { ring; }
+claim Int.sub_zero_eq(a: Int): Int.sub(a, Int.zero) = a { ring; }
+claim Int.zero_sub_eq(a: Int): Int.sub(Int.zero, a) = Int.neg(a) { ring; }
+claim Int.neg_neg_eq(a: Int): Int.neg(Int.neg(a)) = a { ring; }
+claim Int.neg_add_eq(a: Int, b: Int): Int.neg(Int.add(a, b)) = Int.add(Int.neg(a), Int.neg(b)) { ring; }
+claim Int.neg_sub_eq(a: Int, b: Int): Int.neg(Int.sub(a, b)) = Int.sub(b, a) { ring; }
+claim Int.sub_add_cancel_eq(a: Int, b: Int): Int.add(Int.sub(a, b), b) = a { ring; }
+claim Int.add_sub_cancel_eq(a: Int, b: Int): Int.sub(Int.add(a, b), b) = a { ring; }
+claim Int.mul_neg_left(a: Int, b: Int): Int.mul(Int.neg(a), b) = Int.neg(Int.mul(a, b)) { ring; }
+claim Int.mul_neg_right(a: Int, b: Int): Int.mul(a, Int.neg(b)) = Int.neg(Int.mul(a, b)) { ring; }
+claim Int.neg_mul_neg_eq(a: Int, b: Int): Int.mul(Int.neg(a), Int.neg(b)) = Int.mul(a, b) { ring; }
+claim Int.sub_sq(a: Int, b: Int): Int.mul(Int.sub(a, b), Int.sub(a, b)) = Int.add(Int.sub(Int.mul(a, a), Int.add(Int.mul(a, b), Int.mul(a, b))), Int.mul(b, b)) { ring; }
+claim Int.diff_cubes(a: Int, b: Int): Int.mul(Int.sub(a, b), Int.add(Int.add(Int.mul(a, a), Int.mul(a, b)), Int.mul(b, b))) = Int.sub(Int.mul(a, Int.mul(a, a)), Int.mul(b, Int.mul(b, b))) { ring; }
+claim Int.sum_cubes(a: Int, b: Int): Int.mul(Int.add(a, b), Int.add(Int.sub(Int.mul(a, a), Int.mul(a, b)), Int.mul(b, b))) = Int.add(Int.mul(a, Int.mul(a, a)), Int.mul(b, Int.mul(b, b))) { ring; }
+claim Int.sq_add_sub(a: Int, b: Int): Int.add(Int.mul(Int.add(a, b), Int.add(a, b)), Int.mul(Int.sub(a, b), Int.sub(a, b))) = Int.add(Int.add(Int.mul(a, a), Int.mul(a, a)), Int.add(Int.mul(b, b), Int.mul(b, b))) { ring; }
+claim Int.four_mul_sq_diff(a: Int, b: Int): Int.sub(Int.mul(Int.add(a, b), Int.add(a, b)), Int.mul(Int.sub(a, b), Int.sub(a, b))) = Int.add(Int.add(Int.mul(a, b), Int.mul(a, b)), Int.add(Int.mul(a, b), Int.mul(a, b))) { ring; }
+claim Int.ring_shift_sq_1(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(1)), Int.add(a, Int.ofNat(1))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(2), a), Int.ofNat(1)) { ring; }
+claim Int.omega_shift_le_1(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(1)), Int.add(b, Int.ofNat(1))) { omega; }
+claim Int.ring_shift_sq_2(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(2)), Int.add(a, Int.ofNat(2))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(4), a), Int.ofNat(4)) { ring; }
+claim Int.omega_shift_le_2(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(2)), Int.add(b, Int.ofNat(2))) { omega; }
+claim Int.ring_shift_sq_3(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(3)), Int.add(a, Int.ofNat(3))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(6), a), Int.ofNat(9)) { ring; }
+claim Int.omega_shift_le_3(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(3)), Int.add(b, Int.ofNat(3))) { omega; }
+claim Int.ring_shift_sq_4(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(4)), Int.add(a, Int.ofNat(4))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(8), a), Int.ofNat(16)) { ring; }
+claim Int.omega_shift_le_4(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(4)), Int.add(b, Int.ofNat(4))) { omega; }
+claim Int.ring_shift_sq_5(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(5)), Int.add(a, Int.ofNat(5))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(10), a), Int.ofNat(25)) { ring; }
+claim Int.omega_shift_le_5(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(5)), Int.add(b, Int.ofNat(5))) { omega; }
+claim Int.ring_shift_sq_6(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(6)), Int.add(a, Int.ofNat(6))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(12), a), Int.ofNat(36)) { ring; }
+claim Int.omega_shift_le_6(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(6)), Int.add(b, Int.ofNat(6))) { omega; }
+claim Int.ring_shift_sq_7(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(7)), Int.add(a, Int.ofNat(7))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(14), a), Int.ofNat(49)) { ring; }
+claim Int.omega_shift_le_7(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(7)), Int.add(b, Int.ofNat(7))) { omega; }
+claim Int.ring_shift_sq_8(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(8)), Int.add(a, Int.ofNat(8))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(16), a), Int.ofNat(64)) { ring; }
+claim Int.omega_shift_le_8(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(8)), Int.add(b, Int.ofNat(8))) { omega; }
+claim Int.ring_shift_sq_9(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(9)), Int.add(a, Int.ofNat(9))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(18), a), Int.ofNat(81)) { ring; }
+claim Int.omega_shift_le_9(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(9)), Int.add(b, Int.ofNat(9))) { omega; }
+claim Int.ring_shift_sq_10(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(10)), Int.add(a, Int.ofNat(10))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(20), a), Int.ofNat(100)) { ring; }
+claim Int.omega_shift_le_10(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(10)), Int.add(b, Int.ofNat(10))) { omega; }
+claim Int.ring_shift_sq_11(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(11)), Int.add(a, Int.ofNat(11))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(22), a), Int.ofNat(121)) { ring; }
+claim Int.omega_shift_le_11(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(11)), Int.add(b, Int.ofNat(11))) { omega; }
+claim Int.ring_shift_sq_12(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(12)), Int.add(a, Int.ofNat(12))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(24), a), Int.ofNat(144)) { ring; }
+claim Int.omega_shift_le_12(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(12)), Int.add(b, Int.ofNat(12))) { omega; }
+claim Int.ring_shift_sq_13(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(13)), Int.add(a, Int.ofNat(13))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(26), a), Int.ofNat(169)) { ring; }
+claim Int.omega_shift_le_13(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(13)), Int.add(b, Int.ofNat(13))) { omega; }
+claim Int.ring_shift_sq_14(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(14)), Int.add(a, Int.ofNat(14))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(28), a), Int.ofNat(196)) { ring; }
+claim Int.omega_shift_le_14(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(14)), Int.add(b, Int.ofNat(14))) { omega; }
+claim Int.ring_shift_sq_15(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(15)), Int.add(a, Int.ofNat(15))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(30), a), Int.ofNat(225)) { ring; }
+claim Int.omega_shift_le_15(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(15)), Int.add(b, Int.ofNat(15))) { omega; }
+claim Int.ring_shift_sq_16(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(16)), Int.add(a, Int.ofNat(16))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(32), a), Int.ofNat(256)) { ring; }
+claim Int.omega_shift_le_16(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(16)), Int.add(b, Int.ofNat(16))) { omega; }
+claim Int.ring_shift_sq_17(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(17)), Int.add(a, Int.ofNat(17))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(34), a), Int.ofNat(289)) { ring; }
+claim Int.omega_shift_le_17(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(17)), Int.add(b, Int.ofNat(17))) { omega; }
+claim Int.ring_shift_sq_18(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(18)), Int.add(a, Int.ofNat(18))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(36), a), Int.ofNat(324)) { ring; }
+claim Int.omega_shift_le_18(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(18)), Int.add(b, Int.ofNat(18))) { omega; }
+claim Int.ring_shift_sq_19(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(19)), Int.add(a, Int.ofNat(19))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(38), a), Int.ofNat(361)) { ring; }
+claim Int.omega_shift_le_19(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(19)), Int.add(b, Int.ofNat(19))) { omega; }
+claim Int.ring_shift_sq_20(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(20)), Int.add(a, Int.ofNat(20))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(40), a), Int.ofNat(400)) { ring; }
+claim Int.omega_shift_le_20(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(20)), Int.add(b, Int.ofNat(20))) { omega; }
+claim Int.ring_shift_sq_21(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(21)), Int.add(a, Int.ofNat(21))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(42), a), Int.ofNat(441)) { ring; }
+claim Int.omega_shift_le_21(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(21)), Int.add(b, Int.ofNat(21))) { omega; }
+claim Int.ring_shift_sq_22(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(22)), Int.add(a, Int.ofNat(22))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(44), a), Int.ofNat(484)) { ring; }
+claim Int.omega_shift_le_22(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(22)), Int.add(b, Int.ofNat(22))) { omega; }
+claim Int.ring_shift_sq_23(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(23)), Int.add(a, Int.ofNat(23))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(46), a), Int.ofNat(529)) { ring; }
+claim Int.omega_shift_le_23(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(23)), Int.add(b, Int.ofNat(23))) { omega; }
+claim Int.ring_shift_sq_24(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(24)), Int.add(a, Int.ofNat(24))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(48), a), Int.ofNat(576)) { ring; }
+claim Int.omega_shift_le_24(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(24)), Int.add(b, Int.ofNat(24))) { omega; }
+claim Int.ring_shift_sq_25(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(25)), Int.add(a, Int.ofNat(25))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(50), a), Int.ofNat(625)) { ring; }
+claim Int.omega_shift_le_25(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(25)), Int.add(b, Int.ofNat(25))) { omega; }
+claim Int.ring_shift_sq_26(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(26)), Int.add(a, Int.ofNat(26))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(52), a), Int.ofNat(676)) { ring; }
+claim Int.omega_shift_le_26(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(26)), Int.add(b, Int.ofNat(26))) { omega; }
+claim Int.ring_shift_sq_27(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(27)), Int.add(a, Int.ofNat(27))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(54), a), Int.ofNat(729)) { ring; }
+claim Int.omega_shift_le_27(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(27)), Int.add(b, Int.ofNat(27))) { omega; }
+claim Int.ring_shift_sq_28(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(28)), Int.add(a, Int.ofNat(28))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(56), a), Int.ofNat(784)) { ring; }
+claim Int.omega_shift_le_28(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(28)), Int.add(b, Int.ofNat(28))) { omega; }
+claim Int.ring_shift_sq_29(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(29)), Int.add(a, Int.ofNat(29))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(58), a), Int.ofNat(841)) { ring; }
+claim Int.omega_shift_le_29(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(29)), Int.add(b, Int.ofNat(29))) { omega; }
+claim Int.ring_shift_sq_30(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(30)), Int.add(a, Int.ofNat(30))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(60), a), Int.ofNat(900)) { ring; }
+claim Int.omega_shift_le_30(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(30)), Int.add(b, Int.ofNat(30))) { omega; }
+claim Int.ring_shift_sq_31(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(31)), Int.add(a, Int.ofNat(31))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(62), a), Int.ofNat(961)) { ring; }
+claim Int.omega_shift_le_31(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(31)), Int.add(b, Int.ofNat(31))) { omega; }
+claim Int.ring_shift_sq_32(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(32)), Int.add(a, Int.ofNat(32))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(64), a), Int.ofNat(1024)) { ring; }
+claim Int.omega_shift_le_32(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(32)), Int.add(b, Int.ofNat(32))) { omega; }
+claim Int.ring_shift_sq_33(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(33)), Int.add(a, Int.ofNat(33))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(66), a), Int.ofNat(1089)) { ring; }
+claim Int.omega_shift_le_33(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(33)), Int.add(b, Int.ofNat(33))) { omega; }
+claim Int.ring_shift_sq_34(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(34)), Int.add(a, Int.ofNat(34))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(68), a), Int.ofNat(1156)) { ring; }
+claim Int.omega_shift_le_34(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(34)), Int.add(b, Int.ofNat(34))) { omega; }
+claim Int.ring_shift_sq_35(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(35)), Int.add(a, Int.ofNat(35))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(70), a), Int.ofNat(1225)) { ring; }
+claim Int.omega_shift_le_35(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(35)), Int.add(b, Int.ofNat(35))) { omega; }
+claim Int.ring_shift_sq_36(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(36)), Int.add(a, Int.ofNat(36))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(72), a), Int.ofNat(1296)) { ring; }
+claim Int.omega_shift_le_36(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(36)), Int.add(b, Int.ofNat(36))) { omega; }
+claim Int.ring_shift_sq_37(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(37)), Int.add(a, Int.ofNat(37))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(74), a), Int.ofNat(1369)) { ring; }
+claim Int.omega_shift_le_37(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(37)), Int.add(b, Int.ofNat(37))) { omega; }
+claim Int.ring_shift_sq_38(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(38)), Int.add(a, Int.ofNat(38))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(76), a), Int.ofNat(1444)) { ring; }
+claim Int.omega_shift_le_38(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(38)), Int.add(b, Int.ofNat(38))) { omega; }
+claim Int.ring_shift_sq_39(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(39)), Int.add(a, Int.ofNat(39))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(78), a), Int.ofNat(1521)) { ring; }
+claim Int.omega_shift_le_39(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(39)), Int.add(b, Int.ofNat(39))) { omega; }
+claim Int.ring_shift_sq_40(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(40)), Int.add(a, Int.ofNat(40))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(80), a), Int.ofNat(1600)) { ring; }
+claim Int.omega_shift_le_40(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(40)), Int.add(b, Int.ofNat(40))) { omega; }
+claim Int.ring_shift_sq_41(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(41)), Int.add(a, Int.ofNat(41))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(82), a), Int.ofNat(1681)) { ring; }
+claim Int.omega_shift_le_41(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(41)), Int.add(b, Int.ofNat(41))) { omega; }
+claim Int.ring_shift_sq_42(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(42)), Int.add(a, Int.ofNat(42))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(84), a), Int.ofNat(1764)) { ring; }
+claim Int.omega_shift_le_42(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(42)), Int.add(b, Int.ofNat(42))) { omega; }
+claim Int.ring_shift_sq_43(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(43)), Int.add(a, Int.ofNat(43))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(86), a), Int.ofNat(1849)) { ring; }
+claim Int.omega_shift_le_43(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(43)), Int.add(b, Int.ofNat(43))) { omega; }
+claim Int.ring_shift_sq_44(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(44)), Int.add(a, Int.ofNat(44))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(88), a), Int.ofNat(1936)) { ring; }
+claim Int.omega_shift_le_44(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(44)), Int.add(b, Int.ofNat(44))) { omega; }
+claim Int.ring_shift_sq_45(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(45)), Int.add(a, Int.ofNat(45))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(90), a), Int.ofNat(2025)) { ring; }
+claim Int.omega_shift_le_45(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(45)), Int.add(b, Int.ofNat(45))) { omega; }
+claim Int.ring_shift_sq_46(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(46)), Int.add(a, Int.ofNat(46))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(92), a), Int.ofNat(2116)) { ring; }
+claim Int.omega_shift_le_46(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(46)), Int.add(b, Int.ofNat(46))) { omega; }
+claim Int.ring_shift_sq_47(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(47)), Int.add(a, Int.ofNat(47))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(94), a), Int.ofNat(2209)) { ring; }
+claim Int.omega_shift_le_47(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(47)), Int.add(b, Int.ofNat(47))) { omega; }
+claim Int.ring_shift_sq_48(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(48)), Int.add(a, Int.ofNat(48))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(96), a), Int.ofNat(2304)) { ring; }
+claim Int.omega_shift_le_48(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(48)), Int.add(b, Int.ofNat(48))) { omega; }
+claim Int.ring_shift_sq_49(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(49)), Int.add(a, Int.ofNat(49))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(98), a), Int.ofNat(2401)) { ring; }
+claim Int.omega_shift_le_49(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(49)), Int.add(b, Int.ofNat(49))) { omega; }
+claim Int.ring_shift_sq_50(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(50)), Int.add(a, Int.ofNat(50))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(100), a), Int.ofNat(2500)) { ring; }
+claim Int.omega_shift_le_50(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(50)), Int.add(b, Int.ofNat(50))) { omega; }
+claim Int.ring_shift_sq_51(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(51)), Int.add(a, Int.ofNat(51))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(102), a), Int.ofNat(2601)) { ring; }
+claim Int.omega_shift_le_51(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(51)), Int.add(b, Int.ofNat(51))) { omega; }
+claim Int.ring_shift_sq_52(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(52)), Int.add(a, Int.ofNat(52))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(104), a), Int.ofNat(2704)) { ring; }
+claim Int.omega_shift_le_52(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(52)), Int.add(b, Int.ofNat(52))) { omega; }
+claim Int.ring_shift_sq_53(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(53)), Int.add(a, Int.ofNat(53))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(106), a), Int.ofNat(2809)) { ring; }
+claim Int.omega_shift_le_53(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(53)), Int.add(b, Int.ofNat(53))) { omega; }
+claim Int.ring_shift_sq_54(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(54)), Int.add(a, Int.ofNat(54))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(108), a), Int.ofNat(2916)) { ring; }
+claim Int.omega_shift_le_54(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(54)), Int.add(b, Int.ofNat(54))) { omega; }
+claim Int.ring_shift_sq_55(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(55)), Int.add(a, Int.ofNat(55))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(110), a), Int.ofNat(3025)) { ring; }
+claim Int.omega_shift_le_55(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(55)), Int.add(b, Int.ofNat(55))) { omega; }
+claim Int.ring_shift_sq_56(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(56)), Int.add(a, Int.ofNat(56))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(112), a), Int.ofNat(3136)) { ring; }
+claim Int.omega_shift_le_56(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(56)), Int.add(b, Int.ofNat(56))) { omega; }
+claim Int.ring_shift_sq_57(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(57)), Int.add(a, Int.ofNat(57))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(114), a), Int.ofNat(3249)) { ring; }
+claim Int.omega_shift_le_57(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(57)), Int.add(b, Int.ofNat(57))) { omega; }
+claim Int.ring_shift_sq_58(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(58)), Int.add(a, Int.ofNat(58))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(116), a), Int.ofNat(3364)) { ring; }
+claim Int.omega_shift_le_58(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(58)), Int.add(b, Int.ofNat(58))) { omega; }
+claim Int.ring_shift_sq_59(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(59)), Int.add(a, Int.ofNat(59))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(118), a), Int.ofNat(3481)) { ring; }
+claim Int.omega_shift_le_59(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(59)), Int.add(b, Int.ofNat(59))) { omega; }
+claim Int.ring_shift_sq_60(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(60)), Int.add(a, Int.ofNat(60))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(120), a), Int.ofNat(3600)) { ring; }
+claim Int.omega_shift_le_60(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(60)), Int.add(b, Int.ofNat(60))) { omega; }
+claim Int.ring_shift_sq_61(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(61)), Int.add(a, Int.ofNat(61))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(122), a), Int.ofNat(3721)) { ring; }
+claim Int.omega_shift_le_61(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(61)), Int.add(b, Int.ofNat(61))) { omega; }
+claim Int.ring_shift_sq_62(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(62)), Int.add(a, Int.ofNat(62))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(124), a), Int.ofNat(3844)) { ring; }
+claim Int.omega_shift_le_62(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(62)), Int.add(b, Int.ofNat(62))) { omega; }
+claim Int.ring_shift_sq_63(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(63)), Int.add(a, Int.ofNat(63))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(126), a), Int.ofNat(3969)) { ring; }
+claim Int.omega_shift_le_63(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(63)), Int.add(b, Int.ofNat(63))) { omega; }
+claim Int.ring_shift_sq_64(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(64)), Int.add(a, Int.ofNat(64))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(128), a), Int.ofNat(4096)) { ring; }
+claim Int.omega_shift_le_64(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(64)), Int.add(b, Int.ofNat(64))) { omega; }
+claim Int.ring_shift_sq_65(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(65)), Int.add(a, Int.ofNat(65))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(130), a), Int.ofNat(4225)) { ring; }
+claim Int.omega_shift_le_65(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(65)), Int.add(b, Int.ofNat(65))) { omega; }
+claim Int.ring_shift_sq_66(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(66)), Int.add(a, Int.ofNat(66))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(132), a), Int.ofNat(4356)) { ring; }
+claim Int.omega_shift_le_66(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(66)), Int.add(b, Int.ofNat(66))) { omega; }
+claim Int.ring_shift_sq_67(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(67)), Int.add(a, Int.ofNat(67))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(134), a), Int.ofNat(4489)) { ring; }
+claim Int.omega_shift_le_67(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(67)), Int.add(b, Int.ofNat(67))) { omega; }
+claim Int.ring_shift_sq_68(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(68)), Int.add(a, Int.ofNat(68))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(136), a), Int.ofNat(4624)) { ring; }
+claim Int.omega_shift_le_68(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(68)), Int.add(b, Int.ofNat(68))) { omega; }
+claim Int.ring_shift_sq_69(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(69)), Int.add(a, Int.ofNat(69))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(138), a), Int.ofNat(4761)) { ring; }
+claim Int.omega_shift_le_69(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(69)), Int.add(b, Int.ofNat(69))) { omega; }
+claim Int.ring_shift_sq_70(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(70)), Int.add(a, Int.ofNat(70))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(140), a), Int.ofNat(4900)) { ring; }
+claim Int.omega_shift_le_70(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(70)), Int.add(b, Int.ofNat(70))) { omega; }
+claim Int.ring_shift_sq_71(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(71)), Int.add(a, Int.ofNat(71))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(142), a), Int.ofNat(5041)) { ring; }
+claim Int.omega_shift_le_71(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(71)), Int.add(b, Int.ofNat(71))) { omega; }
+claim Int.ring_shift_sq_72(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(72)), Int.add(a, Int.ofNat(72))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(144), a), Int.ofNat(5184)) { ring; }
+claim Int.omega_shift_le_72(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(72)), Int.add(b, Int.ofNat(72))) { omega; }
+claim Int.ring_shift_sq_73(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(73)), Int.add(a, Int.ofNat(73))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(146), a), Int.ofNat(5329)) { ring; }
+claim Int.omega_shift_le_73(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(73)), Int.add(b, Int.ofNat(73))) { omega; }
+claim Int.ring_shift_sq_74(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(74)), Int.add(a, Int.ofNat(74))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(148), a), Int.ofNat(5476)) { ring; }
+claim Int.omega_shift_le_74(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(74)), Int.add(b, Int.ofNat(74))) { omega; }
+claim Int.ring_shift_sq_75(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(75)), Int.add(a, Int.ofNat(75))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(150), a), Int.ofNat(5625)) { ring; }
+claim Int.omega_shift_le_75(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(75)), Int.add(b, Int.ofNat(75))) { omega; }
+claim Int.ring_shift_sq_76(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(76)), Int.add(a, Int.ofNat(76))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(152), a), Int.ofNat(5776)) { ring; }
+claim Int.omega_shift_le_76(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(76)), Int.add(b, Int.ofNat(76))) { omega; }
+claim Int.ring_shift_sq_77(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(77)), Int.add(a, Int.ofNat(77))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(154), a), Int.ofNat(5929)) { ring; }
+claim Int.omega_shift_le_77(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(77)), Int.add(b, Int.ofNat(77))) { omega; }
+claim Int.ring_shift_sq_78(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(78)), Int.add(a, Int.ofNat(78))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(156), a), Int.ofNat(6084)) { ring; }
+claim Int.omega_shift_le_78(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(78)), Int.add(b, Int.ofNat(78))) { omega; }
+claim Int.ring_shift_sq_79(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(79)), Int.add(a, Int.ofNat(79))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(158), a), Int.ofNat(6241)) { ring; }
+claim Int.omega_shift_le_79(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(79)), Int.add(b, Int.ofNat(79))) { omega; }
+claim Int.ring_shift_sq_80(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(80)), Int.add(a, Int.ofNat(80))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(160), a), Int.ofNat(6400)) { ring; }
+claim Int.omega_shift_le_80(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(80)), Int.add(b, Int.ofNat(80))) { omega; }
+claim Int.ring_shift_sq_81(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(81)), Int.add(a, Int.ofNat(81))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(162), a), Int.ofNat(6561)) { ring; }
+claim Int.omega_shift_le_81(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(81)), Int.add(b, Int.ofNat(81))) { omega; }
+claim Int.ring_shift_sq_82(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(82)), Int.add(a, Int.ofNat(82))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(164), a), Int.ofNat(6724)) { ring; }
+claim Int.omega_shift_le_82(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(82)), Int.add(b, Int.ofNat(82))) { omega; }
+claim Int.ring_shift_sq_83(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(83)), Int.add(a, Int.ofNat(83))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(166), a), Int.ofNat(6889)) { ring; }
+claim Int.omega_shift_le_83(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(83)), Int.add(b, Int.ofNat(83))) { omega; }
+claim Int.ring_shift_sq_84(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(84)), Int.add(a, Int.ofNat(84))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(168), a), Int.ofNat(7056)) { ring; }
+claim Int.omega_shift_le_84(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(84)), Int.add(b, Int.ofNat(84))) { omega; }
+claim Int.ring_shift_sq_85(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(85)), Int.add(a, Int.ofNat(85))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(170), a), Int.ofNat(7225)) { ring; }
+claim Int.omega_shift_le_85(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(85)), Int.add(b, Int.ofNat(85))) { omega; }
+claim Int.ring_shift_sq_86(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(86)), Int.add(a, Int.ofNat(86))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(172), a), Int.ofNat(7396)) { ring; }
+claim Int.omega_shift_le_86(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(86)), Int.add(b, Int.ofNat(86))) { omega; }
+claim Int.ring_shift_sq_87(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(87)), Int.add(a, Int.ofNat(87))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(174), a), Int.ofNat(7569)) { ring; }
+claim Int.omega_shift_le_87(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(87)), Int.add(b, Int.ofNat(87))) { omega; }
+claim Int.ring_shift_sq_88(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(88)), Int.add(a, Int.ofNat(88))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(176), a), Int.ofNat(7744)) { ring; }
+claim Int.omega_shift_le_88(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(88)), Int.add(b, Int.ofNat(88))) { omega; }
+claim Int.ring_shift_sq_89(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(89)), Int.add(a, Int.ofNat(89))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(178), a), Int.ofNat(7921)) { ring; }
+claim Int.omega_shift_le_89(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(89)), Int.add(b, Int.ofNat(89))) { omega; }
+claim Int.ring_shift_sq_90(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(90)), Int.add(a, Int.ofNat(90))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(180), a), Int.ofNat(8100)) { ring; }
+claim Int.omega_shift_le_90(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(90)), Int.add(b, Int.ofNat(90))) { omega; }
+claim Int.ring_shift_sq_91(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(91)), Int.add(a, Int.ofNat(91))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(182), a), Int.ofNat(8281)) { ring; }
+claim Int.omega_shift_le_91(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(91)), Int.add(b, Int.ofNat(91))) { omega; }
+claim Int.ring_shift_sq_92(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(92)), Int.add(a, Int.ofNat(92))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(184), a), Int.ofNat(8464)) { ring; }
+claim Int.omega_shift_le_92(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(92)), Int.add(b, Int.ofNat(92))) { omega; }
+claim Int.ring_shift_sq_93(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(93)), Int.add(a, Int.ofNat(93))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(186), a), Int.ofNat(8649)) { ring; }
+claim Int.omega_shift_le_93(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(93)), Int.add(b, Int.ofNat(93))) { omega; }
+claim Int.ring_shift_sq_94(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(94)), Int.add(a, Int.ofNat(94))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(188), a), Int.ofNat(8836)) { ring; }
+claim Int.omega_shift_le_94(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(94)), Int.add(b, Int.ofNat(94))) { omega; }
+claim Int.ring_shift_sq_95(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(95)), Int.add(a, Int.ofNat(95))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(190), a), Int.ofNat(9025)) { ring; }
+claim Int.omega_shift_le_95(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(95)), Int.add(b, Int.ofNat(95))) { omega; }
+claim Int.ring_shift_sq_96(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(96)), Int.add(a, Int.ofNat(96))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(192), a), Int.ofNat(9216)) { ring; }
+claim Int.omega_shift_le_96(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(96)), Int.add(b, Int.ofNat(96))) { omega; }
+claim Int.ring_shift_sq_97(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(97)), Int.add(a, Int.ofNat(97))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(194), a), Int.ofNat(9409)) { ring; }
+claim Int.omega_shift_le_97(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(97)), Int.add(b, Int.ofNat(97))) { omega; }
+claim Int.ring_shift_sq_98(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(98)), Int.add(a, Int.ofNat(98))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(196), a), Int.ofNat(9604)) { ring; }
+claim Int.omega_shift_le_98(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(98)), Int.add(b, Int.ofNat(98))) { omega; }
+claim Int.ring_shift_sq_99(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(99)), Int.add(a, Int.ofNat(99))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(198), a), Int.ofNat(9801)) { ring; }
+claim Int.omega_shift_le_99(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(99)), Int.add(b, Int.ofNat(99))) { omega; }
+claim Int.ring_shift_sq_100(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(100)), Int.add(a, Int.ofNat(100))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(200), a), Int.ofNat(10000)) { ring; }
+claim Int.omega_shift_le_100(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(100)), Int.add(b, Int.ofNat(100))) { omega; }
+claim Int.ring_shift_sq_101(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(101)), Int.add(a, Int.ofNat(101))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(202), a), Int.ofNat(10201)) { ring; }
+claim Int.omega_shift_le_101(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(101)), Int.add(b, Int.ofNat(101))) { omega; }
+claim Int.ring_shift_sq_102(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(102)), Int.add(a, Int.ofNat(102))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(204), a), Int.ofNat(10404)) { ring; }
+claim Int.omega_shift_le_102(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(102)), Int.add(b, Int.ofNat(102))) { omega; }
+claim Int.ring_shift_sq_103(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(103)), Int.add(a, Int.ofNat(103))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(206), a), Int.ofNat(10609)) { ring; }
+claim Int.omega_shift_le_103(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(103)), Int.add(b, Int.ofNat(103))) { omega; }
+claim Int.ring_shift_sq_104(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(104)), Int.add(a, Int.ofNat(104))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(208), a), Int.ofNat(10816)) { ring; }
+claim Int.omega_shift_le_104(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(104)), Int.add(b, Int.ofNat(104))) { omega; }
+claim Int.ring_shift_sq_105(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(105)), Int.add(a, Int.ofNat(105))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(210), a), Int.ofNat(11025)) { ring; }
+claim Int.omega_shift_le_105(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(105)), Int.add(b, Int.ofNat(105))) { omega; }
+claim Int.ring_shift_sq_106(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(106)), Int.add(a, Int.ofNat(106))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(212), a), Int.ofNat(11236)) { ring; }
+claim Int.omega_shift_le_106(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(106)), Int.add(b, Int.ofNat(106))) { omega; }
+claim Int.ring_shift_sq_107(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(107)), Int.add(a, Int.ofNat(107))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(214), a), Int.ofNat(11449)) { ring; }
+claim Int.omega_shift_le_107(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(107)), Int.add(b, Int.ofNat(107))) { omega; }
+claim Int.ring_shift_sq_108(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(108)), Int.add(a, Int.ofNat(108))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(216), a), Int.ofNat(11664)) { ring; }
+claim Int.omega_shift_le_108(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(108)), Int.add(b, Int.ofNat(108))) { omega; }
+claim Int.ring_shift_sq_109(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(109)), Int.add(a, Int.ofNat(109))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(218), a), Int.ofNat(11881)) { ring; }
+claim Int.omega_shift_le_109(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(109)), Int.add(b, Int.ofNat(109))) { omega; }
+claim Int.ring_shift_sq_110(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(110)), Int.add(a, Int.ofNat(110))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(220), a), Int.ofNat(12100)) { ring; }
+claim Int.omega_shift_le_110(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(110)), Int.add(b, Int.ofNat(110))) { omega; }
+claim Int.ring_shift_sq_111(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(111)), Int.add(a, Int.ofNat(111))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(222), a), Int.ofNat(12321)) { ring; }
+claim Int.omega_shift_le_111(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(111)), Int.add(b, Int.ofNat(111))) { omega; }
+claim Int.ring_shift_sq_112(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(112)), Int.add(a, Int.ofNat(112))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(224), a), Int.ofNat(12544)) { ring; }
+claim Int.omega_shift_le_112(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(112)), Int.add(b, Int.ofNat(112))) { omega; }
+claim Int.ring_shift_sq_113(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(113)), Int.add(a, Int.ofNat(113))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(226), a), Int.ofNat(12769)) { ring; }
+claim Int.omega_shift_le_113(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(113)), Int.add(b, Int.ofNat(113))) { omega; }
+claim Int.ring_shift_sq_114(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(114)), Int.add(a, Int.ofNat(114))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(228), a), Int.ofNat(12996)) { ring; }
+claim Int.omega_shift_le_114(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(114)), Int.add(b, Int.ofNat(114))) { omega; }
+claim Int.ring_shift_sq_115(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(115)), Int.add(a, Int.ofNat(115))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(230), a), Int.ofNat(13225)) { ring; }
+claim Int.omega_shift_le_115(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(115)), Int.add(b, Int.ofNat(115))) { omega; }
+claim Int.ring_shift_sq_116(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(116)), Int.add(a, Int.ofNat(116))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(232), a), Int.ofNat(13456)) { ring; }
+claim Int.omega_shift_le_116(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(116)), Int.add(b, Int.ofNat(116))) { omega; }
+claim Int.ring_shift_sq_117(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(117)), Int.add(a, Int.ofNat(117))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(234), a), Int.ofNat(13689)) { ring; }
+claim Int.omega_shift_le_117(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(117)), Int.add(b, Int.ofNat(117))) { omega; }
+claim Int.ring_shift_sq_118(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(118)), Int.add(a, Int.ofNat(118))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(236), a), Int.ofNat(13924)) { ring; }
+claim Int.omega_shift_le_118(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(118)), Int.add(b, Int.ofNat(118))) { omega; }
+claim Int.ring_shift_sq_119(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(119)), Int.add(a, Int.ofNat(119))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(238), a), Int.ofNat(14161)) { ring; }
+claim Int.omega_shift_le_119(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(119)), Int.add(b, Int.ofNat(119))) { omega; }
+claim Int.ring_shift_sq_120(a: Int): Int.sub(Int.mul(Int.add(a, Int.ofNat(120)), Int.add(a, Int.ofNat(120))), Int.mul(a, a)) = Int.add(Int.mul(Int.ofNat(240), a), Int.ofNat(14400)) { ring; }
+claim Int.omega_shift_le_120(a: Int, b: Int, h: Int.Le(a, b)): Int.Le(Int.add(a, Int.ofNat(120)), Int.add(b, Int.ofNat(120))) { omega; }

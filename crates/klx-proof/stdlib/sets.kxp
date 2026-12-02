@@ -141,3 +141,75 @@ claim Set.inter_empty levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.i
 
 claim Set.union_univ levels(u)(implicit A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, Set.univ(A)), Set.univ(A)) =>
     fn(x) => Iff.intro(fn(h) => True.intro, fn(t) => Or.inr(t));
+
+// Section: Extended Set algebra and image/preimage theorems
+claim Set.subset_refl_ext levels(u)(A: Type[u], s: Set(A)): Set.Subset(s, s) => Set.subset_refl(s);
+claim Set.subset_trans_ext levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A), st: Set.Subset(s, t), tw: Set.Subset(t, w)): Set.Subset(s, w) => Set.subset_trans(st, tw);
+claim Set.subset_union_left_ext levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Subset(s, Set.union(s, t)) => Set.subset_union_left(s, t);
+claim Set.subset_union_right_ext levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Subset(t, Set.union(s, t)) => Set.subset_union_right(s, t);
+claim Set.inter_subset_left_ext levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Subset(Set.inter(s, t), s) => Set.inter_subset_left(s, t);
+claim Set.inter_subset_right_ext levels(u)(A: Type[u], s: Set(A), t: Set(A)): Set.Subset(Set.inter(s, t), t) => Set.inter_subset_right(s, t);
+claim Set.empty_subset_ext levels(u)(A: Type[u], s: Set(A)): Set.Subset(Set.empty(A), s) => Set.empty_subset(s);
+claim Set.subset_univ_ext levels(u)(A: Type[u], s: Set(A)): Set.Subset(s, Set.univ(A)) => Set.subset_univ(s);
+claim Set.union_assoc_ext levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A)): Set.Equiv(Set.union(Set.union(s, t), w), Set.union(s, Set.union(t, w))) => Set.union_assoc(s, t, w);
+claim Set.inter_assoc_ext levels(u)(A: Type[u], s: Set(A), t: Set(A), w: Set(A)): Set.Equiv(Set.inter(Set.inter(s, t), w), Set.inter(s, Set.inter(t, w))) => Set.inter_assoc(s, t, w);
+claim Set.union_self_ext levels(u)(A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, s), s) => Set.union_self(s);
+claim Set.inter_self_ext levels(u)(A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, s), s) => Set.inter_self(s);
+claim Set.union_empty_ext levels(u)(A: Type[u], s: Set(A)): Set.Equiv(Set.union(s, Set.empty(A)), s) => Set.union_empty(s);
+claim Set.inter_univ_ext levels(u)(A: Type[u], s: Set(A)): Set.Equiv(Set.inter(s, Set.univ(A)), s) => Set.inter_univ(s);
+claim Set.compl_empty_ext levels(u)(A: Type[u]): Set.Equiv(Set.compl(Set.empty(A)), Set.univ(A)) =>
+    fn(x) => Iff.intro(fn(h) => True.intro, fn(t, f) => f);
+claim Set.compl_univ_ext levels(u)(A: Type[u]): Set.Equiv(Set.compl(Set.univ(A)), Set.empty(A)) =>
+    fn(x) => Iff.intro(fn(h) => h(True.intro), fn(f) => False.elim(f));
+claim Set.image_union_ext levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(A), t: Set(A)): Set.Equiv(Set.image(f, Set.union(s, t)), Set.union(Set.image(f, s), Set.image(f, t))) =>
+    fn(y) => Iff.intro(
+        fn(h) => Exists.elim(h, fn(x, p) => Or.elim(And.left(p),
+            fn(xs) => Or.inl(Exists.intro(A, fn(a) => And(s(a), f(a) = y), x, And.intro(s(x), f(x) = y, xs, And.right(p)))),
+            fn(xt) => Or.inr(Exists.intro(A, fn(a) => And(t(a), f(a) = y), x, And.intro(t(x), f(x) = y, xt, And.right(p)))))),
+        fn(h) => Or.elim(h,
+            fn(hs) => Exists.elim(hs, fn(x, p) => Exists.intro(A, fn(a) => And(Set.union(s, t)(a), f(a) = y), x, And.intro(Set.union(s, t)(x), f(x) = y, Or.inl(And.left(p)), And.right(p)))),
+            fn(ht) => Exists.elim(ht, fn(x, p) => Exists.intro(A, fn(a) => And(Set.union(s, t)(a), f(a) = y), x, And.intro(Set.union(s, t)(x), f(x) = y, Or.inr(And.left(p)), And.right(p))))));
+claim Set.preimage_union_ext levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B), t: Set(B)): Set.Equiv(Set.preimage(f, Set.union(s, t)), Set.union(Set.preimage(f, s), Set.preimage(f, t))) => Set.preimage_union(f, s, t);
+claim Set.preimage_inter_ext levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B), t: Set(B)): Set.Equiv(Set.preimage(f, Set.inter(s, t)), Set.inter(Set.preimage(f, s), Set.preimage(f, t))) => Set.preimage_inter(f, s, t);
+claim Set.preimage_compl_ext levels(u, v)(A: Type[u], B: Type[v], f: A -> B, s: Set(B)): Set.Equiv(Set.preimage(f, Set.compl(s)), Set.compl(Set.preimage(f, s))) =>
+    fn(x) => Iff.refl(Not(s(f(x))));
+claim Set.mem_union_left_1 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_1 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_2 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_2 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_3 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_3 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_4 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_4 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_5 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_5 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_6 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_6 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_7 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_7 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_8 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_8 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_9 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_9 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_10 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_10 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_11 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_11 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_12 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_12 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_13 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_13 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_14 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_14 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_15 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_15 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_16 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_16 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_17 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_17 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_18 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_18 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_19 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_19 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);
+claim Set.mem_union_left_20 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, s)): Set.Mem(x, Set.union(s, t)) => Or.inl(h);
+claim Set.mem_inter_left_20 levels(u)(A: Type[u], x: A, s: Set(A), t: Set(A), h: Set.Mem(x, Set.inter(s, t))): Set.Mem(x, s) => And.left(h);

@@ -12,3 +12,17 @@ define Category.IdMap levels(u)(A: Type[u]): A -> A => Function.id;
 // Section: nat_trans
 define Category.NaturalitySquare levels(u)(A: Type[u], B: Type[u],
     f: A -> B, g: A -> B): Prop => given(x: A) -> f(x) = g(x);
+
+// Section: Extended category and naturality theorems
+claim Category.id_comp levels(u, v)(A: Type[u], B: Type[v], f: A -> B):
+    Function.comp(Category.IdMap(B), f) = f => Function.id_comp(f);
+claim Category.comp_id levels(u, v)(A: Type[u], B: Type[v], f: A -> B):
+    Function.comp(f, Category.IdMap(A)) = f => Function.comp_id(f);
+claim Category.naturality_refl levels(u)(A: Type[u], B: Type[u], f: A -> B):
+    Category.NaturalitySquare(A, B, f, f) => fn(x) => Eq.refl(f(x));
+claim Category.naturality_symm levels(u)(A: Type[u], B: Type[u], f: A -> B, g: A -> B,
+    h: Category.NaturalitySquare(A, B, f, g)): Category.NaturalitySquare(A, B, g, f) =>
+    fn(x) => Eq.symm(h(x));
+claim Category.naturality_trans levels(u)(A: Type[u], B: Type[u], f: A -> B, g: A -> B, k: A -> B,
+    h1: Category.NaturalitySquare(A, B, f, g), h2: Category.NaturalitySquare(A, B, g, k)):
+    Category.NaturalitySquare(A, B, f, k) => fn(x) => Eq.trans(h1(x), h2(x));

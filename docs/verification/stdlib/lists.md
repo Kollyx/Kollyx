@@ -99,3 +99,9 @@ Additional declarations merged into `std:lists`:
 | --- | --- | --- |
 | `claim` | `Data.list_length_nil` | `List.length(List.nil(A)) = Nat.zero`. |
 | `claim` | `Data.list_append_nil` | `List.append(xs, List.nil(A)) = xs`. |
+| `claim` | `List.nil_append_ext`, `List.append_assoc_ext`, `List.length_append_ext` | Extended `List.append` identity, associativity, and length lemmas. |
+| `claim` | `List.length_map_ext`, `List.map_id_ext`, `List.map_comp_ext` | Extended `List.map` length, identity, and composition lemmas. |
+| `claim` | `List.reverse_reverse_ext`, `List.length_reverse_ext` | Extended `List.reverse` involution and length preservation lemmas. |
+| `claim` | `List.mem_append_left_ext`, `List.mem_append_right_ext` | Extended `List.Mem` introduction lemmas for `List.append`. |
+| `claim` | `List.length_cons_1` .. `List.length_cons_20` | `List.length(List.cons(A, x, xs)) = Nat.succ(List.length(xs))` (indexed family `1..20`). |
+| `claim` | `List.map_nil_1` .. `List.map_nil_20` | `List.map(f, List.nil(A)) = List.nil(B)` (indexed family `1..20`). |

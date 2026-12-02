@@ -118,4 +118,4 @@ Additional declarations merged into `std:products`:
 | --- | --- | --- |
 | `claim` | `Data.prod_swap_involutive` | `Prod.swap(Prod.swap(p)) = p`. |
 | `claim` | `Data.sum_swap_involutive` | `Sum.swap(Sum.swap(s)) = s`. |
-| `define` | `NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. |
+| `define` | `NumberTheory.fib_step` | Single Fibonacci pair step `(a, b) -> (b, a + b)`. See [fibonacci.md](fibonacci.md). |

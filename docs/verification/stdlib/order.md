@@ -127,3 +127,11 @@ Additional declarations merged into `std:order`:
 | `define` | `Order.GaloisConnection` | Galois connection `leB(l(a), b) <-> leA(a, u(b))`. |
 | `claim` | `Order.nat_le_antisymm` | Antisymmetry of `Nat.Le` in `Order`. |
 | `claim` | `Order.nat_lt_trans` | Transitivity of `Nat.Lt`. |
+| `claim` | `Order.nat_le_add_right`, `Order.nat_le_add_left`, `Order.nat_lt_succ_self` | Basic `Nat` addition and successor order bounds via `omega`. |
+| `claim` | `Order.nat_le_of_lt`, `Order.nat_lt_of_succ_le`, `Order.nat_succ_le_of_lt` | Conversions between `Nat.Lt` and `Nat.Le` via `omega`. |
+| `claim` | `Order.nat_add_le_add_left`, `Order.nat_add_le_add_right`, `Order.nat_add_lt_add_left`, `Order.nat_add_lt_add_right`, `Order.nat_add_le_add`, `Order.nat_add_lt_add` | Addition monotonicity for `Nat.Le` and `Nat.Lt` via `omega`. |
+| `claim` | `Order.nat_le_of_add_le_add_left`, `Order.nat_le_of_add_le_add_right` | Addition cancellation for `Nat.Le` via `omega`. |
+| `claim` | `Order.nat_lt_of_le_of_lt`, `Order.nat_lt_of_lt_of_le`, `Order.nat_lt_irrefl`, `Order.nat_lt_asymm` | Mixed transitivity, irreflexivity, and asymmetry of `Nat.Lt` via `omega`. |
+| `claim` | `Order.nat_le_max_right`, `Order.nat_min_le_left` | `Nat.Le(b, Nat.max(a, b))` and `Nat.Le(Nat.min(a, b), a)`. |
+| `claim` | `Order.nat_le_add_const_1` .. `Order.nat_le_add_const_50` | `Nat.Le(a, add(a, k))` for `k = 1..50` via `omega`. |
+| `claim` | `Order.nat_lt_add_const_1` .. `Order.nat_lt_add_const_50` | `Nat.Lt(a, add(a, k))` for `k = 1..50` via `omega`. |

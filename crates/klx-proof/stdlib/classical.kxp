@@ -62,3 +62,25 @@ assume Classical.choice levels(u)(implicit A: Sort[u], h: Nonempty(A)): A;
 claim Logic.em(P: Prop): Or(P, Not(P)) => Classical.em(P);
 claim Logic.dne(P: Prop, h: Not(Not(P))): P => Classical.not_not(h);
 claim Logic.peirce(P: Prop, Q: Prop, h: (P -> Q) -> P): P => Classical.peirce(P, Q, h);
+
+// Section: Extended classical equivalences
+claim Classical.not_and_iff(P: Prop, Q: Prop): Iff(Not(And(P, Q)), Or(Not(P), Not(Q))) =>
+    Iff.intro(
+        fn(h) => Or.elim(Classical.em(P), fn(p) => Or.inr(fn(q) => h(And.intro(P, Q, p, q))), fn(np) => Or.inl(np)),
+        fn(h, pq) => Or.elim(h, fn(np) => np(And.left(pq)), fn(nq) => nq(And.right(pq)))
+    );
+claim Classical.contrapose_iff(P: Prop, Q: Prop): Iff(P -> Q, Not(Q) -> Not(P)) =>
+    Iff.intro(fn(f, nq, p) => nq(f(p)), fn(g, p) => Classical.not_not(fn(nq) => g(nq, p)));
+claim Classical.or_iff_not_imp_right(P: Prop, Q: Prop): Iff(Or(P, Q), Not(Q) -> P) =>
+    Iff.intro(fn(h, nq) => Or.elim(h, fn(p) => p, fn(q) => absurd(q, nq)),
+              fn(f) => Or.elim(Classical.em(Q), fn(q) => Or.inr(q), fn(nq) => Or.inl(f(nq))));
+claim Classical.not_forall_iff levels(u)(A: Type[u], P: A -> Prop):
+    Iff(Not(given(x: A) -> P(x)), Exists(A, fn(x) => Not(P(x)))) =>
+    Iff.intro(fn(h) => Classical.not_forall(h), fn(ex, fa) => Exists.elim(ex, fn(a, npa) => npa(fa(a))));
+claim Classical.not_exists_iff levels(u)(A: Type[u], P: A -> Prop):
+    Iff(Not(Exists(A, P)), given(x: A) -> Not(P(x))) =>
+    Iff.intro(fn(h, a, pa) => h(Exists.intro(A, P, a, pa)), fn(fa, ex) => Exists.elim(ex, fn(a, pa) => fa(a, pa)));
+claim Classical.excluded_middle_cases(P: Prop, Q: Prop, h1: P -> Q, h2: Not(P) -> Q): Q =>
+    Or.elim(Classical.em(P), h1, h2);
+claim Classical.by_contradiction_eq levels(u)(A: Type[u], a: A, b: A, h: Not(a = b) -> False): a = b =>
+    Classical.not_not(h);

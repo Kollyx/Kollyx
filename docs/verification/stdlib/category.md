@@ -20,6 +20,8 @@ import "std:category";
 | `data` | `Category.Quiver` | Directed multigraph / quiver structure on `V` with `Hom : V -> V -> Type`. |
 | `define` | `Category.IdMap` | Identity morphism `A -> A` as `Function.id`. |
 | `define` | `Category.NaturalitySquare` | Pointwise equality `given(x: A) -> f(x) = g(x)` for commuting squares. |
+| `claim` | `Category.id_comp`, `Category.comp_id` | Left and right identity laws for `Category.IdMap` under `Function.comp`. |
+| `claim` | `Category.naturality_refl`, `Category.naturality_symm`, `Category.naturality_trans` | Reflexivity, symmetry, and transitivity of `Category.NaturalitySquare`. |
 
 ## Examples
 

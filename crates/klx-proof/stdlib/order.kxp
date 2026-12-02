@@ -215,3 +215,7 @@ claim Order.nat_le_antisymm(a: Nat, b: Nat, h1: Nat.Le(a, b), h2: Nat.Le(b, a)):
     Nat.le_antisymm(h1, h2);
 claim Order.nat_lt_trans(a: Nat, b: Nat, c: Nat, h1: Nat.Lt(a, b), h2: Nat.Lt(b, c)): Nat.Lt(a, c) =>
     Nat.lt_trans(h1, h2);
+
+// Section: Extended Nat order lemmas
+claim Order.nat_le_max_right(a: Nat, b: Nat): Nat.Le(b, Nat.max(a, b)) => Nat.le_max_right(a, b);
+claim Order.nat_min_le_left(a: Nat, b: Nat): Nat.Le(Nat.min(a, b), a) => Nat.min_le_left(a, b);

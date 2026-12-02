@@ -135,7 +135,7 @@ claim nat_le_preorder: Preorder(Nat, Nat.Le) =>
 
 ## Extended declarations
 
-Additional declarations merged into `std:finsets`, `std:sets`:
+Additional declarations merged into [`std:finsets`](/docs/verification/stdlib/finsets.md) and `std:sets`:
 
 | Kind | Name | Description |
 | --- | --- | --- |
@@ -143,3 +143,8 @@ Additional declarations merged into `std:finsets`, `std:sets`:
 | `define` | `Set.FinCard` | Finite set cardinality via `List.length`. |
 | `claim` | `Set.fincard_empty` | Cardinality of `FinSet.empty(A)` is `Nat.zero`. |
 | `define` | `Combinatorics.FinIndex` | Bounded natural index `Fin(n)`. |
+| `claim` | `Set.subset_refl_ext`, `Set.subset_trans_ext`, `Set.subset_union_left_ext`, `Set.subset_union_right_ext`, `Set.inter_subset_left_ext`, `Set.inter_subset_right_ext`, `Set.empty_subset_ext`, `Set.subset_univ_ext` | Extended `Set.Subset` reflexivity, transitivity, and union/intersection/extremal bounds. |
+| `claim` | `Set.union_assoc_ext`, `Set.inter_assoc_ext`, `Set.union_self_ext`, `Set.inter_self_ext`, `Set.union_empty_ext`, `Set.inter_univ_ext`, `Set.compl_empty_ext`, `Set.compl_univ_ext` | Extended `Set.Equiv` associativity, idempotence, unit, and complement laws. |
+| `claim` | `Set.image_union_ext`, `Set.preimage_union_ext`, `Set.preimage_inter_ext`, `Set.preimage_compl_ext` | Extended image and preimage preservation laws up to `Set.Equiv`. |
+| `claim` | `Set.mem_union_left_1` .. `Set.mem_union_left_20` | Membership `Set.Mem(x, s) -> Set.Mem(x, Set.union(s, t))` (indexed family `1..20`). |
+| `claim` | `Set.mem_inter_left_1` .. `Set.mem_inter_left_20` | Membership `Set.Mem(x, Set.inter(s, t)) -> Set.Mem(x, s)` (indexed family `1..20`). |

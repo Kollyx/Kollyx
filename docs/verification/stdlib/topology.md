@@ -20,6 +20,9 @@ import "std:topology";
 | `data` | `Topology.Space` | Topological space structure (`isOpen`, `open_univ`, `open_inter`, `open_union`). |
 | `define` | `Topology.IsClosed` | Closed set predicate: complement `Set.compl(s)` is open. |
 | `define` | `Topology.Continuous` | Continuity predicate: preimages of open sets are open. |
+| `claim` | `Topology.continuous_id` | The identity map `Function.id` is continuous. |
+| `claim` | `Topology.continuous_comp` | Composition of continuous maps is continuous. |
+| `claim` | `Topology.open_univ_of_space`, `Topology.open_empty_of_space`, `Topology.open_inter_of_space` | Projections from `Topology.Space` for open universe, empty set, and binary intersection. |
 
 ## Examples
 

@@ -91,3 +91,10 @@ Additional declarations merged into `std:classical`:
 | `claim` | `Logic.em` | Law of excluded middle `Or(P, Not(P))` (uses `Classical.em`). |
 | `claim` | `Logic.dne` | Double negation elimination `Not(Not(P)) -> P` (uses `Classical.em`). |
 | `claim` | `Logic.peirce` | Peirce's law `((P -> Q) -> P) -> P` (uses `Classical.em`). |
+| `claim` | `Classical.not_and_iff` | De Morgan equivalence `Iff(Not(And(P, Q)), Or(Not(P), Not(Q)))` (uses `Classical.em`). |
+| `claim` | `Classical.contrapose_iff` | Classical contraposition `Iff(P -> Q, Not(Q) -> Not(P))` (uses `Classical.em`). |
+| `claim` | `Classical.or_iff_not_imp_right` | `Iff(Or(P, Q), Not(Q) -> P)` (uses `Classical.em`). |
+| `claim` | `Classical.not_forall_iff` | `Iff(Not(given(x: A) -> P(x)), Exists(A, fn(x) => Not(P(x))))` (uses `Classical.em`). |
+| `claim` | `Classical.not_exists_iff` | `Iff(Not(Exists(A, P)), given(x: A) -> Not(P(x)))`. |
+| `claim` | `Classical.excluded_middle_cases` | Case split on `P` and `Not(P)` to prove `Q` (uses `Classical.em`). |
+| `claim` | `Classical.by_contradiction_eq` | Proves `a = b` from `Not(a = b) -> False` (uses `Classical.em`). |

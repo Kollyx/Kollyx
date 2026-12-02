@@ -125,3 +125,17 @@ claim Bool.not_eq_true(b: Bool): Iff(Bool.not(b) = Bool.true, b = Bool.false) {
         }
     }
 }
+
+// Section: Extended Boolean algebra laws
+claim Bool.not_and_distrib(a: Bool, b: Bool): Bool.not(Bool.and(a, b)) = Bool.or(Bool.not(a), Bool.not(b)) { split a; split b; reflexive; reflexive; split b; reflexive; reflexive; }
+claim Bool.not_or_distrib(a: Bool, b: Bool): Bool.not(Bool.or(a, b)) = Bool.and(Bool.not(a), Bool.not(b)) { split a; split b; reflexive; reflexive; split b; reflexive; reflexive; }
+claim Bool.and_comm_ext(a: Bool, b: Bool): Bool.and(a, b) = Bool.and(b, a) { split a; split b; reflexive; reflexive; split b; reflexive; reflexive; }
+claim Bool.or_comm_ext(a: Bool, b: Bool): Bool.or(a, b) = Bool.or(b, a) { split a; split b; reflexive; reflexive; split b; reflexive; reflexive; }
+claim Bool.and_assoc_ext(a: Bool, b: Bool, c: Bool): Bool.and(Bool.and(a, b), c) = Bool.and(a, Bool.and(b, c)) { split a; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; }
+claim Bool.or_assoc_ext(a: Bool, b: Bool, c: Bool): Bool.or(Bool.or(a, b), c) = Bool.or(a, Bool.or(b, c)) { split a; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; }
+claim Bool.and_or_distrib(a: Bool, b: Bool, c: Bool): Bool.and(a, Bool.or(b, c)) = Bool.or(Bool.and(a, b), Bool.and(a, c)) { split a; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; }
+claim Bool.or_and_distrib(a: Bool, b: Bool, c: Bool): Bool.or(a, Bool.and(b, c)) = Bool.and(Bool.or(a, b), Bool.or(a, c)) { split a; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; split b; split c; reflexive; reflexive; split c; reflexive; reflexive; }
+claim Bool.not_eq_true_iff(b: Bool, h: Bool.not(b) = Bool.true): b = Bool.false =>
+    Eq.trans(Eq.symm(Bool.not_not(b)), congrArg(Bool.not, h));
+claim Bool.not_eq_false_iff(b: Bool, h: Bool.not(b) = Bool.false): b = Bool.true =>
+    Eq.trans(Eq.symm(Bool.not_not(b)), congrArg(Bool.not, h));

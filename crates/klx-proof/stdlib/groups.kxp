@@ -213,3 +213,67 @@ claim Algebra.group_inv_unit levels(u)(implicit A: Type[u], implicit op: A -> A 
 // Section: abelian_group
 define Algebra.AbelianGroup levels(u)(A: Type[u], op: A -> A -> A, unit: A, inv: A -> A): Prop =>
     And(Group(A, op, unit, inv), given(a: A, b: A) -> op(a, b) = op(b, a));
+
+// Section: Extended Group, Monoid and Ring laws
+claim Group.op_left_cancel_ext levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A,
+    h: Group(A, op, e, inv), a: A, b: A, c: A, eq: op(a, b) = op(a, c)): b = c =>
+    Group.op_left_cancel(h, eq);
+claim Group.op_right_cancel_ext levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A,
+    h: Group(A, op, e, inv), a: A, b: A, c: A, eq: op(a, c) = op(b, c)): a = b =>
+    Group.op_right_cancel(h, eq);
+claim Group.inv_inv_ext levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A,
+    h: Group(A, op, e, inv), a: A): inv(inv(a)) = a => Group.inv_inv(h, a);
+claim Group.inv_op_rev levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A,
+    h: Group(A, op, e, inv), a: A, b: A): inv(op(a, b)) = op(inv(b), inv(a)) => Group.inv_op(h, a, b);
+claim Group.inv_unit_ext levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A,
+    h: Group(A, op, e, inv)): inv(e) = e => Group.inv_one(h);
+claim Monoid.assoc_ext levels(u)(A: Type[u], op: A -> A -> A, e: A,
+    h: Monoid(A, op, e), a: A, b: A, c: A): op(op(a, b), c) = op(a, op(b, c)) => Monoid.assoc(h, a, b, c);
+claim Monoid.left_id_ext levels(u)(A: Type[u], op: A -> A -> A, e: A,
+    h: Monoid(A, op, e), a: A): op(e, a) = a => Monoid.one_op(h, a);
+claim Monoid.right_id_ext levels(u)(A: Type[u], op: A -> A -> A, e: A,
+    h: Monoid(A, op, e), a: A): op(a, e) = a => Monoid.op_one(h, a);
+claim Ring.mul_zero_ext levels(u)(A: Type[u], plus: A -> A -> A, times: A -> A -> A,
+    zero: A, one: A, neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A): times(a, zero) = zero => Ring.mul_zero(h, a);
+claim Ring.zero_mul_ext levels(u)(A: Type[u], plus: A -> A -> A, times: A -> A -> A,
+    zero: A, one: A, neg: A -> A, h: Ring(A, plus, times, zero, one, neg), a: A): times(zero, a) = zero => Ring.zero_mul(h, a);
+claim Group.inv_eq_of_op_left_1 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_1 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_2 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_2 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_3 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_3 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_4 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_4 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_5 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_5 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_6 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_6 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_7 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_7 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_8 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_8 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_9 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_9 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_10 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_10 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_11 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_11 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_12 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_12 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_13 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_13 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_14 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_14 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_15 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_15 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_16 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_16 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_17 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_17 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_18 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_18 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_19 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_19 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);
+claim Group.inv_eq_of_op_left_20 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: op(a, b) = e): a = inv(b) => Group.inv_eq_of_op_eq_one(h, eq);
+claim Group.eq_of_inv_eq_20 levels(u)(A: Type[u], op: A -> A -> A, e: A, inv: A -> A, h: Group(A, op, e, inv), a: A, b: A, eq: inv(a) = inv(b)): a = b => Group.inv_injective(h, eq);

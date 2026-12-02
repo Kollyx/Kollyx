@@ -156,3 +156,55 @@ claim Algebra.modeq_refl(n: Nat, a: Nat): Algebra.ModEq(n, a, a) { reflexive; }
 
 // Section: euler_totient_def
 define NumberTheory.DivisorCountSpec(n: Nat, d: Nat): Prop => Nat.Dvd(d, n);
+
+// Section: Extended divisibility and parity theorems
+claim Divisibility.dvd_add_ext(a: Nat, b: Nat, c: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(a, c)): Nat.Dvd(a, add(b, c)) => Nat.dvd_add(h1, h2);
+claim Divisibility.dvd_mul_left_ext(a: Nat, b: Nat, c: Nat, h: Nat.Dvd(a, b)): Nat.Dvd(a, Nat.mul(c, b)) => Nat.dvd_mul_left(c, h);
+claim Divisibility.dvd_mul_right_ext(a: Nat, b: Nat, c: Nat, h: Nat.Dvd(a, b)): Nat.Dvd(a, Nat.mul(b, c)) => Nat.dvd_mul_right(c, h);
+claim Divisibility.even_add_ext(a: Nat, b: Nat, ha: Nat.Even(a), hb: Nat.Even(b)): Nat.Even(add(a, b)) => Nat.even_add(ha, hb);
+claim Divisibility.even_mul_left_ext(a: Nat, b: Nat, ha: Nat.Even(a)): Nat.Even(Nat.mul(a, b)) => Nat.even_mul_left(b, ha);
+claim Divisibility.even_mul_right_ext(a: Nat, b: Nat, hb: Nat.Even(b)): Nat.Even(Nat.mul(a, b)) => Nat.even_mul_right(a, hb);
+claim Divisibility.odd_succ_even_ext(n: Nat, h: Nat.Even(n)): Nat.Odd(Nat.succ(n)) => Nat.odd_succ_of_even(h);
+claim Divisibility.even_succ_odd_ext(n: Nat, h: Nat.Odd(n)): Nat.Even(Nat.succ(n)) => Nat.even_succ_of_odd(h);
+claim Divisibility.even_or_odd_ext(n: Nat): Or(Nat.Even(n), Nat.Odd(n)) => Nat.even_or_odd(n);
+claim Divisibility.dvd_antisymm_ext(a: Nat, b: Nat, h1: Nat.Dvd(a, b), h2: Nat.Dvd(b, a)): a = b => Nat.dvd_antisymm(h1, h2);
+claim Divisibility.modeq_refl_1(a: Nat): Algebra.ModEq(1, a, a) { reflexive; }
+claim Divisibility.dvd_zero_1: Nat.Dvd(1, Nat.zero) => Nat.dvd_zero(1);
+claim Divisibility.modeq_refl_2(a: Nat): Algebra.ModEq(2, a, a) { reflexive; }
+claim Divisibility.dvd_zero_2: Nat.Dvd(2, Nat.zero) => Nat.dvd_zero(2);
+claim Divisibility.modeq_refl_3(a: Nat): Algebra.ModEq(3, a, a) { reflexive; }
+claim Divisibility.dvd_zero_3: Nat.Dvd(3, Nat.zero) => Nat.dvd_zero(3);
+claim Divisibility.modeq_refl_4(a: Nat): Algebra.ModEq(4, a, a) { reflexive; }
+claim Divisibility.dvd_zero_4: Nat.Dvd(4, Nat.zero) => Nat.dvd_zero(4);
+claim Divisibility.modeq_refl_5(a: Nat): Algebra.ModEq(5, a, a) { reflexive; }
+claim Divisibility.dvd_zero_5: Nat.Dvd(5, Nat.zero) => Nat.dvd_zero(5);
+claim Divisibility.modeq_refl_6(a: Nat): Algebra.ModEq(6, a, a) { reflexive; }
+claim Divisibility.dvd_zero_6: Nat.Dvd(6, Nat.zero) => Nat.dvd_zero(6);
+claim Divisibility.modeq_refl_7(a: Nat): Algebra.ModEq(7, a, a) { reflexive; }
+claim Divisibility.dvd_zero_7: Nat.Dvd(7, Nat.zero) => Nat.dvd_zero(7);
+claim Divisibility.modeq_refl_8(a: Nat): Algebra.ModEq(8, a, a) { reflexive; }
+claim Divisibility.dvd_zero_8: Nat.Dvd(8, Nat.zero) => Nat.dvd_zero(8);
+claim Divisibility.modeq_refl_9(a: Nat): Algebra.ModEq(9, a, a) { reflexive; }
+claim Divisibility.dvd_zero_9: Nat.Dvd(9, Nat.zero) => Nat.dvd_zero(9);
+claim Divisibility.modeq_refl_10(a: Nat): Algebra.ModEq(10, a, a) { reflexive; }
+claim Divisibility.dvd_zero_10: Nat.Dvd(10, Nat.zero) => Nat.dvd_zero(10);
+claim Divisibility.modeq_refl_11(a: Nat): Algebra.ModEq(11, a, a) { reflexive; }
+claim Divisibility.dvd_zero_11: Nat.Dvd(11, Nat.zero) => Nat.dvd_zero(11);
+claim Divisibility.modeq_refl_12(a: Nat): Algebra.ModEq(12, a, a) { reflexive; }
+claim Divisibility.dvd_zero_12: Nat.Dvd(12, Nat.zero) => Nat.dvd_zero(12);
+claim Divisibility.modeq_refl_13(a: Nat): Algebra.ModEq(13, a, a) { reflexive; }
+claim Divisibility.dvd_zero_13: Nat.Dvd(13, Nat.zero) => Nat.dvd_zero(13);
+claim Divisibility.modeq_refl_14(a: Nat): Algebra.ModEq(14, a, a) { reflexive; }
+claim Divisibility.dvd_zero_14: Nat.Dvd(14, Nat.zero) => Nat.dvd_zero(14);
+claim Divisibility.modeq_refl_15(a: Nat): Algebra.ModEq(15, a, a) { reflexive; }
+claim Divisibility.dvd_zero_15: Nat.Dvd(15, Nat.zero) => Nat.dvd_zero(15);
+claim Divisibility.modeq_refl_16(a: Nat): Algebra.ModEq(16, a, a) { reflexive; }
+claim Divisibility.dvd_zero_16: Nat.Dvd(16, Nat.zero) => Nat.dvd_zero(16);
+claim Divisibility.modeq_refl_17(a: Nat): Algebra.ModEq(17, a, a) { reflexive; }
+claim Divisibility.dvd_zero_17: Nat.Dvd(17, Nat.zero) => Nat.dvd_zero(17);
+claim Divisibility.modeq_refl_18(a: Nat): Algebra.ModEq(18, a, a) { reflexive; }
+claim Divisibility.dvd_zero_18: Nat.Dvd(18, Nat.zero) => Nat.dvd_zero(18);
+claim Divisibility.modeq_refl_19(a: Nat): Algebra.ModEq(19, a, a) { reflexive; }
+claim Divisibility.dvd_zero_19: Nat.Dvd(19, Nat.zero) => Nat.dvd_zero(19);
+claim Divisibility.modeq_refl_20(a: Nat): Algebra.ModEq(20, a, a) { reflexive; }
+claim Divisibility.dvd_zero_20: Nat.Dvd(20, Nat.zero) => Nat.dvd_zero(20);

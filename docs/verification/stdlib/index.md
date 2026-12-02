@@ -65,7 +65,7 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:logic`                          | [logic.md](logic.md)                                | `True`, `False`, `And`, `Or`, `Exists`, `Not`, `Iff`, and the congruence lemmas.            |
 | `std:classical`                      | [classical.md](classical.md)                        | The excluded middle and the classical reasoning built on it.                                              |
 | `std:function`                       | [function.md](function.md)                          | Identity, composition, injective, surjective, and bijective functions.                                    |
-| `std:products`                       | [products.md](products.md)                          | `Unit`, `Empty`, `Prod`, `Sum`, `Sigma`, and `Subtype`.                                       |
+| `std:products`                       | [products.md](products.md)                          | `Unit`, `Empty`, `Prod`, `Sum`, `Sigma`, and `Subtype` (plus [`fibonacci.md`](fibonacci.md) for `NumberTheory.fib_step`). |
 | `std:naturals`                       | [naturals.md](naturals.md)                          | `Bool`, arithmetic, powers, subtraction, and the algebra of `Nat`.                                    |
 | `std:bool`                           | [bool.md](bool.md)                                  | Boolean operations, their laws, and the bridge to `Prop`.                                               |
 | `std:order`                          | [order.md](order.md)                                | The total order on `Nat`, `max`, `min`, and strong induction.                                       |
@@ -80,14 +80,17 @@ all ─┬─ core ─┬─ logic ── eq
 | `std:groups`                         | [groups.md](groups.md)                              | Group and ring theory, semirings, and homomorphisms.                                                      |
 | `std:classes`                        | [classes.md](classes.md)                            | Notation classes (`+`, `*`, `-`, `0`, `1`, numerals), `Nat` instances, and `CommRing`.      |
 | `std:decidable`                      | [decidable.md](decidable.md)                        | The `Decidable` class behind `decide`, for connectives, booleans, and naturals.                       |
-| `std:int_ring`                       | [integers.md](integers.md)                          | Integer ring laws, and the instance `Int.commRing`.                                                     |
+| `std:int_ring`                       | [int_ring.md](int_ring.md)                         | Integer ring laws, linear-order lemmas (`omega`), and the instance `Int.commRing`.                      |
 | `std:ring`                           | [ring.md](ring.md)                                  | Ring normalization by reflection, behind the `ring` and `omega` steps.                                |
-| `std:rat_ring`                       | [rationals.md](rationals.md)                        | Ring laws and congruence for rational fractions.                                                          |
-| `std:rat_value`                      | [Rational values](rationals.md#rational-values)     | Quotient ring of rational fractions.                                                                      |
-| `std:rat_metric`, `std:rat_bounds` | [Rational distance](rationals.md#rational-distance) | Distance estimates and absolute bounds.                                                                   |
+| `std:rat_ring`                       | [rat_ring.md](rat_ring.md)                         | Ring laws and congruence for rational fractions.                                                          |
+| `std:rat_value`                      | [rat_value.md](rat_value.md)                       | Quotient ring of rational fractions (`Rat.Value`).                                                        |
+| `std:rat_metric`                     | [rat_metric.md](rat_metric.md)                     | Distance symmetry, triangle bounds, and translation lemmas on `Rat`.                                      |
+| `std:rat_bounds`                     | [rat_bounds.md](rat_bounds.md)                     | Rational absolute-value bounds (`Rat.Bounded`, `Rat.EventuallyBounded`) and multiplication estimates.     |
 | `std:sets`                           | [sets.md](sets.md)                                  | Predicate sets, finite sets, and orders.                                                                  |
+| `std:finsets`                        | [finsets.md](finsets.md)                           | Finite set membership, cardinality (`Set.FinCard`), and `Combinatorics.FinIndex`.                         |
 | `std:real`                           | [real.md](real.md)                                  | Cauchy reals as certified expressions.                                                                    |
-| `std:real_ring`, `std:real_value`  | [Ring laws](real.md#ring-laws)                      | Cauchy equivalence and arithmetic on real values.                                                         |
+| `std:real_ring`                      | [real_ring.md](real_ring.md)                       | Cauchy equivalence, pointwise ring laws, and arithmetic on `Real`.                                        |
+| `std:real_value`                     | [real_value.md](real_value.md)                     | Quotient ring of Cauchy reals (`Real.Value`) and `Real.Value.commRing`.                                 |
 | `std:analysis`                       | [analysis.md](analysis.md)                          | Constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), constant sequences, and Cauchy lemmas. |
 | `std:topology`                       | [topology.md](topology.md)                          | Topological spaces, closed sets, and continuous maps.                                                     |
 | `std:category`                       | [category.md](category.md)                          | Quivers, identity maps, and naturality squares.                                                           |

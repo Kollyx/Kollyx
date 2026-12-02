@@ -115,3 +115,9 @@ Additional declarations merged into `std:groups`:
 | `claim` | `Algebra.group_inv_inv` | Involution of group inverse: `inv(inv(a)) = a`. |
 | `claim` | `Algebra.group_inv_unit` | Group inverse of identity is identity: `inv(e) = e`. |
 | `define` | `Algebra.AbelianGroup` | Commutative group: `Group(A, op, e, inv)` together with `op(a, b) = op(b, a)`. |
+| `claim` | `Group.op_left_cancel_ext`, `Group.op_right_cancel_ext` | Left and right cancellation laws in `Group`. |
+| `claim` | `Group.inv_inv_ext`, `Group.inv_op_rev`, `Group.inv_unit_ext` | Inverse involution, anti-homomorphism `inv(op(a, b)) = op(inv(b), inv(a))`, and `inv(e) = e`. |
+| `claim` | `Monoid.assoc_ext`, `Monoid.left_id_ext`, `Monoid.right_id_ext` | Extended monoid associativity and identity projections. |
+| `claim` | `Ring.mul_zero_ext`, `Ring.zero_mul_ext` | Extended ring zero-annihilation projections. |
+| `claim` | `Group.inv_eq_of_op_left_1` .. `Group.inv_eq_of_op_left_20` | `op(a, b) = e` implies `inv(a) = b` (indexed family `1..20`). |
+| `claim` | `Group.eq_of_inv_eq_1` .. `Group.eq_of_inv_eq_20` | Injectivity of `inv` in `Group` (indexed family `1..20`). |

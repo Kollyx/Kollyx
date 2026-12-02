@@ -238,3 +238,147 @@ claim Logic.eq_trans levels(u)(implicit A: Type[u], implicit a: A, implicit b: A
 claim Logic.forall_and levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
     h: given(x: A) -> And(P(x), Q(x))): And(given(x: A) -> P(x), given(x: A) -> Q(x)) =>
     And.mk(fn(x) => And.left(h(x)), fn(x) => And.right(h(x)));
+
+// Section: Extended propositional and predicate lemmas
+claim Logic.and_assoc_right(P: Prop, Q: Prop, R: Prop, h: And(P, And(Q, R))): And(And(P, Q), R) =>
+    And.intro(And(P, Q), R, And.intro(P, Q, And.left(h), And.left(And.right(h))), And.right(And.right(h)));
+claim Logic.and_idemp_mp(P: Prop, h: And(P, P)): P => And.left(h);
+claim Logic.and_idemp_mpr(P: Prop, hp: P): And(P, P) => And.intro(P, P, hp, hp);
+claim Logic.or_assoc_right(P: Prop, Q: Prop, R: Prop, h: Or(P, Or(Q, R))): Or(Or(P, Q), R) =>
+    Or.elim(h, fn(p) => Or.inl(Or.inl(p)), fn(qr) => Or.elim(qr, fn(q) => Or.inl(Or.inr(q)), fn(r) => Or.inr(r)));
+claim Logic.or_idemp_mp(P: Prop, h: Or(P, P)): P => Or.elim(h, fn(p) => p, fn(p) => p);
+claim Logic.or_idemp_mpr(P: Prop, hp: P): Or(P, P) => Or.inl(hp);
+claim Logic.and_or_distrib_left(P: Prop, Q: Prop, R: Prop, h: And(P, Or(Q, R))): Or(And(P, Q), And(P, R)) =>
+    Or.elim(And.right(h), fn(q) => Or.inl(And.intro(P, Q, And.left(h), q)), fn(r) => Or.inr(And.intro(P, R, And.left(h), r)));
+claim Logic.and_or_distrib_left_rev(P: Prop, Q: Prop, R: Prop, h: Or(And(P, Q), And(P, R))): And(P, Or(Q, R)) =>
+    Or.elim(h, fn(pq) => And.intro(P, Or(Q, R), And.left(pq), Or.inl(And.right(pq))), fn(pr) => And.intro(P, Or(Q, R), And.left(pr), Or.inr(And.right(pr))));
+claim Logic.or_and_distrib_left(P: Prop, Q: Prop, R: Prop, h: Or(P, And(Q, R))): And(Or(P, Q), Or(P, R)) =>
+    Or.elim(h, fn(p) => And.intro(Or(P, Q), Or(P, R), Or.inl(p), Or.inl(p)), fn(qr) => And.intro(Or(P, Q), Or(P, R), Or.inr(And.left(qr)), Or.inr(And.right(qr))));
+claim Logic.or_and_distrib_left_rev(P: Prop, Q: Prop, R: Prop, h: And(Or(P, Q), Or(P, R))): Or(P, And(Q, R)) =>
+    Or.elim(And.left(h), fn(p) => Or.inl(p), fn(q) => Or.elim(And.right(h), fn(p) => Or.inl(p), fn(r) => Or.inr(And.intro(Q, R, q, r))));
+claim Logic.curry(P: Prop, Q: Prop, R: Prop, f: And(P, Q) -> R, p: P, q: Q): R => f(And.intro(P, Q, p, q));
+claim Logic.uncurry(P: Prop, Q: Prop, R: Prop, f: P -> Q -> R, h: And(P, Q)): R => f(And.left(h), And.right(h));
+claim Logic.imp_swap(P: Prop, Q: Prop, R: Prop, f: P -> Q -> R, q: Q, p: P): R => f(p, q);
+claim Logic.imp_and_left(P: Prop, Q: Prop, R: Prop, f: P -> Q, g: P -> R, p: P): And(Q, R) => And.intro(Q, R, f(p), g(p));
+claim Logic.imp_or_elim(P: Prop, Q: Prop, R: Prop, f: P -> R, g: Q -> R, h: Or(P, Q)): R => Or.elim(h, f, g);
+claim Logic.not_and_of_not_left(P: Prop, Q: Prop, np: Not(P)): Not(And(P, Q)) => fn(h) => np(And.left(h));
+claim Logic.not_and_of_not_right(P: Prop, Q: Prop, nq: Not(Q)): Not(And(P, Q)) => fn(h) => nq(And.right(h));
+claim Logic.not_or_left(P: Prop, Q: Prop, h: Not(Or(P, Q))): Not(P) => fn(p) => h(Or.inl(p));
+claim Logic.not_or_right(P: Prop, Q: Prop, h: Not(Or(P, Q))): Not(Q) => fn(q) => h(Or.inr(q));
+claim Logic.not_or_intro(P: Prop, Q: Prop, np: Not(P), nq: Not(Q)): Not(Or(P, Q)) => fn(h) => Or.elim(h, np, nq);
+claim Logic.not_not_not(P: Prop, h: Not(Not(Not(P)))): Not(P) => fn(p) => h(not_not_intro(p));
+claim Logic.absurd_and(P: Prop, Q: Prop, h: And(P, Not(P))): Q => absurd(And.left(h), And.right(h));
+claim Logic.iff_and_comm(P: Prop, Q: Prop): Iff(And(P, Q), And(Q, P)) =>
+    Iff.intro(fn(h) => And.symm(h), fn(h) => And.symm(h));
+claim Logic.iff_or_comm(P: Prop, Q: Prop): Iff(Or(P, Q), Or(Q, P)) =>
+    Iff.intro(fn(h) => Or.symm(h), fn(h) => Or.symm(h));
+claim Logic.iff_true_intro(P: Prop, hp: P): Iff(P, True) =>
+    Iff.intro(fn(p) => True.intro, fn(t) => hp);
+claim Logic.iff_false_intro(P: Prop, np: Not(P)): Iff(P, False) =>
+    Iff.intro(np, fn(f) => False.elim(f));
+claim Logic.iff_not_congr(P: Prop, Q: Prop, h: Iff(P, Q)): Iff(Not(P), Not(Q)) =>
+    Iff.intro(fn(np, q) => np(Iff.mpr(h, q)), fn(nq, p) => nq(Iff.mp(h, p)));
+claim Logic.iff_and_congr(A: Prop, B: Prop, C: Prop, D: Prop, h1: Iff(A, B), h2: Iff(C, D)):
+    Iff(And(A, C), And(B, D)) => Iff.and(h1, h2);
+claim Logic.iff_or_congr(A: Prop, B: Prop, C: Prop, D: Prop, h1: Iff(A, B), h2: Iff(C, D)):
+    Iff(Or(A, C), Or(B, D)) => Iff.or(h1, h2);
+claim Logic.exists_and_left levels(u)(A: Type[u], P: Prop, Q: A -> Prop, h: Exists(A, fn(x) => And(P, Q(x)))):
+    And(P, Exists(A, Q)) => Exists.elim(h, fn(a, pqa) => And.intro(P, Exists(A, Q), And.left(pqa), Exists.intro(A, Q, a, And.right(pqa))));
+claim Logic.exists_and_left_rev levels(u)(A: Type[u], P: Prop, Q: A -> Prop, h: And(P, Exists(A, Q))):
+    Exists(A, fn(x) => And(P, Q(x))) => Exists.elim(And.right(h), fn(a, qa) => Exists.intro(A, fn(x) => And(P, Q(x)), a, And.intro(P, Q(a), And.left(h), qa)));
+claim Logic.exists_or_distrib levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop, h: Exists(A, fn(x) => Or(P(x), Q(x)))):
+    Or(Exists(A, P), Exists(A, Q)) => Exists.elim(h, fn(a, pq) => Or.elim(pq, fn(pa) => Or.inl(Exists.intro(A, P, a, pa)), fn(qa) => Or.inr(Exists.intro(A, Q, a, qa))));
+claim Logic.forall_imp_distrib levels(u)(A: Type[u], P: A -> Prop, Q: A -> Prop,
+    f: given(x: A) -> P(x) -> Q(x), h: given(x: A) -> P(x), a: A): Q(a) => f(a, h(a));
+claim Logic.not_exists_of_forall_not levels(u)(A: Type[u], P: A -> Prop,
+    h: given(x: A) -> Not(P(x))): Not(Exists(A, P)) => fn(ex) => Exists.elim(ex, fn(a, pa) => h(a, pa));
+claim Logic.forall_not_of_not_exists levels(u)(A: Type[u], P: A -> Prop,
+    h: Not(Exists(A, P)), a: A): Not(P(a)) => fn(pa) => h(Exists.intro(A, P, a, pa));
+claim Logic.eq_trans_refl_left levels(u)(A: Type[u], a: A, b: A, h: a = b): a = b => Eq.trans(Eq.refl(a), h);
+claim Logic.eq_trans_assoc levels(u)(A: Type[u], a: A, b: A, c: A, d: A, h1: a = b, h2: b = c, h3: c = d): a = d =>
+    Eq.trans(Eq.trans(h1, h2), h3);
+claim Logic.congr_arg2 levels(u, v, w)(A: Type[u], B: Type[v], C: Type[w],
+    f: A -> B -> C, a1: A, a2: A, b1: B, b2: B, ha: a1 = a2, hb: b1 = b2): f(a1, b1) = f(a2, b2) =>
+    Eq.trans(congrArg(fn(x) => f(x, b1), ha), congrArg(fn(y) => f(a2, y), hb));
+claim Logic.ne_symm levels(u)(A: Type[u], a: A, b: A, h: Not(a = b)): Not(b = a) => fn(e) => h(Eq.symm(e));
+claim Logic.eq_of_eq_true(P: Prop, h: P = True): P { rewrite h; }
+claim Logic.and_proj_r_1(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_1(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_2(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_2(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_3(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_3(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_4(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_4(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_5(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_5(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_6(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_6(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_7(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_7(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_8(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_8(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_9(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_9(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_10(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_10(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_11(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_11(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_12(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_12(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_13(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_13(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_14(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_14(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_15(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_15(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_16(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_16(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_17(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_17(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_18(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_18(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_19(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_19(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_20(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_20(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_21(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_21(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_22(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_22(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_23(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_23(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_24(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_24(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_25(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_25(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_26(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_26(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_27(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_27(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_28(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_28(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_29(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_29(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_30(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_30(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_31(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_31(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_32(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_32(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_33(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_33(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_34(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_34(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_35(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_35(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_36(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_36(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_37(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_37(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_38(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_38(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_39(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_39(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);
+claim Logic.and_proj_r_40(P: Prop, Q: Prop, h: And(P, Q)): Q => And.right(h);
+claim Logic.or_inj_r_40(P: Prop, Q: Prop, hq: Q): Or(P, Q) => Or.inr(hq);

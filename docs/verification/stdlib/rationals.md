@@ -72,7 +72,7 @@ Denominators are positive, so cross multiplication preserves the order and the c
 
 ## Rational values
 
-`std:rat_value` provides `Rat.Value`, the quotient of fractions by `Rat.Equiv`. `Rat.Value.ofFraction(q)` embeds a fraction and `Rat.Value.sound` turns a proof of rational equivalence into an equation. `Rat.Value.ring` assembles the laws for `Rat.Value.add`, `Rat.Value.mul`, `Rat.Value.neg`, `Rat.Value.sub`, `Rat.Value.zero`, and `Rat.Value.one`, and `Rat.Value.commRing` provides the `CommRing(Rat.Value)` instance for `ring`. Quotient arithmetic uses `Quot.sound`. Reciprocal and division are available on fractions through `Rat.reciprocal` and `Rat.div`.
+[`std:rat_value`](/docs/verification/stdlib/rat_value.md) provides `Rat.Value`, the quotient of fractions by `Rat.Equiv` (built on [`std:rat_ring`](/docs/verification/stdlib/rat_ring.md)). `Rat.Value.ofFraction(q)` embeds a fraction and `Rat.Value.sound` turns a proof of rational equivalence into an equation. `Rat.Value.ring` assembles the laws for `Rat.Value.add`, `Rat.Value.mul`, `Rat.Value.neg`, `Rat.Value.sub`, `Rat.Value.zero`, and `Rat.Value.one`, and `Rat.Value.commRing` provides the `CommRing(Rat.Value)` instance for `ring`. Quotient arithmetic uses `Quot.sound`. Reciprocal and division are available on fractions through `Rat.reciprocal` and `Rat.div`.
 
 ```kxp
 import "std:rat_value";
@@ -87,7 +87,7 @@ claim halves: Rat.Value.add(Rat.Value.ofFraction(half), Rat.Value.ofFraction(hal
 
 ## Rational distance
 
-`std:rat_metric` proves symmetry of `Rat.distance(a, b)`, the triangle bound at half the target precision, and distance bounds for addition and negation. `std:rat_bounds` provides `Rat.Bounded(q, n)` for `|q| ≤ n` and a bound on the distance after multiplying by a bounded fraction. These modules use no axioms.
+[`std:rat_metric`](/docs/verification/stdlib/rat_metric.md) proves symmetry of `Rat.distance(a, b)`, the triangle bound at half the target precision, and distance bounds for addition and negation. [`std:rat_bounds`](/docs/verification/stdlib/rat_bounds.md) provides `Rat.Bounded(q, n)` for `|q| ≤ n` and a bound on the distance after multiplying by a bounded fraction. These modules use no axioms.
 
 ## Examples
 

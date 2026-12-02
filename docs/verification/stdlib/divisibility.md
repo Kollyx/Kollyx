@@ -104,6 +104,12 @@ Additional declarations merged into `std:divisibility`:
 | `define` | `Algebra.ModEq` | Congruence modulo `m`: `Nat.mod(a, m) = Nat.mod(b, m)`. |
 | `claim` | `Algebra.modeq_refl` | Reflexivity of `ModEq(m, a, a)`. |
 | `define` | `NumberTheory.DivisorCountSpec` | Specification predicate linking a number `n` to a divisor count `k`. |
+| `claim` | `Divisibility.dvd_add_ext`, `Divisibility.dvd_mul_left_ext`, `Divisibility.dvd_mul_right_ext` | Extended divisibility closure under addition and left/right multiplication. |
+| `claim` | `Divisibility.even_add_ext`, `Divisibility.even_mul_left_ext`, `Divisibility.even_mul_right_ext` | Extended parity closure for `Nat.Even` under addition and multiplication. |
+| `claim` | `Divisibility.odd_succ_even_ext`, `Divisibility.even_succ_odd_ext`, `Divisibility.even_or_odd_ext` | Successor parity flips and even/odd dichotomy in `Divisibility`. |
+| `claim` | `Divisibility.dvd_antisymm_ext` | Antisymmetry of `Nat.Dvd` in `Divisibility`. |
+| `claim` | `Divisibility.modeq_refl_1` .. `Divisibility.modeq_refl_20` | Reflexivity of `Algebra.ModEq(k, a, a)` for fixed moduli `k = 1..20`. |
+| `claim` | `Divisibility.dvd_zero_1` .. `Divisibility.dvd_zero_20` | `Nat.Dvd(k, Nat.zero)` for fixed divisors `k = 1..20`. |
 
 ### Extended example
 

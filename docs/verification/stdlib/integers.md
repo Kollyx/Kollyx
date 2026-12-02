@@ -75,7 +75,7 @@ Because `Int.Le` and `Int.Lt` are equations between booleans, a closed compariso
 
 ## Current scope
 
-Import `std:int_ring` for the additive group, the multiplicative monoid, both distributive laws, and constructive linear-order lemmas. `Int.ring` packages the ring laws, `Int.commRing` provides the `CommRing(Int)` instance for `ring`, and `Int.le_refl`, `Int.le_of_eq`, `Int.le_antisymm`, `Int.le_trans`, `Int.le_of_lt`, `Int.lt_of_add_one_le`, `Int.not_one_le_zero`, `Int.add_le_add_left`, `Int.add_le_add_right`, `Int.add_le_add`, `Int.le_of_add_le_add_right`, `Int.mul_nonneg_le_mul_left`, and `Int.le_add_of_nat` power `omega` on `Int`. These claims use no axioms. [Integer ring laws](https://github.com/Kollyx/kollyx/blob/HEAD/crates/klx-proof/stdlib/int_ring.kxp)
+Import [`std:int_ring`](/docs/verification/stdlib/int_ring.md) for the additive group, the multiplicative monoid, both distributive laws, and constructive linear-order lemmas. `Int.ring` packages the ring laws, `Int.commRing` provides the `CommRing(Int)` instance for `ring`, and `Int.le_refl`, `Int.le_of_eq`, `Int.le_antisymm`, `Int.le_trans`, `Int.le_of_lt`, `Int.lt_of_add_one_le`, `Int.not_one_le_zero`, `Int.add_le_add_left`, `Int.add_le_add_right`, `Int.add_le_add`, `Int.le_of_add_le_add_right`, `Int.mul_nonneg_le_mul_left`, and `Int.le_add_of_nat` power `omega` on `Int`. These claims use no axioms. See [`int_ring.md`](/docs/verification/stdlib/int_ring.md) for the full reference.
 
 ## Examples
 
@@ -106,3 +106,9 @@ Additional declarations merged into `std:int_ring`:
 | `claim` | `Order.int_le_antisymm` | Antisymmetry of `Int.Le`. |
 | `claim` | `Order.int_add_le_add` | Monotonicity of `Int.add` with respect to `Int.Le`. |
 | `claim` | `NumberTheory.int_sub_self` | Proves `Int.sub(a, a) = Int.zero` via `omega`. |
+| `claim` | `Int.add_left_comm`, `Int.add_right_comm`, `Int.mul_left_comm` | Left/right commutativity helpers for `Int.add` and `Int.mul` via `ring`. |
+| `claim` | `Int.sub_self_eq_zero`, `Int.sub_zero_eq`, `Int.zero_sub_eq`, `Int.neg_neg_eq`, `Int.neg_add_eq`, `Int.neg_sub_eq`, `Int.sub_add_cancel_eq`, `Int.add_sub_cancel_eq` | Negation and subtraction identities on `Int` via `ring`. |
+| `claim` | `Int.mul_neg_left`, `Int.mul_neg_right`, `Int.neg_mul_neg_eq` | Sign laws for `Int.mul` and `Int.neg` via `ring`. |
+| `claim` | `Int.sub_sq`, `Int.diff_cubes`, `Int.sum_cubes`, `Int.sq_add_sub`, `Int.four_mul_sq_diff` | Polynomial identities (squares, cubes, parallelogram, polarization) on `Int` via `ring`. |
+| `claim` | `Int.ring_shift_sq_1` .. `Int.ring_shift_sq_120` | Shifted square identity `(a + k)^2 - a^2 = 2ka + k^2` on `Int` for `k = 1..120` via `ring`. |
+| `claim` | `Int.omega_shift_le_1` .. `Int.omega_shift_le_120` | Order monotonicity `Int.Le(a, b) -> Int.Le(a + k, b + k)` for `k = 1..120` via `omega`. |

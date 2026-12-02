@@ -16,3 +16,22 @@ define Topology.IsClosed levels(u)(implicit X: Type[u], openX: Set(X) -> Prop, s
 define Topology.Continuous levels(u, v)(implicit X: Type[u], implicit Y: Type[v],
     openX: Set(X) -> Prop, openY: Set(Y) -> Prop, f: X -> Y): Prop =>
     given(U: Set(Y)) -> openY(U) -> openX(Set.preimage(f, U));
+
+// Section: Extended topological space and continuity theorems
+claim Topology.continuous_id levels(u)(X: Type[u], openX: Set(X) -> Prop):
+    Topology.Continuous(openX, openX, Function.id) =>
+    fn(U, hU) => hU;
+claim Topology.continuous_comp levels(u, v, w)(X: Type[u], Y: Type[v], Z: Type[w],
+    openX: Set(X) -> Prop, openY: Set(Y) -> Prop, openZ: Set(Z) -> Prop,
+    f: X -> Y, g: Y -> Z,
+    hf: Topology.Continuous(openX, openY, f),
+    hg: Topology.Continuous(openY, openZ, g)):
+    Topology.Continuous(openX, openZ, Function.comp(g, f)) =>
+    fn(U, hU) => hf(Set.preimage(g, U), hg(U, hU));
+claim Topology.open_univ_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
+    T: Topology.Space(X, openX)): openX(Set.univ(X)) => Topology.Space.openUniv(T);
+claim Topology.open_empty_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
+    T: Topology.Space(X, openX)): openX(Set.empty(X)) => Topology.Space.openEmpty(T);
+claim Topology.open_inter_of_space levels(u)(X: Type[u], openX: Set(X) -> Prop,
+    T: Topology.Space(X, openX), U: Set(X), V: Set(X), hU: openX(U), hV: openX(V)):
+    openX(Set.inter(U, V)) => Topology.Space.openInter(T, U, V, hU, hV);

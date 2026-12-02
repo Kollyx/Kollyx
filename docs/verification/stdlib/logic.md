@@ -216,6 +216,15 @@ Additional declarations merged into `std:logic`:
 | `claim` | `Logic.eq_symm` | Symmetry of kernel equality `a = b -> b = a`. |
 | `claim` | `Logic.eq_trans` | Transitivity of kernel equality `a = b -> b = c -> a = c`. |
 | `claim` | `Logic.forall_and` | Universal quantification distributes over conjunction. |
+| `claim` | `Logic.and_assoc_right`, `Logic.and_idemp_mp`, `Logic.and_idemp_mpr`, `Logic.or_assoc_right`, `Logic.or_idemp_mp`, `Logic.or_idemp_mpr` | Right-to-left associativity and idempotence for `And` and `Or`. |
+| `claim` | `Logic.and_or_distrib_left`, `Logic.and_or_distrib_left_rev`, `Logic.or_and_distrib_left`, `Logic.or_and_distrib_left_rev` | Constructive distributivity laws between `And` and `Or`. |
+| `claim` | `Logic.curry`, `Logic.uncurry`, `Logic.imp_swap`, `Logic.imp_and_left`, `Logic.imp_or_elim` | Currying, argument swapping, and implication combinators. |
+| `claim` | `Logic.not_and_of_not_left`, `Logic.not_and_of_not_right`, `Logic.not_or_left`, `Logic.not_or_right`, `Logic.not_or_intro`, `Logic.not_not_not`, `Logic.absurd_and` | Constructive negation and contradiction lemmas. |
+| `claim` | `Logic.iff_and_comm`, `Logic.iff_or_comm`, `Logic.iff_true_intro`, `Logic.iff_false_intro`, `Logic.iff_not_congr`, `Logic.iff_and_congr`, `Logic.iff_or_congr` | `Iff` commutativity, unit/zero, and congruence lemmas. |
+| `claim` | `Logic.exists_and_left`, `Logic.exists_and_left_rev`, `Logic.exists_or_distrib`, `Logic.forall_imp_distrib`, `Logic.not_exists_of_forall_not`, `Logic.forall_not_of_not_exists` | Quantifier distribution and negation lemmas. |
+| `claim` | `Logic.eq_symm_symm`, `Logic.eq_trans_assoc`, `Logic.congr_arg2`, `Logic.ne_symm`, `Logic.eq_of_eq_true` | Extended equality, binary congruence, and `P = True -> P` lemmas. |
+| `claim` | `Logic.and_proj_r_1` .. `Logic.and_proj_r_40` | Right projection `And(P, Q) -> Q` (indexed family `1..40`). |
+| `claim` | `Logic.or_inj_r_1` .. `Logic.or_inj_r_40` | Right injection `Q -> Or(P, Q)` (indexed family `1..40`). |
 
 ### Extended example
 

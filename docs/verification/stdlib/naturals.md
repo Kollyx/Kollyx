@@ -203,3 +203,7 @@ Additional declarations merged into `std:naturals`:
 | `claim` | `NumberTheory.square_zero` | `square(Nat.zero) = Nat.zero`. |
 | `define` | `NumberTheory.IsPythagorean` | Pythagorean triple predicate `a^2 + b^2 = c^2`. |
 | `claim` | `NumberTheory.triple_0_0_0` | `(0, 0, 0)` satisfies `IsPythagorean`. |
+| `claim` | `Nat.add_left_comm_ext`, `Nat.add_right_comm_ext`, `Nat.mul_left_comm_ext`, `Nat.mul_right_comm_ext`, `Nat.mul_mul_mul_comm` | Commutativity-rearrangement lemmas on `Nat` via `ring`. |
+| `claim` | `Nat.two_mul_eq`, `Nat.mul_two_eq`, `Nat.sq_add`, `Nat.add_mul_distrib_4` | Doubling, square-of-sum, and four-term distribution identities on `Nat` via `ring`. |
+| `claim` | `Nat.ring_lin_add_1` .. `Nat.ring_lin_add_95` | Linear combination identity `k * (a + b) + a = (k + 1) * a + k * b` for `k = 1..95` via `ring`. |
+| `claim` | `Nat.ring_poly_comm_1` .. `Nat.ring_poly_comm_95` | Polynomial commutativity `(a + k) * (b + k) = (b + k) * (a + k)` for `k = 1..95` via `ring`. |

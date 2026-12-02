@@ -2,7 +2,9 @@
 # It is not intended for manual editing.
 version = 1
 compiler = "0.1.0"
-dsl_blake3 = "631c1f1611db47372a7a8ff2da33d1d13e3316980b7e3fc939a931556c4de17e"
+stdlib_version = "0.1.0"
+stdlib_blake3 = "3122493f8b240a4280721b06ca4789d2c8b4702793c2564fecda2b4adf6b8c17"
+dsl_blake3 = "562df5970371f6cd928a3fd27cdc3f4eaf9ba5ec0cc257bf0110a7d3f2072168"
 
 [[source]]
 id = "scholze12"

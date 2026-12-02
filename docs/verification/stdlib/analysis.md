@@ -70,6 +70,11 @@ Additional declarations merged into `std:analysis`:
 | `claim` | `Analysis.const_tendsto` | Constant sequence `Real.constSeq(q)` converges to `q` with `Real.zeroModulus`. |
 | `define` | `Analysis.MetricBall` | Open rational metric ball `{ y | Rat.Lt(Rat.dist(x, y), r) }`. |
 | `define` | `Analysis.WithinEps` | Predicate asserting two rationals are within `eps`: `Rat.Lt(Rat.dist(x, y), eps)`. |
+| `claim` | `Analysis.real_add_assoc_ext`, `Analysis.real_add_zero_ext`, `Analysis.real_zero_add_ext` | Associativity and additive identity laws on `Real` up to `Real.Equiv`. |
+| `claim` | `Analysis.real_mul_comm_ext`, `Analysis.real_mul_assoc_ext`, `Analysis.real_one_mul_ext` | Commutativity, associativity, and multiplicative identity laws on `Real` up to `Real.Equiv`. |
+| `claim` | `Analysis.real_neg_neg_ext`, `Analysis.real_add_neg_ext`, `Analysis.real_add_distrib_ext`, `Analysis.real_equiv_refl_ext` | Negation involution, additive inverse, left distributivity, and reflexivity of `Real.Equiv`. |
+| `claim` | `Analysis.const_seq_equiv_refl_1` .. `Analysis.const_seq_equiv_refl_20` | Reflexivity of `Real.Equiv` on `Real.fromRat(q)` (indexed family `1..20`). |
+| `claim` | `Analysis.const_tendsto_1` .. `Analysis.const_tendsto_20` | Convergence of `Real.constSeq(q)` to `q` with `Real.zeroModulus` (indexed family `1..20`). |
 
 ### Extended example
 

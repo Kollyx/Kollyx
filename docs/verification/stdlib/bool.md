@@ -73,3 +73,15 @@ claim swap_twice(a: Bool, b: Bool): Bool.xor(Bool.xor(a, b), b) = a {
     }
 }
 ```
+
+## Extended declarations
+
+Additional Boolean algebra laws in `std:bool`:
+
+| Kind | Name | Description |
+| --- | --- | --- |
+| `claim` | `Bool.not_and_distrib`, `Bool.not_or_distrib` | De Morgan's laws for `Bool.not` over `Bool.and` and `Bool.or`. |
+| `claim` | `Bool.and_comm_ext`, `Bool.or_comm_ext` | Commutativity of `Bool.and` and `Bool.or`. |
+| `claim` | `Bool.and_assoc_ext`, `Bool.or_assoc_ext` | Associativity of `Bool.and` and `Bool.or`. |
+| `claim` | `Bool.and_or_distrib`, `Bool.or_and_distrib` | Left distributivity between `Bool.and` and `Bool.or`. |
+| `claim` | `Bool.not_eq_true_iff`, `Bool.not_eq_false_iff` | Implication forms `(Bool.not(b) = Bool.true) -> (b = Bool.false)` and `(Bool.not(b) = Bool.false) -> (b = Bool.true)`. |

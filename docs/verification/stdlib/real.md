@@ -66,7 +66,7 @@ Two reals are equivalent when the distance between their approximations tends to
 
 ## Ring laws
 
-Import `std:real_ring` for the algebra of approximants and the metric equivalence proofs.
+Import [`std:real_ring`](/docs/verification/stdlib/real_ring.md) for the algebra of approximants and the metric equivalence proofs.
 
 | Relation | Agreement | Available results |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ claim distribute(a: Real, b: Real, c: Real):
 
 ## Real values
 
-Import `std:real_value` to use `Real.Value`, the quotient by `Real.Equiv`. Construct values with `Real.Value.ofExpression(r)` or `Real.Value.ofRat(q)`. `Real.Value.ring` packages the ring laws, `Real.Value.mul_comm` proves commutativity of multiplication, `Real.Value.sub` defines subtraction, and `Real.Value.commRing` provides the `CommRing(Real.Value)` instance for `ring`. These quotient laws depend on `Quot.sound`. Division, ordered field laws and completeness are pending. For constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), see [`std:analysis`](/docs/verification/stdlib/analysis.md).
+Import [`std:real_value`](/docs/verification/stdlib/real_value.md) to use `Real.Value`, the quotient by `Real.Equiv`. Construct values with `Real.Value.ofExpression(r)` or `Real.Value.ofRat(q)`. `Real.Value.ring` packages the ring laws, `Real.Value.mul_comm` proves commutativity of multiplication, `Real.Value.sub` defines subtraction, and `Real.Value.commRing` provides the `CommRing(Real.Value)` instance for `ring`. These quotient laws depend on `Quot.sound`. Division, ordered field laws and completeness are pending. For constructive $\varepsilon$-$N$ convergence (`Real.Tendsto`), see [`std:analysis`](/docs/verification/stdlib/analysis.md).
 
 ## Examples
 

@@ -84,6 +84,11 @@ Additional declarations merged into `std:ring`:
 | `claim` | `Algebra.diff_of_squares` | Difference of squares `(a + b) * (a - b) = a^2 - b^2` on `Int` via `ring`. |
 | `define` | `Algebra.Submonoid` | Predicate for subsets closed under `unit` and `op`. |
 | `define` | `Algebra.Subgroup` | Predicate for subsets closed under `unit`, `op`, and `inv`. |
+| `claim` | `Ring.comm_add_left_comm`, `Ring.comm_mul_left_comm`, `Ring.comm_sub_self`, `Ring.comm_neg_neg`, `Ring.comm_neg_add`, `Ring.comm_neg_sub`, `Ring.comm_sub_add_cancel`, `Ring.comm_add_sub_cancel` | Generic `CommRing` arithmetic, negation, and cancellation identities via `ring`. |
+| `claim` | `Ring.comm_diff_sq`, `Ring.comm_sq_add`, `Ring.comm_sq_sub`, `Ring.comm_cube_add`, `Ring.comm_cube_sub`, `Ring.comm_diff_cubes`, `Ring.comm_sum_cubes` | Generic `CommRing` binomials, squares, and cubes via `ring`. |
+| `claim` | `Ring.comm_parallelogram`, `Ring.comm_polar`, `Ring.comm_sophie_germain`, `Ring.comm_lagrange_2sq`, `Ring.comm_sq_sum3` | Parallelogram law, polarization, Sophie Germain, Lagrange two-square, and trinomial square identities in any `CommRing` via `ring`. |
+| `claim` | `Ring.comm_shift_sq_1` .. `Ring.comm_shift_sq_70` | `(x + k) * (x + k) - x * x = 2k * x + k^2` in any `CommRing` for `k = 1..70` via `ring`. |
+| `claim` | `Ring.comm_factor_diff_1` .. `Ring.comm_factor_diff_70` | `(x - k) * (x + k) = x * x - k^2` in any `CommRing` for `k = 1..70` via `ring`. |
 
 ### Extended example
 
