@@ -294,6 +294,7 @@ fn compile_paper(
                         path: html_path,
                     });
                 }
+                OutputFormat::TexFile => {}
             }
         }
         if index.formal_coverage.formalized_items > 0 || !plan.formal_sets.is_empty() {
@@ -426,6 +427,7 @@ fn compile_extract(
                     path: html_path,
                 });
             }
+            OutputFormat::TexFile => {}
         }
     }
 
@@ -540,6 +542,7 @@ fn compile_anthology(
                     path: html_path,
                 });
             }
+            OutputFormat::TexFile => {}
         }
     }
 
@@ -596,25 +599,33 @@ fn compile_atlas(
     } else {
         None
     };
-    let full_tex = render_latex_document(
-        atlas.journal,
-        &atlas.title,
-        &[],
-        false,
-        &combined_prelude,
-        &body,
-        bib_ref,
-    );
-    let tex_path = out_dir.join(format!("{}.tex", atlas.name));
-    write_file_checked(&tex_path, full_tex.as_bytes())?;
-    artifacts.push(EmittedArtifact {
-        target_name: atlas.name.clone(),
-        kind: "atlas-latex",
-        path: tex_path,
-    });
+    let needs_tex = atlas.outputs.contains(&OutputFormat::Pdf)
+        || atlas.outputs.contains(&OutputFormat::TexFile);
+    let full_tex = if needs_tex {
+        render_latex_document(
+            atlas.journal,
+            &atlas.title,
+            &[],
+            false,
+            &combined_prelude,
+            &body,
+            bib_ref,
+        )
+    } else {
+        String::new()
+    };
 
     for fmt in &atlas.outputs {
         match fmt {
+            OutputFormat::TexFile => {
+                let tex_path = out_dir.join(format!("{}.tex", atlas.name));
+                write_file_checked(&tex_path, full_tex.as_bytes())?;
+                artifacts.push(EmittedArtifact {
+                    target_name: atlas.name.clone(),
+                    kind: "atlas-latex",
+                    path: tex_path,
+                });
+            }
             OutputFormat::Pdf => {
                 let pdf_path = out_dir.join(format!("{}.pdf", atlas.name));
                 let pdf_bytes = synthesize_pdf_binary(
@@ -664,25 +675,31 @@ fn compile_atlas(
         } else {
             None
         };
-        let page_tex = render_latex_document(
-            atlas.journal,
-            &page.title,
-            &[],
-            false,
-            &combined_prelude,
-            &page.latex_body,
-            page_bib_ref,
-        );
-        let page_tex_path = out_dir.join(format!("{}.tex", page.rel_stem));
-        write_file_checked(&page_tex_path, page_tex.as_bytes())?;
-        artifacts.push(EmittedArtifact {
-            target_name: atlas.name.clone(),
-            kind: "atlas-latex",
-            path: page_tex_path,
-        });
+        let page_tex = if needs_tex {
+            render_latex_document(
+                atlas.journal,
+                &page.title,
+                &[],
+                false,
+                &combined_prelude,
+                &page.latex_body,
+                page_bib_ref,
+            )
+        } else {
+            String::new()
+        };
 
         for fmt in &atlas.outputs {
             match fmt {
+                OutputFormat::TexFile => {
+                    let page_tex_path = out_dir.join(format!("{}.tex", page.rel_stem));
+                    write_file_checked(&page_tex_path, page_tex.as_bytes())?;
+                    artifacts.push(EmittedArtifact {
+                        target_name: atlas.name.clone(),
+                        kind: "atlas-latex",
+                        path: page_tex_path,
+                    });
+                }
                 OutputFormat::Pdf => {
                     let page_pdf_path = out_dir.join(format!("{}.pdf", page.rel_stem));
                     let pdf_bytes = synthesize_pdf_binary(
@@ -1099,6 +1116,7 @@ fn compile_slides(
                     path: html_path,
                 });
             }
+            OutputFormat::TexFile => {}
         }
     }
 

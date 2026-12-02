@@ -2035,7 +2035,8 @@ atlas function_name {
         let (index, _) = klx_analyze::analyze_plan(&plan, &dir).unwrap();
         let artifacts = crate::compile_all_targets(&plan, &index, &res, &dir, None).unwrap();
         assert!(artifacts.iter().any(|a| a.kind == "atlas-markdown"));
-        assert!(artifacts.iter().any(|a| a.kind == "atlas-latex"));
+        assert!(!artifacts.iter().any(|a| a.kind == "atlas-latex"));
+        assert!(!dir.join("docs/atlas/function_name.tex").exists());
         assert!(artifacts.iter().any(|a| a.kind == "atlas-pdf"));
         assert!(artifacts.iter().any(|a| a.kind == "atlas-web-paper"));
 
@@ -2101,7 +2102,7 @@ fn sq(x: int) {
 
 atlas rich_atlas {
     title: "Rich Atlas";
-    outputs: [pdf, web-paper];
+    outputs: [pdf, tex-file, web-paper];
     input_dir: "docs/";
     out_dir: "dist/rich/";
 }

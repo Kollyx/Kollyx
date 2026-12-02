@@ -9,7 +9,7 @@ Compiling an `atlas <name>` target writes all artifacts into `out_dir` (default:
 | Artifact Kind | Path | Condition | Contents |
 | --- | --- | --- | --- |
 | `atlas-markdown` | `<out_dir>/README.md` | Always | Markdown overview, optional TOC, API docstrings, and `input_dir` sections. |
-| `atlas-latex` | `<out_dir>/<name>.tex` | Always | Complete LaTeX document using the configured `journal` preset. |
+| `atlas-latex` | `<out_dir>/<name>.tex` | `tex-file` in `outputs` | Complete LaTeX document using the configured `journal` preset. |
 | `atlas-pdf` | `<out_dir>/<name>.pdf` | `pdf` in `outputs` | Typeset PDF compiled by `klx-pdf`. |
 | `atlas-web-paper` | `<out_dir>/index.html` | `web-paper` in `outputs` | Standalone HTML5 documentation site with TOC, cards, and mode switcher. |
 
@@ -20,7 +20,7 @@ Compiling an `atlas <name>` target writes all artifacts into `out_dir` (default:
 In addition to the unified `README.md`, `<name>.tex`, `<name>.pdf`, and `index.html`, Atlas generates **dedicated per-file outputs** for every `.md`, `.klx`, and `.kxp` file discovered inside `input_dir`, preserving relative subdirectories under `out_dir`:
 
 - `<out_dir>/<rel_stem>.md` (`atlas-markdown`)
-- `<out_dir>/<rel_stem>.tex` (`atlas-latex`)
+- `<out_dir>/<rel_stem>.tex` (`atlas-latex`, when `tex-file` is in `outputs`)
 - `<out_dir>/<rel_stem>.pdf` (`atlas-pdf`, when `pdf` is in `outputs`)
 - `<out_dir>/<rel_stem>.html` (`atlas-web-paper`, when `web-paper` is in `outputs`, with sidebar links back to `index.html` and all sibling pages)
 

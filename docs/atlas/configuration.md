@@ -78,9 +78,9 @@ Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s targe
 
 ### `outputs`
 
-- **Type:** `list` of `pdf`, `web-paper`
+- **Type:** `list` of `pdf`, `web-paper`, `tex-file`
 - **Default:** `[pdf, web-paper]`
-- **Purpose:** Selects which final rendered formats to emit alongside `README.md` and `<name>.tex`.
+- **Purpose:** Selects which rendered formats to emit alongside `README.md`. `.tex` files (`atlas-latex`) are **only** written to disk when `tex-file` is included in `outputs`.
 
 ### `input_dir`
 

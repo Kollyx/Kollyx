@@ -549,6 +549,7 @@ impl JournalPreset {
 pub enum OutputFormat {
     Pdf,
     WebPaper,
+    TexFile,
 }
 
 impl OutputFormat {
@@ -556,6 +557,7 @@ impl OutputFormat {
         match s {
             "pdf" => Some(Self::Pdf),
             "web-paper" => Some(Self::WebPaper),
+            "tex-file" => Some(Self::TexFile),
             _ => None,
         }
     }
@@ -564,6 +566,7 @@ impl OutputFormat {
         match self {
             Self::Pdf => "pdf",
             Self::WebPaper => "web-paper",
+            Self::TexFile => "tex-file",
         }
     }
 }
