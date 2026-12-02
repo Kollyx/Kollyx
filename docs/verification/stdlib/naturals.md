@@ -207,3 +207,10 @@ Additional declarations merged into `std:naturals`:
 | `claim` | `Nat.two_mul_eq`, `Nat.mul_two_eq`, `Nat.sq_add`, `Nat.add_mul_distrib_4` | Doubling, square-of-sum, and four-term distribution identities on `Nat` via `ring`. |
 | `claim` | `Nat.ring_lin_add_1` .. `Nat.ring_lin_add_95` | Linear combination identity `k * (a + b) + a = (k + 1) * a + k * b` for `k = 1..95` via `ring`. |
 | `claim` | `Nat.ring_poly_comm_1` .. `Nat.ring_poly_comm_95` | Polynomial commutativity `(a + k) * (b + k) = (b + k) * (a + k)` for `k = 1..95` via `ring`. |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Nat.nat_add_comm`, `nat_mul_comm`, `pow_zero`, `pow_one` | Core `Nat` commutativity and power base cases. |
+| `NumberTheory.fact`, `fact_zero`, `square`, `square_zero`, `IsPythagorean`, `triple_0_0_0` | Factorial, squaring, and Pythagorean triple predicates. |

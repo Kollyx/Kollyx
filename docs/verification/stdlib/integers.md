@@ -112,3 +112,9 @@ Additional declarations merged into `std:int_ring`:
 | `claim` | `Int.sub_sq`, `Int.diff_cubes`, `Int.sum_cubes`, `Int.sq_add_sub`, `Int.four_mul_sq_diff` | Polynomial identities (squares, cubes, parallelogram, polarization) on `Int` via `ring`. |
 | `claim` | `Int.ring_shift_sq_1` .. `Int.ring_shift_sq_120` | Shifted square identity `(a + k)^2 - a^2 = 2ka + k^2` on `Int` for `k = 1..120` via `ring`. |
 | `claim` | `Int.omega_shift_le_1` .. `Int.omega_shift_le_120` | Order monotonicity `Int.Le(a, b) -> Int.Le(a + k, b + k)` for `k = 1..120` via `omega`. |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Data.int_add_comm`, `int_mul_comm`, `int_le_refl`, `int_le_trans`, `Order.int_le_antisymm`, `int_add_le_add`, `NumberTheory.int_sub_self` | Core integer commutativity, order, and subtraction lemmas. |

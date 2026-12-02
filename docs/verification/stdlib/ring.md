@@ -99,3 +99,14 @@ claim ext_ring_demo(a: Int, b: Int):
     Int.mul(Int.sub(a, b), Int.add(a, b)) = Int.sub(Int.mul(a, a), Int.mul(b, b)) =>
     Algebra.diff_of_squares(a, b);
 ```
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Ring.comm_add_left_comm`, `comm_mul_left_comm`, `comm_sub_self`, `comm_neg_neg`, `comm_neg_add`, `comm_neg_sub`, `comm_sub_add_cancel`, `comm_add_sub_cancel` | Generic `CommRing(A)` cancellation, negation, and subtraction laws via `ring`. |
+| `Ring.comm_diff_sq`, `comm_sq_add`, `comm_sq_sub`, `comm_cube_add`, `comm_cube_sub`, `comm_diff_cubes`, `comm_sum_cubes`, `comm_parallelogram`, `comm_polar`, `comm_sophie_germain`, `comm_lagrange_2sq`, `comm_sq_sum3` | Classical polynomial identities (cubes, parallelogram, Sophie Germain, Lagrange 2-squares) in any `CommRing(A)`. |
+| `Ring.comm_shift_sq_1..70`, `Ring.comm_factor_diff_1..70` | Parameterized shifted-square and difference-of-squares identities in any `CommRing(A)` (140 theorems). |
+| `Nat.add_left_comm_ext`, `mul_left_comm_ext`, `sq_add`, `add_mul_distrib_4`, `Nat.ring_lin_add_1..95`, `Nat.ring_poly_comm_1..95` | `Nat` ring normalization identities proved by `ring` (200 theorems). |
+| `Int.add_left_comm`, `sub_sq`, `diff_cubes`, `sum_cubes`, `sq_add_sub`, `four_mul_sq_diff`, `Int.ring_shift_sq_1..120`, `Int.omega_shift_le_1..120` | `Int` ring identities and shifted linear inequalities via `ring` and `omega` (260 theorems). |
+| `Order.nat_le_add_right`, `nat_add_le_add`, `nat_lt_of_le_of_lt`, `Order.nat_le_add_const_1..50`, `Order.nat_lt_add_const_1..50` | `Nat` linear-arithmetic order lemmas proved by `omega` (118 theorems). |

@@ -85,3 +85,22 @@ Additional Boolean algebra laws in `std:bool`:
 | `claim` | `Bool.and_assoc_ext`, `Bool.or_assoc_ext` | Associativity of `Bool.and` and `Bool.or`. |
 | `claim` | `Bool.and_or_distrib`, `Bool.or_and_distrib` | Left distributivity between `Bool.and` and `Bool.or`. |
 | `claim` | `Bool.not_eq_true_iff`, `Bool.not_eq_false_iff` | Implication forms `(Bool.not(b) = Bool.true) -> (b = Bool.false)` and `(Bool.not(b) = Bool.false) -> (b = Bool.true)`. |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Bool.and_self`, `or_self`, `and_not_self`, `or_not_self` | Idempotence and complementation laws for `Bool.and` and `Bool.or`. |
+| `Bool.not_and_distrib`, `not_or_distrib` | Boolean De Morgan laws. |
+| `Bool.and_comm_ext`, `or_comm_ext`, `and_assoc_ext`, `or_assoc_ext`, `and_or_distrib`, `or_and_distrib` | Boolean lattice commutativity, associativity, and distributivity. |
+| `Bool.not_eq_true_iff`, `not_eq_false_iff` | Inversion lemmas for `Bool.not(b) = Bool.true` / `Bool.false`. |
+
+### Example
+
+```kxp
+import "std:bool";
+
+claim ext_bool_demo(a: Bool, b: Bool):
+    Bool.not(Bool.and(a, b)) = Bool.or(Bool.not(a), Bool.not(b)) =>
+    Bool.not_and_distrib(a, b);
+```

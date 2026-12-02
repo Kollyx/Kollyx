@@ -32,3 +32,9 @@ claim id_map_apply(A: Type, x: A): Category.IdMap(A)(x) = x {
     reflexive;
 }
 ```
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Category.id_comp`, `comp_id`, `naturality_refl`, `naturality_symm`, `naturality_trans` | Identity composition laws and equivalence properties of `NaturalitySquare`. |

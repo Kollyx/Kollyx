@@ -98,3 +98,10 @@ Additional declarations merged into `std:classical`:
 | `claim` | `Classical.not_exists_iff` | `Iff(Not(Exists(A, P)), given(x: A) -> Not(P(x)))`. |
 | `claim` | `Classical.excluded_middle_cases` | Case split on `P` and `Not(P)` to prove `Q` (uses `Classical.em`). |
 | `claim` | `Classical.by_contradiction_eq` | Proves `a = b` from `Not(a = b) -> False` (uses `Classical.em`). |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Classical.not_and_iff`, `contrapose_iff`, `or_iff_not_imp_right`, `not_forall_iff`, `not_exists_iff` | Classical De Morgan, contraposition, and quantifier-negation equivalences. |
+| `Classical.excluded_middle_cases`, `by_contradiction_eq` | Case-splitting on `Classical.em` and equality by contradiction. |

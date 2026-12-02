@@ -135,3 +135,9 @@ Additional declarations merged into `std:order`:
 | `claim` | `Order.nat_le_max_right`, `Order.nat_min_le_left` | `Nat.Le(b, Nat.max(a, b))` and `Nat.Le(Nat.min(a, b), a)`. |
 | `claim` | `Order.nat_le_add_const_1` .. `Order.nat_le_add_const_50` | `Nat.Le(a, add(a, k))` for `k = 1..50` via `omega`. |
 | `claim` | `Order.nat_lt_add_const_1` .. `Order.nat_lt_add_const_50` | `Nat.Lt(a, add(a, k))` for `k = 1..50` via `omega`. |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Order.nat_le_max_right`, `nat_min_le_left`, `preorder_refl`, `partial_antisymm`, `total_dichotomy`, `UpperBound`, `LowerBound`, `Monotone`, `monotone_id`, `GaloisConnection` | Order structures, lattice bounds, monotone maps, and Galois connections. |

@@ -34,3 +34,9 @@ claim closed_def(X: Type, openX: Set(X) -> Prop, S: Set(X)):
     reflexive;
 }
 ```
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Topology.continuous_id`, `continuous_comp`, `open_univ_of_space`, `open_empty_of_space`, `open_inter_of_space` | Continuity of identity and composition, and open-set projections from `Topology.Space`. |

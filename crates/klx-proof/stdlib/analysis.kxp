@@ -73,8 +73,7 @@ claim Analysis.real_zero_add_ext(a: Real): Real.Equiv(Real.add(Real.zero, a), a)
 claim Analysis.real_mul_comm_ext(a: Real, b: Real): Real.Equiv(Real.mul(a, b), Real.mul(b, a)) => Real.equiv_of_approxEq(Real.mul_comm(a, b));
 claim Analysis.real_mul_assoc_ext(a: Real, b: Real, c: Real): Real.Equiv(Real.mul(Real.mul(a, b), c), Real.mul(a, Real.mul(b, c))) => Real.equiv_of_approxEq(Real.mul_assoc(a, b, c));
 claim Analysis.real_one_mul_ext(a: Real): Real.Equiv(Real.mul(Real.one, a), a) => Real.equiv_of_approxEq(Real.one_mul(a));
-claim Analysis.real_neg_neg_ext(a: Real): Real.Equiv(Real.neg(Real.neg(a)), a) => Real.equiv_of_approxEq(Real.neg_neg(a));
-claim Analysis.real_add_neg_ext(a: Real): Real.Equiv(Real.add(a, Real.neg(a)), Real.zero) => Real.equiv_of_approxEq(Real.add_neg(a));
+claim Analysis.real_add_neg_ext(a: Real): Real.Equiv(Real.add(a, Real.neg(a)), Real.zero) => Real.sub_self(a);
 claim Analysis.real_add_distrib_ext(a: Real, b: Real, c: Real): Real.PointwiseEquiv(Real.mul(a, Real.add(b, c)), Real.add(Real.mul(a, b), Real.mul(a, c))) => Real.left_distrib(a, b, c);
 claim Analysis.real_equiv_refl_ext(a: Real): Real.Equiv(a, a) => Real.equiv_refl(a);
 claim Analysis.const_seq_equiv_refl_1(q: Rat): Real.Equiv(Real.limit(Real.constSeq(q), Real.zeroModulus, Real.const_cauchy(q)), Real.limit(Real.constSeq(q), Real.zeroModulus, Real.const_cauchy(q))) => Real.equiv_refl(Real.limit(Real.constSeq(q), Real.zeroModulus, Real.const_cauchy(q)));

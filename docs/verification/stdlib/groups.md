@@ -121,3 +121,11 @@ Additional declarations merged into `std:groups`:
 | `claim` | `Ring.mul_zero_ext`, `Ring.zero_mul_ext` | Extended ring zero-annihilation projections. |
 | `claim` | `Group.inv_eq_of_op_left_1` .. `Group.inv_eq_of_op_left_20` | `op(a, b) = e` implies `inv(a) = b` (indexed family `1..20`). |
 | `claim` | `Group.eq_of_inv_eq_1` .. `Group.eq_of_inv_eq_20` | Injectivity of `inv` in `Group` (indexed family `1..20`). |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Group.op_left_cancel_ext`, `op_right_cancel_ext`, `inv_inv_ext`, `inv_op_rev`, `inv_unit_ext` | Group cancellation and inverse laws. |
+| `Monoid.assoc_ext`, `left_id_ext`, `right_id_ext`, `Ring.mul_zero_ext`, `zero_mul_ext` | Monoid identity/associativity and ring zero-annihilation laws. |
+| `Group.inv_eq_of_op_left_1..20`, `Group.eq_of_inv_eq_1..20` | Indexed uniqueness-of-inverse and injectivity-of-inverse theorems (40 theorems). |

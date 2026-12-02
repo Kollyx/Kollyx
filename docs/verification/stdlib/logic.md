@@ -234,3 +234,17 @@ import "std:logic";
 claim ext_logic_demo(P: Prop, Q: Prop, hp: P): Or(Q, P) =>
     Logic.or_comm(P, Q, Or.inl(hp));
 ```
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `Logic.and_assoc_right`, `or_assoc_right` | Right-to-left associativity for `And` and `Or`. |
+| `Logic.and_idemp_mp/mpr`, `or_idemp_mp/mpr` | Idempotence equivalences for `And(P, P)` and `Or(P, P)`. |
+| `Logic.and_or_distrib_left(_rev)`, `or_and_distrib_left(_rev)` | Distributivity of `And` over `Or` and `Or` over `And`. |
+| `Logic.curry`, `uncurry`, `imp_swap`, `imp_and_left`, `imp_or_elim` | Currying, argument swapping, and implication combinators. |
+| `Logic.not_and_of_not_left/right`, `not_or_left/right/intro`, `not_not_not`, `absurd_and` | Intuitionistic negation and absurdity lemmas. |
+| `Logic.iff_and_comm`, `iff_or_comm`, `iff_true_intro`, `iff_false_intro`, `iff_not_congr`, `iff_and_congr`, `iff_or_congr` | Logical equivalence (`Iff`) congruences and identities. |
+| `Logic.exists_and_left(_rev)`, `exists_or_distrib`, `forall_imp_distrib`, `not_exists_of_forall_not`, `forall_not_of_not_exists` | Quantifier distribution and negation lemmas. |
+| `Logic.eq_trans_refl_left`, `eq_trans_assoc`, `congr_arg2`, `ne_symm`, `eq_of_eq_true` | Equality congruence, symmetry of inequality, and `P = True -> P`. |
+| `Logic.and_proj_r_1..40`, `Logic.or_inj_r_1..40` | Indexed right-projection and right-injection combinators (80 theorems). |

@@ -105,3 +105,10 @@ Additional declarations merged into `std:lists`:
 | `claim` | `List.mem_append_left_ext`, `List.mem_append_right_ext` | Extended `List.Mem` introduction lemmas for `List.append`. |
 | `claim` | `List.length_cons_1` .. `List.length_cons_20` | `List.length(List.cons(A, x, xs)) = Nat.succ(List.length(xs))` (indexed family `1..20`). |
 | `claim` | `List.map_nil_1` .. `List.map_nil_20` | `List.map(f, List.nil(A)) = List.nil(B)` (indexed family `1..20`). |
+
+## Additional theorem families
+
+| Symbols | Summary |
+| --- | --- |
+| `List.nil_append_ext`, `append_assoc_ext`, `length_append_ext`, `length_map_ext`, `map_id_ext`, `map_comp_ext`, `reverse_reverse_ext`, `length_reverse_ext`, `mem_append_left/right_ext` | List functoriality, reversal, and membership lemmas. |
+| `List.length_cons_1..20`, `List.map_nil_1..20` | Indexed `cons` length and empty-map identities (40 theorems). |
