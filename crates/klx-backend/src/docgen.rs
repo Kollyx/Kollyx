@@ -1364,7 +1364,7 @@ pub fn render_atlas_latex_body(
         if items.is_empty() {
             continue;
         }
-        tex.push_str(&format!("\\section{{{}}}\n", escape_tex_atlas(title)));
+        tex.push_str(&format!("\\section{{{}}}\n", render_inline_markdown_to_latex(title)));
         for item in items {
             let doc_text = item
                 .doc
@@ -2119,6 +2119,8 @@ atlas rich_atlas {
         assert!(tex.contains("$E = mc^2$"));
         assert!(tex.contains(r"\textbf{[Mermaid Diagram]}"));
         assert!(tex.contains(r"\begin{itemize}"));
+        assert!(!tex.contains(r"\bibliography{generated/refs}"));
+        assert!(tex.contains(r"\emergencystretch 3em"));
         assert!(dir.join("dist/rich/rich_atlas.pdf").exists());
 
         // Per-file outputs generated from `input_dir` (`docs/arch.md`)

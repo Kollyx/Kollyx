@@ -573,8 +573,25 @@ fn compile_atlas(
     });
 
     let body = docgen::render_atlas_latex_body(atlas, plan, index, base_dir);
-    let combined_prelude = render_formal_directives_tex(index);
-    let bib_ref = if atlas.merge_bibliography {
+    let mut combined_prelude = render_formal_directives_tex(index);
+    combined_prelude.push_str("\\sloppy\n\\emergencystretch 3em\n");
+    let has_bib_sources = atlas.merge_bibliography && !resolution.lockfile.sources.is_empty();
+    let root_has_cites = body.contains("\\cite");
+    if has_bib_sources && (root_has_cites || docgen::collect_atlas_input_pages(atlas, base_dir).iter().any(|p| p.latex_body.contains("\\cite"))) {
+        let bib_dir = out_dir.join("generated");
+        let bib_content: String = resolution
+            .lockfile
+            .sources
+            .iter()
+            .map(|s| s.bibtex.trim())
+            .filter(|b| !b.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !bib_content.is_empty() {
+            write_file_checked(&bib_dir.join("refs.bib"), bib_content.as_bytes())?;
+        }
+    }
+    let bib_ref = if has_bib_sources && root_has_cites {
         Some("generated/refs")
     } else {
         None
@@ -642,6 +659,11 @@ fn compile_atlas(
             path: page_md_path,
         });
 
+        let page_bib_ref = if has_bib_sources && page.latex_body.contains("\\cite") {
+            Some("generated/refs")
+        } else {
+            None
+        };
         let page_tex = render_latex_document(
             atlas.journal,
             &page.title,
@@ -649,7 +671,7 @@ fn compile_atlas(
             false,
             &combined_prelude,
             &page.latex_body,
-            bib_ref,
+            page_bib_ref,
         );
         let page_tex_path = out_dir.join(format!("{}.tex", page.rel_stem));
         write_file_checked(&page_tex_path, page_tex.as_bytes())?;
