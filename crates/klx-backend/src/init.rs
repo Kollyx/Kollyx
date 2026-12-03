@@ -155,6 +155,11 @@ pub fn scaffold_project(opts: &InitOptions) -> Result<InitReport, Diagnostic> {
             fs::create_dir_all(parent)
                 .map_err(|e| Diagnostic::file_error("E0953", parent, &e))?;
         }
+        let content = if rel_path == ".gitignore" {
+            merge_gitignore(fs::read_to_string(&full_path).ok().as_deref(), &content)
+        } else {
+            content
+        };
         fs::write(&full_path, content.as_bytes())
             .map_err(|e| Diagnostic::file_error("E0953", &full_path, &e))?;
         files.push(ScaffoldedFile {
@@ -174,7 +179,36 @@ pub fn scaffold_project(opts: &InitOptions) -> Result<InitReport, Diagnostic> {
 }
 
 fn default_gitignore() -> String {
-    "/target\n/dist\n/generated\n/src/generated\n*.pdb\n".to_string()
+    "# Kollyx local state: installed packages and caches\n.kollyx/\n\n/target\n/dist\n/generated\n/src/generated\n*.pdb\n"
+        .to_string()
+}
+
+/// Keeps an existing `.gitignore` intact and appends only the template rules it lacks,
+/// so `kollyx init` inside an existing repository (or with `--force`) never drops user rules.
+fn merge_gitignore(existing: Option<&str>, template: &str) -> String {
+    let Some(existing) = existing else {
+        return template.to_string();
+    };
+    let present: std::collections::HashSet<&str> = existing.lines().map(str::trim).collect();
+    let missing: Vec<&str> = template
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !present.contains(l.trim()))
+        .collect();
+    if missing.is_empty() {
+        return existing.to_string();
+    }
+    let mut out = existing.to_string();
+    if !out.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    for line in missing {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 fn shared_macros_klx() -> String {
@@ -539,6 +573,35 @@ mod tests {
     use klx_resolve::resolve_plan;
     use klx_syntax::parse_str;
     use std::env;
+
+    #[test]
+    fn gitignore_ignores_the_kollyx_folder_and_keeps_existing_rules() {
+        assert!(default_gitignore().lines().any(|l| l == ".kollyx/"));
+
+        let tmp_dir = env::temp_dir().join("klx_test_init_gitignore");
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+        fs::write(tmp_dir.join(".gitignore"), "node_modules\n/dist").unwrap();
+
+        let opts = InitOptions {
+            template: InitTemplate::Paper,
+            journal: JournalPreset::Ams,
+            target_dir: tmp_dir.clone(),
+            title: None,
+            author: None,
+            force: false,
+        };
+        scaffold_project(&opts).expect("scaffolding should succeed");
+        let merged = fs::read_to_string(tmp_dir.join(".gitignore")).unwrap();
+        let lines: Vec<&str> = merged.lines().collect();
+        assert!(lines.contains(&"node_modules"), "{merged}");
+        assert!(lines.contains(&".kollyx/"), "{merged}");
+        assert_eq!(lines.iter().filter(|l| **l == "/dist").count(), 1, "{merged}");
+
+        // Running it again adds nothing.
+        assert_eq!(merge_gitignore(Some(&merged), &default_gitignore()), merged);
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
 
     #[test]
     fn scaffolds_paper_thesis_and_exam_templates_and_builds_cleanly() {

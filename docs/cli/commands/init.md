@@ -1,6 +1,6 @@
 # `kollyx init`
 
-Creates a new project from a template: a `kollyx.klx` specification, shared macros, starter manuscript files, and a `.gitignore`. `kollyx new` is an alias.
+Creates a new project from a template: a `kollyx.klx` specification, shared macros, starter manuscript files, and a `.gitignore` that excludes the local `.kollyx/` folder (installed packages and caches) along with build outputs. If the folder already has a `.gitignore`, only the missing rules are appended. `kollyx new` is an alias.
 
 ## Usage
 
@@ -45,7 +45,7 @@ An unknown template or preset is rejected with the list of valid names and the c
     ├─ shared/macros.klx            ( 201 bytes) — shared LaTeX operator prelude
     ├─ src/01_intro.tex             ( 316 bytes) — introduction & definitions
     ├─ src/02_results.tex           ( 328 bytes) — main theorems & proofs
-    └─ .gitignore                   (  46 bytes) — Git ignore rules
+    └─ .gitignore                   ( 108 bytes) — Git ignore rules
 
 Next steps:
   cd demo
