@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use klx_analyze::DocumentIndex;
 use klx_eval::{AtlasTarget, BuildPlan, EvalContext, Evaluator, TargetIr};
@@ -437,16 +438,101 @@ pub struct AtlasInputPage {
     pub html_body: String,
 }
 
+/// Deepest directory level walked under an Atlas `input_dir`.
+pub(crate) const ATLAS_MAX_SCAN_DEPTH: usize = 32;
+
+fn atlas_path_error(key: &str, raw: &str, reason: &str) -> Diagnostic {
+    Diagnostic::error(
+        "E0510",
+        "kollyx.klx",
+        Span::NONE,
+        format!("atlas `{key}: \"{raw}\"` {reason}"),
+    )
+    .with_hint(format!(
+        "set `{key}` to a relative folder inside the project, e.g. `{key}: \"docs/atlas\"`"
+    ))
+}
+
+/// Resolves a project-relative Atlas folder (`input_dir` / `out_dir`) and guarantees it stays
+/// inside `base_dir`: absolute paths, drive prefixes and `..` are rejected, and every part of the
+/// path that already exists is resolved through symlinks and must still land inside the project.
+pub(crate) fn confine_atlas_dir(base_dir: &Path, raw: &str, key: &str) -> Result<PathBuf, Diagnostic> {
+    let mut clean = PathBuf::new();
+    for comp in Path::new(raw.trim()).components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            _ => {
+                return Err(atlas_path_error(
+                    key,
+                    raw,
+                    "must be a relative path inside the project (no absolute paths, drive letters or `..`)",
+                ))
+            }
+        }
+    }
+    if key == "out_dir" && clean.as_os_str().is_empty() {
+        return Err(atlas_path_error(
+            key,
+            raw,
+            "must name a subfolder; writing Atlas output into the project root would overwrite project files",
+        ));
+    }
+
+    let base_real = fs::canonicalize(base_dir).map_err(|e| Diagnostic::file_error("E0510", base_dir, &e))?;
+    let mut probe = base_real.clone();
+    for part in clean.components() {
+        probe.push(part);
+        if fs::symlink_metadata(&probe).is_err() {
+            // The rest does not exist yet: it will be created as plain folders under `probe`.
+            break;
+        }
+        let real = fs::canonicalize(&probe).map_err(|e| Diagnostic::file_error("E0510", &probe, &e))?;
+        if !real.starts_with(&base_real) {
+            return Err(atlas_path_error(
+                key,
+                raw,
+                "resolves outside the project through a symbolic link or junction",
+            ));
+        }
+        probe = real;
+    }
+    Ok(base_dir.join(clean))
+}
+
+/// Lists the regular files under `dir` without following symbolic links or junctions, so a
+/// link cannot pull in files from outside the project or loop the walk forever. Visited folders
+/// are tracked by their real path and the depth is capped as a second line of defence.
 fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut visited = HashSet::new();
+    collect_dir_files_inner(dir, 0, &mut visited, out);
+}
+
+fn collect_dir_files_inner(dir: &Path, depth: usize, visited: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    if depth > ATLAS_MAX_SCAN_DEPTH {
+        return;
+    }
+    let Ok(real) = fs::canonicalize(dir) else {
+        return;
+    };
+    if !visited.insert(real) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|d| d.path())).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            collect_dir_files(&path, out);
-        } else {
+    let mut items: Vec<(PathBuf, fs::FileType)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_type().ok().map(|t| (e.path(), t)))
+        .collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, kind) in items {
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            collect_dir_files_inner(&path, depth + 1, visited, out);
+        } else if kind.is_file() {
             out.push(path);
         }
     }
@@ -454,7 +540,9 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn collect_atlas_input_entries(atlas: &AtlasTarget, base_dir: &Path) -> Vec<AtlasDocEntry> {
     let mut entries = Vec::new();
-    let input_root = base_dir.join(&atlas.input_dir);
+    let Ok(input_root) = confine_atlas_dir(base_dir, &atlas.input_dir, "input_dir") else {
+        return entries;
+    };
     if !input_root.exists() {
         return entries;
     }
@@ -525,7 +613,9 @@ fn collect_atlas_input_entries(atlas: &AtlasTarget, base_dir: &Path) -> Vec<Atla
 /// output page preserving relative subdirectories under `out_dir`.
 pub fn collect_atlas_input_pages(atlas: &AtlasTarget, base_dir: &Path) -> Vec<AtlasInputPage> {
     let mut pages = Vec::new();
-    let input_root = base_dir.join(&atlas.input_dir);
+    let Ok(input_root) = confine_atlas_dir(base_dir, &atlas.input_dir, "input_dir") else {
+        return pages;
+    };
     if !input_root.exists() {
         return pages;
     }
@@ -1938,10 +2028,93 @@ renderMermaid();
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use klx_eval::{EvalContext, Evaluator};
     use klx_syntax::parse_str;
+
+    /// Creates a directory symlink (a junction-like link on Windows). Returns `false` when the
+    /// OS refuses (e.g. Windows without Developer Mode), so link tests skip instead of failing.
+    pub(crate) fn try_symlink_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            // Junctions need no privilege, unlike symlinks (Developer Mode), and are the
+            // link an untrusted project is most likely to ship on Windows.
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+                || std::process::Command::new("cmd")
+                    .arg("/C")
+                    .arg("mklink")
+                    .arg("/J")
+                    .arg(link)
+                    .arg(target)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+        }
+    }
+
+    fn fresh_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn atlas_dirs_must_stay_inside_the_project() {
+        let project = fresh_dir("klx_atlas_confine_lexical");
+        assert!(confine_atlas_dir(&project, "docs/atlas", "out_dir").is_ok());
+        assert!(confine_atlas_dir(&project, "./docs", "input_dir").is_ok());
+        for bad in ["../outside", "docs/../../outside", "/etc", "", "."] {
+            assert!(confine_atlas_dir(&project, bad, "out_dir").is_err(), "accepted `{bad}`");
+        }
+        #[cfg(windows)]
+        for bad in ["C:/Windows", "C:relative", r"\\server\share\x", r"\rooted"] {
+            assert!(confine_atlas_dir(&project, bad, "out_dir").is_err(), "accepted `{bad}`");
+        }
+        let _ = fs::remove_dir_all(&project);
+    }
+
+    #[test]
+    fn atlas_dirs_reject_symlinks_that_leave_the_project() {
+        let root = fresh_dir("klx_atlas_confine_symlink");
+        let project = root.join("project");
+        let outside = root.join("outside");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        if !try_symlink_dir(&outside, &project.join("escape")) {
+            eprintln!("skipping: symlinks unavailable on this system");
+            return;
+        }
+        assert!(confine_atlas_dir(&project, "escape", "out_dir").is_err());
+        assert!(confine_atlas_dir(&project, "escape/sub/deeper", "out_dir").is_err());
+        assert!(confine_atlas_dir(&project, "escape", "input_dir").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn input_scan_skips_links_and_terminates_on_cycles() {
+        let root = fresh_dir("klx_atlas_scan_cycle");
+        let docs = root.join("docs");
+        fs::create_dir_all(docs.join("nested")).unwrap();
+        fs::write(docs.join("nested/page.md"), "# Page").unwrap();
+        let outside = root.join("secret");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("leak.md"), "# Leak").unwrap();
+
+        let linked = try_symlink_dir(&docs, &docs.join("nested").join("loop"))
+            && try_symlink_dir(&outside, &docs.join("leak"));
+        let mut files = Vec::new();
+        collect_dir_files(&docs, &mut files);
+        assert_eq!(files, vec![docs.join("nested").join("page.md")], "{files:?}");
+        if !linked {
+            eprintln!("note: symlinks unavailable; only the plain walk was checked");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn renders_markdown_docs_from_line_and_block_docstrings() {

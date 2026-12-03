@@ -565,7 +565,12 @@ fn compile_atlas(
         }
     }
 
-    let out_dir = base_dir.join(&atlas.out_dir);
+    // Both folders come from the project file, which may be untrusted: confine them to the project.
+    docgen::confine_atlas_dir(base_dir, &atlas.input_dir, "input_dir")?;
+    let out_dir = docgen::confine_atlas_dir(base_dir, &atlas.out_dir, "out_dir")?;
+    fs::create_dir_all(&out_dir).map_err(|e| Diagnostic::file_error("E0500", &out_dir, &e))?;
+    let out_real = fs::canonicalize(&out_dir).map_err(|e| Diagnostic::file_error("E0500", &out_dir, &e))?;
+    let write_file_checked = |path: &Path, bytes: &[u8]| write_atlas_file(&out_real, path, bytes);
     let md_path = out_dir.join("README.md");
     let md = docgen::render_atlas_markdown(atlas, plan, base_dir);
     write_file_checked(&md_path, md.as_bytes())?;
@@ -2788,6 +2793,31 @@ fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Writes one Atlas output file, refusing to write through a symbolic link or into a folder
+/// that resolves outside `out_real` (the canonical `out_dir`). An untrusted project could ship
+/// `docs/atlas/x/index.html -> ~/.bashrc`; this keeps every write inside the output folder.
+fn write_atlas_file(out_real: &Path, path: &Path, bytes: &[u8]) -> Result<(), Diagnostic> {
+    let escape = |why: &str| {
+        Diagnostic::error(
+            "E0511",
+            path.to_string_lossy(),
+            Span::NONE,
+            format!("refusing to write Atlas output '{}': {}", path.display(), why),
+        )
+        .with_hint("remove the symbolic link from the Atlas output folder and build again")
+    };
+    let parent = path.parent().ok_or_else(|| escape("it has no parent folder"))?;
+    fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0500", parent, &e))?;
+    let parent_real = fs::canonicalize(parent).map_err(|e| Diagnostic::file_error("E0500", parent, &e))?;
+    if !parent_real.starts_with(out_real) {
+        return Err(escape("its folder resolves outside the Atlas `out_dir`"));
+    }
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(escape("the existing file is a symbolic link"));
+    }
+    write_file_checked(path, bytes)
+}
+
 fn write_file_checked(path: &Path, bytes: &[u8]) -> Result<(), Diagnostic> {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -2809,6 +2839,36 @@ mod tests {
     use klx_eval::{EvalContext, Evaluator};
     use klx_resolve::resolve_plan;
     use klx_syntax::parse_str;
+
+    #[test]
+    fn atlas_writes_refuse_symlinked_files_and_folders() {
+        let root = std::env::temp_dir().join("klx_atlas_write_confined");
+        let _ = fs::remove_dir_all(&root);
+        let out = root.join("out");
+        let outside = root.join("outside");
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let out_real = fs::canonicalize(&out).unwrap();
+
+        write_atlas_file(&out_real, &out.join("pages/ok.md"), b"ok").unwrap();
+        assert_eq!(fs::read_to_string(out.join("pages/ok.md")).unwrap(), "ok");
+
+        if docgen::tests::try_symlink_dir(&outside, &out.join("escape")) {
+            assert!(write_atlas_file(&out_real, &out.join("escape/x.md"), b"x").is_err());
+            assert!(!outside.join("x.md").exists());
+        }
+        let victim = outside.join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        #[cfg(unix)]
+        let file_link = std::os::unix::fs::symlink(&victim, out.join("index.html")).is_ok();
+        #[cfg(windows)]
+        let file_link = std::os::windows::fs::symlink_file(&victim, out.join("index.html")).is_ok();
+        if file_link {
+            assert!(write_atlas_file(&out_real, &out.join("index.html"), b"pwned").is_err());
+            assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn renders_publication_grade_web_paper_html_without_raw_latex_pre_dump() {
