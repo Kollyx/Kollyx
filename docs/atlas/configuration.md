@@ -87,12 +87,14 @@ Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s targe
 - **Type:** `string`
 - **Default:** `"docs/"`
 - **Purpose:** Directory (relative to the project root) scanned recursively for supplementary `.klx`, `.kxp`, and `.md` documentation files. Missing directories are safely ignored.
+- **Safety:** Must stay inside the project (see `out_dir`). The scan never follows symbolic links or junctions, so a link cannot pull in files from outside the project or loop the build. It also stops at 32 nested folders.
 
 ### `out_dir`
 
 - **Type:** `string`
 - **Default:** `"docs/atlas/<target_name>"`
 - **Purpose:** Output directory where `README.md`, `<name>.tex`, `<name>.pdf`, and `index.html` are written. Directories are created automatically if missing.
+- **Safety:** Must be a relative subfolder of the project. Absolute paths, drive letters, `..`, the project root itself, and any existing symbolic link or junction that resolves outside the project are rejected with `E0510`. Atlas also refuses to write through a symlinked file or folder inside `out_dir` (`E0511`), so an untrusted project cannot redirect its output to overwrite files elsewhere.
 
 ---
 
@@ -104,3 +106,5 @@ Unknown property keys inside an `atlas` block are rejected by `klx-eval`'s targe
 | `E0321` | `default_mode` not in `modes` | `default_mode` must match one of the declared `modes`. |
 | `E0322` | Invalid or unsafe path in `styles` | Path escapes the project root (`resolve_contained_path`). |
 | `W0322` | Style file in `styles` not found on disk | Emits a warning and skips the missing CSS file without aborting the build. |
+| `E0510` | Unsafe `input_dir` or `out_dir` | The folder is absolute, uses `..`, is the project root (`out_dir`), or resolves outside the project through a link. |
+| `E0511` | Symbolic link inside `out_dir` | An output file or folder is a link (or resolves outside `out_dir`); Atlas refuses to write through it. |
