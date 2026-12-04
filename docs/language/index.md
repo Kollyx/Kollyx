@@ -17,6 +17,7 @@ for a compact example and a map of the reference.
 | [Control Flow](control-flow.md)                               | `if` / `else`, `for`, CLI flags                                      |
 | [Functions](functions.md)                                     | Value-returning `fn` and its parameter types                             |
 | [Macros](macros.md)                                           | Build-plan-generating `macro`                                            |
+| [Reusable Features](functions-and-macros.md)                  | Comparison of `fn`, `macro`, `template`, and `import`                    |
 | [Templates](templates.md)                                     | Typed TeX templates, placeholders, fragments                               |
 | [Modules](modules.md)                                         | Local and package imports, exports                                         |
 | [Sources and Citations](sources-and-citations.md)             | Source declarations, providers, pins, citations                            |

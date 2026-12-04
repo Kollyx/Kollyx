@@ -1133,6 +1133,176 @@ fn stdlib_reference_examples_are_checked_by_the_kernel() {
 }
 
 #[test]
+fn proof_and_bridge_guide_examples_are_checked_by_the_kernel() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = fresh_tmp("klx_cli_guide_kxp");
+    let mut checked = 0usize;
+    for dir in [
+        repo_root.join("docs/verification"),
+        repo_root.join("docs/proof-bridge"),
+    ] {
+        let mut pages: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        pages.sort();
+        for page in pages.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+            let text = fs::read_to_string(page).unwrap().replace("\r\n", "\n");
+            let page_name = page.file_stem().unwrap().to_string_lossy().to_string();
+            for (index, rest) in text.split("```kxp\n").skip(1).enumerate() {
+                let block = rest.split("\n```").next().unwrap();
+                if !block.contains("import ") {
+                    continue;
+                }
+                let file = tmp.join(format!("{page_name}_{}.kxp", index + 1));
+                fs::write(&file, block).unwrap();
+                let result = klx_proof::check_file(&file);
+                assert!(
+                    result.is_ok(),
+                    "{} example {} failed:\n{}",
+                    page.display(),
+                    index + 1,
+                    result
+                        .err()
+                        .map_or_else(String::new, |error| error.to_string())
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 19, "only {checked} kxp guide examples found");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn docs_internal_links_resolve_with_exact_case() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut md_files = vec![repo_root.join("README.md")];
+    fn collect_md(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                collect_md(&entry, out);
+            } else if entry.extension().is_some_and(|e| e == "md") {
+                out.push(entry);
+            }
+        }
+    }
+    collect_md(&repo_root.join("docs"), &mut md_files);
+
+    let mut broken = Vec::new();
+    for file in &md_files {
+        let raw = fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+        let mut in_fence = false;
+        let mut fence_len = 0usize;
+        for (line_no, line) in raw.lines().enumerate() {
+            let trimmed = line.trim();
+            let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+            if ticks >= 3 {
+                if !in_fence {
+                    in_fence = true;
+                    fence_len = ticks;
+                    continue;
+                } else if ticks >= fence_len && trimmed[ticks..].trim().is_empty() {
+                    in_fence = false;
+                    continue;
+                }
+            }
+            if in_fence {
+                continue;
+            }
+            // Strip inline code spans (`...`, ``...``) before scanning for `[text](target)`.
+            let mut plain = String::with_capacity(line.len());
+            let line_bytes = line.as_bytes();
+            let mut k = 0usize;
+            let mut in_ticks = 0usize;
+            while k < line_bytes.len() {
+                if line_bytes[k] == b'`' {
+                    let start = k;
+                    while k < line_bytes.len() && line_bytes[k] == b'`' {
+                        k += 1;
+                    }
+                    let count = k - start;
+                    if in_ticks == 0 {
+                        in_ticks = count;
+                    } else if count == in_ticks {
+                        in_ticks = 0;
+                    }
+                    continue;
+                }
+                let ch = line[k..].chars().next().unwrap();
+                if in_ticks == 0 {
+                    plain.push(ch);
+                }
+                k += ch.len_utf8();
+            }
+            let bytes = plain.as_bytes();
+            let mut pos = 0;
+            while let Some(open_rel) = plain[pos..].find("](") {
+                let target_start = pos + open_rel + 2;
+                let Some(close_rel) = bytes[target_start..].iter().position(|&b| b == b')') else {
+                    break;
+                };
+                let target = plain[target_start..target_start + close_rel].trim();
+                pos = target_start + close_rel + 1;
+                if target.is_empty()
+                    || target.starts_with("http://")
+                    || target.starts_with("https://")
+                    || target.starts_with("mailto:")
+                    || target.starts_with('#')
+                {
+                    continue;
+                }
+                let path_part = target.split('#').next().unwrap_or("");
+                if path_part.is_empty() {
+                    continue;
+                }
+                let base_dir = if path_part.starts_with('/') {
+                    &repo_root
+                } else {
+                    file.parent().unwrap()
+                };
+                let rel = path_part.trim_start_matches('/');
+                let mut cur = base_dir.to_path_buf();
+                let mut ok = true;
+                for comp in std::path::Path::new(rel).components() {
+                    match comp {
+                        std::path::Component::CurDir => {}
+                        std::path::Component::ParentDir => {
+                            cur = cur.parent().unwrap_or(&cur).to_path_buf();
+                        }
+                        std::path::Component::Normal(name) => {
+                            let name_str = name.to_string_lossy();
+                            let found = cur.is_dir()
+                                && fs::read_dir(&cur).unwrap().filter_map(Result::ok).any(|e| {
+                                    e.file_name().to_string_lossy() == name_str
+                                });
+                            if !found {
+                                ok = false;
+                                break;
+                            }
+                            cur.push(name);
+                        }
+                        _ => {}
+                    }
+                }
+                if ok && cur.is_dir() {
+                    ok = cur.join("index.md").is_file();
+                } else if ok {
+                    ok = cur.exists();
+                }
+                if !ok {
+                    broken.push(format!("{}:{} -> {target}", file.display(), line_no + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "Broken or case-mismatched internal documentation links:\n{}",
+        broken.join("\n")
+    );
+}
+
+#[test]
 fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();

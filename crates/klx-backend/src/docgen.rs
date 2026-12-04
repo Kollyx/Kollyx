@@ -732,6 +732,180 @@ fn escape_html_atlas(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Applies lightweight, zero-dependency syntax highlighting for Kollyx, KXP, KXS/CSS, and config snippets.
+fn highlight_atlas_code(lang: &str, code: &str) -> String {
+    let lang = lang.trim().to_ascii_lowercase();
+    let is_klx = matches!(lang.as_str(), "klx" | "kollyx");
+    let is_kxp = lang == "kxp";
+    let is_css_or_kxs = matches!(lang.as_str(), "css" | "kxs");
+    let is_shell_or_toml = matches!(lang.as_str(), "bash" | "sh" | "toml" | "json");
+    if !(is_klx || is_kxp || is_css_or_kxs || is_shell_or_toml) {
+        return escape_html_atlas(code);
+    }
+
+    let mut out = String::with_capacity(code.len() + 64);
+    let bytes = code.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Line comments: // (klx/kxp/kxs) or # (bash/sh/toml)
+        if ((is_klx || is_kxp || is_css_or_kxs) && bytes[i..].starts_with(b"//"))
+            || (is_shell_or_toml && bytes[i] == b'#')
+        {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str("<span class=\"tok-cmt\">");
+            out.push_str(&escape_html_atlas(&code[start..i]));
+            out.push_str("</span>");
+            continue;
+        }
+        // Block comments: /* ... */
+        if (is_klx || is_kxp || is_css_or_kxs) && bytes[i..].starts_with(b"/*") {
+            let start = i;
+            i += 2;
+            while i + 1 < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push_str("<span class=\"tok-cmt\">");
+            out.push_str(&escape_html_atlas(&code[start..i]));
+            out.push_str("</span>");
+            continue;
+        }
+        // Quoted strings: "..." or '...'
+        if bytes[i] == b'"' || ((is_css_or_kxs || is_shell_or_toml) && bytes[i] == b'\'') {
+            let quote = bytes[i];
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str("<span class=\"tok-str\">");
+            out.push_str(&escape_html_atlas(&code[start..i]));
+            out.push_str("</span>");
+            continue;
+        }
+        // Directives / CSS at-rules / hex colors: @name or #hex
+        if (bytes[i] == b'@' && (is_klx || is_kxp || is_css_or_kxs))
+            || (bytes[i] == b'#' && is_css_or_kxs && i + 1 < bytes.len() && bytes[i + 1].is_ascii_hexdigit())
+        {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
+                i += 1;
+            }
+            let cls = if bytes[start] == b'#' { "tok-num" } else { "tok-prop" };
+            out.push_str("<span class=\"");
+            out.push_str(cls);
+            out.push_str("\">");
+            out.push_str(&escape_html_atlas(&code[start..i]));
+            out.push_str("</span>");
+            continue;
+        }
+        // Numbers
+        if bytes[i].is_ascii_digit() && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.push_str("<span class=\"tok-num\">");
+            out.push_str(&escape_html_atlas(&code[start..i]));
+            out.push_str("</span>");
+            continue;
+        }
+        // Identifiers / keywords / CSS properties
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' || (is_css_or_kxs && bytes[i] == b'-') {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || (is_css_or_kxs && bytes[i] == b'-')) {
+                i += 1;
+            }
+            let word = &code[start..i];
+            let cls = if is_klx {
+                if matches!(
+                    word,
+                    "let" | "pub" | "fn" | "macro" | "template" | "import" | "as" | "from"
+                        | "if" | "else" | "for" | "in" | "return" | "paper" | "atlas"
+                        | "exam" | "slides" | "extract" | "anthology" | "prelude" | "sources"
+                        | "package" | "dependencies" | "struct" | "enum" | "trait" | "impl"
+                        | "profile" | "use" | "variant" | "glossary" | "web" | "true" | "false"
+                ) {
+                    Some("tok-kw")
+                } else if matches!(word, "string" | "int" | "float" | "bool" | "tex" | "list" | "map")
+                    || word.starts_with(|c: char| c.is_ascii_uppercase())
+                {
+                    Some("tok-type")
+                } else {
+                    None
+                }
+            } else if is_kxp {
+                if matches!(
+                    word,
+                    "import" | "define" | "claim" | "theorem" | "assume" | "data"
+                        | "structure" | "class" | "instance" | "primitive" | "fn" | "given"
+                        | "implicit" | "levels" | "explicit" | "match" | "with" | "split"
+                        | "rewrite" | "have" | "let" | "show" | "conclude" | "reflexive"
+                        | "assumption" | "exact" | "apply" | "intro" | "take" | "cases"
+                        | "induction" | "contradiction" | "ring" | "omega" | "simp" | "auto"
+                        | "decide" | "pub" | "infixl" | "infixr" | "prefix"
+                ) {
+                    Some("tok-kw")
+                } else if matches!(word, "Prop" | "Type" | "Sort")
+                    || word.starts_with(|c: char| c.is_ascii_uppercase())
+                {
+                    Some("tok-type")
+                } else {
+                    None
+                }
+            } else if is_css_or_kxs {
+                let mut rest = i;
+                while rest < bytes.len() && bytes[rest] == b' ' {
+                    rest += 1;
+                }
+                if rest < bytes.len() && bytes[rest] == b':' {
+                    Some("tok-prop")
+                } else if matches!(
+                    word,
+                    "page" | "typography" | "colors" | "header" | "footer" | "theme"
+                        | "important" | "true" | "false"
+                ) {
+                    Some("tok-kw")
+                } else {
+                    None
+                }
+            } else if matches!(word, "true" | "false" | "null") {
+                Some("tok-kw")
+            } else {
+                None
+            };
+            if let Some(cls) = cls {
+                out.push_str("<span class=\"");
+                out.push_str(cls);
+                out.push_str("\">");
+                out.push_str(&escape_html_atlas(word));
+                out.push_str("</span>");
+            } else {
+                out.push_str(&escape_html_atlas(word));
+            }
+            continue;
+        }
+        // Single UTF-8 char fallback
+        let ch = code[i..].chars().next().unwrap();
+        let next = i + ch.len_utf8();
+        out.push_str(&escape_html_atlas(&code[i..next]));
+        i = next;
+    }
+    out
+}
+
 fn slugify_atlas_heading(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev_dash = false;
@@ -898,12 +1072,18 @@ pub fn render_markdown_to_html(md: &str) -> String {
             continue;
         }
 
-        // Fenced code / mermaid blocks
-        if trimmed.starts_with("```") {
-            let lang = trimmed.trim_start_matches('`').trim();
+        // Fenced code / mermaid blocks (supports 3+ backticks so ````klx can wrap ```tex)
+        let fence_len = trimmed.bytes().take_while(|&b| b == b'`').count();
+        if fence_len >= 3 {
+            let lang = trimmed[fence_len..].trim();
             i += 1;
             let mut body = Vec::new();
-            while i < lines.len() && !lines[i].trim().starts_with("```") {
+            while i < lines.len() {
+                let close = lines[i].trim();
+                let close_len = close.bytes().take_while(|&b| b == b'`').count();
+                if close_len >= fence_len && close[close_len..].trim().is_empty() {
+                    break;
+                }
                 body.push(lines[i]);
                 i += 1;
             }
@@ -926,7 +1106,7 @@ pub fn render_markdown_to_html(md: &str) -> String {
                     out.push('"');
                 }
                 out.push('>');
-                out.push_str(&escape_html_atlas(&joined));
+                out.push_str(&highlight_atlas_code(display_lang, &joined));
                 out.push_str("</code></pre></div>\n");
             }
             continue;
@@ -1836,6 +2016,12 @@ window.MathJax = {{
   --accent-soft: rgba(99, 102, 241, 0.12);
   --code-pill-bg: rgba(99, 102, 241, 0.10);
   --code-pill-fg: #4338ca;
+  --tok-kw: #7c3aed;
+  --tok-type: #0369a1;
+  --tok-str: #047857;
+  --tok-num: #b45309;
+  --tok-cmt: #64748b;
+  --tok-prop: #4338ca;
 }}
 :root[data-theme="dark"] {{
   --bg: #0b0d12;
@@ -1848,6 +2034,12 @@ window.MathJax = {{
   --accent-soft: rgba(129, 140, 248, 0.14);
   --code-pill-bg: rgba(99, 102, 241, 0.18);
   --code-pill-fg: #a5b4fc;
+  --tok-kw: #c084fc;
+  --tok-type: #38bdf8;
+  --tok-str: #34d399;
+  --tok-num: #fbbf24;
+  --tok-cmt: #64748b;
+  --tok-prop: #a5b4fc;
 }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.65; }}
@@ -1884,6 +2076,7 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 .atlas-nav-link {{
   display: block; padding: 0.38rem 0.65rem; border-radius: 6px;
   color: var(--muted); text-decoration: none; font-size: 0.875rem; margin-bottom: 2px;
+  overflow-wrap: anywhere;
 }}
 .atlas-nav-link:hover {{ color: var(--fg); background: var(--surface); }}
 .atlas-nav-link.active {{ color: var(--fg); background: var(--accent-soft); font-weight: 600; }}
@@ -1894,10 +2087,10 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 }}
 .atlas-nav-group summary:hover {{ color: var(--fg); }}
 .atlas-nav-children {{ padding-left: 0.75rem; border-left: 1px solid var(--border); margin-left: 0.65rem; }}
-.atlas-center {{ padding: 2rem 3rem; max-width: 880px; width: 100%; margin: 0 auto; }}
-.atlas-page-meta {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }}
-.atlas-breadcrumb {{ font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; }}
-.atlas-source-path {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.75rem; color: var(--muted); }}
+.atlas-center {{ min-width: 0; padding: 2rem 3rem; max-width: 880px; width: 100%; margin: 0 auto; }}
+.atlas-page-meta {{ display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; }}
+.atlas-breadcrumb {{ font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; overflow-wrap: anywhere; }}
+.atlas-source-path {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }}
 .atlas-page-title {{ font-size: 2.15rem; line-height: 1.2; margin: 0.5rem 0 1.25rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }}
 .atlas-right {{ position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; padding: 1.75rem 1.25rem; }}
 .atlas-onthispage h3 {{ font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 0.75rem; }}
@@ -1919,8 +2112,14 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 .atlas-copy-btn:hover {{ color: var(--fg); border-color: var(--accent); }}
 .atlas-codeblock pre {{ margin: 0; padding: 0.9rem 1rem; overflow-x: auto; background: transparent; }}
 .atlas-codeblock pre code {{ background: transparent; color: var(--fg); padding: 0; font-size: 0.86rem; }}
+.tok-kw {{ color: var(--tok-kw); font-weight: 600; }}
+.tok-type {{ color: var(--tok-type); }}
+.tok-str {{ color: var(--tok-str); }}
+.tok-num {{ color: var(--tok-num); }}
+.tok-cmt {{ color: var(--tok-cmt); font-style: italic; }}
+.tok-prop {{ color: var(--tok-prop); }}
 .atlas-doc blockquote {{ border-left: 3px solid var(--accent); margin: 0.85rem 0; padding: 0.25rem 1rem; color: var(--muted); }}
-.atlas-doc table {{ border-collapse: collapse; width: 100%; margin: 1rem 0; }}
+.atlas-doc table {{ border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; width: max-content; min-width: 100%; margin: 1rem 0; }}
 .atlas-doc th, .atlas-doc td {{ border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }}
 .atlas-math {{ overflow-x: auto; padding: 0.4rem 0; }}
 .mermaid {{ margin: 1rem 0; text-align: center; }}
@@ -1929,8 +2128,9 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
   .atlas-right {{ display: none; }}
 }}
 @media (max-width: 780px) {{
+  .atlas-topbar {{ height: auto; min-height: 56px; padding: 0.6rem 1rem; flex-wrap: wrap; gap: 0.5rem; }}
   .atlas-shell {{ grid-template-columns: 1fr; }}
-  .atlas-left {{ position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }}
+  .atlas-left {{ position: static; height: auto; max-height: 45vh; border-right: none; border-bottom: 1px solid var(--border); }}
   .atlas-center {{ padding: 1.25rem; }}
 }}
 {custom_css}
@@ -2418,5 +2618,23 @@ atlas rich_atlas {
         assert!(html.contains("mermaid.esm.min.mjs"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atlas_highlights_klx_kxp_kxs_css_and_handles_nested_fences() {
+        let md = "````klx\n// comment\npaper demo {\n    title: \"Hi\";\n}\n```tex\n\\alpha\n```\n````\n\n```kxp\nimport \"std:quot\";\nclaim c: True => True.intro;\n```\n\n```kxs\n@theme custom {\n    color: #6366f1;\n}\n```\n\n```css\n:root { --accent: #818cf8; }\n```\n";
+        let html = render_markdown_to_html(md);
+        assert!(html.contains(r#"class="language-klx""#));
+        assert!(html.contains(r#"<span class="tok-kw">paper</span>"#));
+        assert!(html.contains(r#"<span class="tok-cmt">// comment</span>"#));
+        assert!(html.contains(r#"<span class="tok-str">&quot;Hi&quot;</span>"#));
+        assert!(html.contains("\\alpha"));
+        assert!(html.contains(r#"class="language-kxp""#));
+        assert!(html.contains(r#"<span class="tok-kw">claim</span>"#));
+        assert!(html.contains(r#"class="language-kxs""#));
+        assert!(html.contains(r#"<span class="tok-prop">@theme</span>"#));
+        assert!(html.contains(r#"<span class="tok-num">#6366f1</span>"#));
+        assert!(html.contains(r#"class="language-css""#));
+        assert!(html.contains(r#"<span class="tok-prop">--accent</span>"#));
     }
 }

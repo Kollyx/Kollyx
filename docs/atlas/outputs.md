@@ -55,7 +55,7 @@ If an input file at the root of `input_dir` is named `index`, `readme`, or `<tar
 
 Atlas renders all docstrings (`//!`, `///`, `/** */`) and `.md` files from `input_dir` into structured HTML inside `index.html`:
 
-- **Markdown (`render_markdown_to_html`):** ATX headings (`#`..`######`), fenced code blocks (` ```lang `), **bold** (`**...**`), *italic* (`*...*`), inline `` `code` ``, links (`[text](url)`), ordered/unordered lists, blockquotes (`>`), and GFM tables (`| col |`).
+- **Markdown (`render_markdown_to_html`):** ATX headings (`#`..`######`), fenced code blocks (` ```lang `), **bold** (`**...**`), *italic* (`*...*`), inline `` `code` ``, links (`` `[text](url)` ``), ordered/unordered lists, blockquotes (`>`), and GFM tables (`| col |`).
 - **Mermaid (` ```mermaid `):** Fenced `mermaid` blocks render as `<div class="mermaid">...</div>` and are initialized via Mermaid v11 ESM, automatically matching `light` / `dark` mode when toggling `modes`.
 - **MathJax v3:** Inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) math expressions are preserved cleanly for MathJax (`tex-chtml.js`).
 
