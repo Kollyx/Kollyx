@@ -30,10 +30,11 @@ Supported constraints: `^` (caret), `~` (tilde), `>=`, `<=`, `>`, `<`, `=`, comm
 
 ## Installation and Local Storage (`.kollyx/`)
 
-When running `kollyx install` (or `kollyx install <pkg>@<req>`):
+When running `kollyx install` (or its alias `kollyx add`):
 
 - All downloaded libraries and transitive dependencies are stored **inside the project's `.kollyx/` directory**:
-  - `.kollyx/packages/<name>/<version>/` (extracted files + auto-generated `docs/*.md` from docstrings + pre-checked `.kxp` kernel snapshots in `snapshots/`)
+  - `.kollyx/packages/<name>/<version>/` (extracted files + `README.md` / `package.readme` + auto-generated `docs/*.md` from docstrings + pre-checked `.kxp` kernel snapshots in `snapshots/`)
   - `.kollyx/cache/<name>-<version>.vlypkg` (cached container archive)
-- Published `.vlypkg` packages automatically record standalone-importable `[slices]` in `vellyum.toml` (and `slices` in `kpm.json`), allowing partial installs with `kollyx install <pkg> --only <slice>` or `kollyx install <pkg>#<slice>`.
-- The resolved dependency graph and digests are recorded in `vellyum.lock`.
+- On `kollyx publish`, Kollyx bundles the README specified by `package.readme` in [`vellyum.toml`](manifests.md) (failing with `E0992` if missing or invalid) alongside `README.md`, `LICENSE`, and standalone `[slices]` (`kollyx install <pkg> --only <slice>` or `kollyx install <pkg>#<slice>`).
+- For private distribution, `kollyx publish --private` / `--encrypt-for <ml-kem.pub>` encrypts the `.vlypkg` payload with `ML-KEM-768`; consumers decrypt it with `kollyx install --kem-key <ml-kem.key>`.
+- The resolved dependency graph and BLAKE3 digests are recorded in `vellyum.lock` (use `kollyx install --locked` in CI to enforce exact lockfile pins, or `--no-save` to skip updating `vellyum.toml`).

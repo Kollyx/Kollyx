@@ -59,6 +59,7 @@ The output names the registry that served each package.
 - **Lockfile**: a registry dependency stays at the version in `vellyum.lock` while it still satisfies the requirement, and a package whose digest differs from the locked one is rejected (`E0995`).
 - **Unsigned packages** are installed unless `--require-pqc` is given.
 - **Encrypted packages** need the matching `--kem-key`.
+- **Yanks and security scans**: `withdrawn` yanks are skipped by SemVer resolution but still install when pinned in `vellyum.lock` or by an exact `=x.y.z` requirement with a known checksum (emitting a warning); `security` yanks, registry blocks (`blocked_reason`), and `suspicious` malware scans **never install**; `failed` scans print a `SECURITY` warning with the registry security page URL (`VELLYUM_WEB_URL`).
 - Packages installed with `--git` or `--external` are not covered by the registry's signatures.
 
 ## Where things go
