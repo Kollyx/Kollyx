@@ -643,6 +643,14 @@ pub struct KpmEntry {
     pub yanked: bool,
     pub yank_reason: Option<String>,
     pub yank_pqc_sig: Option<String>,
+    /// `withdrawn` (default for a yank) or `security`. A withdrawn version still installs
+    /// when it is pinned (lockfile or exact version with a known checksum); a security
+    /// block never installs.
+    pub yank_kind: Option<String>,
+    /// Registry malware-scan status (`pending`, `clean`, `suspicious`, `failed`), if known.
+    pub security_status: Option<String>,
+    /// Set by the registry when it refuses to serve this version, with the reason.
+    pub blocked_reason: Option<String>,
     pub encrypted: bool,
     pub kem_alg: Option<String>,
     pub kem_recipients: Vec<KemRecipientSlot>,
@@ -707,6 +715,18 @@ pub struct InstallReport {
     pub install_dir: PathBuf,
     pub files_extracted: usize,
     pub dependencies: Vec<String>,
+    /// Yank and security notices for this package, printed by `install`/`add`.
+    pub warnings: Vec<InstallWarning>,
+}
+
+/// A notice raised while installing a package: never an error by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallWarning {
+    /// `true` for a security notice (shown highlighted), `false` for a yank notice.
+    pub security: bool,
+    pub message: String,
+    /// The package's Verification > Security page, when the registry has a web UI.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -876,6 +896,9 @@ pub fn publish_project(
         yanked: false,
         yank_reason: None,
         yank_pqc_sig: None,
+        yank_kind: None,
+        security_status: None,
+        blocked_reason: None,
         encrypted: false,
         kem_alg: None,
         kem_recipients: Vec::new(),
@@ -1295,6 +1318,7 @@ pub fn install_packages_with_options(
         .clone()
         .unwrap_or_else(|| default_trust_store_path(base_dir));
     let mut trust_store = load_trust_store(&store_path);
+    let lock = read_lockfile(base_dir);
     let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
     let mut spec_only: Vec<String> = Vec::new();
     if let Some(s) = spec {
@@ -1383,6 +1407,12 @@ pub fn install_packages_with_options(
 
         let mut installed_this: Option<InstallReport> = None;
         let mut failover_errors = Vec::new();
+        let mut security_blocks: Vec<(KpmEntry, String, Option<String>)> = Vec::new();
+        let exact_pin = req_ver.as_deref().and_then(exact_pinned_version);
+        let lock_pin = lock
+            .get(&name)
+            .filter(|lp| is_registry_lock(lp))
+            .filter(|lp| req_ver.as_deref().is_none_or(|req| semver_matches(&lp.version, req)));
 
         for (reg, entries) in &available_indices {
             let candidates: Vec<KpmEntry> = entries
@@ -1394,26 +1424,59 @@ pub fn install_packages_with_options(
             if candidates.is_empty() {
                 continue;
             }
-            let Some(matched) = candidates
+            // A version pinned in the lockfile that is now blocked for security fails the
+            // install outright, even when another version would satisfy the requirement.
+            if let Some(lp) = lock_pin
+                && let Some(locked_entry) = candidates.iter().find(|e| e.version == lp.version)
+                && let Some(reason) = entry_block_reason(locked_entry)
+            {
+                security_blocks.push((locked_entry.clone(), reason, security_page_url(reg, locked_entry)));
+                failover_errors.push(format!(
+                    "{}: {}@{} pinned in {} is blocked for security reasons",
+                    reg.display(),
+                    locked_entry.name,
+                    locked_entry.version,
+                    LOCKFILE
+                ));
+                continue;
+            }
+            let best = candidates
                 .iter()
-                .filter(|e| !e.yanked)
+                .filter(|e| is_installable(e))
                 .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
-                .cloned()
-            else {
+                .cloned();
+            let pinned_withdrawn = || {
+                candidates
+                    .iter()
+                    .filter(|e| e.yanked && entry_block_reason(e).is_none())
+                    .filter(|e| withdrawn_pin_allows(e, exact_pin, lock_pin))
+                    .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+                    .cloned()
+            };
+            let Some(matched) = best.or_else(pinned_withdrawn) else {
+                for e in &candidates {
+                    if let Some(reason) = entry_block_reason(e) {
+                        security_blocks.push((e.clone(), reason, security_page_url(reg, e)));
+                    }
+                }
                 let yanked_reasons: Vec<String> = candidates
                     .iter()
                     .map(|e| {
                         format!(
-                            "{}@{} (yanked: {})",
+                            "{}@{} ({}: {})",
                             e.name,
                             e.version,
-                            e.yank_reason.as_deref().unwrap_or("no reason provided")
+                            if entry_block_reason(e).is_some() { "blocked for security" } else { "yanked" },
+                            entry_block_reason(e)
+                                .or_else(|| e.yank_reason.clone())
+                                .unwrap_or_else(|| "no reason provided".to_string())
                         )
                     })
                     .collect();
                 failover_errors.push(format!("{}: {}", reg.display(), yanked_reasons.join(", ")));
                 continue;
             };
+            let warnings = install_warnings(reg, entries, &candidates, &matched, lock_pin);
 
             let pkg_bytes = match fetch_package_bytes(reg, &matched.name, &matched.version) {
                 Ok(b) => b,
@@ -1606,12 +1669,33 @@ pub fn install_packages_with_options(
                 install_dir,
                 files_extracted,
                 dependencies: dep_labels,
+                warnings,
             });
             break;
         }
 
         match installed_this {
             Some(rep) => reports.push(rep),
+            None if !security_blocks.is_empty() => {
+                let (entry, reason, link) = &security_blocks[0];
+                let mut diag = Diagnostic::error(
+                    "E0986",
+                    "kollyx install",
+                    Span::NONE,
+                    format!(
+                        "`{}@{}` is blocked for security reasons: {}",
+                        entry.name, entry.version, reason
+                    ),
+                )
+                .with_hint(format!(
+                    "a security block applies even when the version is pinned in `{}`; pin another version of `{}`",
+                    LOCKFILE, entry.name
+                ));
+                if let Some(link) = link {
+                    diag = diag.with_note(format!("details: {}", link));
+                }
+                return Err(diag);
+            }
             None => {
                 let mut diag = Diagnostic::error(
                     "E0973",
@@ -1634,6 +1718,178 @@ pub fn install_packages_with_options(
 
     update_kpm_lockfile(base_dir, &reports);
     Ok(reports)
+}
+
+/// `Some(reason)` when the registry must never serve `e`: a security block by its publisher,
+/// a registry-side block, or a `suspicious` malware scan.
+pub fn entry_block_reason(e: &KpmEntry) -> Option<String> {
+    if let Some(reason) = e.blocked_reason.as_deref().filter(|r| !r.trim().is_empty()) {
+        return Some(reason.trim().to_string());
+    }
+    if e.yanked && e.yank_kind.as_deref() == Some("security") {
+        return Some(
+            e.yank_reason
+                .as_deref()
+                .filter(|r| !r.trim().is_empty())
+                .unwrap_or("blocked by the publisher for security reasons")
+                .to_string(),
+        );
+    }
+    if e.security_status.as_deref() == Some("suspicious") {
+        return Some("the registry security scan flagged this version as suspicious".to_string());
+    }
+    None
+}
+
+/// Eligible for fresh resolution (`latest`, ranges): neither yanked nor blocked.
+fn is_installable(e: &KpmEntry) -> bool {
+    !e.yanked && entry_block_reason(e).is_none()
+}
+
+fn is_registry_lock(lp: &LockedPackage) -> bool {
+    !lp.registry.starts_with("git+") && !lp.registry.starts_with("external:")
+}
+
+/// The version of an exact requirement (`=1.2.0`), if `req` is one.
+fn exact_pinned_version(req: &str) -> Option<&str> {
+    let v = req.trim().strip_prefix('=')?.trim();
+    let plain = !v.is_empty()
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    plain.then_some(v)
+}
+
+/// Whether a withdrawn (yanked, not blocked) version may still install: it must be pinned,
+/// either by an exact requirement with a checksum the registry published, or by the lockfile
+/// with the same BLAKE3 digest.
+fn withdrawn_pin_allows(e: &KpmEntry, exact_pin: Option<&str>, lock_pin: Option<&LockedPackage>) -> bool {
+    let known_checksum = !e.blake3.is_empty() || e.sha256.as_deref().is_some_and(|s| !s.is_empty());
+    if exact_pin == Some(e.version.as_str()) && known_checksum {
+        return true;
+    }
+    lock_pin.is_some_and(|lp| {
+        lp.version == e.version && !lp.blake3.is_empty() && (e.blake3.is_empty() || e.blake3 == lp.blake3)
+    })
+}
+
+/// Web page of a registry for humans: `VELLYUM_WEB_URL`, else derived from the registry URL
+/// (`https://api.vellyum.com/...` -> `https://vellyum.com`, a local API on `:8080` -> `:5173`).
+pub fn registry_web_url(reg: &KpmRegistry) -> Option<String> {
+    if let Ok(raw) = env::var("VELLYUM_WEB_URL") {
+        let t = raw.trim().trim_end_matches('/');
+        if t.starts_with("http://") || t.starts_with("https://") {
+            return Some(t.to_string());
+        }
+    }
+    let KpmRegistry::RemoteHttp(base) = reg else {
+        return None;
+    };
+    let (scheme, rest) = base.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    // Never echo credentials embedded in the registry URL.
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, "8080")) if h == "localhost" || h == "127.0.0.1" => format!("{}:5173", h),
+        _ => authority.strip_prefix("api.").unwrap_or(authority).to_string(),
+    };
+    Some(format!("{}://{}", scheme, host))
+}
+
+/// Link to the package's Verification > Security tab for `e`'s version.
+pub fn security_page_url(reg: &KpmRegistry, e: &KpmEntry) -> Option<String> {
+    let web = registry_web_url(reg)?;
+    let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '@' | '/'));
+    if !safe(&e.name) || !safe(&e.version) {
+        return None;
+    }
+    Some(format!("{}/package/{}/verification/security?version={}", web, e.name, e.version))
+}
+
+/// The newest installable version of `name` newer than `than`, as a replacement suggestion.
+fn replacement_for<'a>(entries: &'a [KpmEntry], name: &str, than: &str) -> Option<&'a KpmEntry> {
+    entries
+        .iter()
+        .filter(|e| e.name == name && is_installable(e))
+        .filter(|e| cmp_semver_str(&e.version, than) == std::cmp::Ordering::Greater)
+        .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+}
+
+/// Yank and security notices for installing `matched` (picked from `candidates`).
+fn install_warnings(
+    reg: &KpmRegistry,
+    entries: &[KpmEntry],
+    candidates: &[KpmEntry],
+    matched: &KpmEntry,
+    lock_pin: Option<&LockedPackage>,
+) -> Vec<InstallWarning> {
+    let mut out = Vec::new();
+    let suggest = |version: &str| {
+        replacement_for(entries, &matched.name, version)
+            .map(|r| format!("; replacement: `{}@{}` (run `kollyx install {}@{}`)", r.name, r.version, r.name, r.version))
+            .unwrap_or_else(|| "; no newer version is available yet".to_string())
+    };
+    if matched.yanked {
+        out.push(InstallWarning {
+            security: false,
+            message: format!(
+                "`{}@{}` was yanked (withdrawn{}); it still installs because it is pinned{}",
+                matched.name,
+                matched.version,
+                matched
+                    .yank_reason
+                    .as_deref()
+                    .filter(|r| !r.trim().is_empty())
+                    .map(|r| format!(": {}", r.trim()))
+                    .unwrap_or_default(),
+                suggest(&matched.version)
+            ),
+            link: None,
+        });
+    }
+    if let Some(lp) = lock_pin
+        && lp.version != matched.version
+        && let Some(locked) = entries.iter().find(|e| e.name == matched.name && e.version == lp.version)
+        && locked.yanked
+    {
+        out.push(InstallWarning {
+            security: false,
+            message: format!(
+                "`{}@{}` pinned in {} was yanked; installing `{}@{}` instead",
+                locked.name, locked.version, LOCKFILE, matched.name, matched.version
+            ),
+            link: None,
+        });
+    }
+    for e in candidates {
+        if e.version == matched.version || cmp_semver_str(&e.version, &matched.version) != std::cmp::Ordering::Greater {
+            continue;
+        }
+        if let Some(reason) = entry_block_reason(e) {
+            out.push(InstallWarning {
+                security: true,
+                message: format!(
+                    "skipped `{}@{}`, blocked for security reasons: {}",
+                    e.name, e.version, reason
+                ),
+                link: security_page_url(reg, e),
+            });
+        }
+    }
+    if matches!(matched.security_status.as_deref(), Some("failed")) {
+        out.push(InstallWarning {
+            security: true,
+            message: format!(
+                "the registry security scan of `{}@{}` failed; it was not checked for malware",
+                matched.name, matched.version
+            ),
+            link: security_page_url(reg, matched),
+        });
+    }
+    out
 }
 
 pub fn search_registry(query: Option<&str>, registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
@@ -2831,7 +3087,7 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"slices\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"encrypted\": {},\n  \"kem_alg\": {},\n  \"kem_recipients\": [{}],\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
+        "{{\n  \"name\": \"{}\",\n  \"version\": \"{}\",\n  \"kind\": \"{}\",\n  \"title\": \"{}\",\n  \"description\": \"{}\",\n  \"authors\": [{}],\n  \"license\": \"{}\",\n  \"homepage\": {},\n  \"keywords\": [{}],\n  \"blake3\": \"{}\",\n  \"sha256\": {},\n  \"size_bytes\": {},\n  \"formal_coverage_pct\": {},\n  \"cas_passed\": {},\n  \"cas_total\": {},\n  \"dependencies\": {{{}}},\n  \"slices\": {{{}}},\n  \"yanked\": {},\n  \"yank_reason\": {},\n  \"yank_pqc_sig\": {},\n  \"yank_kind\": {},\n  \"security_status\": {},\n  \"blocked_reason\": {},\n  \"encrypted\": {},\n  \"kem_alg\": {},\n  \"kem_recipients\": [{}],\n  \"pqc_alg\": {},\n  \"pqc_pubkey\": {},\n  \"pqc_sig\": {}\n}}",
         json_esc(&e.name),
         json_esc(&e.version),
         json_esc(&e.kind),
@@ -2852,6 +3108,9 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
         e.yanked,
         opt_json(&e.yank_reason),
         opt_json(&e.yank_pqc_sig),
+        opt_json(&e.yank_kind),
+        opt_json(&e.security_status),
+        opt_json(&e.blocked_reason),
         e.encrypted,
         opt_json(&e.kem_alg),
         rec_json,
@@ -3025,6 +3284,9 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
     let yanked = obj.contains("\"yanked\": true") || obj.contains("\"yanked\":true");
     let yank_reason = extract_json_str(obj, "yank_reason");
     let yank_pqc_sig = extract_json_str(obj, "yank_pqc_sig");
+    let yank_kind = extract_json_str(obj, "yank_kind");
+    let security_status = extract_json_str(obj, "security_status");
+    let blocked_reason = extract_json_str(obj, "blocked_reason");
     let encrypted = obj.contains("\"encrypted\": true") || obj.contains("\"encrypted\":true");
     let kem_alg = extract_json_str(obj, "kem_alg");
     let kem_recipients = extract_kem_recipients(obj);
@@ -3053,6 +3315,9 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         yanked,
         yank_reason,
         yank_pqc_sig,
+        yank_kind,
+        security_status,
+        blocked_reason,
         encrypted,
         kem_alg,
         kem_recipients,
@@ -3640,6 +3905,86 @@ fn html_esc(s: &str) -> String {
 mod tests {
     use super::*;
 
+    fn entry(json: &str) -> KpmEntry {
+        parse_single_entry_json(json).unwrap()
+    }
+
+    #[test]
+    fn yank_kinds_and_scans_decide_blocking() {
+        let withdrawn = entry(r#"{"name":"kstd","version":"1.0.0","blake3":"aa","yanked":true,"yank_kind":"withdrawn"}"#);
+        assert_eq!(entry_block_reason(&withdrawn), None);
+        assert!(!is_installable(&withdrawn));
+        let legacy = entry(r#"{"name":"kstd","version":"1.0.0","yanked":true}"#);
+        assert_eq!(entry_block_reason(&legacy), None);
+        let security = entry(r#"{"name":"kstd","version":"1.0.0","yanked":true,"yank_kind":"security","yank_reason":"malware"}"#);
+        assert_eq!(entry_block_reason(&security).as_deref(), Some("malware"));
+        let suspicious = entry(r#"{"name":"kstd","version":"1.0.0","yanked":false,"security_status":"suspicious"}"#);
+        assert!(entry_block_reason(&suspicious).is_some());
+        assert!(!is_installable(&suspicious));
+        let registry_block = entry(r#"{"name":"kstd","version":"1.0.0","blocked_reason":"taken down"}"#);
+        assert_eq!(entry_block_reason(&registry_block).as_deref(), Some("taken down"));
+        let clean = entry(r#"{"name":"kstd","version":"1.0.0","security_status":"clean"}"#);
+        assert!(is_installable(&clean));
+    }
+
+    #[test]
+    fn withdrawn_versions_need_a_pin_with_a_known_checksum() {
+        assert_eq!(exact_pinned_version("=1.2.0"), Some("1.2.0"));
+        assert_eq!(exact_pinned_version(" = 1.2.0-rc.1 "), Some("1.2.0-rc.1"));
+        assert_eq!(exact_pinned_version("^1.2.0"), None);
+        assert_eq!(exact_pinned_version("=1.2.0, <2"), None);
+        assert_eq!(exact_pinned_version("1.2.0"), None);
+
+        let with_sum = entry(r#"{"name":"kstd","version":"1.2.0","blake3":"b3","yanked":true}"#);
+        let no_sum = entry(r#"{"name":"kstd","version":"1.2.0","yanked":true}"#);
+        assert!(withdrawn_pin_allows(&with_sum, Some("1.2.0"), None));
+        assert!(!withdrawn_pin_allows(&no_sum, Some("1.2.0"), None));
+        assert!(!withdrawn_pin_allows(&with_sum, Some("1.3.0"), None));
+
+        let lock = |version: &str, blake3: &str| LockedPackage {
+            name: "kstd".into(),
+            version: version.into(),
+            kind: "package".into(),
+            registry: "https://api.vellyum.com/packages".into(),
+            blake3: blake3.into(),
+            dependencies: Vec::new(),
+        };
+        assert!(withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", "b3"))));
+        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", "other"))));
+        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", ""))));
+        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.1.0", "b3"))));
+    }
+
+    #[test]
+    fn warnings_suggest_a_replacement_and_flag_skipped_blocked_versions() {
+        let reg = KpmRegistry::RemoteHttp("https://api.vellyum.com/packages".into());
+        let entries = vec![
+            entry(r#"{"name":"kstd","version":"1.0.0","blake3":"a","yanked":true,"yank_reason":"broken build"}"#),
+            entry(r#"{"name":"kstd","version":"1.1.0","blake3":"b"}"#),
+            entry(r#"{"name":"kstd","version":"1.2.0","blake3":"c","security_status":"suspicious"}"#),
+        ];
+        let warnings = install_warnings(&reg, &entries, &entries, &entries[0], None);
+        let yank = warnings.iter().find(|w| !w.security).unwrap();
+        assert!(yank.message.contains("broken build"));
+        assert!(yank.message.contains("`kstd@1.1.0`"));
+        let security = warnings.iter().find(|w| w.security).unwrap();
+        assert!(security.message.contains("kstd@1.2.0"));
+        assert!(security.link.as_deref().is_some_and(|l| l.ends_with("/package/kstd/verification/security?version=1.2.0")));
+    }
+
+    #[test]
+    fn security_links_point_at_the_web_ui_without_credentials() {
+        if std::env::var_os("VELLYUM_WEB_URL").is_some() {
+            return;
+        }
+        let web = |url: &str| registry_web_url(&KpmRegistry::RemoteHttp(url.into()));
+        assert_eq!(web("https://api.vellyum.com/packages").as_deref(), Some("https://vellyum.com"));
+        assert_eq!(web("http://localhost:8080").as_deref(), Some("http://localhost:5173"));
+        assert_eq!(web("https://user:secret@api.vellyum.com/x").as_deref(), Some("https://vellyum.com"));
+        assert_eq!(web("ftp://example.com"), None);
+        assert_eq!(registry_web_url(&KpmRegistry::LocalDir(PathBuf::from("reg"))), None);
+    }
+
     #[test]
     fn curl_config_escapes_the_token() {
         assert_eq!(curl_auth_config(None), "");
@@ -3940,6 +4285,39 @@ mod tests {
 
         let yanked_install = install_packages(Some("comm-alg@0.2.0"), None, &registry, &trans_consumer);
         assert!(yanked_install.is_err());
+
+        // 7b. A withdrawn yank still installs when pinned: exact `=x.y.z` with a known checksum...
+        let pinned = install_packages(Some("comm-alg@=0.2.0"), None, &registry, &trans_consumer).unwrap();
+        let pinned_comm = pinned.iter().find(|r| r.name == "comm-alg").unwrap();
+        assert_eq!(pinned_comm.version, "0.2.0");
+        assert!(pinned_comm
+            .warnings
+            .iter()
+            .any(|w| !w.security && w.message.contains("was yanked") && w.message.contains("lemma typo")));
+        // ...or by `vellyum.lock`, even with an open requirement.
+        let locked = install_packages(Some("comm-alg"), None, &registry, &trans_consumer).unwrap();
+        assert_eq!(locked.iter().find(|r| r.name == "comm-alg").unwrap().version, "0.2.0");
+        // Without a pin it stays out of resolution.
+        let fresh_dir = tmp_root.join("fresh_consumer");
+        fs::create_dir_all(&fresh_dir).unwrap();
+        assert!(install_packages(Some("comm-alg"), None, &registry, &fresh_dir).is_err());
+
+        // 7c. A security block refuses the version even when it is pinned in the lockfile.
+        let index_path = reg_dir.join("index.json");
+        let mut index_entries = parse_registry_index_json(&fs::read_to_string(&index_path).unwrap());
+        for e in index_entries
+            .iter_mut()
+            .filter(|e| e.name == "comm-alg" && e.version == "0.2.0")
+        {
+            e.yank_kind = Some("security".to_string());
+            e.yank_reason = Some("credential stealer in build step".to_string());
+        }
+        fs::write(&index_path, render_registry_index_json(&index_entries)).unwrap();
+        for spec in ["comm-alg@=0.2.0", "comm-alg"] {
+            let blocked = install_packages(Some(spec), None, &registry, &trans_consumer).unwrap_err();
+            assert_eq!(blocked.code, "E0986", "{spec}: {}", blocked.message);
+            assert!(blocked.message.contains("credential stealer"), "{}", blocked.message);
+        }
 
         // 8. Test ML-KEM-768 private encrypted package/paper for team recipients
         let (alice_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("alice_keys")).unwrap();

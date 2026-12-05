@@ -1677,6 +1677,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 pqc_badge,
                 r.install_dir.display()
             );
+            print_install_warnings(&r.warnings);
         }
         return Ok(false);
     }
@@ -1875,6 +1876,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 r.files_extracted,
                 r.install_dir.display()
             );
+            print_install_warnings(&r.warnings);
         }
         return Ok(false);
     }
@@ -3590,5 +3592,24 @@ fn run_standalone_tex_syntax(path: &Path) -> Result<bool, (Diagnostic, String)> 
             path.display()
         );
         Ok(true)
+    }
+}
+
+/// Prints the yank and security notices of an installed package to stderr. Security notices
+/// are highlighted (bold red on a terminal) and carry the package's Verification > Security link.
+fn print_install_warnings(warnings: &[klx_backend::InstallWarning]) {
+    use std::io::IsTerminal;
+    let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    for w in warnings {
+        let label = match (w.security, color) {
+            (true, true) => "\x1b[1;31mSECURITY\x1b[0m",
+            (true, false) => "SECURITY",
+            (false, true) => "\x1b[33mwarning\x1b[0m",
+            (false, false) => "warning",
+        };
+        eprintln!("  {}: {}", label, w.message);
+        if let Some(link) = &w.link {
+            eprintln!("    see {}", link);
+        }
     }
 }

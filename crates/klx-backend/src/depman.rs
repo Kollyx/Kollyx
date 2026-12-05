@@ -428,6 +428,7 @@ fn write_installed(
         registry_used: pkg.origin,
         install_dir,
         files_extracted,
+        warnings: Vec::new(),
     })
 }
 

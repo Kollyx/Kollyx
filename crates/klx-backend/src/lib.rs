@@ -43,7 +43,7 @@ pub use pm::{
     load_trust_store, pin_trusted_key, publish_project, remove_trusted_key, save_trust_store,
     search_registry, search_registry_with_mirrors, serve_kpm_registry, sign_kpm_entry,
     sync_registry, verify_kpm_entry_pqc, yank_package, InstallOptions, InstallReport,
-    KemRecipientSlot, KpmEntry, KpmRegistry, LockedPackage, PublishOptions, PublishReport,
+    KemRecipientSlot, InstallWarning, KpmEntry, KpmRegistry, LockedPackage, PublishOptions, PublishReport,
     SyncReport, read_lockfile, LOCKFILE,
     TrustStore, TrustedKeyEntry, YankOptions, YankReport, DEFAULT_REMOTE_REGISTRY,
 };
