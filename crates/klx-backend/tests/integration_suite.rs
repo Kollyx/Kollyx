@@ -162,7 +162,9 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
     assert_eq!(installed[0].name, "sheaf-kit");
     assert_eq!(installed[1].name, "core-alg");
 
-    // Yank core-alg@0.2.5 and confirm install rejects it
+    // Yank core-alg@0.2.5. A withdrawn version is skipped by fresh resolution
+    // (including as a transitive dependency). It still installs when pinned by
+    // `=version` or by an existing `vellyum.lock` entry with the same digest.
     yank_package(
         "core-alg@0.2.5",
         &tmp,
@@ -176,7 +178,24 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
         },
     )
     .unwrap();
-    assert!(install_packages(Some("core-alg@0.2.5"), None, &reg, &consumer).is_err());
+
+    let fresh = tmp.join("fresh_after_yank");
+    fs::create_dir_all(&fresh).unwrap();
+    assert!(install_packages(Some("core-alg@0.2.5"), None, &reg, &fresh).is_err());
+    assert!(install_packages(Some("sheaf-kit@~1.1"), None, &reg, &fresh).is_err());
+
+    let pinned = install_packages(Some("core-alg@=0.2.5"), None, &reg, &fresh).unwrap();
+    let pinned_core = pinned.iter().find(|r| r.name == "core-alg").unwrap();
+    assert_eq!(pinned_core.version, "0.2.5");
+    assert!(pinned_core.warnings.iter().any(|w| {
+        !w.security && w.message.contains("was yanked") && w.message.contains("Critical proof correction")
+    }));
+
+    let locked = install_packages(Some("core-alg@0.2.5"), None, &reg, &consumer).unwrap();
+    assert_eq!(
+        locked.iter().find(|r| r.name == "core-alg").map(|r| r.version.as_str()),
+        Some("0.2.5")
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
