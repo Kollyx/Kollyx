@@ -59,7 +59,7 @@ Every version in `index.json` can carry signed retraction and registry scan meta
 - **`blocked_reason`**: explicit registry takedown/block reason that prevents installation.
 - **Security Notices (`VELLYUM_WEB_URL`)**: when a version is blocked, `kollyx install` prints a link to the package's security page on the registry web UI (derived from `VELLYUM_WEB_URL` or the registry URL).
 
-See [Mirrors, Publishing, Syncing, and Yank Retractions](../vellyum/mirrors-and-yank.md) and [Security Advisories, Yanks, Scans & Lockfile Auditing](advisories.md).
+See [Mirrors, Publishing, Syncing, and Yank Retractions](../vellyum/mirrors-and-yank.md) and [Security Advisories, Yanks, Scans & Lockfile Auditing](../vellyum/advisories.md).
 
 ---
 

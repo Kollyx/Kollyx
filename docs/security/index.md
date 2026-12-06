@@ -11,7 +11,7 @@ Kollyx (`.klx`) is designed to compile untrusted academic manuscripts, verify ma
 - [Post-Quantum Cryptography (PQC)](post-quantum-cryptography.md) — `SLH-DSA-SHA2-128s` signatures (`kollyx keygen`, `publish`, `yank`, `capsule`) and `ML-KEM-768` (`KLXENC1`) encrypted packages
 - [Trust Store & TOFU (Trust On First Use)](trust-store-and-tofu.md) — `~/.kollyx/trusted_keys.toml`, verification matrix, downgrade/mismatch rejection, `--no-tofu`, and `kollyx trust`
 - [Vellyum Security](vellyum-security.md) — End-to-end security architecture across Vellyum publishing, `.vlypkg` distribution, registries, security yanks/scans, [`kollyx audit`](../cli/commands/audit.md), and capsules
-- [Security Advisories, Yanks, Scans & Lockfile Auditing](advisories.md) — `yank_kind`, `security_status`, `blocked_reason`, `VELLYUM_WEB_URL`, `kollyx audit` finding codes, and `mode = "revoked"` keys
+- [Security Advisories, Yanks, Scans & Lockfile Auditing](../vellyum/advisories.md) — `yank_kind`, `security_status`, `blocked_reason`, `VELLYUM_WEB_URL`, `kollyx audit` finding codes, and `mode = "revoked"` keys
 - [Credentials, Privacy & Reproducibility](credentials-privacy-reproducibility.md) — OS credential store (`kollyx login`), token validation & `curl --config` argv protection, `--anonymize`, lockfiles, and signed capsules
 
 ## Quick Start: Auditing an Untrusted Project
