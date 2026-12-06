@@ -1,13 +1,15 @@
-use crate::fonts::{char_width_pt, encode_win_ansi, lookup_latex_symbol, str_width_pt, FontId, SymbolClass};
+use crate::fonts::{
+    FontId, SymbolClass, char_width_pt, encode_win_ansi, lookup_latex_symbol, str_width_pt,
+};
 use crate::macro_expand::read_braced;
 use crate::writer::PdfCanvas;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MathStyle {
-    Display,     // $$ ... $$, \begin{equation}, \begin{align}
-    Inline,      // $ ... $
-    Script,      // First-level sub/superscript
-    ScriptScript,// Nested sub/superscript
+    Display,      // $$ ... $$, \begin{equation}, \begin{align}
+    Inline,       // $ ... $
+    Script,       // First-level sub/superscript
+    ScriptScript, // Nested sub/superscript
 }
 
 impl MathStyle {
@@ -288,8 +290,7 @@ impl<'a> MathParser<'a> {
             }
 
             if sub.is_some() || sup.is_some() {
-                let limits_above_below =
-                    self.style == MathStyle::Display && atom.is_big_op();
+                let limits_above_below = self.style == MathStyle::Display && atom.is_big_op();
                 atom = MathNode::Script {
                     base: Box::new(atom),
                     sub,
@@ -344,7 +345,18 @@ impl<'a> MathParser<'a> {
                     width_em: None,
                 })
             }
-            b'0'..=b'9' | b'.' | b',' | b';' | b':' | b'(' | b')' | b'[' | b']' | b'/' | b'|' | b'!' => {
+            b'0'..=b'9'
+            | b'.'
+            | b','
+            | b';'
+            | b':'
+            | b'('
+            | b')'
+            | b'['
+            | b']'
+            | b'/'
+            | b'|'
+            | b'!' => {
                 self.pos += 1;
                 Some(MathNode::Glyph {
                     byte: b,
@@ -389,7 +401,7 @@ impl<'a> MathParser<'a> {
             return None;
         }
 
-        // Single non-alpha escaped chars: \{, \}, \|, \,, \;, \:, \!, \ 
+        // Single non-alpha escaped chars: \{, \}, \|, \,, \;, \:, \!, \
         let first = self.src.as_bytes()[self.pos];
         if !first.is_ascii_alphabetic() {
             self.pos += 1;
@@ -540,7 +552,10 @@ impl<'a> MathParser<'a> {
             "operatorname" => {
                 let arg = self.read_group_str();
                 let cleaned = clean_tex_text(&arg);
-                let class = if matches!(cleaned.as_str(), "lim" | "colim" | "varprojlim" | "varinjlim") {
+                let class = if matches!(
+                    cleaned.as_str(),
+                    "lim" | "colim" | "varprojlim" | "varinjlim"
+                ) {
                     SymbolClass::BigOp
                 } else {
                     SymbolClass::Ord
@@ -782,12 +797,7 @@ fn layout_node_seq(nodes: &[MathNode], base_size_pt: f64, style: MathStyle) -> M
     result
 }
 
-fn inter_atom_space(
-    left: SymbolClass,
-    right: SymbolClass,
-    size_pt: f64,
-    style: MathStyle,
-) -> f64 {
+fn inter_atom_space(left: SymbolClass, right: SymbolClass, size_pt: f64, style: MathStyle) -> f64 {
     if matches!(style, MathStyle::Script | MathStyle::ScriptScript) {
         return size_pt * 0.04;
     }
@@ -945,11 +955,7 @@ fn layout_single_node(node: &MathNode, base_size_pt: f64, style: MathStyle) -> M
                 AccentKind::Hat | AccentKind::WideHat => {
                     let peak = top + size_pt * 0.18;
                     mbox.ops.push(MathDrawOp::Polyline {
-                        points: vec![
-                            (w * 0.08, top),
-                            (w * 0.50, peak),
-                            (w * 0.92, top),
-                        ],
+                        points: vec![(w * 0.08, top), (w * 0.50, peak), (w * 0.92, top)],
                         width: stroke,
                     });
                     mbox.ascent = peak + size_pt * 0.04;
@@ -1086,7 +1092,8 @@ fn layout_single_node(node: &MathNode, base_size_pt: f64, style: MathStyle) -> M
             let top_baseline = total_h * 0.5 - size_pt * 0.35;
 
             let mut grid_box = MathBox {
-                width: col_widths.iter().sum::<f64>() + col_gap * (num_cols.saturating_sub(1) as f64),
+                width: col_widths.iter().sum::<f64>()
+                    + col_gap * (num_cols.saturating_sub(1) as f64),
                 ascent: top_baseline + size_pt * 0.80,
                 descent: (total_h - top_baseline).max(size_pt * 0.35),
                 ops: Vec::new(),
@@ -1157,7 +1164,11 @@ fn draw_vector_delim(
     stroke: f64,
 ) {
     let mid = (top + bot) * 0.5;
-    let (outer, inner) = if is_left { (x + w * 0.15, x + w * 0.85) } else { (x + w * 0.85, x + w * 0.15) };
+    let (outer, inner) = if is_left {
+        (x + w * 0.15, x + w * 0.85)
+    } else {
+        (x + w * 0.85, x + w * 0.15)
+    };
     match kind {
         DelimKind::Bracket => {
             ops.push(MathDrawOp::Polyline {

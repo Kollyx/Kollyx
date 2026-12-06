@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use klx_syntax::{suggest_closest, Diagnostic, Expr, Param, Span, TypeExpr};
+use klx_syntax::{Diagnostic, Expr, Param, Span, TypeExpr, suggest_closest};
 
 use crate::Value;
 
-pub const TYPE_NAMES: &[&str] = &["string", "int", "bool", "tex", "label", "cite", "quantity", "list", "map", "any"];
+pub const TYPE_NAMES: &[&str] = &[
+    "string", "int", "bool", "tex", "label", "cite", "quantity", "list", "map", "any",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamType {
@@ -119,7 +121,10 @@ pub fn resolve_type_with_defs(
                     "E0230",
                     file,
                     *span,
-                    format!("optional marker `?` is only allowed on the outermost type (`{}`)", te),
+                    format!(
+                        "optional marker `?` is only allowed on the outermost type (`{}`)",
+                        te
+                    ),
                 )
                 .with_hint("write `list<T>?` instead of `list<T?>`"));
             }
@@ -203,7 +208,10 @@ pub fn resolve_params_with_types(
                         "E0220",
                         file,
                         def.span(),
-                        format!("default value of parameter `{}` does not match its type `{}`", p.name, ty),
+                        format!(
+                            "default value of parameter `{}` does not match its type `{}`",
+                            p.name, ty
+                        ),
                     )
                     .with_label(reason));
                 }
@@ -227,8 +235,14 @@ pub fn literal_value(e: &Expr) -> Option<Value> {
         Expr::Int(i, _) => Some(Value::Int(*i)),
         Expr::Bool(b, _) => Some(Value::Bool(*b)),
         Expr::Tex(t, _) => Some(Value::Tex(t.clone())),
-        Expr::Quantity { number, unit, .. } => crate::Quantity::parse(number, unit).ok().map(Value::Quantity),
-        Expr::List(items, _) => items.iter().map(literal_value).collect::<Option<Vec<_>>>().map(Value::List),
+        Expr::Quantity { number, unit, .. } => crate::Quantity::parse(number, unit)
+            .ok()
+            .map(Value::Quantity),
+        Expr::List(items, _) => items
+            .iter()
+            .map(literal_value)
+            .collect::<Option<Vec<_>>>()
+            .map(Value::List),
         _ => None,
     }
 }
@@ -240,11 +254,15 @@ pub fn is_valid_label(s: &str) -> bool {
     !prefix.is_empty()
         && prefix.chars().all(|c| c.is_ascii_alphabetic())
         && !key.is_empty()
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
 }
 
 fn is_valid_cite_key(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
 }
 
 fn found(v: &Value) -> String {
@@ -271,8 +289,12 @@ pub fn check_value(ty: &ParamType, v: Value) -> Result<Value, String> {
         (ParamType::Bool, Value::Bool(b)) => Ok(Value::Bool(b)),
         (ParamType::Map, Value::Map(m)) => Ok(Value::Map(m)),
         (ParamType::Quantity(None), Value::Quantity(q)) => Ok(Value::Quantity(q)),
-        (ParamType::Quantity(None), Value::Int(i)) => Ok(Value::Quantity(crate::Quantity::dimensionless(i as f64))),
-        (ParamType::Quantity(Some((dim, _))), Value::Int(i)) if *dim == klx_syntax::units::DIMENSIONLESS => {
+        (ParamType::Quantity(None), Value::Int(i)) => {
+            Ok(Value::Quantity(crate::Quantity::dimensionless(i as f64)))
+        }
+        (ParamType::Quantity(Some((dim, _))), Value::Int(i))
+            if *dim == klx_syntax::units::DIMENSIONLESS =>
+        {
             Ok(Value::Quantity(crate::Quantity::dimensionless(i as f64)))
         }
         (ParamType::Quantity(Some((dim, unit))), Value::Quantity(q)) => {
@@ -323,11 +345,25 @@ pub fn check_value(ty: &ParamType, v: Value) -> Result<Value, String> {
                 Err(format!("expected `{}`, found `{}`", expected, type_name))
             }
         }
-        (ParamType::Named(expected), Value::Enum { type_name, variant, fields }) => {
+        (
+            ParamType::Named(expected),
+            Value::Enum {
+                type_name,
+                variant,
+                fields,
+            },
+        ) => {
             if type_name == *expected {
-                Ok(Value::Enum { type_name, variant, fields })
+                Ok(Value::Enum {
+                    type_name,
+                    variant,
+                    fields,
+                })
             } else {
-                Err(format!("expected `{}`, found `{}.{}`", expected, type_name, variant))
+                Err(format!(
+                    "expected `{}`, found `{}.{}`",
+                    expected, type_name, variant
+                ))
             }
         }
         (ty, v) => Err(format!("expected `{}`, {}", ty, found(&v))),
@@ -371,9 +407,17 @@ pub fn check_tex_balance(tex: &str) -> Result<(), String> {
                                 match envs.pop() {
                                     Some(top) if top == env => {}
                                     Some(top) => {
-                                        return Err(format!("`\\end{{{}}}` closes `\\begin{{{}}}`", env, top))
+                                        return Err(format!(
+                                            "`\\end{{{}}}` closes `\\begin{{{}}}`",
+                                            env, top
+                                        ));
                                     }
-                                    None => return Err(format!("`\\end{{{}}}` without matching `\\begin`", env)),
+                                    None => {
+                                        return Err(format!(
+                                            "`\\end{{{}}}` without matching `\\begin`",
+                                            env
+                                        ));
+                                    }
                                 }
                             }
                             i += kw.len() + close + 1;
@@ -471,13 +515,22 @@ fn parse_tag(raw: &str) -> Result<Tag, String> {
     let t = raw.trim();
     if let Some(rest) = t.strip_prefix("#if ") {
         let n = rest.trim();
-        return if is_path_name(n) { Ok(Tag::If(n.into())) } else { Err(format!("invalid `{{{{#if}}}}` condition `{}`", n)) };
+        return if is_path_name(n) {
+            Ok(Tag::If(n.into()))
+        } else {
+            Err(format!("invalid `{{{{#if}}}}` condition `{}`", n))
+        };
     }
     if let Some(rest) = t.strip_prefix("#each ") {
         let parts: Vec<&str> = rest.split_whitespace().collect();
         return match parts.as_slice() {
-            [list, "as", item] if is_name(list) && is_name(item) => Ok(Tag::Each((*list).into(), (*item).into())),
-            _ => Err(format!("expected `{{{{#each <list> as <item>}}}}`, found `{{{{{}}}}}`", t)),
+            [list, "as", item] if is_name(list) && is_name(item) => {
+                Ok(Tag::Each((*list).into(), (*item).into()))
+            }
+            _ => Err(format!(
+                "expected `{{{{#each <list> as <item>}}}}`, found `{{{{{}}}}}`",
+                t
+            )),
         };
     }
     match t {
@@ -540,7 +593,11 @@ pub fn parse_template_body(body: &str) -> Result<Vec<Node>, String> {
                 in_else.push(false);
             }
             Tag::Each(l, it) => {
-                stack.push((Vec::new(), Some(Tag::Each(l.clone(), it.clone())), Vec::new()));
+                stack.push((
+                    Vec::new(),
+                    Some(Tag::Each(l.clone(), it.clone())),
+                    Vec::new(),
+                ));
                 in_else.push(false);
             }
             Tag::Else => match stack.last() {
@@ -561,7 +618,9 @@ pub fn parse_template_body(body: &str) -> Result<Vec<Node>, String> {
                 let (body, open, _) = stack.pop().unwrap();
                 in_else.pop();
                 match open {
-                    Some(Tag::Each(list, item)) => push(&mut stack, &in_else, Node::Each { list, item, body }),
+                    Some(Tag::Each(list, item)) => {
+                        push(&mut stack, &in_else, Node::Each { list, item, body })
+                    }
                     _ => return Err("`{{/each}}` without matching `{{#each}}`".to_string()),
                 }
             }
@@ -572,7 +631,9 @@ pub fn parse_template_body(body: &str) -> Result<Vec<Node>, String> {
     }
     if stack.len() > 1 {
         return Err(match stack.last().and_then(|s| s.1.as_ref()) {
-            Some(Tag::Each(l, _)) => format!("`{{{{#each {}}}}}` is never closed with `{{{{/each}}}}`", l),
+            Some(Tag::Each(l, _)) => {
+                format!("`{{{{#each {}}}}}` is never closed with `{{{{/each}}}}`", l)
+            }
             Some(Tag::If(c)) => format!("`{{{{#if {}}}}}` is never closed with `{{{{/if}}}}`", c),
             _ => "unclosed template block".to_string(),
         });
@@ -582,10 +643,20 @@ pub fn parse_template_body(body: &str) -> Result<Vec<Node>, String> {
 
 /// Checks that every placeholder refers to a parameter (or an enclosing `#each` item) and that
 /// `#each` iterates over a list-typed parameter. Returns the first problem with a suggestion.
-pub fn check_template_scope(nodes: &[Node], scope: &BTreeMap<String, ParamType>) -> Result<(), (String, Option<String>)> {
+pub fn check_template_scope(
+    nodes: &[Node],
+    scope: &BTreeMap<String, ParamType>,
+) -> Result<(), (String, Option<String>)> {
     let unknown = |name: &str, scope: &BTreeMap<String, ParamType>| {
-        let hint = suggest_closest(name, scope.keys().map(String::as_str)).map(|c| format!("did you mean `{}`?", c));
-        (format!("placeholder `{{{{{}}}}}` does not name a template parameter", name), hint)
+        let hint = suggest_closest(name, scope.keys().map(String::as_str))
+            .map(|c| format!("did you mean `{}`?", c));
+        (
+            format!(
+                "placeholder `{{{{{}}}}}` does not name a template parameter",
+                name
+            ),
+            hint,
+        )
     };
     for n in nodes {
         match n {
@@ -611,9 +682,12 @@ pub fn check_template_scope(nodes: &[Node], scope: &BTreeMap<String, ParamType>)
                     Some(ParamType::Any) => ParamType::Any,
                     Some(other) => {
                         return Err((
-                            format!("`{{{{#each {}}}}}` iterates over a `{}`, expected a `list<T>`", list, other),
+                            format!(
+                                "`{{{{#each {}}}}}` iterates over a `{}`, expected a `list<T>`",
+                                list, other
+                            ),
                             Some(format!("declare `{}: list<...>`", list)),
-                        ))
+                        ));
                     }
                 };
                 let mut inner = scope.clone();
@@ -634,11 +708,14 @@ pub fn check_static_balance(nodes: &[Node]) -> Result<(), String> {
             Node::Text(t) => skeleton.push_str(t),
             Node::Var(_) => {}
             Node::If { cond, then, els } => {
-                check_static_balance(then).map_err(|e| format!("in `{{{{#if {}}}}}`: {}", cond, e))?;
-                check_static_balance(els).map_err(|e| format!("in `{{{{else}}}}` of `{}`: {}", cond, e))?;
+                check_static_balance(then)
+                    .map_err(|e| format!("in `{{{{#if {}}}}}`: {}", cond, e))?;
+                check_static_balance(els)
+                    .map_err(|e| format!("in `{{{{else}}}}` of `{}`: {}", cond, e))?;
             }
             Node::Each { list, body, .. } => {
-                check_static_balance(body).map_err(|e| format!("in `{{{{#each {}}}}}`: {}", list, e))?;
+                check_static_balance(body)
+                    .map_err(|e| format!("in `{{{{#each {}}}}}`: {}", list, e))?;
             }
         }
     }
@@ -666,13 +743,21 @@ fn interpolate(ty: &ParamType, v: &Value) -> Result<String, String> {
                 .join(",")
         }
         (_, Value::Map(_)) => return Err("a `map` cannot be interpolated into TeX".to_string()),
-        (_, Value::Struct { type_name, .. }) => return Err(format!("struct `{}` cannot be interpolated directly (access a field like `{{{{x.name}}}}`)", type_name)),
+        (_, Value::Struct { type_name, .. }) => {
+            return Err(format!(
+                "struct `{}` cannot be interpolated directly (access a field like `{{{{x.name}}}}`)",
+                type_name
+            ));
+        }
         (_, Value::Enum { .. }) => v.as_string(),
     })
 }
 
 /// Renders template nodes with already type-checked arguments.
-fn lookup_ctx_path(ctx: &BTreeMap<String, (Value, ParamType)>, path: &str) -> Option<(Value, ParamType)> {
+fn lookup_ctx_path(
+    ctx: &BTreeMap<String, (Value, ParamType)>,
+    path: &str,
+) -> Option<(Value, ParamType)> {
     if let Some(hit) = ctx.get(path) {
         return Some(hit.clone());
     }
@@ -690,7 +775,10 @@ fn lookup_ctx_path(ctx: &BTreeMap<String, (Value, ParamType)>, path: &str) -> Op
     Some((cur, ParamType::Any))
 }
 
-pub fn render_nodes(nodes: &[Node], ctx: &BTreeMap<String, (Value, ParamType)>) -> Result<String, String> {
+pub fn render_nodes(
+    nodes: &[Node],
+    ctx: &BTreeMap<String, (Value, ParamType)>,
+) -> Result<String, String> {
     let mut out = String::new();
     for n in nodes {
         match n {
@@ -698,10 +786,14 @@ pub fn render_nodes(nodes: &[Node], ctx: &BTreeMap<String, (Value, ParamType)>) 
             Node::Var(name) => {
                 let (v, ty) = lookup_ctx_path(ctx, name)
                     .ok_or_else(|| format!("unbound placeholder `{}`", name))?;
-                out.push_str(&interpolate(&ty, &v).map_err(|e| format!("`{{{{{}}}}}`: {}", name, e))?);
+                out.push_str(
+                    &interpolate(&ty, &v).map_err(|e| format!("`{{{{{}}}}}`: {}", name, e))?,
+                );
             }
             Node::If { cond, then, els } => {
-                let truthy = lookup_ctx_path(ctx, cond).map(|(v, _)| v.as_bool()).unwrap_or(false);
+                let truthy = lookup_ctx_path(ctx, cond)
+                    .map(|(v, _)| v.as_bool())
+                    .unwrap_or(false);
                 out.push_str(&render_nodes(if truthy { then } else { els }, ctx)?);
             }
             Node::Each { list, item, body } => {
@@ -740,7 +832,10 @@ pub fn match_args<'a>(
     let mut slots: Vec<Option<&'a Expr>> = vec![None; params.len()];
     let mut seen_named = false;
     let mut positional = 0usize;
-    let positional_total = args.iter().filter(|a| !matches!(a, Expr::NamedArg { .. })).count();
+    let positional_total = args
+        .iter()
+        .filter(|a| !matches!(a, Expr::NamedArg { .. }))
+        .count();
     for a in args {
         match a {
             Expr::NamedArg { name, value, span } => {
@@ -757,7 +852,11 @@ pub fn match_args<'a>(
                         Some(c) => d.with_hint(format!("did you mean `{}`?", c)),
                         None => d.with_hint(format!(
                             "parameters: {}",
-                            params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+                            params
+                                .iter()
+                                .map(|p| p.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         )),
                     };
                     return Err(d);
@@ -767,7 +866,10 @@ pub fn match_args<'a>(
                         "E0223",
                         file,
                         *span,
-                        format!("argument `{}` of {} `{}` is given more than once", name, kind, callee),
+                        format!(
+                            "argument `{}` of {} `{}` is given more than once",
+                            name, kind, callee
+                        ),
                     ));
                 }
                 slots[idx] = Some(value);
@@ -819,7 +921,14 @@ pub fn match_args<'a>(
     Ok(slots)
 }
 
-pub fn type_error(kind: &str, callee: &str, param: &ResolvedParam, span: Span, file: &str, reason: String) -> Diagnostic {
+pub fn type_error(
+    kind: &str,
+    callee: &str,
+    param: &ResolvedParam,
+    span: Span,
+    file: &str,
+    reason: String,
+) -> Diagnostic {
     Diagnostic::error(
         "E0220",
         file,
@@ -876,7 +985,10 @@ pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result
             Stmt::FnDef(f) => {
                 sigs.insert(
                     f.name.clone(),
-                    ("function", resolve_params_with_types(&f.params, file, kt_opt)?),
+                    (
+                        "function",
+                        resolve_params_with_types(&f.params, file, kt_opt)?,
+                    ),
                 );
             }
             Stmt::MacroDef(m) => {
@@ -888,7 +1000,10 @@ pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result
             Stmt::TemplateDef(t) => {
                 sigs.insert(
                     t.name.clone(),
-                    ("template", resolve_params_with_types(&t.params, file, kt_opt)?),
+                    (
+                        "template",
+                        resolve_params_with_types(&t.params, file, kt_opt)?,
+                    ),
                 );
             }
             Stmt::TraitDef(tr) => {
@@ -900,7 +1015,10 @@ pub fn static_check_program(program: &klx_syntax::Program, file: &str) -> Result
                 for m in &imp.methods {
                     let resolved = resolve_params_with_types(&m.params, file, kt_opt)?;
                     if !resolved.first().is_some_and(|p| p.name == "self") {
-                        sigs.insert(format!("{}.{}", imp.target_type, m.name), ("method", resolved));
+                        sigs.insert(
+                            format!("{}.{}", imp.target_type, m.name),
+                            ("method", resolved),
+                        );
                     }
                 }
             }
@@ -944,10 +1062,17 @@ impl StaticChecker<'_> {
                 for kv in fields {
                     map.insert(kv.key.clone(), self.static_expr_value(&kv.value)?);
                 }
-                Some(Value::Struct { type_name, fields: map })
+                Some(Value::Struct {
+                    type_name,
+                    fields: map,
+                })
             }
             Expr::MemberAccess(parts, _) if parts.len() == 2 => {
-                if self.enums.get(&parts[0]).is_some_and(|vs| vs.contains_key(&parts[1])) {
+                if self
+                    .enums
+                    .get(&parts[0])
+                    .is_some_and(|vs| vs.contains_key(&parts[1]))
+                {
                     Some(Value::Enum {
                         type_name: parts[0].clone(),
                         variant: parts[1].clone(),
@@ -958,7 +1083,11 @@ impl StaticChecker<'_> {
                 }
             }
             Expr::Call { name, .. } if name.len() == 2 => {
-                if self.enums.get(&name[0]).is_some_and(|vs| vs.contains_key(&name[1])) {
+                if self
+                    .enums
+                    .get(&name[0])
+                    .is_some_and(|vs| vs.contains_key(&name[1]))
+                {
                     Some(Value::Enum {
                         type_name: name[0].clone(),
                         variant: name[1].clone(),
@@ -993,7 +1122,14 @@ impl StaticChecker<'_> {
                     let Some(e) = slot else { continue };
                     if let Some(v) = self.static_expr_value(e) {
                         if let Err(reason) = check_value(&p.ty, v) {
-                            return Err(type_error("enum variant", &callee, p, e.span(), self.file, reason));
+                            return Err(type_error(
+                                "enum variant",
+                                &callee,
+                                p,
+                                e.span(),
+                                self.file,
+                                reason,
+                            ));
                         }
                     }
                 }
@@ -1016,7 +1152,12 @@ impl StaticChecker<'_> {
         Ok(())
     }
 
-    fn struct_init(&mut self, name: &[String], fields: &[klx_syntax::KvPair], span: Span) -> Result<(), Diagnostic> {
+    fn struct_init(
+        &mut self,
+        name: &[String],
+        fields: &[klx_syntax::KvPair],
+        span: Span,
+    ) -> Result<(), Diagnostic> {
         for kv in fields {
             self.expr(&kv.value)?;
         }
@@ -1105,15 +1246,13 @@ impl StaticChecker<'_> {
             klx_syntax::Expr::List(items, _) => {
                 items.iter().try_for_each(|i| self.match_pattern(i))
             }
-            klx_syntax::Expr::StructInit { fields, .. } => {
-                fields.iter().try_for_each(|kv| self.match_pattern(&kv.value))
-            }
-            klx_syntax::Expr::Call { args, .. } => {
-                args.iter().try_for_each(|a| match a {
-                    klx_syntax::Expr::NamedArg { value, .. } => self.match_pattern(value),
-                    other => self.match_pattern(other),
-                })
-            }
+            klx_syntax::Expr::StructInit { fields, .. } => fields
+                .iter()
+                .try_for_each(|kv| self.match_pattern(&kv.value)),
+            klx_syntax::Expr::Call { args, .. } => args.iter().try_for_each(|a| match a {
+                klx_syntax::Expr::NamedArg { value, .. } => self.match_pattern(value),
+                other => self.match_pattern(other),
+            }),
             other => self.expr(other),
         }
     }
@@ -1173,19 +1312,37 @@ mod tests {
     fn tex_balance_detects_mismatches() {
         assert!(check_tex_balance(r"\begin{theorem}x \{ y\end{theorem}").is_ok());
         assert!(check_tex_balance(r"% { comment only").is_ok());
-        assert!(check_tex_balance(r"\frac{a}{b").unwrap_err().contains("unclosed"));
-        assert!(check_tex_balance(r"\begin{theorem}x\end{proof}").unwrap_err().contains("closes"));
-        assert!(check_tex_balance(r"\begin{proof}").unwrap_err().contains("never closed"));
+        assert!(
+            check_tex_balance(r"\frac{a}{b")
+                .unwrap_err()
+                .contains("unclosed")
+        );
+        assert!(
+            check_tex_balance(r"\begin{theorem}x\end{proof}")
+                .unwrap_err()
+                .contains("closes")
+        );
+        assert!(
+            check_tex_balance(r"\begin{proof}")
+                .unwrap_err()
+                .contains("never closed")
+        );
     }
 
     #[test]
     fn template_body_parses_triple_braces_and_blocks() {
-        let nodes = parse_template_body(r"\label{{{label}}}{{#if refs}}\cite{{{refs}}}{{else}}-{{/if}}").unwrap();
+        let nodes =
+            parse_template_body(r"\label{{{label}}}{{#if refs}}\cite{{{refs}}}{{else}}-{{/if}}")
+                .unwrap();
         assert_eq!(nodes[0], Node::Text(r"\label{".into()));
         assert_eq!(nodes[1], Node::Var("label".into()));
         assert_eq!(nodes[2], Node::Text("}".into()));
         assert!(matches!(nodes[3], Node::If { .. }));
-        assert!(parse_template_body("{{#if x}}open").unwrap_err().contains("never closed"));
+        assert!(
+            parse_template_body("{{#if x}}open")
+                .unwrap_err()
+                .contains("never closed")
+        );
         assert!(parse_template_body("{{/each}}").is_err());
     }
 

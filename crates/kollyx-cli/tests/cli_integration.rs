@@ -166,28 +166,48 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         "kollyx install failed: {}",
         String::from_utf8_lossy(&inst_out.stderr)
     );
-    assert!(consumer_dir
-        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
-        .exists());
-    assert!(consumer_dir
-        .join(".kollyx/cache/cli-alg-0.1.0.vlypkg")
-        .exists());
-    assert!(consumer_dir
-        .join(".kollyx/packages/cli-alg/0.1.0/docs/index.md")
-        .exists());
-    assert!(consumer_dir
-        .join(".kollyx/packages/cli-alg/0.1.0/docs/kollyx.md")
-        .exists());
+    assert!(
+        consumer_dir
+            .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+            .exists()
+    );
+    assert!(
+        consumer_dir
+            .join(".kollyx/cache/cli-alg-0.1.0.vlypkg")
+            .exists()
+    );
+    assert!(
+        consumer_dir
+            .join(".kollyx/packages/cli-alg/0.1.0/docs/index.md")
+            .exists()
+    );
+    assert!(
+        consumer_dir
+            .join(".kollyx/packages/cli-alg/0.1.0/docs/kollyx.md")
+            .exists()
+    );
 
     // Default (Vellyum registry) installs are recorded in `vellyum.toml`.
     let manifest = fs::read_to_string(consumer_dir.join("vellyum.toml")).unwrap();
-    assert!(manifest.contains("cli-alg = \"^0.1.0\""), "manifest: {}", manifest);
+    assert!(
+        manifest.contains("cli-alg = \"^0.1.0\""),
+        "manifest: {}",
+        manifest
+    );
 
     // The resolved graph is pinned in `vellyum.lock`; a frozen (`--locked`) install reproduces it.
     let lock_path = consumer_dir.join("vellyum.lock");
     let lock_txt = fs::read_to_string(&lock_path).unwrap();
-    assert!(lock_txt.contains("name = \"cli-alg\""), "lock: {}", lock_txt);
-    assert!(lock_txt.contains("version = \"0.1.0\""), "lock: {}", lock_txt);
+    assert!(
+        lock_txt.contains("name = \"cli-alg\""),
+        "lock: {}",
+        lock_txt
+    );
+    assert!(
+        lock_txt.contains("version = \"0.1.0\""),
+        "lock: {}",
+        lock_txt
+    );
     let locked_out = Command::new(kollyx_bin())
         .current_dir(&consumer_dir)
         .args(["install", "--locked", "--registry"])
@@ -244,11 +264,17 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         "kollyx install --external failed: {}",
         String::from_utf8_lossy(&ext_out.stderr)
     );
-    assert!(ext_dir
-        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
-        .exists());
+    assert!(
+        ext_dir
+            .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+            .exists()
+    );
     let ext_manifest = fs::read_to_string(ext_dir.join("vellyum.toml")).unwrap();
-    assert!(ext_manifest.contains("external = "), "manifest: {}", ext_manifest);
+    assert!(
+        ext_manifest.contains("external = "),
+        "manifest: {}",
+        ext_manifest
+    );
 
     // `kollyx install` with only a `vellyum.toml` restores every recorded dependency.
     let _ = fs::remove_dir_all(ext_dir.join(".kollyx/packages"));
@@ -262,9 +288,11 @@ fn cli_kpm_publish_search_install_yank_and_trust() {
         "kollyx install (manifest) failed: {}",
         String::from_utf8_lossy(&restore_out.stderr)
     );
-    assert!(ext_dir
-        .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
-        .exists());
+    assert!(
+        ext_dir
+            .join(".kollyx/packages/cli-alg/0.1.0/kollyx.klx")
+            .exists()
+    );
 
     // `--locked` refuses dependencies that are not pinned in `vellyum.lock`.
     let _ = fs::remove_file(ext_dir.join("vellyum.lock"));
@@ -306,11 +334,19 @@ fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
     fs::create_dir_all(pkgs.join("0.1.0/geometry")).unwrap();
     fs::create_dir_all(pkgs.join("0.2.0")).unwrap();
 
-    fs::write(pkgs.join("0.1.0/kollyx.klx"), "package mathlib { version: \"0.1.0\"; }\n").unwrap();
+    fs::write(
+        pkgs.join("0.1.0/kollyx.klx"),
+        "package mathlib { version: \"0.1.0\"; }\n",
+    )
+    .unwrap();
     fs::write(pkgs.join("0.1.0/vectors.klx"), "@pi = 3;\n").unwrap();
     fs::write(pkgs.join("0.1.0/geometry/mod.klx"), "@unit = 1;\n").unwrap();
     // 0.2.0 is deliberately broken: it must only be loaded when `vellyum.lock` does not pin 0.1.0.
-    fs::write(pkgs.join("0.2.0/kollyx.klx"), "package mathlib { version: \"0.2.0\"; }\n").unwrap();
+    fs::write(
+        pkgs.join("0.2.0/kollyx.klx"),
+        "package mathlib { version: \"0.2.0\"; }\n",
+    )
+    .unwrap();
     fs::write(pkgs.join("0.2.0/vectors.klx"), "@@ broken\n").unwrap();
 
     let run_doc = |dir: &PathBuf| {
@@ -323,7 +359,11 @@ fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
     let app = "package app { version: \"0.1.0\"; kind: \"package\"; description: \"app\"; }\n";
 
     // Without a lockfile the highest installed version (0.2.0) is used -> broken module is reported.
-    fs::write(tmp.join("kollyx.klx"), format!("import \"mathlib/vectors\" as v;\n{}", app)).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        format!("import \"mathlib/vectors\" as v;\n{}", app),
+    )
+    .unwrap();
     assert!(!run_doc(&tmp).status.success());
 
     // `vellyum.lock` pins 0.1.0, so the same bare import now resolves to the healthy version.
@@ -333,7 +373,11 @@ fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
     )
     .unwrap();
     let pinned = run_doc(&tmp);
-    assert!(pinned.status.success(), "stderr: {}", String::from_utf8_lossy(&pinned.stderr));
+    assert!(
+        pinned.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
 
     // Explicit version, package root, and `dir/mod.klx` submodules.
     fs::write(
@@ -345,10 +389,18 @@ fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
     )
     .unwrap();
     let multi = run_doc(&tmp);
-    assert!(multi.status.success(), "stderr: {}", String::from_utf8_lossy(&multi.stderr));
+    assert!(
+        multi.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&multi.stderr)
+    );
 
     // Unknown module inside an installed package.
-    fs::write(tmp.join("kollyx.klx"), format!("import \"mathlib/missing\" as x;\n{}", app)).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        format!("import \"mathlib/missing\" as x;\n{}", app),
+    )
+    .unwrap();
     let missing = run_doc(&tmp);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("not found"));
@@ -356,7 +408,11 @@ fn cli_module_imports_resolve_packages_pin_versions_and_reject_cycles() {
     // Circular relative imports are detected instead of recursing forever.
     fs::write(tmp.join("a.klx"), "import \"./b.klx\" as b;\n").unwrap();
     fs::write(tmp.join("b.klx"), "import \"./a.klx\" as a;\n").unwrap();
-    fs::write(tmp.join("kollyx.klx"), format!("import \"./a.klx\" as a;\n{}", app)).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        format!("import \"./a.klx\" as a;\n{}", app),
+    )
+    .unwrap();
     let cyc = run_doc(&tmp);
     assert!(!cyc.status.success());
     assert!(
@@ -417,7 +473,11 @@ paper lemma_helper {
         String::from_utf8_lossy(&doc_out.stderr)
     );
     let stdout = String::from_utf8_lossy(&doc_out.stdout);
-    assert!(stdout.contains("kollyx doc: generated"), "stdout: {}", stdout);
+    assert!(
+        stdout.contains("kollyx doc: generated"),
+        "stdout: {}",
+        stdout
+    );
 
     assert!(tmp.join("docs/index.md").exists());
     assert!(tmp.join("docs/api.md").exists());
@@ -482,7 +542,10 @@ let ok = 1;
         stdout
     );
     let doc_md = fs::read_to_string(tmp.join("docs/kollyx.md")).unwrap();
-    assert!(!doc_md.contains("let base = 5;"), "hidden `# ` line leaked into docs");
+    assert!(
+        !doc_md.contains("let base = 5;"),
+        "hidden `# ` line leaked into docs"
+    );
 
     // Failing doctest must exit non-zero unless `--no-test` is passed.
     fs::write(
@@ -569,12 +632,24 @@ paper main {
         String::from_utf8_lossy(&build_out.stderr)
     );
     let tex = fs::read_to_string(tmp.join("dist/main/main.tex")).unwrap();
-    assert!(tex.contains(r"\begin{theorem}[Main result]\label{thm:main}"), "{}", tex);
-    assert!(tex.contains(r"Glue along the cover. See~\cite{scholze12}."), "{}", tex);
+    assert!(
+        tex.contains(r"\begin{theorem}[Main result]\label{thm:main}"),
+        "{}",
+        tex
+    );
+    assert!(
+        tex.contains(r"Glue along the cover. See~\cite{scholze12}."),
+        "{}",
+        tex
+    );
     assert!(!tex.contains(r"\klxuse"), "every \\klxuse must be expanded");
 
     // A mistyped argument is a compile-time error pointing at the argument.
-    fs::write(tmp.join("kollyx.klx"), klx.replace("title: \"Main result\"", "title: 42")).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        klx.replace("title: \"Main result\"", "title: 42"),
+    )
+    .unwrap();
     let check_out = Command::new(kollyx_bin())
         .current_dir(&tmp)
         .args(["check", "--offline"])
@@ -620,7 +695,14 @@ paper report {
     let build_out = Command::new(kollyx_bin())
         .current_dir(&tmp)
         .env("SOURCE_DATE_EPOCH", "1796040000") // 2026-11-30T12:00:00Z
-        .args(["build", "--offline", "-D", "year=2027", "--define", "edition=2nd"])
+        .args([
+            "build",
+            "--offline",
+            "-D",
+            "year=2027",
+            "--define",
+            "edition=2nd",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -629,7 +711,11 @@ paper report {
         String::from_utf8_lossy(&build_out.stderr)
     );
     let tex = fs::read_to_string(tmp.join("dist/report_2027/report.tex")).unwrap();
-    assert!(tex.contains("Report 2027 (2nd ed., built 2026-11-30)"), "{}", tex);
+    assert!(
+        tex.contains("Report 2027 (2nd ed., built 2026-11-30)"),
+        "{}",
+        tex
+    );
 
     // `-D` must name a declared constant and match its type.
     for (define, code) in [("yaer=2027", "E0242"), ("year=next", "E0241")] {
@@ -639,8 +725,18 @@ paper report {
             .output()
             .unwrap();
         assert!(!out.status.success(), "`-D {}` should fail", define);
-        let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(all.contains(code), "expected {} for `-D {}`: {}", code, define, all);
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            all.contains(code),
+            "expected {} for `-D {}`: {}",
+            code,
+            define,
+            all
+        );
     }
 
     let _ = fs::remove_dir_all(&tmp);
@@ -649,23 +745,40 @@ paper report {
 #[test]
 fn cli_prove_checks_kxp_files_with_the_native_kernel() {
     let arith = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../klx-proof/examples/arith.kxp");
-    let out = Command::new(kollyx_bin()).arg("prove").arg(&arith).output().unwrap();
+    let out = Command::new(kollyx_bin())
+        .arg("prove")
+        .arg(&arith)
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(
-        stdout.lines().any(|line| line.contains("claim") && line.contains("add_comm")),
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("claim") && line.contains("add_comm")),
         "{stdout}"
     );
     assert!(stdout.contains("10 declaration(s)"), "{stdout}");
 
     let tmp = fresh_tmp("klx_cli_prove");
     let bad = tmp.join("bad.kxp");
-    fs::write(&bad, "data Nat {\n    zero: Nat;\n}\nclaim t: Nat => missing;\n").unwrap();
+    fs::write(
+        &bad,
+        "data Nat {\n    zero: Nat;\n}\nclaim t: Nat => missing;\n",
+    )
+    .unwrap();
     // A `.kxp` path alone selects `prove`.
     let out = Command::new(kollyx_bin()).arg(&bad).output().unwrap();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains(":4:17: error: unknown identifier `missing`"), "{stderr}");
+    assert!(
+        stderr.contains(":4:17: error: unknown identifier `missing`"),
+        "{stderr}"
+    );
 
     // Every error is reported, each with its position, and checking continues.
     fs::write(
@@ -683,9 +796,15 @@ define d: Nat => Nat.zero;
     let out = Command::new(kollyx_bin()).arg(&bad).output().unwrap();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains(":4:17: error: unknown identifier `missing`"), "{stderr}");
+    assert!(
+        stderr.contains(":4:17: error: unknown identifier `missing`"),
+        "{stderr}"
+    );
     assert!(stderr.contains(":5:"), "{stderr}");
-    assert!(stderr.contains(":6:17: error: unknown identifier `other`"), "{stderr}");
+    assert!(
+        stderr.contains(":6:17: error: unknown identifier `other`"),
+        "{stderr}"
+    );
     assert!(stderr.contains("3 error(s)"), "{stderr}");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -704,7 +823,11 @@ fn cli_prove_loads_the_embedded_math_stdlib_from_an_independent_project() {
             .unwrap()
     };
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     for name in [
         "int_cancel",
@@ -719,7 +842,9 @@ fn cli_prove_loads_the_embedded_math_stdlib_from_an_independent_project() {
         "matrix_vector",
     ] {
         assert!(
-            stdout.lines().any(|line| line.contains(name) && line.contains("(no axioms)")),
+            stdout
+                .lines()
+                .any(|line| line.contains(name) && line.contains("(no axioms)")),
             "{name}: {stdout}"
         );
     }
@@ -729,15 +854,22 @@ fn cli_prove_loads_the_embedded_math_stdlib_from_an_independent_project() {
         "import \"std:linalg\";\n\
         define ones: Vector(Nat, Nat.one) => fn(i) => Nat.one;\n\
         define bad: Nat => Array.get(ones, Fin.last(Nat.one));\n",
-    ).unwrap();
+    )
+    .unwrap();
     let out = prove();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && stderr.contains("type mismatch"), "{stderr}");
+    assert!(
+        !out.status.success() && stderr.contains("type mismatch"),
+        "{stderr}"
+    );
 
     fs::write(&entry, "import \"std:missing\";\n").unwrap();
     let out = prove();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && stderr.contains("unknown standard module `missing`"), "{stderr}");
+    assert!(
+        !out.status.success() && stderr.contains("unknown standard module `missing`"),
+        "{stderr}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -769,12 +901,27 @@ fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
             .unwrap()
     };
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     // `std:core` and everything proved from it are axiom-free.
     assert!(!stdout.contains("axioms: "), "{stdout}");
-    for name in ["mul_swap", "pair_back", "lengths", "one_le_three", "id_injective", "Nat.mul_assoc", "congrArg"] {
-        assert!(stdout.lines().any(|line| line.contains(name)), "{name}: {stdout}");
+    for name in [
+        "mul_swap",
+        "pair_back",
+        "lengths",
+        "one_le_three",
+        "id_injective",
+        "Nat.mul_assoc",
+        "congrArg",
+    ] {
+        assert!(
+            stdout.lines().any(|line| line.contains(name)),
+            "{name}: {stdout}"
+        );
     }
 
     // Classical reasoning is opt-in, and the kernel reports the axiom it uses.
@@ -786,9 +933,19 @@ fn cli_prove_uses_lean_style_stdlib_lemmas_and_tracks_the_classical_axiom() {
     )
     .unwrap();
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
+    let line = |name: &str| {
+        stdout
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or("")
+            .to_string()
+    };
     assert!(line(" dne ").contains("axioms: Classical.em"), "{stdout}");
     assert!(line("intuitionistic").contains("(no axioms)"), "{stdout}");
     let _ = fs::remove_dir_all(&tmp);
@@ -825,11 +982,27 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
             .unwrap()
     };
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(!stdout.contains("axioms: "), "{stdout}");
-    for name in ["six_even", "dvd_chain", "prime", "back", "bounded", "cancel", "closure", "Nat.strong_induction"] {
-        assert!(stdout.lines().any(|line| line.contains(name)), "{name}: {stdout}");
+    for name in [
+        "six_even",
+        "dvd_chain",
+        "prime",
+        "back",
+        "bounded",
+        "cancel",
+        "closure",
+        "Nat.strong_induction",
+    ] {
+        assert!(
+            stdout.lines().any(|line| line.contains(name)),
+            "{name}: {stdout}"
+        );
     }
 
     // propext, Quot.sound and choice are axioms, reported wherever they are used.
@@ -843,14 +1016,27 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
     )
     .unwrap();
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
+    let line = |name: &str| {
+        stdout
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or("")
+            .to_string()
+    };
     assert!(line("sets_equal").contains("propext"), "{stdout}");
     assert!(line(" pick ").contains("Classical.choice"), "{stdout}");
     assert!(line("pointwise").contains("(no axioms)"), "{stdout}");
     // `funext` is a theorem of `std:quot`, so it depends on `Quot.sound`, not on an axiom of its own.
-    assert!(line("sets_equal").contains("Quot.sound") && !line("sets_equal").contains("funext"), "{stdout}");
+    assert!(
+        line("sets_equal").contains("Quot.sound") && !line("sets_equal").contains("funext"),
+        "{stdout}"
+    );
 
     // Well-founded induction, quotients, and the ring laws of Int, Rat and Real.
     fs::write(
@@ -884,14 +1070,37 @@ fn cli_prove_uses_the_mathlib_style_modules_and_reports_their_axioms() {
     )
     .unwrap();
     let out = prove();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let line = |name: &str| stdout.lines().find(|l| l.contains(name)).unwrap_or("").to_string();
-    for name in ["nat_wf", "int_ring", "distrib", "rat_sum", "rat_equiv", "real_comm", "real_equiv", "real_cauchy", "lifted"] {
+    let line = |name: &str| {
+        stdout
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or("")
+            .to_string()
+    };
+    for name in [
+        "nat_wf",
+        "int_ring",
+        "distrib",
+        "rat_sum",
+        "rat_equiv",
+        "real_comm",
+        "real_equiv",
+        "real_cauchy",
+        "lifted",
+    ] {
         assert!(line(name).contains("(no axioms)"), "{name}: {stdout}");
     }
     for name in ["rat_value_ring", "real_value_ring", "halves"] {
-        assert!(line(name).contains("(axioms: Quot.sound)"), "{name}: {stdout}");
+        assert!(
+            line(name).contains("(axioms: Quot.sound)"),
+            "{name}: {stdout}"
+        );
     }
     assert!(line("primitive Quot").contains("(no axioms)"), "{stdout}");
     let _ = fs::remove_dir_all(&tmp);
@@ -923,11 +1132,24 @@ fn cli_prove_uses_classes_instances_and_notation() {
         .args(["prove", "classes.kxp"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for name in ["nat_sum", "int_arith", "int_square", "generic", "point_x", "Int.commRing"] {
+    for name in [
+        "nat_sum",
+        "int_arith",
+        "int_square",
+        "generic",
+        "point_x",
+        "Int.commRing",
+    ] {
         assert!(
-            stdout.lines().any(|l| l.contains(name) && l.contains("(no axioms)")),
+            stdout
+                .lines()
+                .any(|l| l.contains(name) && l.contains("(no axioms)")),
             "{name}: {stdout}"
         );
     }
@@ -957,7 +1179,10 @@ fn cli_prove_automates_with_decide_simp_generalizing_and_cases() {
         .unwrap();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("auto.kxp:7:") && stderr.contains("is false"), "{stderr}");
+    assert!(
+        stderr.contains("auto.kxp:7:") && stderr.contains("is false"),
+        "{stderr}"
+    );
     assert!(stderr.contains("1 error(s)"), "{stderr}");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -986,8 +1211,14 @@ fn cli_prove_ring_and_omega_produce_kernel_checked_proofs() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("arith.kxp:8:") && stderr.contains("different polynomials"), "{stderr}");
-    assert!(stderr.contains("arith.kxp:9:") && stderr.contains("`omega` could not prove"), "{stderr}");
+    assert!(
+        stderr.contains("arith.kxp:8:") && stderr.contains("different polynomials"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("arith.kxp:9:") && stderr.contains("`omega` could not prove"),
+        "{stderr}"
+    );
     assert!(stderr.contains("2 error(s)"), "{stderr}");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1013,7 +1244,8 @@ fn capture_http_headers(count: usize) -> (u16, std::thread::JoinHandle<Vec<Strin
             }
             let text = String::from_utf8_lossy(&raw).to_string();
             seen.push(text.split("\r\n\r\n").next().unwrap_or("").to_string());
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         }
         seen
     });
@@ -1049,24 +1281,44 @@ fn registry_tokens_come_from_the_flag_the_environment_or_kollyx_login() {
         }
         let mut child = cmd.spawn().unwrap();
         if let Some(text) = stdin {
-            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
         }
         drop(child.stdin.take());
         child.wait_with_output().unwrap()
     };
 
     // Errors that need no credential store.
-    let out = kollyx(&["login", "--registry", "./local-registry", "--token", "x"], None, None);
+    let out = kollyx(
+        &["login", "--registry", "./local-registry", "--token", "x"],
+        None,
+        None,
+    );
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("E0996"));
-    let out = kollyx(&["login", "--registry", "http://127.0.0.1:9"], None, Some(""));
+    let out = kollyx(
+        &["login", "--registry", "http://127.0.0.1:9"],
+        None,
+        Some(""),
+    );
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no token was given"));
 
     // `--token` beats `KOLLYX_TOKEN`, which beats nothing.
     let (port, server) = capture_http_headers(2);
     let registry = format!("http://127.0.0.1:{port}");
-    let yank = ["yank", "demo@1.0.0", "--registry", registry.as_str(), "--reason", "test"];
+    let yank = [
+        "yank",
+        "demo@1.0.0",
+        "--registry",
+        registry.as_str(),
+        "--reason",
+        "test",
+    ];
     assert!(kollyx(&yank, Some("from-env"), None).status.success());
     let mut with_flag = yank.to_vec();
     with_flag.extend(["--token", "from-flag"]);
@@ -1081,12 +1333,31 @@ fn registry_tokens_come_from_the_flag_the_environment_or_kollyx_login() {
     if cfg!(windows) || std::env::var("KOLLYX_TEST_CREDENTIAL_STORE").as_deref() == Ok("1") {
         let (port, server) = capture_http_headers(1);
         let registry = format!("http://127.0.0.1:{port}");
-        let login = kollyx(&["login", "--registry", registry.as_str()], None, Some("stored-token\n"));
-        assert!(login.status.success(), "{}", String::from_utf8_lossy(&login.stderr));
-        let yank = ["yank", "demo@1.0.0", "--registry", registry.as_str(), "--reason", "test"];
+        let login = kollyx(
+            &["login", "--registry", registry.as_str()],
+            None,
+            Some("stored-token\n"),
+        );
+        assert!(
+            login.status.success(),
+            "{}",
+            String::from_utf8_lossy(&login.stderr)
+        );
+        let yank = [
+            "yank",
+            "demo@1.0.0",
+            "--registry",
+            registry.as_str(),
+            "--reason",
+            "test",
+        ];
         let out = kollyx(&yank, None, None);
         let logout = kollyx(&["logout", "--registry", registry.as_str()], None, None);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert_eq!(bearer(&server.join().unwrap()[0]), Some("stored-token"));
         assert!(String::from_utf8_lossy(&logout.stdout).contains("Removed the token"));
         let again = kollyx(&["logout", "--registry", registry.as_str()], None, None);
@@ -1102,9 +1373,15 @@ fn stdlib_reference_examples_are_checked_by_the_kernel() {
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/verification/stdlib");
     let tmp = fresh_tmp("klx_cli_stdlib_reference");
     let mut checked = 0;
-    let mut pages: Vec<_> = fs::read_dir(&docs).unwrap().map(|e| e.unwrap().path()).collect();
+    let mut pages: Vec<_> = fs::read_dir(&docs)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     pages.sort();
-    for page in pages.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+    for page in pages
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+    {
         let text = fs::read_to_string(page).unwrap().replace("\r\n", "\n");
         let blocks = text.split("```kxp\n").skip(1);
         let page_name = page.file_stem().unwrap().to_string_lossy().to_string();
@@ -1128,7 +1405,11 @@ fn stdlib_reference_examples_are_checked_by_the_kernel() {
             checked += 1;
         }
     }
-    assert!(checked >= 17, "only {checked} examples found in {}", docs.display());
+    assert!(
+        checked >= 17,
+        "only {checked} examples found in {}",
+        docs.display()
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -1141,9 +1422,15 @@ fn proof_and_bridge_guide_examples_are_checked_by_the_kernel() {
         repo_root.join("docs/verification"),
         repo_root.join("docs/proof-bridge"),
     ] {
-        let mut pages: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut pages: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         pages.sort();
-        for page in pages.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+        for page in pages
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        {
             let text = fs::read_to_string(page).unwrap().replace("\r\n", "\n");
             let page_name = page.file_stem().unwrap().to_string_lossy().to_string();
             for (index, rest) in text.split("```kxp\n").skip(1).enumerate() {
@@ -1176,7 +1463,10 @@ fn docs_internal_links_resolve_with_exact_case() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut md_files = vec![repo_root.join("README.md")];
     fn collect_md(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
-        let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         entries.sort();
         for entry in entries {
             if entry.is_dir() {
@@ -1272,9 +1562,10 @@ fn docs_internal_links_resolve_with_exact_case() {
                         std::path::Component::Normal(name) => {
                             let name_str = name.to_string_lossy();
                             let found = cur.is_dir()
-                                && fs::read_dir(&cur).unwrap().filter_map(Result::ok).any(|e| {
-                                    e.file_name().to_string_lossy() == name_str
-                                });
+                                && fs::read_dir(&cur)
+                                    .unwrap()
+                                    .filter_map(Result::ok)
+                                    .any(|e| e.file_name().to_string_lossy() == name_str);
                             if !found {
                                 ok = false;
                                 break;
@@ -1307,24 +1598,48 @@ fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();
     fs::write(tmp.join("base.kxp"), "data Nat { zero: Nat; }\n").unwrap();
-    fs::write(tmp.join("nested/helper.kxp"), "import \"../base.kxp\";\ndefine zero: Nat => Nat.zero;\n").unwrap();
+    fs::write(
+        tmp.join("nested/helper.kxp"),
+        "import \"../base.kxp\";\ndefine zero: Nat => Nat.zero;\n",
+    )
+    .unwrap();
     let root = tmp.join("main.kxp");
-    fs::write(&root, "import \"./base.kxp\";\nimport \"nested/helper.kxp\";\ndefine example: Nat => zero;\n").unwrap();
-    let run = || Command::new(kollyx_bin()).arg("prove").arg(&root).output().unwrap();
+    fs::write(
+        &root,
+        "import \"./base.kxp\";\nimport \"nested/helper.kxp\";\ndefine example: Nat => zero;\n",
+    )
+    .unwrap();
+    let run = || {
+        Command::new(kollyx_bin())
+            .arg("prove")
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
     let out = run();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("3 declaration(s)"));
 
     fs::write(tmp.join("base.kxp"), "import \"./main.kxp\";\n").unwrap();
     let out = run();
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && error.contains("base.kxp:1:8: error: import cycle"), "{error}");
+    assert!(
+        !out.status.success() && error.contains("base.kxp:1:8: error: import cycle"),
+        "{error}"
+    );
     assert!(error.matches("main.kxp").count() >= 2, "{error}");
 
     fs::write(tmp.join("base.kxp"), "import \"./missing.kxp\";\n").unwrap();
     let out = run();
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && error.contains("cannot import `./missing.kxp`"), "{error}");
+    assert!(
+        !out.status.success() && error.contains("cannot import `./missing.kxp`"),
+        "{error}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -1348,46 +1663,91 @@ paper demo {
 }
 "#;
     fs::write(tmp.join("kollyx.klx"), spec).unwrap();
-    fs::write(tmp.join("paper.tex"), r"
+    fs::write(
+        tmp.join("paper.tex"),
+        r"
 \begin{theorem}[Identity]\label{thm:identity}
 Every proposition implies itself.
 \end{theorem}
 \begin{theorem}[Conditional]\label{thm:conditional}
 The assumed proposition holds.
 \end{theorem}
-").unwrap();
+",
+    )
+    .unwrap();
     let foundation = tmp.join("foundation.kxp");
     fs::write(&foundation, "assume P: Prop;\nassume witness: P;\n").unwrap();
     fs::write(tmp.join("main.kxp"), "import \"./foundation.kxp\";\nclaim identity(A: Prop): A -> A { take h; conclude h; }\nclaim conditional: P => witness;\n").unwrap();
-    let run = |args: &[&str]| Command::new(kollyx_bin()).current_dir(&tmp).args(args).output().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(kollyx_bin())
+            .current_dir(&tmp)
+            .args(args)
+            .output()
+            .unwrap()
+    };
     let out = run(&["check", "--offline"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(stdout.contains("[Kollyx]:") && stdout.contains("axiom-dependent") && stdout.contains("axioms: P, witness"), "{stdout}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("[Kollyx]:")
+            && stdout.contains("axiom-dependent")
+            && stdout.contains("axioms: P, witness"),
+        "{stdout}"
+    );
 
     let out = run(&["build", "--offline"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let html = fs::read_to_string(tmp.join("dist/ams/demo.html")).unwrap();
-    assert!(html.contains("Kollyx (verified)") && html.contains("Kollyx (axiom-dependent)") && html.contains("Axioms: P, witness"));
+    assert!(
+        html.contains("Kollyx (verified)")
+            && html.contains("Kollyx (axiom-dependent)")
+            && html.contains("Axioms: P, witness")
+    );
     let lock = fs::read_to_string(tmp.join("kollyx.lock")).unwrap();
     assert!(lock.contains("proof_source_blake3") && lock.contains("toolchain = \"kollyx\""));
     let out = run(&["check", "--offline", "--locked"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    fs::write(&foundation, "// New source hash\nassume P: Prop;\nassume witness: P;\n").unwrap();
+    fs::write(
+        &foundation,
+        "// New source hash\nassume P: Prop;\nassume witness: P;\n",
+    )
+    .unwrap();
     let out = run(&["check", "--offline", "--locked"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("E0308"));
 
-    fs::write(tmp.join("kollyx.klx"), spec.replace("\"identity\"", "\"witness\"")).unwrap();
+    fs::write(
+        tmp.join("kollyx.klx"),
+        spec.replace("\"identity\"", "\"witness\""),
+    )
+    .unwrap();
     let out = run(&["check", "--offline"]);
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && error.contains("must be a checked `claim`"), "{error}");
+    assert!(
+        !out.status.success() && error.contains("must be a checked `claim`"),
+        "{error}"
+    );
 
     fs::write(tmp.join("kollyx.klx"), spec).unwrap();
     fs::write(&foundation, "define bad: Prop => missing;\n").unwrap();
     let out = run(&["check", "--offline"]);
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && error.contains("E0343") && error.contains("foundation.kxp:1:21"), "{error}");
+    assert!(
+        !out.status.success() && error.contains("E0343") && error.contains("foundation.kxp:1:21"),
+        "{error}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -1621,7 +1981,10 @@ let bad = p.helper(4);
         .unwrap();
     assert!(!priv_fn.status.success());
     let err_fn = String::from_utf8_lossy(&priv_fn.stderr);
-    assert!(err_fn.contains("E0270") && err_fn.contains("private"), "{err_fn}");
+    assert!(
+        err_fn.contains("E0270") && err_fn.contains("private"),
+        "{err_fn}"
+    );
 
     // Private `let` fails with E0270.
     fs::write(
@@ -1638,7 +2001,10 @@ let bad = p.secret_scale;
         .unwrap();
     assert!(!priv_let.status.success());
     let err_let = String::from_utf8_lossy(&priv_let.stderr);
-    assert!(err_let.contains("E0270") && err_let.contains("private"), "{err_let}");
+    assert!(
+        err_let.contains("E0270") && err_let.contains("private"),
+        "{err_let}"
+    );
 
     // Private `template` fails with E0270.
     fs::write(
@@ -1655,7 +2021,10 @@ let bad = p.secret_scale;
         .unwrap();
     assert!(!priv_tpl.status.success());
     let err_tpl = String::from_utf8_lossy(&priv_tpl.stderr);
-    assert!(err_tpl.contains("E0270") && err_tpl.contains("private"), "{err_tpl}");
+    assert!(
+        err_tpl.contains("E0270") && err_tpl.contains("private"),
+        "{err_tpl}"
+    );
 
     // `.kxp` `pub claim` vs private `claim`:
     fs::write(
@@ -1758,9 +2127,18 @@ paper main {
         String::from_utf8_lossy(&ok_out.stderr)
     );
     assert!(stdout.contains("[static]   PASS"), "{stdout}");
-    assert!(stdout.contains("[doctests] PASS (1 passed, 0 failed, 0 ignored)"), "{stdout}");
-    assert!(stdout.contains("[cas]      PASS (1/1 checks passed)"), "{stdout}");
-    assert!(stdout.contains("[formal]   PASS (1/1 set(s) checked)"), "{stdout}");
+    assert!(
+        stdout.contains("[doctests] PASS (1 passed, 0 failed, 0 ignored)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("[cas]      PASS (1/1 checks passed)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("[formal]   PASS (1/1 set(s) checked)"),
+        "{stdout}"
+    );
     assert!(stdout.contains("test result: ok."), "{stdout}");
 
     // Failing doctest causes non-zero exit with `test result: FAILED.`
@@ -1781,7 +2159,10 @@ package test-demo { version: "0.1.0"; kind: "package"; description: "Unified tes
     assert!(!fail_out.status.success());
     let fail_stdout = String::from_utf8_lossy(&fail_out.stdout);
     assert!(fail_stdout.contains("[doctests] FAIL"), "{fail_stdout}");
-    assert!(fail_stdout.contains("test result: FAILED."), "{fail_stdout}");
+    assert!(
+        fail_stdout.contains("test result: FAILED."),
+        "{fail_stdout}"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1826,9 +2207,18 @@ claim dead_derive(P: Prop): P -> P {
         .unwrap();
     let stderr = String::from_utf8_lossy(&ok_out.stderr);
     assert!(ok_out.status.success(), "stderr: {stderr}");
-    assert!(stderr.contains("warning[PW001]"), "expected PW001 (axiom): {stderr}");
-    assert!(stderr.contains("warning[PW002]"), "expected PW002 (unused hypothesis): {stderr}");
-    assert!(stderr.contains("warning[PW003]"), "expected PW003 (dead derive step): {stderr}");
+    assert!(
+        stderr.contains("warning[PW001]"),
+        "expected PW001 (axiom): {stderr}"
+    );
+    assert!(
+        stderr.contains("warning[PW002]"),
+        "expected PW002 (unused hypothesis): {stderr}"
+    );
+    assert!(
+        stderr.contains("warning[PW003]"),
+        "expected PW003 (dead derive step): {stderr}"
+    );
 
     // With `--strict`: warnings fail with non-zero exit code.
     let strict_out = Command::new(kollyx_bin())
@@ -1904,7 +2294,10 @@ claim plus_zero_right(n: MyNat): plus(n, MyNat.zero) = n {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("MyNat") && stdout.contains("plus_zero_right"), "{stdout}");
+    assert!(
+        stdout.contains("MyNat") && stdout.contains("plus_zero_right"),
+        "{stdout}"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1959,7 +2352,12 @@ claim or_comm_tactics(P: Prop, Q: Prop): Or(P, Q) -> Or(Q, P) {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("or_left") && stdout.contains("or_right") && stdout.contains("or_comm_tactics"), "{stdout}");
+    assert!(
+        stdout.contains("or_left")
+            && stdout.contains("or_right")
+            && stdout.contains("or_comm_tactics"),
+        "{stdout}"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

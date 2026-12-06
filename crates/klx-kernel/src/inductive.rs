@@ -241,7 +241,8 @@ impl Kernel {
         // 1. Check each family's type: a telescope `Π params indices, Sort u`.
         let mut families = Vec::with_capacity(decls.len());
         for decl in decls {
-            if decl.universe_params != first.universe_params || decl.num_params != first.num_params {
+            if decl.universe_params != first.universe_params || decl.num_params != first.num_params
+            {
                 return Err(invalid_for(
                     &decl.name,
                     decl.ty,
@@ -311,14 +312,16 @@ impl Kernel {
         let mut all_shapes: Vec<(usize, Shape)> = Vec::new();
         for (fam_idx, decl) in decls.iter().enumerate() {
             for ctor in &decl.constructors {
-                let shape = self
-                    .check_constructor(&families, fam_idx, ctor)
-                    .map_err(|e| match e {
-                        Ok(reason) => {
-                            invalid_for(&decl.name, ctor.ty, format!("constructor `{}`: {reason}", ctor.name))
-                        }
-                        Err(error) => error,
-                    })?;
+                let shape =
+                    self.check_constructor(&families, fam_idx, ctor)
+                        .map_err(|e| match e {
+                            Ok(reason) => invalid_for(
+                                &decl.name,
+                                ctor.ty,
+                                format!("constructor `{}`: {reason}", ctor.name),
+                            ),
+                            Err(error) => error,
+                        })?;
                 all_shapes.push((fam_idx, shape));
             }
         }
@@ -591,7 +594,9 @@ impl Kernel {
             let major_in_motive = {
                 let depth = p + mi + fk;
                 let params = (0..p).map(|i| depth - 1 - i).collect::<Vec<_>>();
-                let indices = (0..fk).map(|j| depth - 1 - (p + mi + j)).collect::<Vec<_>>();
+                let indices = (0..fk)
+                    .map(|j| depth - 1 - (p + mi + j))
+                    .collect::<Vec<_>>();
                 self.family_app(fam, &params, &indices)
             };
             let mut motive_domains: Vec<TermId> = fam

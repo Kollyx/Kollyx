@@ -1,6 +1,6 @@
-use crate::fonts::{encode_win_ansi, str_width_pt, FontId};
+use crate::fonts::{FontId, encode_win_ansi, str_width_pt};
 use crate::macro_expand::extract_and_expand_macros;
-use crate::math::{clean_tex_text, layout_math_formula, MathStyle};
+use crate::math::{MathStyle, clean_tex_text, layout_math_formula};
 use crate::tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas};
 use crate::writer::{PdfCanvas, PdfDocument, PdfOutlineEntry};
 
@@ -78,7 +78,10 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
         slide_h * 0.15,
         FontId::Roman,
         10.5,
-        &format!("Theme: {}   |   Aspect Ratio: {}   |   {} Slides", spec.theme, spec.aspect_ratio, total_slides),
+        &format!(
+            "Theme: {}   |   Aspect Ratio: {}   |   {} Slides",
+            spec.theme, spec.aspect_ratio, total_slides
+        ),
     );
     if let Some(pct) = spec.formal_coverage_pct {
         let track_x = 48.0;
@@ -88,8 +91,16 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
         title_canvas.set_fill_rgb(0.84, 0.88, 0.94);
         title_canvas.fill_rect(track_x, track_y, track_w, track_h);
         title_canvas.set_fill_rgb(0.08, 0.58, 0.32);
-        title_canvas.fill_rect(track_x, track_y, track_w * ((pct.min(100) as f64) / 100.0), track_h);
-        let sum_txt = spec.formal_summary.as_deref().unwrap_or("Multi-Prover Verified");
+        title_canvas.fill_rect(
+            track_x,
+            track_y,
+            track_w * ((pct.min(100) as f64) / 100.0),
+            track_h,
+        );
+        let sum_txt = spec
+            .formal_summary
+            .as_deref()
+            .unwrap_or("Multi-Prover Verified");
         title_canvas.set_fill_rgb(0.12, 0.22, 0.38);
         title_canvas.draw_text(
             track_x + track_w + 12.0,
@@ -109,7 +120,15 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
 
     // 2. Agenda / Outline Slide (Slide 2)
     let mut toc_canvas = PdfCanvas::new(slide_w, slide_h);
-    draw_slide_chrome(&mut toc_canvas, slide_w, slide_h, "Presentation Outline", &spec.title, 2, total_slides);
+    draw_slide_chrome(
+        &mut toc_canvas,
+        slide_w,
+        slide_h,
+        "Presentation Outline",
+        &spec.title,
+        2,
+        total_slides,
+    );
     let mut ry = slide_h - 88.0;
     for (idx, frame) in spec.frames.iter().take(9).enumerate() {
         toc_canvas.set_fill_rgb(0.15, 0.38, 0.88);
@@ -141,7 +160,15 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
         let slide_no = idx + 3;
         let mut canvas = PdfCanvas::new(slide_w, slide_h);
         let frame_title = format!("{}: {}", frame.kind_badge, frame.heading);
-        draw_slide_chrome(&mut canvas, slide_w, slide_h, &frame_title, &spec.title, slide_no, total_slides);
+        draw_slide_chrome(
+            &mut canvas,
+            slide_w,
+            slide_h,
+            &frame_title,
+            &spec.title,
+            slide_no,
+            total_slides,
+        );
 
         let full_src = format!("{}\n{}", spec.preludes_tex, frame.body_tex);
         let expanded = extract_and_expand_macros(&full_src);
@@ -163,7 +190,13 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
             Some(l) => format!("{}   [{}]", frame.kind_badge.to_uppercase(), l),
             None => frame.kind_badge.to_uppercase(),
         };
-        canvas.draw_text(card_x + 18.0, card_y + card_h - 26.0, FontId::Bold, 11.0, &badge_line);
+        canvas.draw_text(
+            card_x + 18.0,
+            card_y + card_h - 26.0,
+            FontId::Bold,
+            11.0,
+            &badge_line,
+        );
 
         if let Some(lean_decl) = &frame.formal_decl {
             let prover_name = frame.formal_prover.as_deref().unwrap_or("Lean 4");
@@ -193,14 +226,29 @@ pub fn render_slides_to_pdf(spec: &SlideDeckSpec) -> Vec<u8> {
 
         if frame.is_tikzcd {
             let diag = parse_and_layout_tikzcd(&expanded, 13.5);
-            render_tikzcd_to_canvas(&diag, &mut canvas, card_x + 18.0, card_y + 16.0, card_w - 36.0, card_h - 54.0, 13.5);
+            render_tikzcd_to_canvas(
+                &diag,
+                &mut canvas,
+                card_x + 18.0,
+                card_y + 16.0,
+                card_w - 36.0,
+                card_h - 54.0,
+                13.5,
+            );
         } else if frame.is_equation {
             let mbox = layout_math_formula(expanded.trim(), 16.5, MathStyle::Display);
             let mx = card_x + ((card_w - mbox.width) * 0.5).max(20.0);
             let my = card_y + card_h * 0.48;
             mbox.render_to(&mut canvas, mx, my);
         } else {
-            render_slide_mixed_body(&mut canvas, &expanded, card_x + 20.0, card_y + card_h - 56.0, card_w - 40.0, 14.0);
+            render_slide_mixed_body(
+                &mut canvas,
+                &expanded,
+                card_x + 20.0,
+                card_y + card_h - 56.0,
+                card_w - 40.0,
+                14.0,
+            );
         }
 
         pages.push(canvas);

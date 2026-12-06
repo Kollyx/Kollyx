@@ -77,7 +77,12 @@ fn read_lsp_message<R: BufRead + Read>(reader: &mut R) -> io::Result<Option<Stri
 }
 
 fn write_lsp_message<W: Write>(writer: &mut W, payload: &str) -> io::Result<()> {
-    write!(writer, "Content-Length: {}\r\n\r\n{}", payload.len(), payload)
+    write!(
+        writer,
+        "Content-Length: {}\r\n\r\n{}",
+        payload.len(),
+        payload
+    )
 }
 
 fn handle_rpc_message<W: Write>(
@@ -101,7 +106,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), result),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        result
+                    ),
                 );
             }
         }
@@ -110,15 +119,20 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":null}}"#, id_val.to_json()),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":null}}"#,
+                        id_val.to_json()
+                    ),
                 );
             }
         }
         "exit" => return true,
         "textDocument/didOpen" => {
             if let Some(td) = params.and_then(|p| p.get("textDocument"))
-                && let (Some(uri), Some(text)) =
-                    (td.get("uri").and_then(|v| v.as_str()), td.get("text").and_then(|v| v.as_str()))
+                && let (Some(uri), Some(text)) = (
+                    td.get("uri").and_then(|v| v.as_str()),
+                    td.get("text").and_then(|v| v.as_str()),
+                )
             {
                 state.docs.insert(uri.to_string(), text.to_string());
                 publish_diagnostics_cached(state, writer, uri, text);
@@ -126,7 +140,10 @@ fn handle_rpc_message<W: Write>(
         }
         "textDocument/didChange" => {
             if let Some(p) = params
-                && let Some(uri) = p.get("textDocument").and_then(|td| td.get("uri")).and_then(|v| v.as_str())
+                && let Some(uri) = p
+                    .get("textDocument")
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|v| v.as_str())
                 && let Some(changes) = p.get("contentChanges").and_then(|c| c.as_arr())
             {
                 let mut doc = state.docs.get(uri).cloned().unwrap_or_default();
@@ -155,7 +172,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), items_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        items_json
+                    ),
                 );
             }
         }
@@ -172,7 +193,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), hover_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        hover_json
+                    ),
                 );
             }
         }
@@ -189,7 +214,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), def_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        def_json
+                    ),
                 );
             }
         }
@@ -206,7 +235,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), goal_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        goal_json
+                    ),
                 );
             }
         }
@@ -220,7 +253,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), syms_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        syms_json
+                    ),
                 );
             }
         }
@@ -234,7 +271,11 @@ fn handle_rpc_message<W: Write>(
             if let Some(id_val) = id {
                 let _ = write_lsp_message(
                     writer,
-                    &format!(r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#, id_val.to_json(), edits_json),
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        edits_json
+                    ),
                 );
             }
         }
@@ -254,7 +295,9 @@ fn handle_rpc_message<W: Write>(
 }
 
 fn uri_to_path(uri: &str) -> PathBuf {
-    let raw = uri.strip_prefix("file:///").or_else(|| uri.strip_prefix("file://"));
+    let raw = uri
+        .strip_prefix("file:///")
+        .or_else(|| uri.strip_prefix("file://"));
     match raw {
         Some(p) => PathBuf::from(p.replace("%3A", ":").replace("%20", " ")),
         None => PathBuf::from(uri),
@@ -369,19 +412,43 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
         let tokens = match Lexer::new(text, &file_str).tokenize() {
             Ok(t) => t,
             Err(e) => {
-                diags.push(diag_json(text, e.span.start, e.span.end, 1, &e.code, &e.message));
+                diags.push(diag_json(
+                    text,
+                    e.span.start,
+                    e.span.end,
+                    1,
+                    &e.code,
+                    &e.message,
+                ));
                 return diags;
             }
         };
-        let program = match Parser::new(tokens, &file_str).with_source(text).parse_program() {
+        let program = match Parser::new(tokens, &file_str)
+            .with_source(text)
+            .parse_program()
+        {
             Ok(p) => p,
             Err(e) => {
-                diags.push(diag_json(text, e.span.start, e.span.end, 1, &e.code, &e.message));
+                diags.push(diag_json(
+                    text,
+                    e.span.start,
+                    e.span.end,
+                    1,
+                    &e.code,
+                    &e.message,
+                ));
                 return diags;
             }
         };
         if let Err(e) = klx_eval::typed::static_check_program(&program, &file_str) {
-            diags.push(diag_json(text, e.span.start, e.span.end, 1, &e.code, &e.message));
+            diags.push(diag_json(
+                text,
+                e.span.start,
+                e.span.end,
+                1,
+                &e.code,
+                &e.message,
+            ));
             return diags;
         }
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -392,7 +459,14 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
         let mut ev = Evaluator::new(ctx, base_dir, &file_str);
         for st in &program.statements {
             if let Err(e) = ev.eval_stmt(st, None) {
-                diags.push(diag_json(text, e.span.start, e.span.end, 1, &e.code, &e.message));
+                diags.push(diag_json(
+                    text,
+                    e.span.start,
+                    e.span.end,
+                    1,
+                    &e.code,
+                    &e.message,
+                ));
                 break;
             }
         }
@@ -408,10 +482,22 @@ fn apply_content_changes(doc: &mut String, changes: &[JsonVal]) {
         };
         if let Some(range) = change.get("range")
             && let (Some(sl), Some(sc), Some(el), Some(ec)) = (
-                range.get("start").and_then(|p| p.get("line")).and_then(|v| v.as_u64()),
-                range.get("start").and_then(|p| p.get("character")).and_then(|v| v.as_u64()),
-                range.get("end").and_then(|p| p.get("line")).and_then(|v| v.as_u64()),
-                range.get("end").and_then(|p| p.get("character")).and_then(|v| v.as_u64()),
+                range
+                    .get("start")
+                    .and_then(|p| p.get("line"))
+                    .and_then(|v| v.as_u64()),
+                range
+                    .get("start")
+                    .and_then(|p| p.get("character"))
+                    .and_then(|v| v.as_u64()),
+                range
+                    .get("end")
+                    .and_then(|p| p.get("line"))
+                    .and_then(|v| v.as_u64()),
+                range
+                    .get("end")
+                    .and_then(|p| p.get("character"))
+                    .and_then(|v| v.as_u64()),
             )
         {
             let start_off = lsp_pos_to_offset(doc, sl as usize, sc as usize);
@@ -457,60 +543,138 @@ fn complete_document(uri: &str, text: &str) -> String {
 
     if path.extension().and_then(|e| e.to_str()) == Some("kxp") {
         for kw in [
-            "import", "data", "define", "claim", "assume", "structure", "class", "instance",
-            "primitive", "mutual", "pub", "infixl", "infixr", "infix", "prefix", "notation",
-            "let", "have", "match", "fn", "given", "Prop", "Type", "Sort",
+            "import",
+            "data",
+            "define",
+            "claim",
+            "assume",
+            "structure",
+            "class",
+            "instance",
+            "primitive",
+            "mutual",
+            "pub",
+            "infixl",
+            "infixr",
+            "infix",
+            "prefix",
+            "notation",
+            "let",
+            "have",
+            "match",
+            "fn",
+            "given",
+            "Prop",
+            "Type",
+            "Sort",
         ] {
             items.push(format!(r#"{{"label":"{}","kind":14}}"#, json_escape(kw)));
         }
         if let Ok(decls) = klx_proof::syntax::parse(text) {
             for d in decls {
-                items.push(format!(r#"{{"label":"{}","kind":3}}"#, json_escape(&d.name)));
+                items.push(format!(
+                    r#"{{"label":"{}","kind":3}}"#,
+                    json_escape(&d.name)
+                ));
             }
         }
         return format!("[{}]", items.join(","));
     }
 
     for kw in [
-        "import", "from", "as", "pub", "let", "fn", "macro", "template", "struct", "enum",
-        "trait", "impl", "for", "profile", "use", "paper", "exam", "slides", "extract",
-        "anthology", "prelude", "sources", "data", "compute", "when", "match", "if", "else",
-        "return", "@verify", "@check_eq", "@formal",
+        "import",
+        "from",
+        "as",
+        "pub",
+        "let",
+        "fn",
+        "macro",
+        "template",
+        "struct",
+        "enum",
+        "trait",
+        "impl",
+        "for",
+        "profile",
+        "use",
+        "paper",
+        "exam",
+        "slides",
+        "extract",
+        "anthology",
+        "prelude",
+        "sources",
+        "data",
+        "compute",
+        "when",
+        "match",
+        "if",
+        "else",
+        "return",
+        "@verify",
+        "@check_eq",
+        "@formal",
     ] {
         items.push(format!(r#"{{"label":"{}","kind":14}}"#, json_escape(kw)));
     }
 
     let file_str = path.to_string_lossy().to_string();
     if let Ok(tokens) = Lexer::new(text, &file_str).tokenize()
-        && let Ok(prog) = Parser::new(tokens, &file_str).with_source(text).parse_program()
+        && let Ok(prog) = Parser::new(tokens, &file_str)
+            .with_source(text)
+            .parse_program()
     {
         for st in &prog.statements {
             match st {
                 Stmt::StructDef(s) => {
-                    items.push(format!(r#"{{"label":"{}","kind":22}}"#, json_escape(&s.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":22}}"#,
+                        json_escape(&s.name)
+                    ));
                 }
                 Stmt::EnumDef(e) => {
-                    items.push(format!(r#"{{"label":"{}","kind":13}}"#, json_escape(&e.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":13}}"#,
+                        json_escape(&e.name)
+                    ));
                 }
                 Stmt::TraitDef(t) => {
-                    items.push(format!(r#"{{"label":"{}","kind":8}}"#, json_escape(&t.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":8}}"#,
+                        json_escape(&t.name)
+                    ));
                 }
                 Stmt::ImplDef(i) => {
                     for m in &i.methods {
-                        items.push(format!(r#"{{"label":"{}","kind":2}}"#, json_escape(&m.name)));
+                        items.push(format!(
+                            r#"{{"label":"{}","kind":2}}"#,
+                            json_escape(&m.name)
+                        ));
                     }
                 }
                 Stmt::ProfileDef(p) => {
-                    items.push(format!(r#"{{"label":"{}","kind":9}}"#, json_escape(&p.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":9}}"#,
+                        json_escape(&p.name)
+                    ));
                 }
                 Stmt::FnDef(f) => {
-                    items.push(format!(r#"{{"label":"{}","kind":3}}"#, json_escape(&f.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":3}}"#,
+                        json_escape(&f.name)
+                    ));
                 }
                 Stmt::TemplateDef(t) => {
-                    items.push(format!(r#"{{"label":"{}","kind":15}}"#, json_escape(&t.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":15}}"#,
+                        json_escape(&t.name)
+                    ));
                 }
                 Stmt::VarDecl(v) => {
-                    items.push(format!(r#"{{"label":"{}","kind":6}}"#, json_escape(&v.name)));
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":6}}"#,
+                        json_escape(&v.name)
+                    ));
                 }
                 _ => {}
             }
@@ -556,7 +720,10 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
 
     let file_str = path.to_string_lossy().to_string();
     let tokens = Lexer::new(text, &file_str).tokenize().ok()?;
-    let prog = Parser::new(tokens, &file_str).with_source(text).parse_program().ok()?;
+    let prog = Parser::new(tokens, &file_str)
+        .with_source(text)
+        .parse_program()
+        .ok()?;
     let bare = word.rsplit('.').next().unwrap_or(&word);
 
     for st in &prog.statements {
@@ -565,7 +732,17 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
                 let sigs = t
                     .methods
                     .iter()
-                    .map(|m| format!("  fn {}({})", m.name, m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))
+                    .map(|m| {
+                        format!(
+                            "  fn {}({})",
+                            m.name,
+                            m.params
+                                .iter()
+                                .map(|p| p.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n");
                 let md = format!("```klx\ntrait {} {{\n{}\n}}\n```", t.name, sigs);
@@ -601,7 +778,11 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
                 ));
             }
             Stmt::EnumDef(e) if e.name == bare => {
-                let md = format!("```klx\nenum {} ({} variants)\n```", e.name, e.variants.len());
+                let md = format!(
+                    "```klx\nenum {} ({} variants)\n```",
+                    e.name,
+                    e.variants.len()
+                );
                 return Some(format!(
                     r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
                     json_escape(&md)
@@ -616,7 +797,11 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
                 let md = format!(
                     "```klx\nfn {}({}){ret}\n```",
                     f.name,
-                    f.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+                    f.params
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
                 return Some(format!(
                     r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
@@ -630,7 +815,16 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
                         .as_ref()
                         .map(|r| format!(": {r}"))
                         .unwrap_or_default();
-                    let md = format!("```klx\nimpl {} :: fn {}({}){ret}\n```", i.target_type, m.name, m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
+                    let md = format!(
+                        "```klx\nimpl {} :: fn {}({}){ret}\n```",
+                        i.target_type,
+                        m.name,
+                        m.params
+                            .iter()
+                            .map(|p| p.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                     return Some(format!(
                         r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
                         json_escape(&md)
@@ -654,7 +848,10 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
     if let Some(kf) = ev.kxp_fns.get(&word)
         && let Some(ty) = kf.session.decl_type_text(&kf.decl_name)
     {
-        let md = format!("```kxp\n// verified .kxp definition\n{} : {}\n```", kf.decl_name, ty);
+        let md = format!(
+            "```kxp\n// verified .kxp definition\n{} : {}\n```",
+            kf.decl_name, ty
+        );
         return Some(format!(
             r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
             json_escape(&md)
@@ -692,7 +889,13 @@ fn goal_at_cursor(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
     let hyps: Vec<String> = goal
         .hypotheses
         .iter()
-        .map(|(n, ty)| format!(r#"{{"name":"{}","type":"{}"}}"#, json_escape(n), json_escape(ty)))
+        .map(|(n, ty)| {
+            format!(
+                r#"{{"name":"{}","type":"{}"}}"#,
+                json_escape(n),
+                json_escape(ty)
+            )
+        })
         .collect();
     let (sl, sc) = offset_to_lsp_pos(text, goal.span.start);
     let (el, ec) = offset_to_lsp_pos(text, goal.span.end.max(goal.span.start));
@@ -725,7 +928,10 @@ fn goto_definition(uri: &str, text: &str, line: usize, ch: usize) -> Option<Stri
 
     let file_str = path.to_string_lossy().to_string();
     let tokens = Lexer::new(text, &file_str).tokenize().ok()?;
-    let prog = Parser::new(tokens, &file_str).with_source(text).parse_program().ok()?;
+    let prog = Parser::new(tokens, &file_str)
+        .with_source(text)
+        .parse_program()
+        .ok()?;
     let bare = word.rsplit('.').next().unwrap_or(&word);
 
     for st in &prog.statements {
@@ -790,7 +996,14 @@ fn goto_definition(uri: &str, text: &str, line: usize, ch: usize) -> Option<Stri
     None
 }
 
-fn sym_json(text: &str, name: &str, kind: u8, start: usize, end: usize, children: &[String]) -> String {
+fn sym_json(
+    text: &str,
+    name: &str,
+    kind: u8,
+    start: usize,
+    end: usize,
+    children: &[String],
+) -> String {
     let (sl, sc) = offset_to_lsp_pos(text, start);
     let (el, ec) = offset_to_lsp_pos(text, end.max(start));
     let range = format!(
@@ -824,12 +1037,18 @@ fn document_symbols(uri: &str, text: &str) -> String {
 
     let file_str = path.to_string_lossy().to_string();
     if let Ok(tokens) = Lexer::new(text, &file_str).tokenize()
-        && let Ok(prog) = Parser::new(tokens, &file_str).with_source(text).parse_program()
+        && let Ok(prog) = Parser::new(tokens, &file_str)
+            .with_source(text)
+            .parse_program()
     {
         for st in &prog.statements {
             match st {
-                Stmt::StructDef(s) => syms.push(sym_json(text, &s.name, 23, s.span.start, s.span.end, &[])),
-                Stmt::EnumDef(e) => syms.push(sym_json(text, &e.name, 10, e.span.start, e.span.end, &[])),
+                Stmt::StructDef(s) => {
+                    syms.push(sym_json(text, &s.name, 23, s.span.start, s.span.end, &[]))
+                }
+                Stmt::EnumDef(e) => {
+                    syms.push(sym_json(text, &e.name, 10, e.span.start, e.span.end, &[]))
+                }
                 Stmt::TraitDef(t) => {
                     let ch: Vec<String> = t
                         .methods
@@ -850,10 +1069,18 @@ fn document_symbols(uri: &str, text: &str) -> String {
                         .collect();
                     syms.push(sym_json(text, &label, 5, i.span.start, i.span.end, &ch));
                 }
-                Stmt::ProfileDef(p) => syms.push(sym_json(text, &p.name, 2, p.span.start, p.span.end, &[])),
-                Stmt::FnDef(f) => syms.push(sym_json(text, &f.name, 12, f.span.start, f.span.end, &[])),
-                Stmt::TemplateDef(t) => syms.push(sym_json(text, &t.name, 12, t.span.start, t.span.end, &[])),
-                Stmt::Target(t) => syms.push(sym_json(text, &t.name, 2, t.span.start, t.span.end, &[])),
+                Stmt::ProfileDef(p) => {
+                    syms.push(sym_json(text, &p.name, 2, p.span.start, p.span.end, &[]))
+                }
+                Stmt::FnDef(f) => {
+                    syms.push(sym_json(text, &f.name, 12, f.span.start, f.span.end, &[]))
+                }
+                Stmt::TemplateDef(t) => {
+                    syms.push(sym_json(text, &t.name, 12, t.span.start, t.span.end, &[]))
+                }
+                Stmt::Target(t) => {
+                    syms.push(sym_json(text, &t.name, 2, t.span.start, t.span.end, &[]))
+                }
                 _ => {}
             }
         }
@@ -891,7 +1118,10 @@ enum JsonVal {
 
 impl JsonVal {
     fn parse(src: &str) -> Result<Self, ()> {
-        let mut p = JsonParser { b: src.as_bytes(), i: 0 };
+        let mut p = JsonParser {
+            b: src.as_bytes(),
+            i: 0,
+        };
         p.val()
     }
     fn into_obj(self) -> Option<BTreeMap<String, JsonVal>> {
@@ -973,7 +1203,9 @@ impl<'a> JsonParser<'a> {
                 while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
                     self.i += 1;
                 }
-                while self.i < self.b.len() && matches!(self.b[self.i], b'.' | b'e' | b'E' | b'+' | b'-') {
+                while self.i < self.b.len()
+                    && matches!(self.b[self.i], b'.' | b'e' | b'E' | b'+' | b'-')
+                {
                     self.i += 1;
                     while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
                         self.i += 1;
@@ -1096,7 +1328,10 @@ paper p use arxiv { title: "Demo"; }
             &mut out,
         );
         let resp = String::from_utf8(out.clone()).unwrap();
-        assert!(resp.contains(r#""diagnostics":[]"#), "unexpected diags: {resp}");
+        assert!(
+            resp.contains(r#""diagnostics":[]"#),
+            "unexpected diags: {resp}"
+        );
 
         let syms = document_symbols("file:///demo.klx", klx_src);
         assert!(syms.contains("Renderable"));
@@ -1124,18 +1359,31 @@ infixl 65 "⊕" => add;
 
         // Go-to-definition in .klx (`Author` on line 3 -> `struct Author` on line 1)
         let def_klx = goto_definition("file:///demo.klx", klx_src, 3, 22).unwrap();
-        assert!(def_klx.contains("file:///demo.klx") && def_klx.contains(r#""line":1"#), "{def_klx}");
+        assert!(
+            def_klx.contains("file:///demo.klx") && def_klx.contains(r#""line":1"#),
+            "{def_klx}"
+        );
 
         // Goals at cursor, local hypotheses, and go-to-definition in .kxp
-        let proof_src = "data Flag: Type { on: Flag; }\nclaim id_flag(x: Flag): Flag {\n    conclude x;\n}\n";
+        let proof_src =
+            "data Flag: Type { on: Flag; }\nclaim id_flag(x: Flag): Flag {\n    conclude x;\n}\n";
         let goal_json = goal_at_cursor("file:///proof.kxp", proof_src, 2, 6).unwrap();
         assert!(goal_json.contains(r#""goal":"Flag""#), "{goal_json}");
-        assert!(goal_json.contains(r#""name":"x","type":"Flag""#), "{goal_json}");
+        assert!(
+            goal_json.contains(r#""name":"x","type":"Flag""#),
+            "{goal_json}"
+        );
 
         let hover_kxp = hover_document("file:///proof.kxp", proof_src, 2, 6).unwrap();
-        assert!(hover_kxp.contains("x : Flag") && hover_kxp.contains("⊢ Flag"), "{hover_kxp}");
+        assert!(
+            hover_kxp.contains("x : Flag") && hover_kxp.contains("⊢ Flag"),
+            "{hover_kxp}"
+        );
 
         let def_kxp = goto_definition("file:///proof.kxp", proof_src, 1, 18).unwrap();
-        assert!(def_kxp.contains("file:///proof.kxp") && def_kxp.contains(r#""line":0"#), "{def_kxp}");
+        assert!(
+            def_kxp.contains("file:///proof.kxp") && def_kxp.contains(r#""line":0"#),
+            "{def_kxp}"
+        );
     }
 }

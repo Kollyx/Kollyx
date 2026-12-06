@@ -87,8 +87,12 @@ pub(crate) fn native_binding_hashes(
         .values()
         .filter(|binding| binding.prover == ProverKind::Kollyx)
     {
-        let Some(file) = &binding.source_file else { continue };
-        let Some(proof) = plan.native_proofs.get(&base_dir.join(file)) else { continue };
+        let Some(file) = &binding.source_file else {
+            continue;
+        };
+        let Some(proof) = plan.native_proofs.get(&base_dir.join(file)) else {
+            continue;
+        };
         let hash = hashes_by_root.entry(file).or_insert_with(|| {
             let mut input = b"kollyx:kxp:sources:v1\0".to_vec();
             // Hash what was checked, including dependencies, independent of checkout location.
@@ -150,7 +154,11 @@ fn verify_lean4_set(
     };
 
     let mut ran_lake = false;
-    match Command::new("lake").arg("build").current_dir(&work_dir).output() {
+    match Command::new("lake")
+        .arg("build")
+        .current_dir(&work_dir)
+        .output()
+    {
         Ok(out) => {
             if !out.status.success() {
                 let stderr = String::from_utf8_lossy(&out.stderr);
@@ -330,11 +338,7 @@ pub fn hash_prover_artifacts(
     let combined = blake3_hex(&combined_buf);
     let mut binding_hashes = BTreeMap::new();
     for (label, decl) in &fspec.bindings {
-        let decl_root = decl
-            .split('.')
-            .next()
-            .unwrap_or(decl)
-            .to_ascii_lowercase();
+        let decl_root = decl.split('.').next().unwrap_or(decl).to_ascii_lowercase();
         let matched = per_file
             .iter()
             .find(|(stem, _)| *stem == decl_root || decl.to_ascii_lowercase().contains(stem))
@@ -377,7 +381,10 @@ fn save_formal_cache(base_dir: &Path, formal_name: &str, hashes: &BTreeMap<Strin
     for (label, hash) in hashes {
         body.push_str(&format!("{}={}\n", label, hash));
     }
-    let _ = fs::write(cache_dir.join(format!("{}.blake3", formal_name)), body.as_bytes());
+    let _ = fs::write(
+        cache_dir.join(format!("{}.blake3", formal_name)),
+        body.as_bytes(),
+    );
 }
 
 pub fn load_cached_formal_hashes(base_dir: &Path, formal_name: &str) -> BTreeMap<String, String> {

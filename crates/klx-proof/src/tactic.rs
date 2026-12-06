@@ -362,10 +362,9 @@ impl Elab {
     ) -> Result<(), ElabError> {
         let forced = self.whnf(target);
         let (family, view) = match &*forced {
-            Val::Rigid(Head::Const(family, _), _) => (
-                family.clone(),
-                self.kernel.inductive_view(family),
-            ),
+            Val::Rigid(Head::Const(family, _), _) => {
+                (family.clone(), self.kernel.inductive_view(family))
+            }
             _ => (String::new(), None),
         };
         let view = view.ok_or_else(|| {
@@ -578,11 +577,17 @@ impl Elab {
         span: Span,
     ) -> Result<(), ElabError> {
         // 1. Try local hypotheses first.
-        if self.attempt(|this| this.recall(ctx, id, target, span)).is_ok() {
+        if self
+            .attempt(|this| this.recall(ctx, id, target, span))
+            .is_ok()
+        {
             return Ok(());
         }
         // 2. Try reflexivity / True.intro.
-        if self.attempt(|this| this.reflexivity(ctx, id, target, span)).is_ok() {
+        if self
+            .attempt(|this| this.reflexivity(ctx, id, target, span))
+            .is_ok()
+        {
             return Ok(());
         }
         // 3. Search public checked theorems/definitions whose conclusion unifies with `target`

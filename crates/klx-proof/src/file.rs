@@ -423,7 +423,10 @@ fn check_file_on_this_thread(
             for checked in &declarations {
                 if !public_roots.contains(checked.name.as_str()) {
                     for sym in &checked.declared {
-                        session.elab.private_decls.insert(sym.clone(), origin.clone());
+                        session
+                            .elab
+                            .private_decls
+                            .insert(sym.clone(), origin.clone());
                     }
                 }
             }

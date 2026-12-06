@@ -1,8 +1,8 @@
 use crate::fonts::{FontId, SymbolClass};
 use crate::macro_expand::{extract_and_expand_macros, read_braced};
-use crate::math::{clean_tex_text, parse_math_nodes, AccentKind, DelimKind, MathNode, MathStyle};
-use crate::packages::{preprocess_packages, PackageContext};
-use crate::tikzcd::{parse_and_layout_tikzcd, CdArrowStyle, CdLabelSide};
+use crate::math::{AccentKind, DelimKind, MathNode, MathStyle, clean_tex_text, parse_math_nodes};
+use crate::packages::{PackageContext, preprocess_packages};
+use crate::tikzcd::{CdArrowStyle, CdLabelSide, parse_and_layout_tikzcd};
 
 /// CSS stylesheet for Kollyx's 2D HTML/SVG mathematical formula and commutative diagram renderer.
 pub const KLX_MATH_CSS: &str = r#"
@@ -385,10 +385,7 @@ fn render_nodes_to_html(nodes: &[MathNode], style: MathStyle) -> String {
 fn render_single_node_to_html(node: &MathNode, style: MathStyle) -> String {
     match node {
         MathNode::Glyph {
-            byte,
-            font,
-            class,
-            ..
+            byte, font, class, ..
         } => {
             let sym_str = glyph_to_unicode(*byte, *font);
             let cls = match class {
@@ -403,7 +400,11 @@ fn render_single_node_to_html(node: &MathNode, style: MathStyle) -> String {
                     }
                 }
             };
-            format!("<span class=\"{}\">{}</span>", cls, html_escape_str(&sym_str))
+            format!(
+                "<span class=\"{}\">{}</span>",
+                cls,
+                html_escape_str(&sym_str)
+            )
         }
         MathNode::TextRun { text, font, class } => {
             let mapped = map_operator_unicode(text, *font);
@@ -418,7 +419,11 @@ fn render_single_node_to_html(node: &MathNode, style: MathStyle) -> String {
                     _ => "klx-op",
                 },
             };
-            format!("<span class=\"{}\">{}</span>", cls, html_escape_str(&mapped))
+            format!(
+                "<span class=\"{}\">{}</span>",
+                cls,
+                html_escape_str(&mapped)
+            )
         }
         MathNode::BlackboardBold(s) => {
             let bb = to_blackboard_unicode(s);
@@ -731,7 +736,10 @@ fn try_render_prose_command(rest: &str) -> Option<(String, usize)> {
         "textbf" => {
             let (arg, rem) = read_braced(after.trim_start())?;
             Some((
-                format!("<strong>{}</strong>", html_escape_str(&clean_tex_text(&arg))),
+                format!(
+                    "<strong>{}</strong>",
+                    html_escape_str(&clean_tex_text(&arg))
+                ),
                 rest.len() - rem.len(),
             ))
         }
@@ -803,7 +811,9 @@ fn try_render_prose_command(rest: &str) -> Option<(String, usize)> {
             let (lbl, rem) = read_braced(after.trim_start())?;
             let l = html_escape_str(lbl.trim());
             Some((
-                format!("<a href=\"#{l}\" class=\"klx-eqref-pill\" data-klx-popover=\"{l}\">({l})</a>"),
+                format!(
+                    "<a href=\"#{l}\" class=\"klx-eqref-pill\" data-klx-popover=\"{l}\">({l})</a>"
+                ),
                 rest.len() - rem.len(),
             ))
         }
@@ -817,7 +827,10 @@ fn try_render_prose_command(rest: &str) -> Option<(String, usize)> {
                 })
                 .collect();
             Some((
-                format!("<span class=\"klx-cite-group\">[{}]</span>", links.join(", ")),
+                format!(
+                    "<span class=\"klx-cite-group\">[{}]</span>",
+                    links.join(", ")
+                ),
                 rest.len() - rem.len(),
             ))
         }
@@ -825,9 +838,7 @@ fn try_render_prose_command(rest: &str) -> Option<(String, usize)> {
             let (_arg, rem) = read_braced(after.trim_start())?;
             Some((String::new(), rest.len() - rem.len()))
         }
-        "printindex" | "maketitle" | "tableofcontents" => {
-            Some((String::new(), cmd_end))
-        }
+        "printindex" | "maketitle" | "tableofcontents" => Some((String::new(), cmd_end)),
         _ => None,
     }
 }
@@ -838,11 +849,19 @@ fn infer_cref_word(label: &str, capitalize: bool) -> &'static str {
     } else if label.starts_with("lem:") {
         if capitalize { "Lemma" } else { "Lemma" }
     } else if label.starts_with("def:") {
-        if capitalize { "Definition" } else { "Definition" }
+        if capitalize {
+            "Definition"
+        } else {
+            "Definition"
+        }
     } else if label.starts_with("cor:") {
         if capitalize { "Corollary" } else { "Corollary" }
     } else if label.starts_with("prop:") {
-        if capitalize { "Proposition" } else { "Proposition" }
+        if capitalize {
+            "Proposition"
+        } else {
+            "Proposition"
+        }
     } else if label.starts_with("eq:") {
         if capitalize { "Equation" } else { "Equation" }
     } else {

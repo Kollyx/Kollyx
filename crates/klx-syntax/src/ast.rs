@@ -65,7 +65,9 @@ pub enum TypeExpr {
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            Self::Named(_, s) | Self::List(_, s) | Self::Optional(_, s) | Self::Quantity(_, s) => *s,
+            Self::Named(_, s) | Self::List(_, s) | Self::Optional(_, s) | Self::Quantity(_, s) => {
+                *s
+            }
         }
     }
 }

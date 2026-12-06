@@ -97,7 +97,8 @@ claim test_divides: Nat.zero ∣ Nat.zero =>
     Eq.refl(Nat.zero);
 "#
     );
-    let checked = check_source(source).unwrap_or_else(|e| panic!("{}", e.render(source, "custom.kxp")));
+    let checked =
+        check_source(source).unwrap_or_else(|e| panic!("{}", e.render(source, "custom.kxp")));
     assert!(checked.iter().any(|d| d.name == "test_prec"));
     assert!(checked.iter().any(|d| d.name == "test_divides"));
 }
@@ -144,7 +145,12 @@ claim zero_divides_zero: Nat.zero ∣ Nat.zero =>
     .unwrap();
 
     let checked = klx_proof::check_file(&main_path).unwrap();
-    assert!(checked.declarations.iter().any(|d| d.name == "zero_divides_zero"));
+    assert!(
+        checked
+            .declarations
+            .iter()
+            .any(|d| d.name == "zero_divides_zero")
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

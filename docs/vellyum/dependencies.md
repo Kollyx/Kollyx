@@ -53,6 +53,7 @@ and dependencies). The file is generated; commit it.
 - **Frozen installs:** `kollyx install --locked` fails with `E0994` unless every dependency is
   already pinned, and never updates the lockfile to a different version.
 - **Legacy:** an old `kpm.lock` is read as a fallback and rewritten as `vellyum.lock`.
+- **Checking & selective updates:** run [`kollyx outdated`](/docs/cli/commands/outdated.md) to compare `vellyum.lock` against the registry (highlighting SemVer breaking changes and `yanked` / `security_status` flags), and [`kollyx update [<pkg>...]`](/docs/cli/commands/update.md) to selectively refresh entries in `vellyum.lock` within their `vellyum.toml` constraints.
 
 ## Modules and imports
 

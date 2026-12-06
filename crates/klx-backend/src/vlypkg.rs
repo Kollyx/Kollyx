@@ -18,7 +18,7 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 
-use klx_resolve::{blake3_bytes, sha256_bytes, HashAlgorithm};
+use klx_resolve::{HashAlgorithm, blake3_bytes, sha256_bytes};
 
 pub const MAGIC_BYTES: &[u8; 8] = b"VLYPKG\0\x01";
 pub const HEADER_LEN: usize = 32;
@@ -50,7 +50,11 @@ impl fmt::Display for VlyPkgError {
             Self::Io(e) => write!(f, "i/o error: {}", e),
             Self::InvalidMagic => write!(f, "invalid magic bytes in `.vlypkg` header"),
             Self::UnsupportedVersion { major, minor } => {
-                write!(f, "unsupported `.vlypkg` format version: {}.{}", major, minor)
+                write!(
+                    f,
+                    "unsupported `.vlypkg` format version: {}.{}",
+                    major, minor
+                )
             }
             Self::ManifestTooLarge { size, max } => {
                 write!(f, "manifest size {} exceeds maximum allowed {}", size, max)
@@ -347,14 +351,9 @@ mod tests {
         let payload = b"compressed-tar-payload-bytes";
         let sig = b"dummy-slh-dsa-sig";
 
-        let encoded = encode_vlypkg_container(
-            manifest,
-            payload,
-            HashAlgorithm::Blake3,
-            false,
-            Some(sig),
-        )
-        .unwrap();
+        let encoded =
+            encode_vlypkg_container(manifest, payload, HashAlgorithm::Blake3, false, Some(sig))
+                .unwrap();
         assert!(has_vlypkg_magic(&encoded));
 
         // Fast manifest-only inspection without reading payload
@@ -382,7 +381,13 @@ mod tests {
         ));
 
         // Oversized manifest header -> anti-DoS rejection before allocation
-        let bad_hdr = PackageHeader::new(MAX_MANIFEST_BYTES + 1, 10, HashAlgorithm::Blake3, false, false);
+        let bad_hdr = PackageHeader::new(
+            MAX_MANIFEST_BYTES + 1,
+            10,
+            HashAlgorithm::Blake3,
+            false,
+            false,
+        );
         assert!(matches!(
             PackageHeader::decode(&bad_hdr.encode()),
             Err(VlyPkgError::ManifestTooLarge { .. })

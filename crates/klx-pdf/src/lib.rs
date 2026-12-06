@@ -12,20 +12,24 @@ pub mod typesetter;
 pub mod writer;
 
 pub use fonts::{FontId, SymbolClass, SymbolGlyph};
-pub use html_math::{render_math_to_html, render_mixed_tex_to_html, render_tikzcd_to_svg, KLX_MATH_CSS};
+pub use html_math::{
+    KLX_MATH_CSS, render_math_to_html, render_mixed_tex_to_html, render_tikzcd_to_svg,
+};
 pub use macro_expand::extract_and_expand_macros;
-pub use math::{layout_math_formula, MathBox, MathNode, MathStyle};
+pub use math::{MathBox, MathNode, MathStyle, layout_math_formula};
 pub use omr::build_omr_answer_sheet_page;
 pub use packages::{
-    preprocess_packages, AcronymDef, CustomTheoremSpec, PackageContext, TheoremStyleKind,
+    AcronymDef, CustomTheoremSpec, PackageContext, TheoremStyleKind, preprocess_packages,
 };
-pub use plot::{render_plot_to_canvas, render_plot_to_svg, PlotKind, PlotSeries, PlotSpec};
-pub use slides::{render_slides_to_pdf, SlideDeckSpec, SlideFrame};
+pub use plot::{PlotKind, PlotSeries, PlotSpec, render_plot_to_canvas, render_plot_to_svg};
+pub use slides::{SlideDeckSpec, SlideFrame, render_slides_to_pdf};
 pub use style::{PdfStyleOverrides, StyleRule, StyleSelector, StyleSheet};
-pub use tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas, CdArrow, CdArrowStyle, CdDiagram};
+pub use tikzcd::{
+    CdArrow, CdArrowStyle, CdDiagram, parse_and_layout_tikzcd, render_tikzcd_to_canvas,
+};
 pub use typesetter::{
-    render_latex_to_pdf, render_latex_to_pdf_with_extra_pages, BibEntrySummary, LabelMetadata,
-    LayoutPreset, TypesetConfig,
+    BibEntrySummary, LabelMetadata, LayoutPreset, TypesetConfig, render_latex_to_pdf,
+    render_latex_to_pdf_with_extra_pages,
 };
 pub use writer::{PdfCanvas, PdfDocument, PdfLinkAnnot, PdfLinkTarget, PdfOutlineEntry};
 

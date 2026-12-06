@@ -139,11 +139,7 @@ pub fn ml_kem_decaps(dk: &[u8; DK_BYTES], ct: &[u8; CT_BYTES]) -> [u8; SS_BYTES]
     for i in 0..CT_BYTES {
         diff |= ct[i] ^ c_prime[i];
     }
-    if diff == 0 {
-        k_prime
-    } else {
-        k_bar
-    }
+    if diff == 0 { k_prime } else { k_bar }
 }
 
 // ============================================================================
@@ -540,12 +536,30 @@ fn prf_eta2(sigma: &[u8; 32], n_ctr: u8) -> [u8; 128] {
 // ============================================================================
 
 const RC: [u64; 24] = [
-    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
-    0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
-    0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
-    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
-    0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
-    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+    0x0000000000000001,
+    0x0000000000008082,
+    0x800000000000808a,
+    0x8000000080008000,
+    0x000000000000808b,
+    0x0000000080000001,
+    0x8000000080008081,
+    0x8000000000008009,
+    0x000000000000008a,
+    0x0000000000000088,
+    0x0000000080008009,
+    0x000000008000000a,
+    0x000000008000808b,
+    0x800000000000008b,
+    0x8000000000008089,
+    0x8000000000008003,
+    0x8000000000008002,
+    0x8000000000000080,
+    0x000000000000800a,
+    0x800000008000000a,
+    0x8000000080008081,
+    0x8000000000008080,
+    0x0000000080000001,
+    0x8000000080008008,
 ];
 
 const RHO: [u32; 24] = [
@@ -596,7 +610,11 @@ fn keccak_sponge(rate: usize, suffix: u8, input: &[u8], out_len: usize) -> Vec<u
     let mut offset = 0usize;
     while offset + rate <= input.len() {
         for i in 0..(rate / 8) {
-            let w = u64::from_le_bytes(input[offset + i * 8..offset + (i + 1) * 8].try_into().unwrap());
+            let w = u64::from_le_bytes(
+                input[offset + i * 8..offset + (i + 1) * 8]
+                    .try_into()
+                    .unwrap(),
+            );
             st[i] ^= w;
         }
         keccak_f1600(&mut st);
@@ -683,7 +701,9 @@ pub fn open_blake3_aead(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String
         diff |= expected_tag[i] ^ actual_tag[i];
     }
     if diff != 0 {
-        return Err("AEAD authentication tag mismatch (wrong key or tampered ciphertext)".to_string());
+        return Err(
+            "AEAD authentication tag mismatch (wrong key or tampered ciphertext)".to_string(),
+        );
     }
     let mut plaintext = vec![0u8; ciphertext.len()];
     blake3_xor_keystream(key, &nonce, ciphertext, &mut plaintext);

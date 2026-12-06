@@ -218,7 +218,9 @@ fn unary_value(t: &Tm) -> Option<u64> {
     match t {
         Tm::Lit(n) => u64::try_from(*n).ok(),
         Tm::Const(n, _) if n == "Nat.zero" => Some(0),
-        Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => unary_value(a).map(|k| k + 1),
+        Tm::App(f, a) if matches!(&**f, Tm::Const(n, _) if n == "Nat.succ") => {
+            unary_value(a).map(|k| k + 1)
+        }
         _ => None,
     }
 }
@@ -247,7 +249,9 @@ impl Elab {
             match (name.as_str(), args.len()) {
                 ("Add.add", 4) => return RingTerm::Add(b(args[2], atoms), b(args[3], atoms)),
                 ("Mul.mul", 4) => return RingTerm::Mul(b(args[2], atoms), b(args[3], atoms)),
-                ("Sub.sub", 4) if !nat => return RingTerm::Sub(b(args[2], atoms), b(args[3], atoms)),
+                ("Sub.sub", 4) if !nat => {
+                    return RingTerm::Sub(b(args[2], atoms), b(args[3], atoms));
+                }
                 ("Neg.neg", 3) if !nat => return RingTerm::Neg(b(args[2], atoms)),
                 ("Zero.zero", 2) => return RingTerm::Lit(0),
                 ("One.one", 2) => return RingTerm::Lit(1),
@@ -256,14 +260,26 @@ impl Elab {
                         return RingTerm::Lit(n);
                     }
                 }
-                ("add", 2) | ("Nat.add", 2) if nat => return RingTerm::Add(b(args[0], atoms), b(args[1], atoms)),
-                ("Nat.mul", 2) if nat => return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms)),
+                ("add", 2) | ("Nat.add", 2) if nat => {
+                    return RingTerm::Add(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Nat.mul", 2) if nat => {
+                    return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms));
+                }
                 ("Nat.zero", 0) if nat => return RingTerm::Lit(0),
                 ("Nat.one", 0) if nat => return RingTerm::Lit(1),
-                ("Nat.succ", 1) if nat => return RingTerm::Add(b(args[0], atoms), Box::new(RingTerm::Lit(1))),
-                ("Int.add", 2) if !nat => return RingTerm::Add(b(args[0], atoms), b(args[1], atoms)),
-                ("Int.mul", 2) if !nat => return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms)),
-                ("Int.sub", 2) if !nat => return RingTerm::Sub(b(args[0], atoms), b(args[1], atoms)),
+                ("Nat.succ", 1) if nat => {
+                    return RingTerm::Add(b(args[0], atoms), Box::new(RingTerm::Lit(1)));
+                }
+                ("Int.add", 2) if !nat => {
+                    return RingTerm::Add(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Int.mul", 2) if !nat => {
+                    return RingTerm::Mul(b(args[0], atoms), b(args[1], atoms));
+                }
+                ("Int.sub", 2) if !nat => {
+                    return RingTerm::Sub(b(args[0], atoms), b(args[1], atoms));
+                }
                 ("Int.neg", 1) if !nat => return RingTerm::Neg(b(args[0], atoms)),
                 ("Int.zero", 0) if !nat => return RingTerm::Lit(0),
                 ("Int.one", 0) if !nat => return RingTerm::Lit(1),
@@ -306,22 +322,42 @@ impl Elab {
 
     fn ring_expr(&self, t: &RingTerm, span: Span) -> Expr {
         let call = |name: &str, args: Vec<Expr>| {
-            Expr::App(Box::new(Expr::Var(format!("Ring.Expr.{name}"), span)), args, span)
+            Expr::App(
+                Box::new(Expr::Var(format!("Ring.Expr.{name}"), span)),
+                args,
+                span,
+            )
         };
         let nat = |n: u64| crate::syntax::unary(u128::from(n), span);
         match t {
             RingTerm::Atom(i) => call("atom", alloc::vec![nat(*i as u64)]),
             RingTerm::Lit(n) => call("lit", alloc::vec![nat(*n)]),
-            RingTerm::Add(a, b) => call("add", alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)]),
-            RingTerm::Mul(a, b) => call("mul", alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)]),
-            RingTerm::Sub(a, b) => call("sub", alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)]),
+            RingTerm::Add(a, b) => call(
+                "add",
+                alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)],
+            ),
+            RingTerm::Mul(a, b) => call(
+                "mul",
+                alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)],
+            ),
+            RingTerm::Sub(a, b) => call(
+                "sub",
+                alloc::vec![self.ring_expr(a, span), self.ring_expr(b, span)],
+            ),
             RingTerm::Neg(a) => call("neg", alloc::vec![self.ring_expr(a, span)]),
         }
     }
 
     /// The proof `left = right` by reflection, as an expression: `ty` is the
     /// ring (`None` for `Nat`, which goes through `Int`).
-    fn ring_proof(&mut self, left: &RingTerm, right: &RingTerm, atoms: &[Tm], ty: Option<Tm>, span: Span) -> Expr {
+    fn ring_proof(
+        &mut self,
+        left: &RingTerm,
+        right: &RingTerm,
+        atoms: &[Tm],
+        ty: Option<Tm>,
+        span: Span,
+    ) -> Expr {
         let nat = ty.is_none();
         let (e1, e2) = (self.ring_expr(left, span), self.ring_expr(right, span));
         let elem_ty = match ty {
@@ -340,7 +376,11 @@ impl Elab {
         let normal = call("Ring.normalize", alloc::vec![e1.clone()], span);
         let refl = call("Eq.refl", alloc::vec![normal], span);
         let proof = call("Ring.sound", alloc::vec![lookup, e1, e2, refl], span);
-        if nat { call("Ring.nat_eq", alloc::vec![proof], span) } else { proof }
+        if nat {
+            call("Ring.nat_eq", alloc::vec![proof], span)
+        } else {
+            proof
+        }
     }
 
     fn quoted(&mut self, term: Tm, span: Span) -> Expr {
@@ -352,9 +392,18 @@ impl Elab {
     /// reflection. Both sides are read as `Ring.Expr` over a list of atoms, and
     /// the proof is `Ring.sound(Ring.lookup(atoms), e₁, e₂, Eq.refl(_))`: the
     /// kernel evaluates the two normal forms. `Nat` goals go through `Int`.
-    pub(super) fn ring(&mut self, ctx: &mut Ctx, id: usize, target: V, span: Span) -> Result<(), ElabError> {
+    pub(super) fn ring(
+        &mut self,
+        ctx: &mut Ctx,
+        id: usize,
+        target: V,
+        span: Span,
+    ) -> Result<(), ElabError> {
         if !self.sigs.contains_key("Ring.sound") {
-            return Err(ElabError::new(span, "`ring` needs its library: import `std:ring`"));
+            return Err(ElabError::new(
+                span,
+                "`ring` needs its library: import `std:ring`",
+            ));
         }
         let Val::Rigid(Head::Const(eq, _), args) = &*self.whnf(&target) else {
             return Err(ElabError::new(span, "`ring` proves an equation `a = b`"));
@@ -369,8 +418,17 @@ impl Elab {
         let mut atoms = Vec::new();
         let left = self.reify(&lhs, nat, &mut atoms);
         let right = self.reify(&rhs, nat, &mut atoms);
-        let proof = self.ring_proof(&left, &right, &atoms, if nat { None } else { Some(ty.clone()) }, span);
-        let shown_atoms: Vec<String> = atoms.iter().map(|a| self.show_value(ctx, &self.eval_in(ctx, a))).collect();
+        let proof = self.ring_proof(
+            &left,
+            &right,
+            &atoms,
+            if nat { None } else { Some(ty.clone()) },
+            span,
+        );
+        let shown_atoms: Vec<String> = atoms
+            .iter()
+            .map(|a| self.show_value(ctx, &self.eval_in(ctx, a)))
+            .collect();
         let result = self.attempt(|this| {
             let term = this.check(ctx, &proof, &target)?;
             this.resolve_instances(true)?;
@@ -378,14 +436,22 @@ impl Elab {
         });
         result.map_err(|error| {
             let detail = if error.message.contains("no instance") {
-                "the type is not an instance of `CommRing` (such as `Int.commRing`) or `Nat`".to_string()
+                "the type is not an instance of `CommRing` (such as `Int.commRing`) or `Nat`"
+                    .to_string()
             } else {
                 format!(
                     "the two sides are different polynomials in the atoms {}",
-                    if shown_atoms.is_empty() { "(none)".to_string() } else { shown_atoms.join(", ") }
+                    if shown_atoms.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        shown_atoms.join(", ")
+                    }
                 )
             };
-            ElabError::new(span, format!("`ring` could not prove the equation: {detail}"))
+            ElabError::new(
+                span,
+                format!("`ring` could not prove the equation: {detail}"),
+            )
         })
     }
 }
@@ -464,9 +530,16 @@ impl Elab {
     /// `≤`, `<` (as `succ(a) ≤ b`), from its quoted type.
     fn nat_comparison(t: &Tm) -> Option<(Tm, Tm)> {
         let (head, args) = spine(t);
-        let Tm::Const(name, _) = head else { return None };
+        let Tm::Const(name, _) = head else {
+            return None;
+        };
         let is_nat = |ty: &Tm| matches!(ty, Tm::Const(n, _) if n == "Nat");
-        let succ = |x: &Tm| Tm::App(Rc::new(Tm::Const("Nat.succ".into(), Vec::new())), Rc::new(x.clone()));
+        let succ = |x: &Tm| {
+            Tm::App(
+                Rc::new(Tm::Const("Nat.succ".into(), Vec::new())),
+                Rc::new(x.clone()),
+            )
+        };
         match (name.as_str(), args.len()) {
             ("Nat.Le", 2) => Some((args[0].clone(), args[1].clone())),
             ("Nat.Lt", 2) => Some((succ(args[0]), args[1].clone())),
@@ -478,7 +551,9 @@ impl Elab {
 
     fn int_comparison(t: &Tm) -> Option<(Tm, Tm, bool)> {
         let (head, args) = spine(t);
-        let Tm::Const(name, _) = head else { return None };
+        let Tm::Const(name, _) = head else {
+            return None;
+        };
         let is_int = |ty: &Tm| matches!(ty, Tm::Const(n, _) if n == "Int");
         let add_one = |x: &Tm| {
             Tm::App(
@@ -502,10 +577,23 @@ impl Elab {
     /// hypotheses in context. It looks for natural multipliers `λᵢ` with
     /// `b - a - Σ λᵢ (highᵢ - lowᵢ)` a nonnegative slack (a Farkas certificate),
     /// and proves the goal with the order lemmas of `std:order`/`std:int_ring` and a `ring` identity.
-    pub(super) fn omega(&mut self, ctx: &mut Ctx, id: usize, target: V, span: Span) -> Result<(), ElabError> {
-        for name in ["Ring.sound", "Nat.le_of_add_le_add_right", "Nat.le_antisymm"] {
+    pub(super) fn omega(
+        &mut self,
+        ctx: &mut Ctx,
+        id: usize,
+        target: V,
+        span: Span,
+    ) -> Result<(), ElabError> {
+        for name in [
+            "Ring.sound",
+            "Nat.le_of_add_le_add_right",
+            "Nat.le_antisymm",
+        ] {
             if !self.sigs.contains_key(name) {
-                return Err(ElabError::new(span, "`omega` needs `std:ring` (which imports `std:order`)"));
+                return Err(ElabError::new(
+                    span,
+                    "`omega` needs `std:ring` (which imports `std:order`)",
+                ));
             }
         }
         let depth = ctx.depth();
@@ -519,7 +607,11 @@ impl Elab {
             if let Some((low, high)) = Self::nat_comparison(&ty) {
                 let low = lift_tm(&low, depth - level);
                 let high = lift_tm(&high, depth - level);
-                facts.push(Fact { low, high, proof: var });
+                facts.push(Fact {
+                    low,
+                    high,
+                    proof: var,
+                });
                 continue;
             }
             if let Some((low, high, is_lt)) = Self::int_comparison(&ty) {
@@ -536,28 +628,60 @@ impl Elab {
             let (head, args) = spine(&ty);
             if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 {
                 if matches!(args[0], Tm::Const(n, _) if n == "Nat") {
-                    let (a, b) = (lift_tm(args[1], depth - level), lift_tm(args[2], depth - level));
+                    let (a, b) = (
+                        lift_tm(args[1], depth - level),
+                        lift_tm(args[2], depth - level),
+                    );
                     let symm = call("Eq.symm", alloc::vec![var.clone()], span);
-                    facts.push(Fact { low: a.clone(), high: b.clone(), proof: call("Nat.le_of_eq", alloc::vec![var], span) });
-                    facts.push(Fact { low: b, high: a, proof: call("Nat.le_of_eq", alloc::vec![symm], span) });
-                } else if matches!(args[0], Tm::Const(n, _) if n == "Int") && self.sigs.contains_key("Int.le_of_eq") {
-                    let (a, b) = (lift_tm(args[1], depth - level), lift_tm(args[2], depth - level));
+                    facts.push(Fact {
+                        low: a.clone(),
+                        high: b.clone(),
+                        proof: call("Nat.le_of_eq", alloc::vec![var], span),
+                    });
+                    facts.push(Fact {
+                        low: b,
+                        high: a,
+                        proof: call("Nat.le_of_eq", alloc::vec![symm], span),
+                    });
+                } else if matches!(args[0], Tm::Const(n, _) if n == "Int")
+                    && self.sigs.contains_key("Int.le_of_eq")
+                {
+                    let (a, b) = (
+                        lift_tm(args[1], depth - level),
+                        lift_tm(args[2], depth - level),
+                    );
                     let symm = call("Eq.symm", alloc::vec![var.clone()], span);
-                    int_facts.push(Fact { low: a.clone(), high: b.clone(), proof: call("Int.le_of_eq", alloc::vec![var], span) });
-                    int_facts.push(Fact { low: b, high: a, proof: call("Int.le_of_eq", alloc::vec![symm], span) });
+                    int_facts.push(Fact {
+                        low: a.clone(),
+                        high: b.clone(),
+                        proof: call("Int.le_of_eq", alloc::vec![var], span),
+                    });
+                    int_facts.push(Fact {
+                        low: b,
+                        high: a,
+                        proof: call("Int.le_of_eq", alloc::vec![symm], span),
+                    });
                 }
             }
         }
         // The goal.
         let goal = self.quote(depth, &target);
-        let one = || Tm::App(Rc::new(Tm::Const("Nat.succ".into(), Vec::new())), Rc::new(Tm::Const("Nat.zero".into(), Vec::new())));
+        let one = || {
+            Tm::App(
+                Rc::new(Tm::Const("Nat.succ".into(), Vec::new())),
+                Rc::new(Tm::Const("Nat.zero".into(), Vec::new())),
+            )
+        };
         let zero = Tm::Const("Nat.zero".into(), Vec::new());
         let (head, args) = spine(&goal);
         let proof = if let Some((low, high)) = Self::nat_comparison(&goal) {
             self.omega_le(ctx, &facts, &low, &high, span)?
         } else if let Some((low, high, is_lt)) = Self::int_comparison(&goal) {
             if !self.sigs.contains_key("Int.le_of_add_le_add_right") {
-                return Err(ElabError::new(span, "`omega` on `Int` needs `std:int_ring`"));
+                return Err(ElabError::new(
+                    span,
+                    "`omega` on `Int` needs `std:int_ring`",
+                ));
             }
             let le_proof = self.omega_int_le(ctx, &int_facts, &low, &high, span)?;
             if is_lt {
@@ -565,14 +689,23 @@ impl Elab {
             } else {
                 le_proof
             }
-        } else if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 && matches!(args[0], Tm::Const(n, _) if n == "Nat") {
+        } else if matches!(head, Tm::Const(n, _) if n == "Eq")
+            && args.len() == 3
+            && matches!(args[0], Tm::Const(n, _) if n == "Nat")
+        {
             let (a, b) = (args[1].clone(), args[2].clone());
             let ab = self.omega_le(ctx, &facts, &a, &b, span)?;
             let ba = self.omega_le(ctx, &facts, &b, &a, span)?;
             call("Nat.le_antisymm", alloc::vec![ab, ba], span)
-        } else if matches!(head, Tm::Const(n, _) if n == "Eq") && args.len() == 3 && matches!(args[0], Tm::Const(n, _) if n == "Int") {
+        } else if matches!(head, Tm::Const(n, _) if n == "Eq")
+            && args.len() == 3
+            && matches!(args[0], Tm::Const(n, _) if n == "Int")
+        {
             if !self.sigs.contains_key("Int.le_antisymm") {
-                return Err(ElabError::new(span, "`omega` on `Int` needs `std:int_ring`"));
+                return Err(ElabError::new(
+                    span,
+                    "`omega` on `Int` needs `std:int_ring`",
+                ));
             }
             let (a, b) = (args[1].clone(), args[2].clone());
             let ab = self.omega_int_le(ctx, &int_facts, &a, &b, span)?;
@@ -581,11 +714,16 @@ impl Elab {
         } else if matches!(head, Tm::Const(n, _) if n == "False") {
             if let Ok(contradiction) = self.omega_le(ctx, &facts, &one(), &zero, span) {
                 let zero_expr = Expr::Var("Nat.zero".into(), span);
-                call("Nat.not_succ_le_zero", alloc::vec![zero_expr, contradiction], span)
+                call(
+                    "Nat.not_succ_le_zero",
+                    alloc::vec![zero_expr, contradiction],
+                    span,
+                )
             } else if !int_facts.is_empty() && self.sigs.contains_key("Int.not_one_le_zero") {
                 let int_one = Tm::Const("Int.one".into(), Vec::new());
                 let int_zero = Tm::Const("Int.zero".into(), Vec::new());
-                let contradiction = self.omega_int_le(ctx, &int_facts, &int_one, &int_zero, span)?;
+                let contradiction =
+                    self.omega_int_le(ctx, &int_facts, &int_one, &int_zero, span)?;
                 call("Int.not_one_le_zero", alloc::vec![contradiction], span)
             } else {
                 self.omega_le(ctx, &facts, &one(), &zero, span)?
@@ -601,18 +739,39 @@ impl Elab {
             this.resolve_instances(true)?;
             this.assign_goal(ctx, id, &term, span)
         });
-        result.map_err(|error| ElabError::new(span, format!("`omega` built a proof the kernel rejected: {}", error.message)))
+        result.map_err(|error| {
+            ElabError::new(
+                span,
+                format!(
+                    "`omega` built a proof the kernel rejected: {}",
+                    error.message
+                ),
+            )
+        })
     }
 
     /// A proof of `low ≤ high` from the facts, or an error when no certificate is found.
-    fn omega_le(&mut self, ctx: &Ctx, facts: &[Fact], low: &Tm, high: &Tm, span: Span) -> Result<Expr, ElabError> {
+    fn omega_le(
+        &mut self,
+        ctx: &Ctx,
+        facts: &[Fact],
+        low: &Tm,
+        high: &Tm,
+        span: Span,
+    ) -> Result<Expr, ElabError> {
         let mut atoms = Vec::new();
-        let goal = (self.reify(low, true, &mut atoms), self.reify(high, true, &mut atoms));
+        let goal = (
+            self.reify(low, true, &mut atoms),
+            self.reify(high, true, &mut atoms),
+        );
         let goal_gap = difference(&linearize(&goal.1), &linearize(&goal.0));
         let reified: Vec<Linear> = facts
             .iter()
             .map(|f| {
-                let (a, b) = (self.reify(&f.low, true, &mut atoms), self.reify(&f.high, true, &mut atoms));
+                let (a, b) = (
+                    self.reify(&f.low, true, &mut atoms),
+                    self.reify(&f.high, true, &mut atoms),
+                );
                 difference(&linearize(&b), &linearize(&a))
             })
             .collect();
@@ -640,9 +799,21 @@ impl Elab {
             let k = crate::syntax::unary(*lambda as u128, span);
             let low_i = self.quoted(fact.low.clone(), span);
             let high_i = self.quoted(fact.high.clone(), span);
-            let scaled = call("Nat.mul_le_mul_left", alloc::vec![fact.proof.clone(), k.clone()], span);
-            s_low = call("add", alloc::vec![call("Nat.mul", alloc::vec![k.clone(), low_i], span), s_low], span);
-            s_high = call("add", alloc::vec![call("Nat.mul", alloc::vec![k, high_i], span), s_high], span);
+            let scaled = call(
+                "Nat.mul_le_mul_left",
+                alloc::vec![fact.proof.clone(), k.clone()],
+                span,
+            );
+            s_low = call(
+                "add",
+                alloc::vec![call("Nat.mul", alloc::vec![k.clone(), low_i], span), s_low],
+                span,
+            );
+            s_high = call(
+                "add",
+                alloc::vec![call("Nat.mul", alloc::vec![k, high_i], span), s_high],
+                span,
+            );
             combined = call("Nat.add_le_add", alloc::vec![scaled, combined], span);
         }
 
@@ -667,9 +838,17 @@ impl Elab {
         // low + S_low ≤ low + S_high ≤ (low + S_high) + R = high + S_low.
         let low_e = self.quoted(low.clone(), span);
         let high_e = self.quoted(high.clone(), span);
-        let step1 = call("Nat.add_le_add_left", alloc::vec![combined, low_e.clone()], span);
+        let step1 = call(
+            "Nat.add_le_add_left",
+            alloc::vec![combined, low_e.clone()],
+            span,
+        );
         let low_plus_high_sum = call("add", alloc::vec![low_e.clone(), s_high.clone()], span);
-        let step2 = call("Nat.le_add_right", alloc::vec![low_plus_high_sum.clone(), r.clone()], span);
+        let step2 = call(
+            "Nat.le_add_right",
+            alloc::vec![low_plus_high_sum.clone(), r.clone()],
+            span,
+        );
 
         // The identity (low + S_high) + R = high + S_low, by `ring` over the same atoms.
         let left_side = call("add", alloc::vec![low_plus_high_sum, r], span);
@@ -677,14 +856,24 @@ impl Elab {
         let left_tm = self.elab_closed_nat(ctx, &left_side)?;
         let right_tm = self.elab_closed_nat(ctx, &right_side)?;
         let mut ring_atoms = Vec::new();
-        let (l, rr) = (self.reify(&left_tm, true, &mut ring_atoms), self.reify(&right_tm, true, &mut ring_atoms));
+        let (l, rr) = (
+            self.reify(&left_tm, true, &mut ring_atoms),
+            self.reify(&right_tm, true, &mut ring_atoms),
+        );
         let identity = self.ring_proof(&l, &rr, &ring_atoms, None, span);
         let chain = call(
             "Nat.le_trans",
-            alloc::vec![call("Nat.le_trans", alloc::vec![step1, step2], span), call("Nat.le_of_eq", alloc::vec![identity], span)],
+            alloc::vec![
+                call("Nat.le_trans", alloc::vec![step1, step2], span),
+                call("Nat.le_of_eq", alloc::vec![identity], span)
+            ],
             span,
         );
-        Ok(call("Nat.le_of_add_le_add_right", alloc::vec![s_low, chain], span))
+        Ok(call(
+            "Nat.le_of_add_le_add_right",
+            alloc::vec![s_low, chain],
+            span,
+        ))
     }
 
     /// Elaborates a `Nat` expression built by `omega` into a term.
@@ -706,28 +895,42 @@ impl Elab {
     }
 
     /// A proof of `Int.Le(low, high)` from `Int` facts via Farkas certificate + `ring` on `Int`.
-    fn omega_int_le(&mut self, ctx: &Ctx, facts: &[Fact], low: &Tm, high: &Tm, span: Span) -> Result<Expr, ElabError> {
+    fn omega_int_le(
+        &mut self,
+        ctx: &Ctx,
+        facts: &[Fact],
+        low: &Tm,
+        high: &Tm,
+        span: Span,
+    ) -> Result<Expr, ElabError> {
         let mut atoms = Vec::new();
-        let goal = (self.reify(low, false, &mut atoms), self.reify(high, false, &mut atoms));
+        let goal = (
+            self.reify(low, false, &mut atoms),
+            self.reify(high, false, &mut atoms),
+        );
         let goal_gap = difference(&linearize(&goal.1), &linearize(&goal.0));
         let reified: Vec<Linear> = facts
             .iter()
             .map(|f| {
-                let (a, b) = (self.reify(&f.low, false, &mut atoms), self.reify(&f.high, false, &mut atoms));
+                let (a, b) = (
+                    self.reify(&f.low, false, &mut atoms),
+                    self.reify(&f.high, false, &mut atoms),
+                );
                 difference(&linearize(&b), &linearize(&a))
             })
             .collect();
         let facts_used = facts.len().min(OMEGA_MAX_FACTS);
-        let multipliers = search_int_certificate(&goal_gap, &reified[..facts_used]).ok_or_else(|| {
-            ElabError::new(
-                span,
-                format!(
-                    "`omega` could not prove `{} ≤ {}` over `Int` from the hypotheses",
-                    self.show_value(ctx, &self.eval_in(ctx, low)),
-                    self.show_value(ctx, &self.eval_in(ctx, high))
-                ),
-            )
-        })?;
+        let multipliers =
+            search_int_certificate(&goal_gap, &reified[..facts_used]).ok_or_else(|| {
+                ElabError::new(
+                    span,
+                    format!(
+                        "`omega` could not prove `{} ≤ {}` over `Int` from the hypotheses",
+                        self.show_value(ctx, &self.eval_in(ctx, low)),
+                        self.show_value(ctx, &self.eval_in(ctx, high))
+                    ),
+                )
+            })?;
 
         let zero = || Expr::Var("Int.zero".into(), span);
         let (mut s_low, mut s_high) = (zero(), zero());
@@ -740,9 +943,24 @@ impl Elab {
             let k_int = call("Int.ofNat", alloc::vec![k.clone()], span);
             let low_i = self.quoted(fact.low.clone(), span);
             let high_i = self.quoted(fact.high.clone(), span);
-            let scaled = call("Int.mul_nonneg_le_mul_left", alloc::vec![fact.proof.clone(), k], span);
-            s_low = call("Int.add", alloc::vec![call("Int.mul", alloc::vec![k_int.clone(), low_i], span), s_low], span);
-            s_high = call("Int.add", alloc::vec![call("Int.mul", alloc::vec![k_int, high_i], span), s_high], span);
+            let scaled = call(
+                "Int.mul_nonneg_le_mul_left",
+                alloc::vec![fact.proof.clone(), k],
+                span,
+            );
+            s_low = call(
+                "Int.add",
+                alloc::vec![
+                    call("Int.mul", alloc::vec![k_int.clone(), low_i], span),
+                    s_low
+                ],
+                span,
+            );
+            s_high = call(
+                "Int.add",
+                alloc::vec![call("Int.mul", alloc::vec![k_int, high_i], span), s_high],
+                span,
+            );
             combined = call("Int.add_le_add", alloc::vec![scaled, combined], span);
         }
 
@@ -758,24 +976,42 @@ impl Elab {
 
         let low_e = self.quoted(low.clone(), span);
         let high_e = self.quoted(high.clone(), span);
-        let step1 = call("Int.add_le_add_left", alloc::vec![combined, low_e.clone()], span);
+        let step1 = call(
+            "Int.add_le_add_left",
+            alloc::vec![combined, low_e.clone()],
+            span,
+        );
         let low_plus_high_sum = call("Int.add", alloc::vec![low_e, s_high], span);
-        let step2 = call("Int.le_add_of_nat", alloc::vec![low_plus_high_sum.clone(), r_nat], span);
+        let step2 = call(
+            "Int.le_add_of_nat",
+            alloc::vec![low_plus_high_sum.clone(), r_nat],
+            span,
+        );
 
         let left_side = call("Int.add", alloc::vec![low_plus_high_sum, r], span);
         let right_side = call("Int.add", alloc::vec![high_e, s_low.clone()], span);
         let left_tm = self.elab_closed_int(ctx, &left_side)?;
         let right_tm = self.elab_closed_int(ctx, &right_side)?;
         let mut ring_atoms = Vec::new();
-        let (l, rr) = (self.reify(&left_tm, false, &mut ring_atoms), self.reify(&right_tm, false, &mut ring_atoms));
+        let (l, rr) = (
+            self.reify(&left_tm, false, &mut ring_atoms),
+            self.reify(&right_tm, false, &mut ring_atoms),
+        );
         let int_ty = Tm::Const("Int".into(), Vec::new());
         let identity = self.ring_proof(&l, &rr, &ring_atoms, Some(int_ty), span);
         let chain = call(
             "Int.le_trans",
-            alloc::vec![call("Int.le_trans", alloc::vec![step1, step2], span), call("Int.le_of_eq", alloc::vec![identity], span)],
+            alloc::vec![
+                call("Int.le_trans", alloc::vec![step1, step2], span),
+                call("Int.le_of_eq", alloc::vec![identity], span)
+            ],
             span,
         );
-        Ok(call("Int.le_of_add_le_add_right", alloc::vec![s_low, chain], span))
+        Ok(call(
+            "Int.le_of_add_le_add_right",
+            alloc::vec![s_low, chain],
+            span,
+        ))
     }
 }
 
@@ -790,7 +1026,8 @@ fn search_int_certificate(gap: &Linear, facts: &[Linear]) -> Option<Vec<i64>> {
                 *rest.entry(k.clone()).or_default() -= l * v;
             }
         }
-        rest.iter().all(|(k, v)| if k.is_empty() { *v >= 0 } else { *v == 0 })
+        rest.iter()
+            .all(|(k, v)| if k.is_empty() { *v >= 0 } else { *v == 0 })
     };
     let max_total = OMEGA_MAX_MULTIPLIER * facts.len() as i64;
     for total in 0..=max_total {

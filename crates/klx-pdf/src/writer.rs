@@ -1,5 +1,5 @@
+use crate::fonts::{FontId, encode_win_ansi};
 use std::fmt::Write as _;
-use crate::fonts::{encode_win_ansi, FontId};
 
 /// Destination of a clickable PDF link annotation (`/Subtype /Link`).
 #[derive(Debug, Clone, PartialEq)]
@@ -24,9 +24,9 @@ pub struct PdfLinkAnnot {
 #[derive(Debug, Clone)]
 pub struct PdfOutlineEntry {
     pub title: String,
-    pub level: u8,       // 0 = Part/Chapter, 1 = Section, 2 = Subsection, 3 = Subsubsection
+    pub level: u8, // 0 = Part/Chapter, 1 = Section, 2 = Subsection, 3 = Subsubsection
     pub page_idx: usize, // 0-based page index
-    pub y_pt: f64,       // Vertical destination coordinate on page
+    pub y_pt: f64, // Vertical destination coordinate on page
 }
 
 /// A single page canvas storing raw PDF content stream operators and clickable link annotations.
@@ -62,15 +62,14 @@ impl PdfCanvas {
             "0.067 0.082 0.118 rg 0.00 0.00 {:.2} {:.2} re f",
             self.width_pt, self.height_pt
         );
-        let _ = writeln!(&mut self.stream, "0.900 0.930 0.950 rg 0.900 0.930 0.950 RG");
+        let _ = writeln!(
+            &mut self.stream,
+            "0.900 0.930 0.950 rg 0.900 0.930 0.950 RG"
+        );
     }
 
     /// Paints a custom page background and default foreground ink color from a `.kxs` stylesheet.
-    pub fn apply_page_theme(
-        &mut self,
-        bg: Option<(f64, f64, f64)>,
-        fg: Option<(f64, f64, f64)>,
-    ) {
+    pub fn apply_page_theme(&mut self, bg: Option<(f64, f64, f64)>, fg: Option<(f64, f64, f64)>) {
         if let Some((r, g, b)) = bg {
             let _ = writeln!(
                 &mut self.stream,
@@ -229,7 +228,11 @@ pub struct PdfDocument {
 }
 
 impl PdfDocument {
-    pub fn new(title: impl Into<String>, author: impl Into<String>, subject: impl Into<String>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        author: impl Into<String>,
+        subject: impl Into<String>,
+    ) -> Self {
         Self {
             title: title.into(),
             author: author.into(),
@@ -377,7 +380,8 @@ impl PdfDocument {
             objects.push(page_dict.into_bytes());
 
             let stream_bytes = page.stream.as_bytes();
-            let mut content_obj = format!("<< /Length {} >>\nstream\n", stream_bytes.len()).into_bytes();
+            let mut content_obj =
+                format!("<< /Length {} >>\nstream\n", stream_bytes.len()).into_bytes();
             content_obj.extend_from_slice(stream_bytes);
             content_obj.extend_from_slice(b"endstream");
             objects.push(content_obj);
@@ -388,7 +392,8 @@ impl PdfDocument {
 
         // Build hierarchical `/Type /Outlines` tree if outlines exist
         if !self.outlines.is_empty() {
-            let outline_objs = build_outline_tree_objects(&self.outlines, outline_root_obj_id, num_pages);
+            let outline_objs =
+                build_outline_tree_objects(&self.outlines, outline_root_obj_id, num_pages);
             objects.extend(outline_objs);
         }
 
@@ -487,7 +492,9 @@ fn build_outline_tree_objects(
         } else {
             None
         };
-        let next_id = siblings.get(pos_in_siblings + 1).map(|&idx| item_obj_id(idx));
+        let next_id = siblings
+            .get(pos_in_siblings + 1)
+            .map(|&idx| item_obj_id(idx));
 
         let clamped_page = entry.page_idx.min(num_pages.saturating_sub(1));
         let target_page_obj_id = 10 + clamped_page * 2;

@@ -8,23 +8,22 @@ pub mod slh_dsa;
 
 pub use blake3::{blake3_bytes, blake3_hex};
 pub use cite::{
-    fetch_citation_metadata, insert_source_into_klx, load_cached_cite_blake3,
-    parse_cite_identifier, CiteMetadata, CiteScheme,
+    CiteMetadata, CiteScheme, fetch_citation_metadata, insert_source_into_klx,
+    load_cached_cite_blake3, parse_cite_identifier,
 };
 pub use formal::{
-    hash_prover_artifacts, load_cached_formal_hashes, verify_formal_provers, FormalProverResult,
-    ProverRunStatus,
+    FormalProverResult, ProverRunStatus, hash_prover_artifacts, load_cached_formal_hashes,
+    verify_formal_provers,
 };
 pub use ml_kem::{
-    ml_kem_decaps, ml_kem_encaps, ml_kem_keygen, ml_kem_keygen_from_seed, open_blake3_aead,
-    seal_blake3_aead, MlKemKeyPair, CT_BYTES, DK_BYTES, EK_BYTES, SS_BYTES,
+    CT_BYTES, DK_BYTES, EK_BYTES, MlKemKeyPair, SS_BYTES, ml_kem_decaps, ml_kem_encaps,
+    ml_kem_keygen, ml_kem_keygen_from_seed, open_blake3_aead, seal_blake3_aead,
 };
-pub use net::{check_urls_online, collect_plan_urls, UrlProbeResult, UrlProbeTarget, UrlRole};
+pub use net::{UrlProbeResult, UrlProbeTarget, UrlRole, check_urls_online, collect_plan_urls};
 pub use sha256::{sha256_bytes, sha256_hex};
 pub use slh_dsa::{
-    bytes_to_hex, hex_to_bytes, slh_keygen, slh_keygen_from_seed, slh_sign,
-    slh_sign_deterministic, slh_verify, SlhDsaKeyPair, KOLLYX_PQC_CONTEXT, PK_BYTES, SIG_BYTES,
-    SK_BYTES,
+    KOLLYX_PQC_CONTEXT, PK_BYTES, SIG_BYTES, SK_BYTES, SlhDsaKeyPair, bytes_to_hex, hex_to_bytes,
+    slh_keygen, slh_keygen_from_seed, slh_sign, slh_sign_deterministic, slh_verify,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,11 +67,11 @@ pub fn hash_hex(data: &[u8], alg: HashAlgorithm) -> String {
     }
 }
 
+use klx_eval::{BuildPlan, FormalSpec, SourceSpec};
+use klx_syntax::{Diagnostic, ProviderEndpoint, ProviderScheme, Span};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use klx_eval::{BuildPlan, FormalSpec, SourceSpec};
-use klx_syntax::{Diagnostic, ProviderEndpoint, ProviderScheme, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSource {
@@ -214,14 +213,20 @@ pub fn describe_lockfile_drift(existing_toml: &str, expected: &Lockfile) -> Vec<
             if !in_source {
                 continue;
             }
-            if let Some(v) = trimmed.strip_prefix("id = \"").and_then(|s| s.strip_suffix('"')) {
+            if let Some(v) = trimmed
+                .strip_prefix("id = \"")
+                .and_then(|s| s.strip_suffix('"'))
+            {
                 cur_id = Some(v.to_string());
             } else if let Some(v) = trimmed
                 .strip_prefix("resolved_version = \"")
                 .and_then(|s| s.strip_suffix('"'))
             {
                 cur_ver = Some(v.to_string());
-            } else if let Some(v) = trimmed.strip_prefix("blake3 = \"").and_then(|s| s.strip_suffix('"')) {
+            } else if let Some(v) = trimmed
+                .strip_prefix("blake3 = \"")
+                .and_then(|s| s.strip_suffix('"'))
+            {
                 cur_hash = Some(v.to_string());
             }
         }
@@ -273,7 +278,10 @@ pub fn describe_lockfile_drift(existing_toml: &str, expected: &Lockfile) -> Vec<
     for src in &expected.sources {
         seen_ids.insert(src.id.clone());
         match old_sources.get(&src.id) {
-            None => diffs.push(format!("source `{}` was added since lockfile was written", src.id)),
+            None => diffs.push(format!(
+                "source `{}` was added since lockfile was written",
+                src.id
+            )),
             Some((old_ver, old_hash)) => {
                 if old_ver != &src.resolved_version || old_hash != &src.blake3 {
                     diffs.push(format!(
@@ -290,12 +298,17 @@ pub fn describe_lockfile_drift(existing_toml: &str, expected: &Lockfile) -> Vec<
     }
     for old_id in old_sources.keys() {
         if !seen_ids.contains(old_id) {
-            diffs.push(format!("source `{}` was removed since lockfile was written", old_id));
+            diffs.push(format!(
+                "source `{}` was removed since lockfile was written",
+                old_id
+            ));
         }
     }
 
     if diffs.is_empty() {
-        diffs.push("lockfile formatting or formal proof metadata differs from current build".to_string());
+        diffs.push(
+            "lockfile formatting or formal proof metadata differs from current build".to_string(),
+        );
     }
     diffs
 }
@@ -345,8 +358,8 @@ pub fn resolve_plan(
             entries.join("\n\n")
         );
         if write_artifacts {
-            let full_path = klx_syntax::resolve_contained_write_path(base_dir, &rel_path)
-                .map_err(|e| {
+            let full_path =
+                klx_syntax::resolve_contained_write_path(base_dir, &rel_path).map_err(|e| {
                     Diagnostic::error(
                         "E0305",
                         file_name,
@@ -362,7 +375,11 @@ pub fn resolve_plan(
                     "E0305",
                     file_name,
                     Span::new(0, 0),
-                    format!("failed to write BibTeX file '{}': {}", full_path.display(), e),
+                    format!(
+                        "failed to write BibTeX file '{}': {}",
+                        full_path.display(),
+                        e
+                    ),
                 )
             })?;
         }
@@ -406,9 +423,10 @@ fn resolve_single_source(
     default_bib: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<ResolvedSource, Diagnostic> {
-    let primary = spec.chain.first().ok_or_else(|| {
-        Diagnostic::error("E0300", file_name, spec.span, "empty provider chain")
-    })?;
+    let primary = spec
+        .chain
+        .first()
+        .ok_or_else(|| Diagnostic::error("E0300", file_name, spec.span, "empty provider chain"))?;
 
     let alg = if spec.expected_blake3.is_none() && spec.expected_sha256.is_some() {
         HashAlgorithm::Sha256
@@ -416,25 +434,45 @@ fn resolve_single_source(
         HashAlgorithm::Blake3
     };
 
-    let (provider, requested, resolved_version, latest_upstream, retracted, retraction_note, primary_url, bibtex, payload_hash) =
-        match primary {
-            ProviderEndpoint::Provider {
-                scheme,
-                reference,
-                span,
-            } => synthesize_provider_metadata(*scheme, reference, &spec.id, file_name, *span, alg, diagnostics),
-            ProviderEndpoint::MirrorUrl { url, .. } => (
-                "url".to_string(),
-                url.clone(),
-                None,
-                None,
-                false,
-                None,
-                url.clone(),
-                format!("@misc{{{},\n  howpublished = {{\\url{{{}}}}},\n}}", spec.id, url),
-                hash_hex(url.as_bytes(), alg),
+    let (
+        provider,
+        requested,
+        resolved_version,
+        latest_upstream,
+        retracted,
+        retraction_note,
+        primary_url,
+        bibtex,
+        payload_hash,
+    ) = match primary {
+        ProviderEndpoint::Provider {
+            scheme,
+            reference,
+            span,
+        } => synthesize_provider_metadata(
+            *scheme,
+            reference,
+            &spec.id,
+            file_name,
+            *span,
+            alg,
+            diagnostics,
+        ),
+        ProviderEndpoint::MirrorUrl { url, .. } => (
+            "url".to_string(),
+            url.clone(),
+            None,
+            None,
+            false,
+            None,
+            url.clone(),
+            format!(
+                "@misc{{{},\n  howpublished = {{\\url{{{}}}}},\n}}",
+                spec.id, url
             ),
-        };
+            hash_hex(url.as_bytes(), alg),
+        ),
+    };
 
     // Simulate / execute retry and mirror failover chain (`||`)
     let mut resolved_url = primary_url;
@@ -449,7 +487,9 @@ fn resolve_single_source(
                     used_mirror = true;
                     break;
                 }
-                ProviderEndpoint::Provider { scheme, reference, .. } => {
+                ProviderEndpoint::Provider {
+                    scheme, reference, ..
+                } => {
                     resolved_url = canonical_endpoint_url(*scheme, reference);
                     used_mirror = true;
                     break;
@@ -497,16 +537,20 @@ fn resolve_single_source(
                         label, spec.id, expected, payload_hash
                     ),
                 )
-                .with_hint(format!("update `{}(...)` or switch to a verified mirror (`||`)", mod_name)));
+                .with_hint(format!(
+                    "update `{}(...)` or switch to a verified mirror (`||`)",
+                    mod_name
+                )));
             }
             expected.clone()
         }
         None => payload_hash,
     };
 
-    let emit_bib_path = spec.emit_bib.as_ref().map(|opt| {
-        opt.clone().unwrap_or_else(|| default_bib.to_string())
-    });
+    let emit_bib_path = spec
+        .emit_bib
+        .as_ref()
+        .map(|opt| opt.clone().unwrap_or_else(|| default_bib.to_string()));
 
     let bibtex_blake3 = blake3_hex(bibtex.as_bytes());
 
@@ -532,7 +576,10 @@ pub fn canonical_endpoint_url(scheme: ProviderScheme, reference: &str) -> String
     match scheme {
         ProviderScheme::Arxiv => format!("https://arxiv.org/pdf/{}.pdf", reference),
         ProviderScheme::Doi => format!("https://doi.org/{}", reference),
-        ProviderScheme::Isbn => format!("https://openlibrary.org/isbn/{}", reference.replace('-', "")),
+        ProviderScheme::Isbn => format!(
+            "https://openlibrary.org/isbn/{}",
+            reference.replace('-', "")
+        ),
         ProviderScheme::Hal => format!("https://hal.science/{}/document", reference),
         ProviderScheme::Oeis => format!("https://oeis.org/{}", reference),
     }
@@ -562,9 +609,8 @@ fn synthesize_provider_metadata(
     match scheme {
         ProviderScheme::Arxiv => {
             let (base_id, req_ver) = split_arxiv_version(reference);
-            let latest_ver = known_arxiv_latest_version(base_id).unwrap_or_else(|| {
-                req_ver.clone().unwrap_or_else(|| "v1".to_string())
-            });
+            let latest_ver = known_arxiv_latest_version(base_id)
+                .unwrap_or_else(|| req_ver.clone().unwrap_or_else(|| "v1".to_string()));
             let resolved_ver = req_ver.clone().unwrap_or_else(|| latest_ver.clone());
 
             if resolved_ver != latest_ver {
@@ -584,7 +630,10 @@ fn synthesize_provider_metadata(
 
             let retracted = base_id.contains("retracted") || base_id == "9999.9999";
             let retraction_note = if retracted {
-                let msg = format!("ArXiv preprint `{}` has been withdrawn/retracted by authors", reference);
+                let msg = format!(
+                    "ArXiv preprint `{}` has been withdrawn/retracted by authors",
+                    reference
+                );
                 diagnostics.push(Diagnostic::error("E0303", file_name, span, msg.clone()));
                 Some(msg)
             } else {
@@ -593,7 +642,11 @@ fn synthesize_provider_metadata(
 
             let (title, author, year) = match base_id {
                 "1102.0370" | "1111.4914" => ("Perfectoid Spaces", "Peter Scholze", "2012"),
-                "2106.00001" => ("Condensed Mathematics and Formal Cohomology", "Dustin Clausen and Peter Scholze", "2021"),
+                "2106.00001" => (
+                    "Condensed Mathematics and Formal Cohomology",
+                    "Dustin Clausen and Peter Scholze",
+                    "2021",
+                ),
                 _ => ("ArXiv Preprint", "Academic Author", "2026"),
             };
 
@@ -609,7 +662,8 @@ fn synthesize_provider_metadata(
             );
 
             // Deterministic content hash
-            let payload_hash = if matches!(reference, "1102.0370v3" | "1111.4914v1" | "1111.4914v2") {
+            let payload_hash = if matches!(reference, "1102.0370v3" | "1111.4914v1" | "1111.4914v2")
+            {
                 hash_hex(b"", alg)
             } else {
                 hash_hex(format!("arxiv:{}", reference).as_bytes(), alg)
@@ -630,7 +684,10 @@ fn synthesize_provider_metadata(
         ProviderScheme::Doi => {
             let retracted = reference.contains("retracted") || reference.ends_with(".99999");
             let retraction_note = if retracted {
-                let msg = format!("DOI `{}` is flagged as RETRACTED in Crossref/RetractionWatch", reference);
+                let msg = format!(
+                    "DOI `{}` is flagged as RETRACTED in Crossref/RetractionWatch",
+                    reference
+                );
                 diagnostics.push(Diagnostic::error("E0304", file_name, span, msg.clone()));
                 Some(msg)
             } else {
@@ -677,8 +734,18 @@ fn synthesize_provider_metadata(
         }
         ProviderScheme::Isbn => {
             let (title, author, publisher, year) = match reference {
-                "978-0387902449" => ("Algebraic Geometry", "Robin Hartshorne", "Springer-Verlag", "1977"),
-                _ => ("Mathematical Monograph", "Academic Author", "University Press", "2024"),
+                "978-0387902449" => (
+                    "Algebraic Geometry",
+                    "Robin Hartshorne",
+                    "Springer-Verlag",
+                    "1977",
+                ),
+                _ => (
+                    "Mathematical Monograph",
+                    "Academic Author",
+                    "University Press",
+                    "2024",
+                ),
             };
             let bibtex = format!(
                 "@book{{{key},\n  title = {{{title}}},\n  author = {{{author}}},\n  publisher = {{{publisher}}},\n  year = {{{year}}},\n  isbn = {{{isbn}}}\n}}",
@@ -802,7 +869,7 @@ fn resolve_formal_set(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use klx_eval::{Evaluator, EvalContext};
+    use klx_eval::{EvalContext, Evaluator};
     use klx_syntax::parse_str;
 
     #[test]
@@ -826,7 +893,10 @@ mod tests {
         assert!(report.diagnostics[0].message.contains("v1"));
         assert!(report.diagnostics[0].message.contains("v3"));
 
-        let bib = report.generated_bib_files.get("generated/refs.bib").unwrap();
+        let bib = report
+            .generated_bib_files
+            .get("generated/refs.bib")
+            .unwrap();
         assert!(bib.contains("@misc{scholze_old"));
         assert!(bib.contains("@article{groth67"));
         assert!(bib.contains("@misc{catalan"));
@@ -840,6 +910,9 @@ mod tests {
 
         let mutated = toml.replacen(&report.lockfile.stdlib_blake3, "000000000000dead", 1);
         let diffs = describe_lockfile_drift(&mutated, &report.lockfile);
-        assert!(diffs.iter().any(|d| d.contains("stdlib changed:")), "{diffs:?}");
+        assert!(
+            diffs.iter().any(|d| d.contains("stdlib changed:")),
+            "{diffs:?}"
+        );
     }
 }

@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
 use klx_eval::{BuildPlan, VerifyCheckIr, VerifyCheckKind};
 use klx_syntax::{Diagnostic, Span};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
 pub struct CasCheckSummary {
@@ -32,7 +32,8 @@ pub fn run_symbolic_verifications(plan: &BuildPlan, file_name: &str) -> CasVerif
 
     for suite in &plan.verify_suites {
         for chk in &suite.checks {
-            let (passed, category, detail, maybe_diag) = verify_single_check(&suite.name, chk, file_name);
+            let (passed, category, detail, maybe_diag) =
+                verify_single_check(&suite.name, chk, file_name);
             report.results.push(CasCheckSummary {
                 suite_name: suite.name.clone(),
                 check_name: chk.name.clone(),
@@ -91,9 +92,9 @@ fn verify_single_check(
             chk.span,
             file_name,
         ),
-        VerifyCheckKind::Matrix { expr, dims, expect } => {
-            verify_matrix_dims(suite_name, &chk.name, expr, dims, *expect, chk.span, file_name)
-        }
+        VerifyCheckKind::Matrix { expr, dims, expect } => verify_matrix_dims(
+            suite_name, &chk.name, expr, dims, *expect, chk.span, file_name,
+        ),
         VerifyCheckKind::Units { lhs, rhs, vars } => {
             verify_physical_units(suite_name, &chk.name, lhs, rhs, vars, chk.span, file_name)
         }
@@ -125,9 +126,17 @@ fn verify_identity(
                 "E0420",
                 file_name,
                 span,
-                format!("invalid symbolic expression in `{}.{}` lhs `{}`: {}", suite_name, check_name, lhs_raw, err),
+                format!(
+                    "invalid symbolic expression in `{}.{}` lhs `{}`: {}",
+                    suite_name, check_name, lhs_raw, err
+                ),
             );
-            return (false, "identity", format!("parse error in `{}`", lhs_raw), Some(d));
+            return (
+                false,
+                "identity",
+                format!("parse error in `{}`", lhs_raw),
+                Some(d),
+            );
         }
     };
     let rhs_ast = match parse_cas_expr(&rhs_norm) {
@@ -137,9 +146,17 @@ fn verify_identity(
                 "E0420",
                 file_name,
                 span,
-                format!("invalid symbolic expression in `{}.{}` rhs `{}`: {}", suite_name, check_name, rhs_raw, err),
+                format!(
+                    "invalid symbolic expression in `{}.{}` rhs `{}`: {}",
+                    suite_name, check_name, rhs_raw, err
+                ),
             );
-            return (false, "identity", format!("parse error in `{}`", rhs_raw), Some(d));
+            return (
+                false,
+                "identity",
+                format!("parse error in `{}`", rhs_raw),
+                Some(d),
+            );
         }
     };
 
@@ -195,11 +212,18 @@ fn verify_identity(
                 format_num(rv),
                 format_num(diff)
             ))
-            .with_hint("fix the closed-form algebraic expression or restrict the domain in `@verify`");
+            .with_hint(
+                "fix the closed-form algebraic expression or restrict the domain in `@verify`",
+            );
             return (
                 false,
                 "identity",
-                format!("counterexample at {}: lhs={} != rhs={}", assign_str, format_num(lv), format_num(rv)),
+                format!(
+                    "counterexample at {}: lhs={} != rhs={}",
+                    assign_str,
+                    format_num(lv),
+                    format_num(rv)
+                ),
                 Some(diag),
             );
         }
@@ -276,9 +300,17 @@ fn verify_series(
                 "E0421",
                 file_name,
                 span,
-                format!("invalid series formula `{}` in `{}.{}`: {}", formula_raw, suite_name, check_name, e),
+                format!(
+                    "invalid series formula `{}` in `{}.{}`: {}",
+                    formula_raw, suite_name, check_name, e
+                ),
             );
-            return (false, "series", format!("parse error in `{}`", formula_raw), Some(d));
+            return (
+                false,
+                "series",
+                format!("parse error in `{}`", formula_raw),
+                Some(d),
+            );
         }
     };
 
@@ -296,16 +328,29 @@ fn verify_series(
                 format!("unknown OEIS sequence `{}` in `@verify` block `{}.{}`", oref, suite_name, check_name),
             )
             .with_hint("supported built-in OEIS sequences: A000108 (Catalan), A000045 (Fibonacci), A000142 (Factorial), A000217 (Triangular), A000079 (Powers of 2), A000110 (Bell), A000040 (Primes), or supply `expected: [...]`");
-            return (false, "series", format!("unknown OEIS ID `{}`", oref), Some(d));
+            return (
+                false,
+                "series",
+                format!("unknown OEIS ID `{}`", oref),
+                Some(d),
+            );
         }
     } else {
         let d = Diagnostic::error(
             "E0421",
             file_name,
             span,
-            format!("series verification `{}.{}` requires `oeis: \"oeis:A000108\"` or `expected: [...]`", suite_name, check_name),
+            format!(
+                "series verification `{}.{}` requires `oeis: \"oeis:A000108\"` or `expected: [...]`",
+                suite_name, check_name
+            ),
         );
-        return (false, "series", "missing `oeis` or `expected`".to_string(), Some(d));
+        return (
+            false,
+            "series",
+            "missing `oeis` or `expected`".to_string(),
+            Some(d),
+        );
     };
 
     let check_count = terms.min(target_seq.len());
@@ -320,9 +365,17 @@ fn verify_series(
                 "E0421",
                 file_name,
                 span,
-                format!("failed to evaluate series formula `{}` at {} = {}", formula_raw, var, n_val),
+                format!(
+                    "failed to evaluate series formula `{}` at {} = {}",
+                    formula_raw, var, n_val
+                ),
             );
-            return (false, "series", format!("evaluation failed at {}={}", var, n_val), Some(d));
+            return (
+                false,
+                "series",
+                format!("evaluation failed at {}={}", var, n_val),
+                Some(d),
+            );
         };
         let rounded = val.round() as i64;
         let expected_val = target_seq[idx];
@@ -344,18 +397,27 @@ fn verify_series(
                 seq_label,
                 expected_val
             ))
-            .with_hint("check the generating function / closed-form binomial factor or index offset");
+            .with_hint(
+                "check the generating function / closed-form binomial factor or index offset",
+            );
             return (
                 false,
                 "series",
-                format!("diverged at {}={}: got {}, expected {}", var, n_val, rounded, expected_val),
+                format!(
+                    "diverged at {}={}: got {}, expected {}",
+                    var, n_val, rounded, expected_val
+                ),
                 Some(d),
             );
         }
         computed_terms.push(rounded);
     }
 
-    let preview: Vec<String> = computed_terms.iter().take(7).map(ToString::to_string).collect();
+    let preview: Vec<String> = computed_terms
+        .iter()
+        .take(7)
+        .map(ToString::to_string)
+        .collect();
     (
         true,
         "series",
@@ -373,7 +435,9 @@ fn verify_series(
 pub fn lookup_oeis_sequence(id: &str) -> Option<(&'static [i64], &'static str)> {
     match id {
         "A000108" => Some((
-            &[1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862, 16796, 58786, 208012],
+            &[
+                1, 1, 2, 5, 14, 42, 132, 429, 1430, 4862, 16796, 58786, 208012,
+            ],
             "Catalan numbers C_n = binomial(2n,n)/(n+1)",
         )),
         "A000045" => Some((
@@ -520,7 +584,10 @@ fn eval_matrix_shape(
     }
 
     // Transpose `A^T` or `A'`
-    if let Some(base) = trimmed.strip_suffix("^T").or_else(|| trimmed.strip_suffix('\'')) {
+    if let Some(base) = trimmed
+        .strip_suffix("^T")
+        .or_else(|| trimmed.strip_suffix('\''))
+    {
         let (r, c) = eval_matrix_shape(base, dims)?;
         return Ok((c, r));
     }
@@ -546,7 +613,10 @@ fn eval_matrix_shape(
     if let Some(&(r, c)) = dims.get(trimmed) {
         Ok((r, c))
     } else {
-        Err(format!("unknown matrix symbol `{}` (declare its shape in `dims: {{ \"{}\": [r, c]; }}`)", trimmed, trimmed))
+        Err(format!(
+            "unknown matrix symbol `{}` (declare its shape in `dims: {{ \"{}\": [r, c]; }}`)",
+            trimmed, trimmed
+        ))
     }
 }
 
@@ -554,7 +624,7 @@ fn eval_matrix_shape(
 // 4. Physical Units & SI Dimensional Analysis Engine (siunitx)
 // ============================================================================
 
-use klx_syntax::units::{describe_dim, format_dim, parse_unit, Dim, DIMENSIONLESS};
+use klx_syntax::units::{DIMENSIONLESS, Dim, describe_dim, format_dim, parse_unit};
 
 fn verify_physical_units(
     suite_name: &str,
@@ -580,20 +650,26 @@ fn verify_physical_units(
             Ok(d) => d,
             Err(e) => {
                 return fail(
-                    format!("invalid physical unit `{}` in `{}.{}`: {}", lhs_raw, suite_name, check_name, e),
+                    format!(
+                        "invalid physical unit `{}` in `{}.{}`: {}",
+                        lhs_raw, suite_name, check_name, e
+                    ),
                     e,
                     None,
-                )
+                );
             }
         };
         let rhs_dim = match parse(rhs_raw) {
             Ok(d) => d,
             Err(e) => {
                 return fail(
-                    format!("invalid physical unit `{}` in `{}.{}`: {}", rhs_raw, suite_name, check_name, e),
+                    format!(
+                        "invalid physical unit `{}` in `{}.{}`: {}",
+                        rhs_raw, suite_name, check_name, e
+                    ),
                     e,
                     None,
-                )
+                );
             }
         };
         if lhs_dim != rhs_dim {
@@ -604,7 +680,9 @@ fn verify_physical_units(
                     suite_name, check_name, lhs_raw, l, rhs_raw, r
                 ),
                 format!("dimension mismatch: {} != {}", l, r),
-                Some("both sides of a physical equation must have identical SI base exponents [m, kg, s, A, K, mol, cd]"),
+                Some(
+                    "both sides of a physical equation must have identical SI base exponents [m, kg, s, A, K, mol, cd]",
+                ),
             );
             diag = diag.map(|d| d.with_label(format!("SI basis `{}` != `{}`", l, r)));
             return (false, "units", detail, diag);
@@ -612,7 +690,12 @@ fn verify_physical_units(
         return (
             true,
             "units",
-            format!("`{}` == `{}` dimensionally homogeneous ({})", lhs_raw, rhs_raw, format_dim(&lhs_dim)),
+            format!(
+                "`{}` == `{}` dimensionally homogeneous ({})",
+                lhs_raw,
+                rhs_raw,
+                format_dim(&lhs_dim)
+            ),
             None,
         );
     }
@@ -626,10 +709,13 @@ fn verify_physical_units(
             }
             Err(e) => {
                 return fail(
-                    format!("invalid unit `{}` for symbol `{}` in `{}.{}`: {}", unit, sym, suite_name, check_name, e),
+                    format!(
+                        "invalid unit `{}` for symbol `{}` in `{}.{}`: {}",
+                        unit, sym, suite_name, check_name, e
+                    ),
                     e,
                     None,
-                )
+                );
             }
         }
     }
@@ -642,20 +728,30 @@ fn verify_physical_units(
         Ok(d) => d,
         Err(e) => {
             return fail(
-                format!("dimensional error in `{}.{}` (left side `{}`): {}", suite_name, check_name, lhs_raw, e),
+                format!(
+                    "dimensional error in `{}.{}` (left side `{}`): {}",
+                    suite_name, check_name, lhs_raw, e
+                ),
                 e,
-                Some("terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless"),
-            )
+                Some(
+                    "terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless",
+                ),
+            );
         }
     };
     let rhs_dim = match side(rhs_raw) {
         Ok(d) => d,
         Err(e) => {
             return fail(
-                format!("dimensional error in `{}.{}` (right side `{}`): {}", suite_name, check_name, rhs_raw, e),
+                format!(
+                    "dimensional error in `{}.{}` (right side `{}`): {}",
+                    suite_name, check_name, rhs_raw, e
+                ),
                 e,
-                Some("terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless"),
-            )
+                Some(
+                    "terms joined by `+`/`-` must share a dimension; arguments of exp/log/sin/… must be dimensionless",
+                ),
+            );
         }
     };
     if lhs_dim != rhs_dim {
@@ -668,13 +764,24 @@ fn verify_physical_units(
             format!("dimension mismatch: {} != {}", l, r),
             Some("check the units declared in `vars` or a missing factor in the equation"),
         );
-        let diag = diag.map(|d| d.with_label(format!("{} != {}", format_dim(&lhs_dim), format_dim(&rhs_dim))));
+        let diag = diag.map(|d| {
+            d.with_label(format!(
+                "{} != {}",
+                format_dim(&lhs_dim),
+                format_dim(&rhs_dim)
+            ))
+        });
         return (false, "units", detail, diag);
     }
     (
         true,
         "units",
-        format!("`{} = {}` dimensionally homogeneous ({})", lhs_raw, rhs_raw, describe_dim(&lhs_dim)),
+        format!(
+            "`{} = {}` dimensionally homogeneous ({})",
+            lhs_raw,
+            rhs_raw,
+            describe_dim(&lhs_dim)
+        ),
         None,
     )
 }
@@ -719,7 +826,11 @@ fn infer_dim(expr: &CasExpr, env: &BTreeMap<String, Dim>) -> Result<Dim, String>
                 '^' => {
                     let r = infer_dim(rhs, env)?;
                     if r != DIMENSIONLESS {
-                        return Err(format!("exponent `{}` must be dimensionless, found {}", cas_to_string(rhs), show(&r)));
+                        return Err(format!(
+                            "exponent `{}` must be dimensionless, found {}",
+                            cas_to_string(rhs),
+                            show(&r)
+                        ));
                     }
                     if l == DIMENSIONLESS {
                         return Ok(DIMENSIONLESS);
@@ -733,33 +844,49 @@ fn infer_dim(expr: &CasExpr, env: &BTreeMap<String, Dim>) -> Result<Dim, String>
                         )
                     })?;
                     scale_dim(&l, e).ok_or_else(|| {
-                        format!("`{}` [{}] ^ {} gives a fractional dimension", cas_to_string(lhs), show(&l), e)
+                        format!(
+                            "`{}` [{}] ^ {} gives a fractional dimension",
+                            cas_to_string(lhs),
+                            show(&l),
+                            e
+                        )
                     })
                 }
                 other => Err(format!("unsupported operator `{}`", other)),
             }
         }
         CasExpr::Call { func, args } => {
-            let dims: Vec<Dim> = args.iter().map(|a| infer_dim(a, env)).collect::<Result<_, _>>()?;
+            let dims: Vec<Dim> = args
+                .iter()
+                .map(|a| infer_dim(a, env))
+                .collect::<Result<_, _>>()?;
             match func.as_str() {
                 "sqrt" => {
                     let d = dims.first().copied().unwrap_or(DIMENSIONLESS);
-                    scale_dim(&d, 0.5).ok_or_else(|| format!("sqrt of {} gives a fractional dimension", show(&d)))
+                    scale_dim(&d, 0.5)
+                        .ok_or_else(|| format!("sqrt of {} gives a fractional dimension", show(&d)))
                 }
                 "cbrt" => {
                     let d = dims.first().copied().unwrap_or(DIMENSIONLESS);
-                    scale_dim(&d, 1.0 / 3.0).ok_or_else(|| format!("cbrt of {} gives a fractional dimension", show(&d)))
+                    scale_dim(&d, 1.0 / 3.0)
+                        .ok_or_else(|| format!("cbrt of {} gives a fractional dimension", show(&d)))
                 }
                 "abs" | "min" | "max" => {
                     let first = dims.first().copied().unwrap_or(DIMENSIONLESS);
                     if let Some(bad) = dims.iter().find(|d| **d != first) {
-                        return Err(format!("`{}` mixes {} and {}", func, show(&first), show(bad)));
+                        return Err(format!(
+                            "`{}` mixes {} and {}",
+                            func,
+                            show(&first),
+                            show(bad)
+                        ));
                     }
                     Ok(first)
                 }
                 _ => {
                     // exp, log, ln, sin, cos, tan, … and combinatorial functions need pure numbers.
-                    if let Some((a, d)) = args.iter().zip(&dims).find(|(_, d)| **d != DIMENSIONLESS) {
+                    if let Some((a, d)) = args.iter().zip(&dims).find(|(_, d)| **d != DIMENSIONLESS)
+                    {
                         return Err(format!(
                             "argument `{}` of `{}` must be dimensionless, found {}",
                             cas_to_string(a),
@@ -833,11 +960,16 @@ fn cas_to_string(e: &CasExpr) -> String {
         CasExpr::Num(n) => format!("{}", n),
         CasExpr::Var(v) => v.clone(),
         CasExpr::UnaryNeg(i) => format!("-{}", cas_to_string(i)),
-        CasExpr::Binary { op, lhs, rhs } => format!("{} {} {}", cas_to_string(lhs), op, cas_to_string(rhs)),
+        CasExpr::Binary { op, lhs, rhs } => {
+            format!("{} {} {}", cas_to_string(lhs), op, cas_to_string(rhs))
+        }
         CasExpr::Call { func, args } => format!(
             "{}({})",
             func,
-            args.iter().map(cas_to_string).collect::<Vec<_>>().join(", ")
+            args.iter()
+                .map(cas_to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -923,10 +1055,7 @@ fn extract_one_braced(s: &str, pos: usize) -> Option<(String, usize)> {
         } else if ch == '}' {
             depth -= 1;
             if depth == 0 {
-                return Some((
-                    rest[open + 1..open + idx].to_string(),
-                    pos + open + idx + 1,
-                ));
+                return Some((rest[open + 1..open + idx].to_string(), pos + open + idx + 1));
             }
         }
     }
@@ -1362,7 +1491,9 @@ mod tests {
 
     fn run_units(src: &str) -> CasVerificationReport {
         let prog = parse_str(src, "units.klx").unwrap();
-        let plan = Evaluator::new(EvalContext::default(), ".", "units.klx").eval_program(&prog).unwrap();
+        let plan = Evaluator::new(EvalContext::default(), ".", "units.klx")
+            .eval_program(&prog)
+            .unwrap();
         run_symbolic_verifications(&plan, "units.klx")
     }
 
@@ -1396,9 +1527,17 @@ mod tests {
         assert_eq!(bad.passed_checks(), 0);
         let msgs: Vec<&str> = bad.diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert!(bad.diagnostics.iter().all(|d| d.code == "E0423"));
-        assert!(msgs[0].contains("left side is energy") && msgs[0].contains("right side is momentum"), "{}", msgs[0]);
+        assert!(
+            msgs[0].contains("left side is energy") && msgs[0].contains("right side is momentum"),
+            "{}",
+            msgs[0]
+        );
         assert!(msgs[1].contains("cannot add `v` [velocity"), "{}", msgs[1]);
-        assert!(msgs[2].contains("argument `t` of `exp` must be dimensionless"), "{}", msgs[2]);
+        assert!(
+            msgs[2].contains("argument `t` of `exp` must be dimensionless"),
+            "{}",
+            msgs[2]
+        );
         assert!(msgs[3].contains("symbol `a` has no unit"), "{}", msgs[3]);
     }
 }

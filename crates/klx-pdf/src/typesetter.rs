@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
-use crate::fonts::{encode_win_ansi, str_width_pt, FontId};
+use crate::fonts::{FontId, encode_win_ansi, str_width_pt};
 use crate::macro_expand::{extract_and_expand_macros, read_braced};
-use crate::math::{clean_tex_text, layout_math_formula, MathBox, MathStyle};
-use crate::packages::{preprocess_packages, PackageContext, TheoremStyleKind};
+use crate::math::{MathBox, MathStyle, clean_tex_text, layout_math_formula};
+use crate::packages::{PackageContext, TheoremStyleKind, preprocess_packages};
 use crate::tikzcd::{parse_and_layout_tikzcd, render_tikzcd_to_canvas};
 use crate::writer::{PdfCanvas, PdfDocument, PdfLinkTarget, PdfOutlineEntry};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPreset {
@@ -382,7 +382,10 @@ fn parse_document_blocks(
             continue;
         }
 
-        if rest.starts_with("\\bigskip") || rest.starts_with("\\medskip") || rest.starts_with("\\smallskip") {
+        if rest.starts_with("\\bigskip")
+            || rest.starts_with("\\medskip")
+            || rest.starts_with("\\smallskip")
+        {
             flush_para(&mut para_buf, &mut blocks);
             let (pts, len) = if rest.starts_with("\\bigskip") {
                 (14.0, 8)
@@ -417,11 +420,22 @@ fn parse_document_blocks(
         }
 
         if rest.starts_with("\\phantomsection") || rest.starts_with("\\noindent") {
-            pos += if rest.starts_with("\\phantomsection") { 15 } else { 9 };
+            pos += if rest.starts_with("\\phantomsection") {
+                15
+            } else {
+                9
+            };
             continue;
         }
 
-        for skip_cmd in ["\\bibliographystyle", "\\bibliography", "\\addbibresource", "\\nocite", "\\linespread", "\\setlength"] {
+        for skip_cmd in [
+            "\\bibliographystyle",
+            "\\bibliography",
+            "\\addbibresource",
+            "\\nocite",
+            "\\linespread",
+            "\\setlength",
+        ] {
             if let Some(after_s) = rest.strip_prefix(skip_cmd) {
                 pos += skip_cmd.len();
                 let mut cur = after_s.trim_start();
@@ -447,7 +461,11 @@ fn parse_document_blocks(
                 }
                 let clean_t = clean_tex_text(&title);
                 toc.push(TocEntry {
-                    number: if starred { String::new() } else { format!("Part {}", part_no) },
+                    number: if starred {
+                        String::new()
+                    } else {
+                        format!("Part {}", part_no)
+                    },
                     title: clean_t.clone(),
                     level: 0,
                     page: 1,
@@ -493,7 +511,12 @@ fn parse_document_blocks(
                         }
                         _ => {
                             subsub_no += 1;
-                            Some(format!("{}.{}.{}", sec_no.max(1), subsec_no.max(1), subsub_no))
+                            Some(format!(
+                                "{}.{}.{}",
+                                sec_no.max(1),
+                                subsec_no.max(1),
+                                subsub_no
+                            ))
                         }
                     }
                 };
@@ -611,7 +634,8 @@ fn parse_document_blocks(
                 let end_tag = format!("\\end{{{}}}", env_name);
                 let content_start_offset = body.len() - after_env_header.len();
                 if let Some(rel_end) = body[content_start_offset..].find(&end_tag) {
-                    let env_body = body[content_start_offset..content_start_offset + rel_end].trim();
+                    let env_body =
+                        body[content_start_offset..content_start_offset + rel_end].trim();
                     let next_pos = content_start_offset + rel_end + end_tag.len();
 
                     // Check built-in or user-declared \newtheorem / \declaretheorem environments
@@ -621,7 +645,9 @@ fn parse_document_blocks(
                         "lemma" => Some(("Lemma".to_string(), TheoremStyleKind::Plain)),
                         "proposition" => Some(("Proposition".to_string(), TheoremStyleKind::Plain)),
                         "corollary" => Some(("Corollary".to_string(), TheoremStyleKind::Plain)),
-                        "definition" => Some(("Definition".to_string(), TheoremStyleKind::Definition)),
+                        "definition" => {
+                            Some(("Definition".to_string(), TheoremStyleKind::Definition))
+                        }
                         "example" => Some(("Example".to_string(), TheoremStyleKind::Definition)),
                         "remark" => Some(("Remark".to_string(), TheoremStyleKind::Remark)),
                         "claim" => Some(("Claim".to_string(), TheoremStyleKind::Remark)),
@@ -692,7 +718,8 @@ fn parse_document_blocks(
                             flush_para(&mut para_buf, &mut blocks);
                             if let Some((col_str, after_cols)) = read_braced(env_body) {
                                 let n_cols = col_str.trim().parse::<usize>().unwrap_or(2).max(1);
-                                let (preface, inner_col_body) = extract_optional_bracket(after_cols);
+                                let (preface, inner_col_body) =
+                                    extract_optional_bracket(after_cols);
                                 if let Some(pref) = preface {
                                     blocks.push(DocBlock::Paragraph(pref));
                                 }
@@ -761,7 +788,8 @@ fn parse_document_blocks(
                         }
                         "tabular" | "tabular*" => {
                             flush_para(&mut para_buf, &mut blocks);
-                            let (alignments, rows) = parse_tabular_body(env_body, env_name == "tabular*");
+                            let (alignments, rows) =
+                                parse_tabular_body(env_body, env_name == "tabular*");
                             blocks.push(DocBlock::Table {
                                 caption: None,
                                 label: None,
@@ -783,7 +811,9 @@ fn parse_document_blocks(
                                     LabelMetadata {
                                         kind_word: "Table".to_string(),
                                         number: num_str,
-                                        name: full_cap.clone().unwrap_or_else(|| "Table".to_string()),
+                                        name: full_cap
+                                            .clone()
+                                            .unwrap_or_else(|| "Table".to_string()),
                                         page: 1,
                                         y_pt: 750.0,
                                     },
@@ -814,13 +844,17 @@ fn parse_document_blocks(
                                     LabelMetadata {
                                         kind_word: "Figure".to_string(),
                                         number: num_str,
-                                        name: full_cap.clone().unwrap_or_else(|| "Figure".to_string()),
+                                        name: full_cap
+                                            .clone()
+                                            .unwrap_or_else(|| "Figure".to_string()),
                                         page: 1,
                                         y_pt: 750.0,
                                     },
                                 );
                             }
-                            let (img_path, inner_kind) = if let Some(cd) = extract_inner_env(env_body, "tikzcd") {
+                            let (img_path, inner_kind) = if let Some(cd) =
+                                extract_inner_env(env_body, "tikzcd")
+                            {
                                 (None, FigureInner::TikzCd(cd.to_string()))
                             } else if let Some(tikz) = extract_inner_env(env_body, "tikzpicture") {
                                 if let Some(axis) = extract_inner_env(tikz, "axis") {
@@ -856,7 +890,8 @@ fn parse_document_blocks(
                         }
                         "tikzpicture" => {
                             flush_para(&mut para_buf, &mut blocks);
-                            let inner_kind = if let Some(axis) = extract_inner_env(env_body, "axis") {
+                            let inner_kind = if let Some(axis) = extract_inner_env(env_body, "axis")
+                            {
                                 FigureInner::PgfPlots(axis.to_string())
                             } else {
                                 FigureInner::Tikz(env_body.to_string())
@@ -895,7 +930,8 @@ fn parse_document_blocks(
                         "verbatim" | "lstlisting" | "minted" => {
                             flush_para(&mut para_buf, &mut blocks);
                             let (opt_cfg, code_body) = extract_optional_bracket(env_body);
-                            let language = opt_cfg.and_then(|kv| extract_kv_option(&kv, "language"));
+                            let language =
+                                opt_cfg.and_then(|kv| extract_kv_option(&kv, "language"));
                             blocks.push(DocBlock::CodeBlock {
                                 language,
                                 code: code_body.to_string(),
@@ -1063,7 +1099,9 @@ fn parse_thebibliography(
         let (_, after_opt) = extract_optional_bracket(t);
         if let Some((key, rest)) = read_braced(after_opt.trim_start()) {
             let k = key.trim().to_string();
-            let idx = *cite_map.entry(k.clone()).or_insert_with(|| all_bib.len() + 1);
+            let idx = *cite_map
+                .entry(k.clone())
+                .or_insert_with(|| all_bib.len() + 1);
             if !all_bib.iter().any(|b| b.key == k) {
                 all_bib.push(BibEntrySummary {
                     key: k,
@@ -1344,11 +1382,13 @@ impl<'a> PageEngine<'a> {
             let theme = sheet.resolved_pdf_theme(self.cfg.dark_mode);
             canvas.apply_page_theme(theme.page_bg, theme.page_fg);
         }
-        let expand_thepage = |s: &str| clean_tex_text(&s.replace("\\thepage", &page_no.to_string()));
+        let expand_thepage =
+            |s: &str| clean_tex_text(&s.replace("\\thepage", &page_no.to_string()));
 
         // Running Header (fancyhdr or default on page >= 2)
-        let has_custom_head =
-            self.pkg_ctx.lhead.is_some() || self.pkg_ctx.chead.is_some() || self.pkg_ctx.rhead.is_some();
+        let has_custom_head = self.pkg_ctx.lhead.is_some()
+            || self.pkg_ctx.chead.is_some()
+            || self.pkg_ctx.rhead.is_some();
         if page_no >= 2 || has_custom_head {
             let header_y = self.page_h - self.margin_t + 22.0;
             canvas.set_fill_rgb(0.35, 0.40, 0.48);
@@ -1410,13 +1450,25 @@ impl<'a> PageEngine<'a> {
             .unwrap_or_else(|| format!("— {} —", page_no));
         let p_bytes = encode_win_ansi(&cf);
         let pw = str_width_pt(&p_bytes, FontId::Roman, 9.0);
-        canvas.draw_raw_bytes((self.page_w - pw) * 0.5, footer_y, FontId::Roman, 9.0, &p_bytes);
+        canvas.draw_raw_bytes(
+            (self.page_w - pw) * 0.5,
+            footer_y,
+            FontId::Roman,
+            9.0,
+            &p_bytes,
+        );
 
         if let Some(rf_raw) = &self.pkg_ctx.rfoot {
             let rf = expand_thepage(rf_raw);
             let rb = encode_win_ansi(&rf);
             let rw = str_width_pt(&rb, FontId::Roman, 8.5);
-            canvas.draw_raw_bytes(self.page_w - self.margin_r - rw, footer_y, FontId::Roman, 8.5, &rb);
+            canvas.draw_raw_bytes(
+                self.page_w - self.margin_r - rw,
+                footer_y,
+                FontId::Roman,
+                8.5,
+                &rb,
+            );
         }
 
         canvas.set_fill_rgb(0.05, 0.07, 0.12);
@@ -1474,7 +1526,10 @@ impl<'a> PageEngine<'a> {
                 DocBlock::VSpace(pts) => {
                     self.cursor_y -= *pts;
                 }
-                DocBlock::HRule { width_pt, height_pt } => {
+                DocBlock::HRule {
+                    width_pt,
+                    height_pt,
+                } => {
                     self.ensure_space(*height_pt + 8.0);
                     let w = width_pt.unwrap_or_else(|| self.active_col_width());
                     let x = self.active_col_x();
@@ -1542,12 +1597,18 @@ impl<'a> PageEngine<'a> {
                     let x = self.active_col_x();
                     let y = self.cursor_y;
                     let cw = self.active_col_width();
-                    self.current_canvas()
-                        .draw_text(x, y, FontId::Bold, heading_size, &full_heading);
+                    self.current_canvas().draw_text(
+                        x,
+                        y,
+                        FontId::Bold,
+                        heading_size,
+                        &full_heading,
+                    );
                     if *level <= 1 {
                         let line_y = y - 4.5;
                         self.current_canvas().set_stroke_rgb(0.82, 0.85, 0.90);
-                        self.current_canvas().draw_line(x, line_y, x + cw, line_y, 0.5);
+                        self.current_canvas()
+                            .draw_line(x, line_y, x + cw, line_y, 0.5);
                         self.current_canvas().set_stroke_rgb(0.05, 0.07, 0.12);
                     }
                     self.cursor_y -= heading_size * 1.45;
@@ -1560,7 +1621,13 @@ impl<'a> PageEngine<'a> {
                     body,
                 } => {
                     self.record_label_page(label);
-                    self.render_theorem_box(kind_label, *style, title.as_deref(), label.as_deref(), body);
+                    self.render_theorem_box(
+                        kind_label,
+                        *style,
+                        title.as_deref(),
+                        label.as_deref(),
+                        body,
+                    );
                 }
                 DocBlock::Proof { body } => {
                     self.render_proof_block(body);
@@ -1689,7 +1756,13 @@ impl<'a> PageEngine<'a> {
                     )
                 };
                 canvas.set_fill_rgb(0.10, 0.18, 0.34);
-                canvas.draw_text(track_x + track_w + 10.0, bar_box_y + 7.5, FontId::Bold, 7.8, &label_txt);
+                canvas.draw_text(
+                    track_x + track_w + 10.0,
+                    bar_box_y + 7.5,
+                    FontId::Bold,
+                    7.8,
+                    &label_txt,
+                );
                 canvas.set_fill_rgb(0.05, 0.07, 0.12);
                 canvas.set_stroke_rgb(0.05, 0.07, 0.12);
 
@@ -1744,7 +1817,8 @@ impl<'a> PageEngine<'a> {
         let lw = str_width_pt(&bytes, font, size_pt);
         let x = self.active_col_x() + ((self.active_col_width() - lw) * 0.5).max(0.0);
         let y = self.cursor_y;
-        self.current_canvas().draw_raw_bytes(x, y, font, size_pt, &bytes);
+        self.current_canvas()
+            .draw_raw_bytes(x, y, font, size_pt, &bytes);
         self.cursor_y -= size_pt * 1.38;
     }
 
@@ -1756,14 +1830,19 @@ impl<'a> PageEngine<'a> {
         let x = self.active_col_x();
         let y = self.cursor_y;
         let sz = self.base_size + 2.5;
-        self.current_canvas().draw_text(x, y, FontId::Bold, sz, "Contents");
+        self.current_canvas()
+            .draw_text(x, y, FontId::Bold, sz, "Contents");
         self.cursor_y -= sz * 1.5;
 
         let entries = self.toc.clone();
         for entry in entries {
             self.ensure_space(self.base_size * 1.4);
             let indent = (entry.level.saturating_sub(1) as f64) * 14.0;
-            let font = if entry.level <= 1 { FontId::Bold } else { FontId::Roman };
+            let font = if entry.level <= 1 {
+                FontId::Bold
+            } else {
+                FontId::Roman
+            };
             let prefix = if entry.number.is_empty() {
                 entry.title.clone()
             } else {
@@ -1829,7 +1908,9 @@ impl<'a> PageEngine<'a> {
             ),
         };
 
-        let formal_badge = label.and_then(|l| self.pkg_ctx.formal_badges.get(l)).cloned();
+        let formal_badge = label
+            .and_then(|l| self.pkg_ctx.formal_badges.get(l))
+            .cloned();
         let badge_extra_h = if formal_badge.is_some() { 16.0 } else { 0.0 };
 
         let mut atoms = self.tokenize_inline_atoms(&header_prefix, header_font, self.base_size);
@@ -1853,15 +1934,17 @@ impl<'a> PageEngine<'a> {
             canvas.fill_rect(col_x, box_bottom, 2.6, box_h);
 
             if let Some(fb) = &formal_badge {
-                let (pill_bg, pill_fg) = if fb.status.contains("sorry") || fb.status.contains("Admitted") {
-                    ((0.99, 0.93, 0.82), (0.62, 0.30, 0.04))
-                } else if fb.status.contains("axiom") {
-                    ((0.91, 0.92, 0.99), (0.24, 0.22, 0.68))
-                } else {
-                    ((0.86, 0.96, 0.90), (0.06, 0.42, 0.20))
-                };
+                let (pill_bg, pill_fg) =
+                    if fb.status.contains("sorry") || fb.status.contains("Admitted") {
+                        ((0.99, 0.93, 0.82), (0.62, 0.30, 0.04))
+                    } else if fb.status.contains("axiom") {
+                        ((0.91, 0.92, 0.99), (0.24, 0.22, 0.68))
+                    } else {
+                        ((0.86, 0.96, 0.90), (0.06, 0.42, 0.20))
+                    };
                 let pill_text = format!("[{} | {}] {}", fb.prover, fb.status, fb.decl);
-                let pw = (str_width_pt(&encode_win_ansi(&pill_text), FontId::Mono, 7.2) + 12.0).min(cw - 16.0);
+                let pw = (str_width_pt(&encode_win_ansi(&pill_text), FontId::Mono, 7.2) + 12.0)
+                    .min(cw - 16.0);
                 let px = col_x + cw - pw - 6.0;
                 let py = box_bottom + 4.0;
                 canvas.set_fill_rgb(pill_bg.0, pill_bg.1, pill_bg.2);
@@ -1903,7 +1986,13 @@ impl<'a> PageEngine<'a> {
                 canvas.set_fill_rgb(0.18, 0.36, 0.68);
                 canvas.fill_rect(col_x, box_top - title_h, cw, title_h);
                 canvas.set_fill_rgb(1.0, 1.0, 1.0);
-                canvas.draw_text(col_x + 9.0, box_top - title_h + 5.5, FontId::Bold, bs, &clean_tex_text(t));
+                canvas.draw_text(
+                    col_x + 9.0,
+                    box_top - title_h + 5.5,
+                    FontId::Bold,
+                    bs,
+                    &clean_tex_text(t),
+                );
             }
             canvas.set_fill_rgb(0.05, 0.07, 0.12);
             canvas.set_stroke_rgb(0.05, 0.07, 0.12);
@@ -1959,8 +2048,13 @@ impl<'a> PageEngine<'a> {
                     let nw = str_width_pt(&n_bytes, FontId::Roman, self.base_size);
                     let nx = col_x + cw - nw;
                     let bs = self.base_size;
-                    self.current_canvas()
-                        .draw_raw_bytes(nx, baseline_y, FontId::Roman, bs, &n_bytes);
+                    self.current_canvas().draw_raw_bytes(
+                        nx,
+                        baseline_y,
+                        FontId::Roman,
+                        bs,
+                        &n_bytes,
+                    );
                 }
             }
 
@@ -1994,7 +2088,11 @@ impl<'a> PageEngine<'a> {
                     None if ordered => format!("{} ", format_enum_label(idx + 1, label_template)),
                     None => "• ".to_string(),
                 };
-                line_atoms.extend(self.tokenize_inline_atoms(&marker, FontId::Bold, self.base_size));
+                line_atoms.extend(self.tokenize_inline_atoms(
+                    &marker,
+                    FontId::Bold,
+                    self.base_size,
+                ));
             }
             line_atoms.extend(self.tokenize_inline_atoms(body, FontId::Roman, self.base_size));
             let x = self.active_col_x() + indent;
@@ -2041,7 +2139,13 @@ impl<'a> PageEngine<'a> {
             canvas.set_fill_rgb(0.05, 0.07, 0.12);
             canvas.set_stroke_rgb(0.65, 0.70, 0.78);
             canvas.draw_line(start_x, top_y, start_x + table_w, top_y, 0.8);
-            canvas.draw_line(start_x, top_y - row_h, start_x + table_w, top_y - row_h, 0.6);
+            canvas.draw_line(
+                start_x,
+                top_y - row_h,
+                start_x + table_w,
+                top_y - row_h,
+                0.6,
+            );
             canvas.draw_line(
                 start_x,
                 top_y - table_h,
@@ -2054,7 +2158,11 @@ impl<'a> PageEngine<'a> {
 
         for (r_idx, row) in rows.iter().enumerate() {
             let row_y = top_y - (r_idx as f64 + 0.72) * row_h;
-            let font = if r_idx == 0 { FontId::Bold } else { FontId::Roman };
+            let font = if r_idx == 0 {
+                FontId::Bold
+            } else {
+                FontId::Roman
+            };
             let mut cx = start_x;
             for (c_idx, cell) in row.iter().enumerate() {
                 let cw = col_widths[c_idx];
@@ -2129,7 +2237,15 @@ impl<'a> PageEngine<'a> {
             FigureInner::TikzCd(_) => {
                 if let Some(diag) = &cd_opt {
                     let bs = self.base_size;
-                    render_tikzcd_to_canvas(diag, self.current_canvas(), start_x, bot_y, box_w, box_h, bs);
+                    render_tikzcd_to_canvas(
+                        diag,
+                        self.current_canvas(),
+                        start_x,
+                        bot_y,
+                        box_w,
+                        box_h,
+                        bs,
+                    );
                 }
             }
             FigureInner::PgfPlots(code) => {
@@ -2185,7 +2301,13 @@ impl<'a> PageEngine<'a> {
             if s.contains("node") {
                 if let Some((lbl, _)) = s.find('{').and_then(|i| read_braced(&s[i..])) {
                     let &(nx, ny) = coords.last().unwrap_or(&(ox + 40.0, oy + 40.0));
-                    canvas.draw_text(nx + 4.0, ny + 3.0, FontId::Roman, 9.0, &clean_tex_text(&lbl));
+                    canvas.draw_text(
+                        nx + 4.0,
+                        ny + 3.0,
+                        FontId::Roman,
+                        9.0,
+                        &clean_tex_text(&lbl),
+                    );
                 }
             }
         }
@@ -2239,8 +2361,14 @@ impl<'a> PageEngine<'a> {
             }
         } else if explicit_coords.len() >= 2 {
             // Plot explicit coordinate series (supporting logarithmic y-axis `ymode=log`)
-            let min_x = explicit_coords.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-            let max_x = explicit_coords.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            let min_x = explicit_coords
+                .iter()
+                .map(|p| p.0)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = explicit_coords
+                .iter()
+                .map(|p| p.0)
+                .fold(f64::NEG_INFINITY, f64::max);
             let transform_y = |v: f64| if is_log { v.max(1e-6).ln() } else { v };
             let min_y = explicit_coords
                 .iter()
@@ -2297,7 +2425,13 @@ impl<'a> PageEngine<'a> {
         // Title, xlabel, ylabel, and legend box
         canvas.set_fill_rgb(0.08, 0.12, 0.20);
         if let Some(title) = extract_kv_option(&opt_str, "title") {
-            canvas.draw_text(plot_x + 6.0, plot_y + plot_h + 5.0, FontId::Bold, 8.8, &title);
+            canvas.draw_text(
+                plot_x + 6.0,
+                plot_y + plot_h + 5.0,
+                FontId::Bold,
+                8.8,
+                &title,
+            );
         }
         if let Some(xlabel) = extract_kv_option(&opt_str, "xlabel") {
             canvas.draw_text(
@@ -2325,7 +2459,13 @@ impl<'a> PageEngine<'a> {
             canvas.set_stroke_rgb(0.70, 0.75, 0.82);
             canvas.stroke_rect(lx, ly, 80.0, 16.0, 0.5);
             canvas.set_fill_rgb(0.10, 0.14, 0.22);
-            canvas.draw_text(lx + 6.0, ly + 4.5, FontId::Roman, 7.2, &clean_tex_text(&legend));
+            canvas.draw_text(
+                lx + 6.0,
+                ly + 4.5,
+                FontId::Roman,
+                7.2,
+                &clean_tex_text(&legend),
+            );
         }
 
         canvas.set_fill_rgb(0.05, 0.07, 0.12);
@@ -2427,7 +2567,8 @@ impl<'a> PageEngine<'a> {
             self.ensure_space(bib_size * 2.4);
             let pno = self.current_page_no();
             let target_y = (self.cursor_y + 16.0).min(self.page_h - 36.0);
-            self.bib_locations.insert(entry.key.clone(), (pno, target_y));
+            self.bib_locations
+                .insert(entry.key.clone(), (pno, target_y));
 
             let mut atoms = Vec::new();
             atoms.extend(self.tokenize_inline_atoms(
@@ -2455,7 +2596,13 @@ impl<'a> PageEngine<'a> {
                 );
                 if let Some(u) = &entry.url {
                     for a in &mut venue_atoms {
-                        if let InlineAtom::Word { color, underline, link, .. } = a {
+                        if let InlineAtom::Word {
+                            color,
+                            underline,
+                            link,
+                            ..
+                        } = a
+                        {
                             *color = Some((0.15, 0.38, 0.88));
                             *underline = true;
                             *link = Some(PdfLinkTarget::Uri(u.clone()));
@@ -2507,11 +2654,7 @@ impl<'a> PageEngine<'a> {
         let mut current_initial: Option<char> = None;
 
         for (term, locs) in entries_snapshot {
-            let first_ch = term
-                .chars()
-                .next()
-                .unwrap_or('A')
-                .to_ascii_uppercase();
+            let first_ch = term.chars().next().unwrap_or('A').to_ascii_uppercase();
             if current_initial != Some(first_ch) {
                 current_initial = Some(first_ch);
                 self.ensure_space(idx_size * 2.2);
@@ -2519,8 +2662,13 @@ impl<'a> PageEngine<'a> {
                 let gx = self.active_col_x();
                 let gy = self.cursor_y;
                 self.current_canvas().set_fill_rgb(0.15, 0.38, 0.88);
-                self.current_canvas()
-                    .draw_text(gx, gy, FontId::Bold, idx_size + 1.0, &first_ch.to_string());
+                self.current_canvas().draw_text(
+                    gx,
+                    gy,
+                    FontId::Bold,
+                    idx_size + 1.0,
+                    &first_ch.to_string(),
+                );
                 self.current_canvas().set_fill_rgb(0.05, 0.07, 0.12);
                 self.cursor_y -= idx_size * 1.35;
             }
@@ -2592,7 +2740,8 @@ impl<'a> PageEngine<'a> {
             if bytes[pos] == b'$' {
                 if let Some(end_rel) = text[pos + 1..].find('$') {
                     let math_src = &text[pos + 1..pos + 1 + end_rel];
-                    let mbox = layout_math_formula(math_src, size_pt * active_scale, MathStyle::Inline);
+                    let mbox =
+                        layout_math_formula(math_src, size_pt * active_scale, MathStyle::Inline);
                     atoms.push(InlineAtom::Math(mbox));
                     pos += 1 + end_rel + 1;
                     continue;
@@ -2639,7 +2788,8 @@ impl<'a> PageEngine<'a> {
                 if pos < bytes.len() && !bytes[pos].is_ascii_alphabetic() {
                     let ch = text[pos..].chars().next().unwrap();
                     let s = ch.to_string();
-                    let w = str_width_pt(&encode_win_ansi(&s), default_font, size_pt * active_scale);
+                    let w =
+                        str_width_pt(&encode_win_ansi(&s), default_font, size_pt * active_scale);
                     atoms.push(InlineAtom::Word {
                         text: s,
                         font: default_font,
@@ -2675,9 +2825,14 @@ impl<'a> PageEngine<'a> {
             }
             let word = clean_tex_text(&text[start..pos]);
             if !word.is_empty() {
-                let w = str_width_pt(&encode_win_ansi(&word), default_font, size_pt * active_scale);
+                let w = str_width_pt(
+                    &encode_win_ansi(&word),
+                    default_font,
+                    size_pt * active_scale,
+                );
                 let auto_link = if word.starts_with("https://") || word.starts_with("http://") {
-                    let clean_uri = word.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')'));
+                    let clean_uri =
+                        word.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')'));
                     Some(PdfLinkTarget::Uri(clean_uri.to_string()))
                 } else {
                     None
@@ -2722,7 +2877,11 @@ impl<'a> PageEngine<'a> {
                 'u' => "ú",
                 _ => "é",
             };
-            let w = str_width_pt(&encode_win_ansi(accented), default_font, size_pt * active_scale);
+            let w = str_width_pt(
+                &encode_win_ansi(accented),
+                default_font,
+                size_pt * active_scale,
+            );
             return Some((
                 vec![InlineAtom::Word {
                     text: accented.to_string(),
@@ -2926,12 +3085,7 @@ impl<'a> PageEngine<'a> {
                     });
                 let mut inner = self.tokenize_inline_atoms(&label_txt, default_font, size_pt);
                 for a in &mut inner {
-                    if let InlineAtom::Word {
-                        color,
-                        link,
-                        ..
-                    } = a
-                    {
+                    if let InlineAtom::Word { color, link, .. } = a {
                         *color = Some((0.12, 0.34, 0.78));
                         *link = link_target.clone();
                     }
@@ -2987,7 +3141,13 @@ impl<'a> PageEngine<'a> {
                 let consumed = rest.len() - after.len();
                 let w = parse_tex_dimension(&w_str, size_pt);
                 let h = parse_tex_dimension(&h_str, size_pt);
-                Some((vec![InlineAtom::Rule { width: w, height: h }], abs_pos + consumed))
+                Some((
+                    vec![InlineAtom::Rule {
+                        width: w,
+                        height: h,
+                    }],
+                    abs_pos + consumed,
+                ))
             }
             "footnote" => {
                 let (fn_text, after) = read_braced(after_cmd.trim_start())?;
@@ -3032,7 +3192,11 @@ impl<'a> PageEngine<'a> {
             "cref" | "Cref" => {
                 let (lbl_list, after) = read_braced(after_cmd.trim_start())?;
                 let consumed = rest.len() - after.len();
-                let keys: Vec<&str> = lbl_list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                let keys: Vec<&str> = lbl_list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 let mut out_atoms = Vec::new();
 
                 if keys.len() == 1 {
@@ -3326,7 +3490,9 @@ impl<'a> PageEngine<'a> {
                         cur_atoms.push(atom.clone());
                     }
                 }
-                InlineAtom::Word { width, size_scale, .. } => {
+                InlineAtom::Word {
+                    width, size_scale, ..
+                } => {
                     if cur_w + *width > max_width && !cur_atoms.is_empty() {
                         lines.push(BrokenLine {
                             atoms: std::mem::take(&mut cur_atoms),
@@ -3493,7 +3659,8 @@ impl<'a> PageEngine<'a> {
                         x += *width;
                     }
                     InlineAtom::Rule { width, height } => {
-                        self.current_canvas().fill_rect(x, baseline_y, *width, *height);
+                        self.current_canvas()
+                            .fill_rect(x, baseline_y, *width, *height);
                         x += *width;
                     }
                     InlineAtom::FootnoteMark { num, text, width } => {
@@ -3513,13 +3680,8 @@ impl<'a> PageEngine<'a> {
                             let mark = fn_no.to_string();
                             let sz = self.base_size * 0.68;
                             let sup_y = baseline_y + self.base_size * 0.36;
-                            self.current_canvas().draw_text(
-                                x,
-                                sup_y,
-                                FontId::Bold,
-                                sz,
-                                &mark,
-                            );
+                            self.current_canvas()
+                                .draw_text(x, sup_y, FontId::Bold, sz, &mark);
                             x += *width;
                         }
                     }

@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use klx_analyze::{analyze_plan, DocumentIndex};
+use klx_analyze::{DocumentIndex, analyze_plan};
 use klx_eval::{BuildPlan, EvalContext, Evaluator, TargetIr};
-use klx_resolve::{blake3_bytes, resolve_plan, ResolutionReport};
-use klx_syntax::{parse_str, Diagnostic, Severity};
+use klx_resolve::{ResolutionReport, blake3_bytes, resolve_plan};
+use klx_syntax::{Diagnostic, Severity, parse_str};
 
-use crate::{compile_all_targets, EmittedArtifact};
+use crate::{EmittedArtifact, compile_all_targets};
 
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
@@ -86,7 +86,10 @@ pub fn compute_affected_targets(plan: &BuildPlan, changed_files: &[String]) -> V
         .collect();
 
     // A build specification or a formal proof can affect all targets.
-    if normalized_changes.iter().any(|p| p.ends_with(".klx") || p.ends_with(".kxp")) {
+    if normalized_changes
+        .iter()
+        .any(|p| p.ends_with(".klx") || p.ends_with(".kxp"))
+    {
         return plan.targets.iter().map(|t| t.name().to_string()).collect();
     }
 
@@ -151,9 +154,7 @@ pub fn compute_affected_targets(plan: &BuildPlan, changed_files: &[String]) -> V
 }
 
 fn normalize_rel_path(p: &str) -> String {
-    p.replace('\\', "/")
-        .trim_start_matches("./")
-        .to_string()
+    p.replace('\\', "/").trim_start_matches("./").to_string()
 }
 
 /// Collects project sources, including the transitive sources of checked proofs.
@@ -236,13 +237,21 @@ pub fn execute_incremental_cycle(
         Ok(s) => s,
         Err(e) => {
             let diag = Diagnostic::file_error("E0000", &cfg.klx_file, &e);
-            return record_failed_cycle(generation, changed_files, t0, diag.render(""), server_state);
+            return record_failed_cycle(
+                generation,
+                changed_files,
+                t0,
+                diag.render(""),
+                server_state,
+            );
         }
     };
 
     let klx_changed = cached_plan.is_none()
         || changed_files.is_empty()
-        || changed_files.iter().any(|f| f.ends_with(".klx") || f.ends_with(".kxp"));
+        || changed_files
+            .iter()
+            .any(|f| f.ends_with(".klx") || f.ends_with(".kxp"));
 
     // Re-evaluate the plan when its build specification or proof sources change.
     let (plan, resolution) = if klx_changed {
@@ -586,7 +595,10 @@ pub fn run_watch_loop(cfg: &WatchConfig, base_dir: &Path) -> Result<(), Diagnost
                 "E0900",
                 "kollyx watch --serve",
                 klx_syntax::Span::NONE,
-                format!("failed to bind HTTP hot-reload server on `http://{}`: {}", addr, e),
+                format!(
+                    "failed to bind HTTP hot-reload server on `http://{}`: {}",
+                    addr, e
+                ),
             )
             .with_hint("try a different port with `kollyx watch --serve --port 4001`")
         })?;
@@ -642,7 +654,9 @@ pub fn run_watch_loop(cfg: &WatchConfig, base_dir: &Path) -> Result<(), Diagnost
         let cur_hashes = snapshot_file_hashes(&current_files);
 
         let mut changed_rel = Vec::new();
-        let removed = last_hashes.keys().filter(|path| !cur_hashes.contains_key(*path));
+        let removed = last_hashes
+            .keys()
+            .filter(|path| !cur_hashes.contains_key(*path));
         for path in cur_hashes.keys().chain(removed) {
             if last_hashes.get(path) != cur_hashes.get(path) {
                 let rel = path
@@ -733,7 +747,9 @@ fn broadcast_sse_event(
         format!("data: {}\n\n", format_status_json(&st))
     };
     let mut subs = subscribers.lock().unwrap();
-    subs.retain_mut(|stream| stream.write_all(payload.as_bytes()).is_ok() && stream.flush().is_ok());
+    subs.retain_mut(|stream| {
+        stream.write_all(payload.as_bytes()).is_ok() && stream.flush().is_ok()
+    });
 }
 
 fn handle_http_connection(
@@ -792,11 +808,19 @@ fn handle_http_connection(
     let (target_file, content_type, is_html) = {
         let st = server_state.lock().unwrap();
         if path == "/slides" || path == "/slides.html" {
-            (st.slides_html_path.clone(), "text/html; charset=utf-8", true)
+            (
+                st.slides_html_path.clone(),
+                "text/html; charset=utf-8",
+                true,
+            )
         } else if path == "/pdf" || path.ends_with(".pdf") {
             (st.primary_pdf_path.clone(), "application/pdf", false)
         } else {
-            (st.primary_html_path.clone(), "text/html; charset=utf-8", true)
+            (
+                st.primary_html_path.clone(),
+                "text/html; charset=utf-8",
+                true,
+            )
         }
     };
 
@@ -861,8 +885,7 @@ mod tests {
             .unwrap();
 
         // 1. Editing `src/01_intro.tex` should ONLY rebuild `main_paper`, `handout`, and `talk` (NOT `midterm_101`!)
-        let affected_by_intro =
-            compute_affected_targets(&plan, &["src/01_intro.tex".to_string()]);
+        let affected_by_intro = compute_affected_targets(&plan, &["src/01_intro.tex".to_string()]);
         assert_eq!(
             affected_by_intro,
             vec![
@@ -873,10 +896,8 @@ mod tests {
         );
 
         // 2. Editing `exams/algebraic_geometry_bank.tex` should ONLY rebuild `midterm_101`!
-        let affected_by_exam = compute_affected_targets(
-            &plan,
-            &["exams/algebraic_geometry_bank.tex".to_string()],
-        );
+        let affected_by_exam =
+            compute_affected_targets(&plan, &["exams/algebraic_geometry_bank.tex".to_string()]);
         assert_eq!(affected_by_exam, vec!["midterm_101".to_string()]);
 
         // 3. Hot-reload client injection test

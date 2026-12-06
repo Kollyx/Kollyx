@@ -1,4 +1,4 @@
-use crate::math::{layout_math_formula, MathBox, MathStyle};
+use crate::math::{MathBox, MathStyle, layout_math_formula};
 use crate::writer::PdfCanvas;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6,10 +6,10 @@ pub enum CdArrowStyle {
     Solid,
     Dashed,
     Dotted,
-    Hook,      // Monomorphism (hookrightarrow)
-    TwoHeads,  // Epimorphism (->>)
-    Equal,     // Isomorphism / identity (=)
-    MapsTo,    // |->
+    Hook,     // Monomorphism (hookrightarrow)
+    TwoHeads, // Epimorphism (->>)
+    Equal,    // Isomorphism / identity (=)
+    MapsTo,   // |->
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,8 +221,16 @@ fn box_radius_along(mbox: &MathBox, ux: f64, uy: f64) -> f64 {
     }
     let hw = mbox.width * 0.5 + 2.0;
     let hh = mbox.height() * 0.5 + 2.0;
-    let tx = if ux.abs() > 1e-4 { hw / ux.abs() } else { f64::MAX };
-    let ty = if uy.abs() > 1e-4 { hh / uy.abs() } else { f64::MAX };
+    let tx = if ux.abs() > 1e-4 {
+        hw / ux.abs()
+    } else {
+        f64::MAX
+    };
+    let ty = if uy.abs() > 1e-4 {
+        hh / uy.abs()
+    } else {
+        f64::MAX
+    };
     tx.min(ty)
 }
 
@@ -288,8 +296,14 @@ fn draw_cd_morphism(
             CdArrowStyle::Hook => {
                 let hook_r = 2.6;
                 let pts = vec![
-                    (sx + nx * hook_r * 2.0 + ux * hook_r, sy + ny * hook_r * 2.0 + uy * hook_r),
-                    (sx + nx * hook_r * 2.0 - ux * hook_r * 0.6, sy + ny * hook_r * 2.0 - uy * hook_r * 0.6),
+                    (
+                        sx + nx * hook_r * 2.0 + ux * hook_r,
+                        sy + ny * hook_r * 2.0 + uy * hook_r,
+                    ),
+                    (
+                        sx + nx * hook_r * 2.0 - ux * hook_r * 0.6,
+                        sy + ny * hook_r * 2.0 - uy * hook_r * 0.6,
+                    ),
                     (sx - ux * hook_r * 0.6, sy - uy * hook_r * 0.6),
                     (sx, sy),
                 ];
@@ -301,12 +315,34 @@ fn draw_cd_morphism(
         // Arrowhead(s) at tip (ex, ey)
         let head_len = 5.2;
         let head_half_w = 2.4;
-        draw_arrowhead_wings(canvas, ex, ey, ux, uy, nx, ny, head_len, head_half_w, stroke_w);
+        draw_arrowhead_wings(
+            canvas,
+            ex,
+            ey,
+            ux,
+            uy,
+            nx,
+            ny,
+            head_len,
+            head_half_w,
+            stroke_w,
+        );
 
         if arr.style == CdArrowStyle::TwoHeads {
             let ex2 = ex - ux * 3.6;
             let ey2 = ey - uy * 3.6;
-            draw_arrowhead_wings(canvas, ex2, ey2, ux, uy, nx, ny, head_len, head_half_w, stroke_w);
+            draw_arrowhead_wings(
+                canvas,
+                ex2,
+                ey2,
+                ux,
+                uy,
+                nx,
+                ny,
+                head_len,
+                head_half_w,
+                stroke_w,
+            );
         }
     }
 
@@ -323,14 +359,16 @@ fn draw_cd_morphism(
                     mid_y - (lbl_box.ascent - lbl_box.descent) * 0.35,
                 ),
                 CdLabelSide::LeftOrAbove => {
-                    let offset = 6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
+                    let offset =
+                        6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
                     (
                         mid_x + nx * offset - lbl_box.width * 0.5,
                         mid_y + ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
                     )
                 }
                 CdLabelSide::RightOrBelow => {
-                    let offset = 6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
+                    let offset =
+                        6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
                     (
                         mid_x - nx * offset - lbl_box.width * 0.5,
                         mid_y - ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
@@ -374,12 +412,7 @@ fn draw_arrowhead_wings(
     canvas.draw_polyline(&[w1, (tip_x, tip_y), w2], stroke_w);
 }
 
-fn extract_cell_arrows(
-    cell: &str,
-    row: usize,
-    col: usize,
-    arrows: &mut Vec<CdArrow>,
-) -> String {
+fn extract_cell_arrows(cell: &str, row: usize, col: usize, arrows: &mut Vec<CdArrow>) -> String {
     let mut obj_out = String::new();
     let mut pos = 0usize;
     let bytes = cell.as_bytes();

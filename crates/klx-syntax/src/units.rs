@@ -139,13 +139,19 @@ const DIM_NAMES: &[(&str, Dim)] = &[
 
 fn lookup_atom(atom: &str) -> Option<Unit> {
     if let Some((_, dim, scale, _)) = UNITS.iter().find(|(n, ..)| *n == atom) {
-        return Some(Unit { dim: *dim, scale: *scale });
+        return Some(Unit {
+            dim: *dim,
+            scale: *scale,
+        });
     }
     for (p, factor) in PREFIXES {
         if let Some(base) = atom.strip_prefix(p) {
             if let Some((_, dim, scale, prefixable)) = UNITS.iter().find(|(n, ..)| *n == base) {
                 if *prefixable {
-                    return Some(Unit { dim: *dim, scale: scale * factor });
+                    return Some(Unit {
+                        dim: *dim,
+                        scale: scale * factor,
+                    });
                 }
             }
         }
@@ -195,10 +201,17 @@ const UNIT_WORDS: &[(&str, &str)] = &[
 fn unknown_atom(atom: &str) -> String {
     let lower = atom.to_ascii_lowercase();
     let singular = lower.strip_suffix('s').unwrap_or(&lower);
-    if let Some((_, sym)) = UNIT_WORDS.iter().find(|(w, _)| *w == lower || *w == singular) {
+    if let Some((_, sym)) = UNIT_WORDS
+        .iter()
+        .find(|(w, _)| *w == lower || *w == singular)
+    {
         return format!("unknown unit `{}` (did you mean `{}`?)", atom, sym);
     }
-    let names: Vec<&str> = UNITS.iter().map(|(n, ..)| *n).chain(["kg", "km", "cm", "mm", "ms", "kJ", "kW"]).collect();
+    let names: Vec<&str> = UNITS
+        .iter()
+        .map(|(n, ..)| *n)
+        .chain(["kg", "km", "cm", "mm", "ms", "kJ", "kW"])
+        .collect();
     match suggest_closest(atom, names.iter().copied()) {
         Some(c) => format!("unknown unit `{}` (did you mean `{}`?)", atom, c),
         None => format!("unknown unit `{}`", atom),
@@ -210,7 +223,11 @@ fn mul(a: Unit, b: Unit, sign: i32) -> Unit {
     for i in 0..7 {
         dim[i] += sign * b.dim[i];
     }
-    let scale = if sign > 0 { a.scale * b.scale } else { a.scale / b.scale };
+    let scale = if sign > 0 {
+        a.scale * b.scale
+    } else {
+        a.scale / b.scale
+    };
     Unit { dim, scale }
 }
 
@@ -219,7 +236,10 @@ fn pow(u: Unit, e: i32) -> Unit {
     for d in &mut dim {
         *d *= e;
     }
-    Unit { dim, scale: u.scale.powi(e) }
+    Unit {
+        dim,
+        scale: u.scale.powi(e),
+    }
 }
 
 struct UnitParser<'a> {
@@ -283,7 +303,10 @@ impl UnitParser<'_> {
             }
             Some('1') => {
                 self.pos += 1;
-                Unit { dim: DIMENSIONLESS, scale: 1.0 }
+                Unit {
+                    dim: DIMENSIONLESS,
+                    scale: 1.0,
+                }
             }
             Some(c) if is_unit_char(c) => {
                 let start = self.pos;
@@ -416,7 +439,9 @@ pub fn normalize_siunitx(raw: &str) -> String {
     let mut rest = s.as_str();
     while let Some(pos) = rest.find('\\') {
         let after = &rest[pos + 1..];
-        let len = after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len());
+        let len = after
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(after.len());
         let name = format!("\\{}", &after[..len]);
         rest = &after[len..];
         match name.as_str() {
@@ -452,9 +477,16 @@ pub fn parse_unit(raw: &str) -> Result<Unit, String> {
     let s = normalize_siunitx(raw);
     let s = s.trim();
     if s.is_empty() || s == "1" {
-        return Ok(Unit { dim: DIMENSIONLESS, scale: 1.0 });
+        return Ok(Unit {
+            dim: DIMENSIONLESS,
+            scale: 1.0,
+        });
     }
-    let mut p = UnitParser { chars: s.chars().collect(), pos: 0, src: s };
+    let mut p = UnitParser {
+        chars: s.chars().collect(),
+        pos: 0,
+        src: s,
+    };
     let u = p.expr()?;
     p.skip_ws();
     if p.pos < p.chars.len() {
@@ -469,7 +501,13 @@ pub fn format_dim(dim: &Dim) -> String {
         .iter()
         .enumerate()
         .filter(|(_, e)| **e != 0)
-        .map(|(i, e)| if *e == 1 { BASE_NAMES[i].to_string() } else { format!("{}^{}", BASE_NAMES[i], e) })
+        .map(|(i, e)| {
+            if *e == 1 {
+                BASE_NAMES[i].to_string()
+            } else {
+                format!("{}^{}", BASE_NAMES[i], e)
+            }
+        })
         .collect();
     if parts.is_empty() {
         "dimensionless".to_string()
@@ -486,9 +524,25 @@ pub fn canonical_unit(dim: &Dim) -> String {
     if let Some((n, _)) = NAMED_DERIVED.iter().find(|(_, d)| d == dim) {
         return n.to_string();
     }
-    let fmt = |e: i32, i: usize| if e == 1 { BASE_NAMES[i].to_string() } else { format!("{}^{}", BASE_NAMES[i], e) };
-    let num: Vec<String> = dim.iter().enumerate().filter(|(_, e)| **e > 0).map(|(i, e)| fmt(*e, i)).collect();
-    let den: Vec<String> = dim.iter().enumerate().filter(|(_, e)| **e < 0).map(|(i, e)| fmt(-*e, i)).collect();
+    let fmt = |e: i32, i: usize| {
+        if e == 1 {
+            BASE_NAMES[i].to_string()
+        } else {
+            format!("{}^{}", BASE_NAMES[i], e)
+        }
+    };
+    let num: Vec<String> = dim
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| **e > 0)
+        .map(|(i, e)| fmt(*e, i))
+        .collect();
+    let den: Vec<String> = dim
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| **e < 0)
+        .map(|(i, e)| fmt(-*e, i))
+        .collect();
     match (num.is_empty(), den.is_empty()) {
         (_, true) => num.join("·"),
         (true, false) => format!("1/{}", den.join("·")),
@@ -549,21 +603,39 @@ mod tests {
         let v = parse_unit("km/h").unwrap();
         assert_eq!(v.dim, [1, 0, -1, 0, 0, 0, 0]);
         assert!(close(v.scale, 1000.0 / 3600.0));
-        assert_eq!(parse_unit("kg*m^2/s^2").unwrap().dim, parse_unit("J").unwrap().dim);
-        assert_eq!(parse_unit("kg m^2 s^-2").unwrap().dim, parse_unit("N*m").unwrap().dim);
-        assert_eq!(parse_unit("J/(mol*K)").unwrap().dim, [2, 1, -2, 0, -1, -1, 0]);
+        assert_eq!(
+            parse_unit("kg*m^2/s^2").unwrap().dim,
+            parse_unit("J").unwrap().dim
+        );
+        assert_eq!(
+            parse_unit("kg m^2 s^-2").unwrap().dim,
+            parse_unit("N*m").unwrap().dim
+        );
+        assert_eq!(
+            parse_unit("J/(mol*K)").unwrap().dim,
+            [2, 1, -2, 0, -1, -1, 0]
+        );
         assert_eq!(parse_unit("m/s²").unwrap().dim, [1, 0, -2, 0, 0, 0, 0]);
         assert!(close(parse_unit("µm").unwrap().scale, 1e-6));
         assert!(close(parse_unit("kg").unwrap().scale, 1.0));
         assert!(close(parse_unit("ms").unwrap().scale, 1e-3));
         assert!(close(parse_unit("min").unwrap().scale, 60.0));
-        assert_eq!(parse_unit("\\si{\\kilo\\meter\\per\\hour}").unwrap(), parse_unit("km/h").unwrap());
         assert_eq!(
-            parse_unit("\\SI{9.8}{\\meter\\per\\second\\squared}").unwrap().dim,
+            parse_unit("\\si{\\kilo\\meter\\per\\hour}").unwrap(),
+            parse_unit("km/h").unwrap()
+        );
+        assert_eq!(
+            parse_unit("\\SI{9.8}{\\meter\\per\\second\\squared}")
+                .unwrap()
+                .dim,
             [1, 0, -2, 0, 0, 0, 0]
         );
         assert_eq!(parse_unit("1/s").unwrap().dim, [0, 0, -1, 0, 0, 0, 0]);
-        assert!(parse_unit("meters").unwrap_err().contains("unknown unit `meters`"));
+        assert!(
+            parse_unit("meters")
+                .unwrap_err()
+                .contains("unknown unit `meters`")
+        );
         assert!(parse_unit("m/").is_err());
     }
 
@@ -571,7 +643,10 @@ mod tests {
     fn formats_dimensions() {
         assert_eq!(canonical_unit(&[1, 1, -2, 0, 0, 0, 0]), "N");
         assert_eq!(canonical_unit(&[1, 0, -1, 0, 0, 0, 0]), "m/s");
-        assert_eq!(canonical_unit(&[2, 1, -2, 0, -1, -1, 0]), "m^2·kg/(s^2·K·mol)");
+        assert_eq!(
+            canonical_unit(&[2, 1, -2, 0, -1, -1, 0]),
+            "m^2·kg/(s^2·K·mol)"
+        );
         assert_eq!(describe_dim(&[1, 0, -1, 0, 0, 0, 0]), "velocity (m·s^-1)");
         assert_eq!(to_siunitx_literal("kg·m^2/s^-2"), "kg.m^{2}/s^{-2}");
     }

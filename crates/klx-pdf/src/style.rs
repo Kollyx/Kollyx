@@ -125,35 +125,67 @@ impl StyleSheet {
                     }
                     match sel.element.as_str() {
                         "page" => {
-                            if let Some(c) = rule.declarations.get("background").and_then(|v| parse_color(v)) {
+                            if let Some(c) = rule
+                                .declarations
+                                .get("background")
+                                .and_then(|v| parse_color(v))
+                            {
                                 out.page_bg = Some(c);
                             }
-                            if let Some(c) = rule.declarations.get("color").and_then(|v| parse_color(v)) {
+                            if let Some(c) =
+                                rule.declarations.get("color").and_then(|v| parse_color(v))
+                            {
                                 out.page_fg = Some(c);
                             }
-                            if let Some(c) = rule.declarations.get("accent-color").and_then(|v| parse_color(v)) {
+                            if let Some(c) = rule
+                                .declarations
+                                .get("accent-color")
+                                .and_then(|v| parse_color(v))
+                            {
                                 out.accent = Some(c);
                             }
-                            if let Some(m) = rule.declarations.get("margin").and_then(|v| parse_length_pt(v)) {
+                            if let Some(m) = rule
+                                .declarations
+                                .get("margin")
+                                .and_then(|v| parse_length_pt(v))
+                            {
                                 out.margin_pt = Some(m);
                             }
-                            if let Some(fs) = rule.declarations.get("font-size").and_then(|v| parse_length_pt(v)) {
+                            if let Some(fs) = rule
+                                .declarations
+                                .get("font-size")
+                                .and_then(|v| parse_length_pt(v))
+                            {
                                 out.font_size_pt = Some(fs);
                             }
                         }
                         "slide" => {
-                            if let Some(c) = rule.declarations.get("background").and_then(|v| parse_color(v)) {
+                            if let Some(c) = rule
+                                .declarations
+                                .get("background")
+                                .and_then(|v| parse_color(v))
+                            {
                                 out.slide_bg = Some(c);
                             }
-                            if let Some(c) = rule.declarations.get("color").and_then(|v| parse_color(v)) {
+                            if let Some(c) =
+                                rule.declarations.get("color").and_then(|v| parse_color(v))
+                            {
                                 out.slide_fg = Some(c);
                             }
-                            if let Some(c) = rule.declarations.get("accent-color").and_then(|v| parse_color(v)) {
+                            if let Some(c) = rule
+                                .declarations
+                                .get("accent-color")
+                                .and_then(|v| parse_color(v))
+                            {
                                 out.accent = Some(c);
                             }
                         }
                         "theorem" | "definition" => {
-                            if let Some(c) = rule.declarations.get("background").and_then(|v| parse_color(v)) {
+                            if let Some(c) = rule
+                                .declarations
+                                .get("background")
+                                .and_then(|v| parse_color(v))
+                            {
                                 out.theorem_bg = Some(c);
                             }
                             if let Some(c) = rule
@@ -210,7 +242,11 @@ impl StyleSheet {
                 if k == "qed-symbol" || k == "aspect-ratio" {
                     continue;
                 }
-                let css_key = if k == "title-color" { "color" } else { k.as_str() };
+                let css_key = if k == "title-color" {
+                    "color"
+                } else {
+                    k.as_str()
+                };
                 let _ = writeln!(css, "  {css_key}: {v};");
             }
             let _ = writeln!(css, "}}");

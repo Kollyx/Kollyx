@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{AtlasTarget, BuildPlan, EvalContext, Evaluator, TargetIr};
 use klx_resolve::ResolutionReport;
-use klx_syntax::{extract_doc_comments, parse_str, Diagnostic, Span};
+use klx_syntax::{Diagnostic, Span, extract_doc_comments, parse_str};
 
 const KIND_SECTIONS: &[(&str, &str)] = &[
     ("const", "Constants (`let`)"),
@@ -30,7 +30,11 @@ const KIND_SECTIONS: &[(&str, &str)] = &[
 pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> String {
     let total = plan.item_docs.len();
     let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
-    let pct = if total == 0 { 100 } else { documented * 100 / total };
+    let pct = if total == 0 {
+        100
+    } else {
+        documented * 100 / total
+    };
 
     let mut out = format!("# {} — Kollyx API Documentation\n\n", project_name);
     if let Some(module_doc) = &plan.module_doc {
@@ -67,13 +71,15 @@ pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> Str
             if let Some(sig) = target_signature(plan, kind, &item.name) {
                 out.push_str(&format!("- {}\n", sig));
             }
-            out.push_str(&format!("- Defined in `{}`\n\n", item.file.replace('\\', "/")));
+            out.push_str(&format!(
+                "- Defined in `{}`\n\n",
+                item.file.replace('\\', "/")
+            ));
         }
     }
 
     out
 }
-
 
 /// Automatically scans `.klx` source files for docstrings (`//!`, `///`, `/** */`),
 /// generates per-file Markdown docs, `docs/api.md`, and `docs/index.md`,
@@ -258,7 +264,11 @@ pub fn extract_doctests(rel_path: &str, src: &str) -> Vec<DoctestCase> {
     let mut index = 0usize;
 
     for doc in docs {
-        let base_line = src[..doc.span.start].bytes().filter(|&b| b == b'\n').count() + 1;
+        let base_line = src[..doc.span.start]
+            .bytes()
+            .filter(|&b| b == b'\n')
+            .count()
+            + 1;
         let mut in_fence = false;
         let mut attrs: Option<(bool, bool, bool)> = None;
         let mut buf = Vec::new();
@@ -389,7 +399,10 @@ fn target_signature(plan: &BuildPlan, kind: &str, name: &str) -> Option<String> 
                 return Some(format!("members: {}", a.members.join(", ")));
             }
             ("slides", TargetIr::Slides(s)) if s.name == name => {
-                return Some(format!("from: `{}` · aspect ratio: {}", s.from_target, s.aspect_ratio));
+                return Some(format!(
+                    "from: `{}` · aspect ratio: {}",
+                    s.from_target, s.aspect_ratio
+                ));
             }
             ("atlas", TargetIr::Atlas(a)) if a.name == name => {
                 let outputs: Vec<&str> = a.outputs.iter().map(|o| o.as_str()).collect();
@@ -415,7 +428,11 @@ fn target_signature(plan: &BuildPlan, kind: &str, name: &str) -> Option<String> 
             })
             .collect();
         if let Some(first) = variants.first() {
-            return Some(format!("{} variant(s) · pick: {}", variants.len(), first.pick));
+            return Some(format!(
+                "{} variant(s) · pick: {}",
+                variants.len(),
+                first.pick
+            ));
         }
     }
     None
@@ -456,7 +473,11 @@ fn atlas_path_error(key: &str, raw: &str, reason: &str) -> Diagnostic {
 /// Resolves a project-relative Atlas folder (`input_dir` / `out_dir`) and guarantees it stays
 /// inside `base_dir`: absolute paths, drive prefixes and `..` are rejected, and every part of the
 /// path that already exists is resolved through symlinks and must still land inside the project.
-pub(crate) fn confine_atlas_dir(base_dir: &Path, raw: &str, key: &str) -> Result<PathBuf, Diagnostic> {
+pub(crate) fn confine_atlas_dir(
+    base_dir: &Path,
+    raw: &str,
+    key: &str,
+) -> Result<PathBuf, Diagnostic> {
     let mut clean = PathBuf::new();
     for comp in Path::new(raw.trim()).components() {
         match comp {
@@ -467,7 +488,7 @@ pub(crate) fn confine_atlas_dir(base_dir: &Path, raw: &str, key: &str) -> Result
                     key,
                     raw,
                     "must be a relative path inside the project (no absolute paths, drive letters or `..`)",
-                ))
+                ));
             }
         }
     }
@@ -479,7 +500,8 @@ pub(crate) fn confine_atlas_dir(base_dir: &Path, raw: &str, key: &str) -> Result
         ));
     }
 
-    let base_real = fs::canonicalize(base_dir).map_err(|e| Diagnostic::file_error("E0510", base_dir, &e))?;
+    let base_real =
+        fs::canonicalize(base_dir).map_err(|e| Diagnostic::file_error("E0510", base_dir, &e))?;
     let mut probe = base_real.clone();
     for part in clean.components() {
         probe.push(part);
@@ -487,7 +509,8 @@ pub(crate) fn confine_atlas_dir(base_dir: &Path, raw: &str, key: &str) -> Result
             // The rest does not exist yet: it will be created as plain folders under `probe`.
             break;
         }
-        let real = fs::canonicalize(&probe).map_err(|e| Diagnostic::file_error("E0510", &probe, &e))?;
+        let real =
+            fs::canonicalize(&probe).map_err(|e| Diagnostic::file_error("E0510", &probe, &e))?;
         if !real.starts_with(&base_real) {
             return Err(atlas_path_error(
                 key,
@@ -508,7 +531,12 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) {
     collect_dir_files_inner(dir, 0, &mut visited, out);
 }
 
-fn collect_dir_files_inner(dir: &Path, depth: usize, visited: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+fn collect_dir_files_inner(
+    dir: &Path,
+    depth: usize,
+    visited: &mut HashSet<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) {
     if depth > ATLAS_MAX_SCAN_DEPTH {
         return;
     }
@@ -796,14 +824,23 @@ fn highlight_atlas_code(lang: &str, code: &str) -> String {
         }
         // Directives / CSS at-rules / hex colors: @name or #hex
         if (bytes[i] == b'@' && (is_klx || is_kxp || is_css_or_kxs))
-            || (bytes[i] == b'#' && is_css_or_kxs && i + 1 < bytes.len() && bytes[i + 1].is_ascii_hexdigit())
+            || (bytes[i] == b'#'
+                && is_css_or_kxs
+                && i + 1 < bytes.len()
+                && bytes[i + 1].is_ascii_hexdigit())
         {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-'))
+            {
                 i += 1;
             }
-            let cls = if bytes[start] == b'#' { "tok-num" } else { "tok-prop" };
+            let cls = if bytes[start] == b'#' {
+                "tok-num"
+            } else {
+                "tok-prop"
+            };
             out.push_str("<span class=\"");
             out.push_str(cls);
             out.push_str("\">");
@@ -812,9 +849,13 @@ fn highlight_atlas_code(lang: &str, code: &str) -> String {
             continue;
         }
         // Numbers
-        if bytes[i].is_ascii_digit() && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) {
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
             let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_') {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+            {
                 i += 1;
             }
             out.push_str("<span class=\"tok-num\">");
@@ -823,24 +864,60 @@ fn highlight_atlas_code(lang: &str, code: &str) -> String {
             continue;
         }
         // Identifiers / keywords / CSS properties
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' || (is_css_or_kxs && bytes[i] == b'-') {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' || (is_css_or_kxs && bytes[i] == b'-')
+        {
             let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || (is_css_or_kxs && bytes[i] == b'-')) {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || (is_css_or_kxs && bytes[i] == b'-'))
+            {
                 i += 1;
             }
             let word = &code[start..i];
             let cls = if is_klx {
                 if matches!(
                     word,
-                    "let" | "pub" | "fn" | "macro" | "template" | "import" | "as" | "from"
-                        | "if" | "else" | "for" | "in" | "return" | "paper" | "atlas"
-                        | "exam" | "slides" | "extract" | "anthology" | "prelude" | "sources"
-                        | "package" | "dependencies" | "struct" | "enum" | "trait" | "impl"
-                        | "profile" | "use" | "variant" | "glossary" | "web" | "true" | "false"
+                    "let"
+                        | "pub"
+                        | "fn"
+                        | "macro"
+                        | "template"
+                        | "import"
+                        | "as"
+                        | "from"
+                        | "if"
+                        | "else"
+                        | "for"
+                        | "in"
+                        | "return"
+                        | "paper"
+                        | "atlas"
+                        | "exam"
+                        | "slides"
+                        | "extract"
+                        | "anthology"
+                        | "prelude"
+                        | "sources"
+                        | "package"
+                        | "dependencies"
+                        | "struct"
+                        | "enum"
+                        | "trait"
+                        | "impl"
+                        | "profile"
+                        | "use"
+                        | "variant"
+                        | "glossary"
+                        | "web"
+                        | "true"
+                        | "false"
                 ) {
                     Some("tok-kw")
-                } else if matches!(word, "string" | "int" | "float" | "bool" | "tex" | "list" | "map")
-                    || word.starts_with(|c: char| c.is_ascii_uppercase())
+                } else if matches!(
+                    word,
+                    "string" | "int" | "float" | "bool" | "tex" | "list" | "map"
+                ) || word.starts_with(|c: char| c.is_ascii_uppercase())
                 {
                     Some("tok-type")
                 } else {
@@ -849,13 +926,47 @@ fn highlight_atlas_code(lang: &str, code: &str) -> String {
             } else if is_kxp {
                 if matches!(
                     word,
-                    "import" | "define" | "claim" | "theorem" | "assume" | "data"
-                        | "structure" | "class" | "instance" | "primitive" | "fn" | "given"
-                        | "implicit" | "levels" | "explicit" | "match" | "with" | "split"
-                        | "rewrite" | "have" | "let" | "show" | "conclude" | "reflexive"
-                        | "assumption" | "exact" | "apply" | "intro" | "take" | "cases"
-                        | "induction" | "contradiction" | "ring" | "omega" | "simp" | "auto"
-                        | "decide" | "pub" | "infixl" | "infixr" | "prefix"
+                    "import"
+                        | "define"
+                        | "claim"
+                        | "theorem"
+                        | "assume"
+                        | "data"
+                        | "structure"
+                        | "class"
+                        | "instance"
+                        | "primitive"
+                        | "fn"
+                        | "given"
+                        | "implicit"
+                        | "levels"
+                        | "explicit"
+                        | "match"
+                        | "with"
+                        | "split"
+                        | "rewrite"
+                        | "have"
+                        | "let"
+                        | "show"
+                        | "conclude"
+                        | "reflexive"
+                        | "assumption"
+                        | "exact"
+                        | "apply"
+                        | "intro"
+                        | "take"
+                        | "cases"
+                        | "induction"
+                        | "contradiction"
+                        | "ring"
+                        | "omega"
+                        | "simp"
+                        | "auto"
+                        | "decide"
+                        | "pub"
+                        | "infixl"
+                        | "infixr"
+                        | "prefix"
                 ) {
                     Some("tok-kw")
                 } else if matches!(word, "Prop" | "Type" | "Sort")
@@ -874,8 +985,15 @@ fn highlight_atlas_code(lang: &str, code: &str) -> String {
                     Some("tok-prop")
                 } else if matches!(
                     word,
-                    "page" | "typography" | "colors" | "header" | "footer" | "theme"
-                        | "important" | "true" | "false"
+                    "page"
+                        | "typography"
+                        | "colors"
+                        | "header"
+                        | "footer"
+                        | "theme"
+                        | "important"
+                        | "true"
+                        | "false"
                 ) {
                     Some("tok-kw")
                 } else {
@@ -926,11 +1044,17 @@ fn extract_on_this_page_toc(html: &str) -> String {
     let mut rest = html;
     while let Some(pos) = rest.find("<h2 id=\"") {
         let after = &rest[pos + 8..];
-        let Some(id_end) = after.find('"') else { break; };
+        let Some(id_end) = after.find('"') else {
+            break;
+        };
         let id = &after[..id_end];
-        let Some(tag_close) = after[id_end..].find('>') else { break; };
+        let Some(tag_close) = after[id_end..].find('>') else {
+            break;
+        };
         let content_start = &after[id_end + tag_close + 1..];
-        let Some(h_end) = content_start.find("</h2>") else { break; };
+        let Some(h_end) = content_start.find("</h2>") else {
+            break;
+        };
         let raw_title = &content_start[..h_end];
         let clean_title = strip_html_tags_simple(raw_title);
         if !clean_title.is_empty() {
@@ -1054,7 +1178,6 @@ fn render_inline_markdown(input: &str) -> String {
     }
     out
 }
-
 
 /// Renders Markdown (including `mermaid` fenced diagrams, MathJax `$...$`/`$$...$$`,
 /// tables, lists, blockquotes, and code blocks) into HTML for Atlas `web-paper` output.
@@ -1274,7 +1397,6 @@ pub fn render_markdown_to_html(md: &str) -> String {
     out
 }
 
-
 fn escape_tex_atlas(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -1293,7 +1415,6 @@ fn escape_tex_atlas(s: &str) -> String {
     out
 }
 
-
 fn is_remote_style_url(s: &str) -> bool {
     s.starts_with("https://") || s.starts_with("http://")
 }
@@ -1305,9 +1426,12 @@ fn resolve_atlas_style_path(
 ) -> Result<Result<PathBuf, String>, Diagnostic> {
     let rel_path = Path::new(rel);
     let has_parent_escape = rel_path.is_absolute()
-        || rel_path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)));
+        || rel_path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+            )
+        });
     if has_parent_escape {
         return Err(Diagnostic::error(
             "E0322",
@@ -1335,7 +1459,10 @@ fn resolve_atlas_style_path(
 }
 
 /// Returns `W0322` warning messages for any local `atlas.styles` entries that cannot be read.
-pub fn collect_missing_atlas_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<Vec<String>, Diagnostic> {
+pub fn collect_missing_atlas_styles(
+    atlas: &AtlasTarget,
+    base_dir: &Path,
+) -> Result<Vec<String>, Diagnostic> {
     let mut warnings = Vec::new();
     for rel in &atlas.styles {
         if is_remote_style_url(rel) {
@@ -1364,7 +1491,10 @@ struct LoadedAtlasStyles {
     remote_links_html: String,
 }
 
-fn load_atlas_custom_styles(atlas: &AtlasTarget, base_dir: &Path) -> Result<LoadedAtlasStyles, Diagnostic> {
+fn load_atlas_custom_styles(
+    atlas: &AtlasTarget,
+    base_dir: &Path,
+) -> Result<LoadedAtlasStyles, Diagnostic> {
     let mut inline_css = String::new();
     let mut remote_links_html = String::new();
     for rel in &atlas.styles {
@@ -1416,7 +1546,10 @@ pub fn render_atlas_markdown(atlas: &AtlasTarget, plan: &BuildPlan, base_dir: &P
     if !extra.is_empty() {
         out.push_str("\n## Input Directory Documentation\n\n");
         for e in extra {
-            out.push_str(&format!("### `{}`\n\n{}\n\n- Source: `{}`\n\n", e.heading, e.body, e.source_file));
+            out.push_str(&format!(
+                "### `{}`\n\n{}\n\n- Source: `{}`\n\n",
+                e.heading, e.body, e.source_file
+            ));
         }
     }
     out
@@ -1622,7 +1755,10 @@ pub fn render_markdown_to_latex(md: &str) -> String {
             while i < lines.len() {
                 let t = lines[i].trim();
                 if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                    out.push_str(&format!("  \\item {}\n", render_inline_markdown_to_latex(item)));
+                    out.push_str(&format!(
+                        "  \\item {}\n",
+                        render_inline_markdown_to_latex(item)
+                    ));
                     i += 1;
                 } else {
                     break;
@@ -1696,14 +1832,20 @@ pub fn render_atlas_latex_body(
         tex.push_str("\\tableofcontents\n\\newpage\n\n");
     }
     if let Some(module_doc) = &plan.module_doc {
-        tex.push_str(&format!("\\section{{Overview}}\n{}\n\n", render_markdown_to_latex(module_doc)));
+        tex.push_str(&format!(
+            "\\section{{Overview}}\n{}\n\n",
+            render_markdown_to_latex(module_doc)
+        ));
     }
     for (kind, title) in KIND_SECTIONS {
         let items: Vec<_> = plan.item_docs.iter().filter(|d| d.kind == *kind).collect();
         if items.is_empty() {
             continue;
         }
-        tex.push_str(&format!("\\section{{{}}}\n", render_inline_markdown_to_latex(title)));
+        tex.push_str(&format!(
+            "\\section{{{}}}\n",
+            render_inline_markdown_to_latex(title)
+        ));
         for item in items {
             let doc_text = item
                 .doc
@@ -1754,7 +1896,11 @@ fn build_atlas_sidebar_html(
     root_prefix: &str,
 ) -> String {
     let mut nav = String::new();
-    let ov_active = if active_rel_stem.is_none() { " active" } else { "" };
+    let ov_active = if active_rel_stem.is_none() {
+        " active"
+    } else {
+        ""
+    };
     nav.push_str(&format!(
         "<a class=\"atlas-nav-link{}\" href=\"{}index.html\" data-nav-label=\"overview\">Overview</a>\n",
         ov_active, root_prefix
@@ -1762,7 +1908,8 @@ fn build_atlas_sidebar_html(
 
     // Group pages by top-level directory (if any) vs root-level pages
     let mut root_pages = Vec::new();
-    let mut folders: std::collections::BTreeMap<String, Vec<&AtlasInputPage>> = std::collections::BTreeMap::new();
+    let mut folders: std::collections::BTreeMap<String, Vec<&AtlasInputPage>> =
+        std::collections::BTreeMap::new();
     for p in pages {
         if let Some((dir, _)) = p.rel_stem.split_once('/') {
             folders.entry(dir.to_string()).or_default().push(p);
@@ -1772,7 +1919,11 @@ fn build_atlas_sidebar_html(
     }
 
     for p in root_pages {
-        let act = if active_rel_stem == Some(p.rel_stem.as_str()) { " active" } else { "" };
+        let act = if active_rel_stem == Some(p.rel_stem.as_str()) {
+            " active"
+        } else {
+            ""
+        };
         nav.push_str(&format!(
             "<a class=\"atlas-nav-link{}\" href=\"{}{}.html\" data-nav-label=\"{}\">{}</a>\n",
             act,
@@ -1786,7 +1937,11 @@ fn build_atlas_sidebar_html(
     for (folder, items) in folders {
         let mut group_links = String::new();
         for p in items {
-            let act = if active_rel_stem == Some(p.rel_stem.as_str()) { " active" } else { "" };
+            let act = if active_rel_stem == Some(p.rel_stem.as_str()) {
+                " active"
+            } else {
+                ""
+            };
             group_links.push_str(&format!(
                 "<a class=\"atlas-nav-link atlas-nav-sub{}\" href=\"{}{}.html\" data-nav-label=\"{} {}\">{}</a>\n",
                 act,
@@ -1866,7 +2021,9 @@ pub fn render_atlas_html(
     }
 
     if !extra.is_empty() {
-        main_html.push_str("<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n");
+        main_html.push_str(
+            "<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n",
+        );
         for e in extra {
             main_html.push_str(&format!(
                 "<article class=\"atlas-card\"><h3>{}</h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>\n",
@@ -1879,7 +2036,9 @@ pub fn render_atlas_html(
     }
 
     if atlas.unify_glossary && !index.symbols.is_empty() {
-        main_html.push_str("<section id=\"glossary\"><h2 id=\"glossary\">Unified Notation Glossary</h2><ul>\n");
+        main_html.push_str(
+            "<section id=\"glossary\"><h2 id=\"glossary\">Unified Notation Glossary</h2><ul>\n",
+        );
         for (sym, entries) in &index.symbols {
             if let Some(first) = entries.first() {
                 let desc = first
@@ -1927,17 +2086,15 @@ pub fn render_atlas_page_html(
     let custom_css = load_atlas_custom_styles(atlas, base_dir)?;
     let depth = page.rel_stem.matches('/').count();
     let root_prefix = "../".repeat(depth);
-    let sidebar_nav = build_atlas_sidebar_html(atlas, all_pages, Some(&page.rel_stem), &root_prefix);
+    let sidebar_nav =
+        build_atlas_sidebar_html(atlas, all_pages, Some(&page.rel_stem), &root_prefix);
     let main_html = format!("<div class=\"atlas-doc\">{}</div>", page.html_body);
     let on_this_page = if atlas.auto_toc {
         extract_on_this_page_toc(&main_html)
     } else {
         String::new()
     };
-    let breadcrumb = format!(
-        "Docs › {}",
-        page.rel_stem.replace('/', " › ")
-    );
+    let breadcrumb = format!("Docs › {}", page.rel_stem.replace('/', " › "));
     let full_title = format!("{} — {}", page.title, atlas.title);
     Ok(render_atlas_html_shell(
         atlas,
@@ -2269,11 +2426,17 @@ pub(crate) mod tests {
         assert!(confine_atlas_dir(&project, "docs/atlas", "out_dir").is_ok());
         assert!(confine_atlas_dir(&project, "./docs", "input_dir").is_ok());
         for bad in ["../outside", "docs/../../outside", "/etc", "", "."] {
-            assert!(confine_atlas_dir(&project, bad, "out_dir").is_err(), "accepted `{bad}`");
+            assert!(
+                confine_atlas_dir(&project, bad, "out_dir").is_err(),
+                "accepted `{bad}`"
+            );
         }
         #[cfg(windows)]
         for bad in ["C:/Windows", "C:relative", r"\\server\share\x", r"\rooted"] {
-            assert!(confine_atlas_dir(&project, bad, "out_dir").is_err(), "accepted `{bad}`");
+            assert!(
+                confine_atlas_dir(&project, bad, "out_dir").is_err(),
+                "accepted `{bad}`"
+            );
         }
         let _ = fs::remove_dir_all(&project);
     }
@@ -2309,7 +2472,11 @@ pub(crate) mod tests {
             && try_symlink_dir(&outside, &docs.join("leak"));
         let mut files = Vec::new();
         collect_dir_files(&docs, &mut files);
-        assert_eq!(files, vec![docs.join("nested").join("page.md")], "{files:?}");
+        assert_eq!(
+            files,
+            vec![docs.join("nested").join("page.md")],
+            "{files:?}"
+        );
         if !linked {
             eprintln!("note: symlinks unavailable; only the plain walk was checked");
         }
@@ -2356,7 +2523,10 @@ slides talk { from: main; }
                 .doc
                 .clone()
         };
-        assert_eq!(find("prelude", "global").as_deref(), Some("Global macros.\nSpans two lines."));
+        assert_eq!(
+            find("prelude", "global").as_deref(),
+            Some("Global macros.\nSpans two lines.")
+        );
         assert_eq!(
             find("formal", "lean").as_deref(),
             Some("Lean 4 proof bindings.\nVerified against mathlib4.")
@@ -2407,15 +2577,18 @@ slides talk { from: main; }
 let ok_const = 42;
 "#;
         let cases = extract_doctests("kollyx.klx", src);
-        assert_eq!(cases.len(), 5, "tex block must be ignored, expected 5 klx doctests");
+        assert_eq!(
+            cases.len(),
+            5,
+            "tex block must be ignored, expected 5 klx doctests"
+        );
         assert!(cases[0].code.starts_with("let hidden_base = 3;"));
         assert!(cases[2].should_fail);
         assert!(cases[3].no_run);
         assert!(cases[4].ignore);
 
-        let rendered = strip_hidden_doctest_lines(
-            "```klx\n# let hidden_base = 3;\nassert_eq(3, 3);\n```",
-        );
+        let rendered =
+            strip_hidden_doctest_lines("```klx\n# let hidden_base = 3;\nassert_eq(3, 3);\n```");
         assert!(!rendered.contains("hidden_base"));
         assert!(rendered.contains("assert_eq(3, 3);"));
 
@@ -2446,7 +2619,11 @@ let ok_const = 42;
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("docs")).unwrap();
         fs::write(dir.join("docs/guide.md"), "# Guide\n\nExtra guide text.").unwrap();
-        fs::write(dir.join("custom.css"), "body { border-top: 4px solid #ff00aa; }").unwrap();
+        fs::write(
+            dir.join("custom.css"),
+            "body { border-top: 4px solid #ff00aa; }",
+        )
+        .unwrap();
 
         // 1. theme: "default" without `styles` succeeds and emits pdf, web-paper, tex, md
         let src_default = r#"
@@ -2517,13 +2694,16 @@ atlas custom_atlas {
         let prog_custom = parse_str(src_custom, "kollyx.klx").unwrap();
         let ev_custom = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx");
         let plan_custom = ev_custom.eval_program(&prog_custom).unwrap();
-        let res_custom = klx_resolve::resolve_plan(&plan_custom, src_custom, "kollyx.klx", &dir, true).unwrap();
+        let res_custom =
+            klx_resolve::resolve_plan(&plan_custom, src_custom, "kollyx.klx", &dir, true).unwrap();
         let (index_custom, diags_custom) = klx_analyze::analyze_plan(&plan_custom, &dir).unwrap();
         assert!(diags_custom.iter().all(|d| d.code != "W0322"));
         crate::compile_all_targets(&plan_custom, &index_custom, &res_custom, &dir, None).unwrap();
         let custom_html = fs::read_to_string(dir.join("docs/custom_atlas/index.html")).unwrap();
         assert!(custom_html.contains("border-top: 4px solid #ff00aa"));
-        assert!(custom_html.contains(r#"<link rel="stylesheet" href="https://cdn.example.com/atlas-theme.css" />"#));
+        assert!(custom_html.contains(
+            r#"<link rel="stylesheet" href="https://cdn.example.com/atlas-theme.css" />"#
+        ));
 
         // 4. missing style file emits W0322 warning without failing the build
         let src_missing_file = r#"
@@ -2538,10 +2718,14 @@ atlas warn_atlas {
         let prog_warn = parse_str(src_missing_file, "kollyx.klx").unwrap();
         let ev_warn = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx");
         let plan_warn = ev_warn.eval_program(&prog_warn).unwrap();
-        let res_warn = klx_resolve::resolve_plan(&plan_warn, src_missing_file, "kollyx.klx", &dir, true).unwrap();
+        let res_warn =
+            klx_resolve::resolve_plan(&plan_warn, src_missing_file, "kollyx.klx", &dir, true)
+                .unwrap();
         let (index_warn, _) = klx_analyze::analyze_plan(&plan_warn, &dir).unwrap();
         crate::compile_all_targets(&plan_warn, &index_warn, &res_warn, &dir, None).unwrap();
-        let TargetIr::Atlas(ref atlas_warn) = plan_warn.targets[0] else { panic!("expected atlas") };
+        let TargetIr::Atlas(ref atlas_warn) = plan_warn.targets[0] else {
+            panic!("expected atlas")
+        };
         let warnings = collect_missing_atlas_styles(atlas_warn, &dir).unwrap();
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("W0322"));

@@ -343,10 +343,8 @@ enum Tok {
 }
 
 fn is_operator_char(c: char) -> bool {
-    matches!(
-        c,
-        '/' | '%' | '^' | '&' | '~' | '!' | '?' | '×' | '±' | '·'
-    ) || matches!(c, '\u{2200}'..='\u{22FF}' | '\u{2A00}'..='\u{2AFF}' | '\u{2190}'..='\u{21FF}')
+    matches!(c, '/' | '%' | '^' | '&' | '~' | '!' | '?' | '×' | '±' | '·')
+        || matches!(c, '\u{2200}'..='\u{22FF}' | '\u{2A00}'..='\u{2AFF}' | '\u{2190}'..='\u{21FF}')
 }
 
 struct Lexed {
@@ -1312,7 +1310,8 @@ impl Parser {
 
     fn try_notation_decl(&mut self) -> Option<Result<NotationRule, ElabError>> {
         let mut idx = self.pos;
-        let is_pub = matches!(self.toks.get(idx).map(|l| &l.tok), Some(Tok::Ident(w)) if w == "pub");
+        let is_pub =
+            matches!(self.toks.get(idx).map(|l| &l.tok), Some(Tok::Ident(w)) if w == "pub");
         if is_pub {
             idx += 1;
         }

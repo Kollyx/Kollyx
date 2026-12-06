@@ -120,7 +120,11 @@ impl Elab {
         }
         if self
             .attempt(|this| {
-                let term = this.check(ctx, &crate::syntax::Expr::Var("True.intro".into(), span), &target)?;
+                let term = this.check(
+                    ctx,
+                    &crate::syntax::Expr::Var("True.intro".into(), span),
+                    &target,
+                )?;
                 this.assign_goal(ctx, id, &term, span)
             })
             .is_ok()

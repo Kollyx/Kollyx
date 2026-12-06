@@ -1,9 +1,9 @@
+use crate::canonical_endpoint_url;
+use klx_eval::BuildPlan;
+use klx_syntax::{Diagnostic, ProviderEndpoint, Span};
 use std::process::Command;
 use std::thread;
 use std::time::Instant;
-use klx_eval::BuildPlan;
-use klx_syntax::{Diagnostic, ProviderEndpoint, Span};
-use crate::canonical_endpoint_url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlRole {
@@ -60,7 +60,9 @@ pub fn collect_plan_urls(
             let retries = spec.retries.max(1);
             for (idx, endpoint) in spec.chain.iter().enumerate() {
                 let role = if idx == 0 {
-                    UrlRole::SourcePrimary { id: spec.id.clone() }
+                    UrlRole::SourcePrimary {
+                        id: spec.id.clone(),
+                    }
                 } else {
                     UrlRole::SourceMirror {
                         id: spec.id.clone(),
@@ -310,7 +312,9 @@ fn run_curl_probe(url: &str, head_only: bool) -> Result<(u16, String), String> {
     }
     cmd.arg(url);
 
-    let output = cmd.output().map_err(|e| format!("failed to invoke curl: {}", e))?;
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to invoke curl: {}", e))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut parts = stdout.trim().splitn(2, '|');
     let code_str = parts.next().unwrap_or("000");

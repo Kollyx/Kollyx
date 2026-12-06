@@ -36,7 +36,7 @@ pub enum TokenKind {
 
     // Identifiers & Literals
     Ident(String),
-    AtIdent(String),     // @var or @formal
+    AtIdent(String), // @var or @formal
     StringLit(String),
     IntLit(i64),
     /// `9.81`, `3e8`, `6.022e23` (raw text, parsed during evaluation).
@@ -46,7 +46,7 @@ pub enum TokenKind {
         number: String,
         unit: String,
     },
-    RawTex(String),      // ```tex ... ```
+    RawTex(String), // ```tex ... ```
     /// String literal containing `${expr}` interpolations.
     InterpString(Vec<StrPart>),
     ProviderUri {
@@ -128,116 +128,200 @@ impl<'a> Lexer<'a> {
             match b {
                 b'{' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::LBrace, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::LBrace,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'}' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::RBrace, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::RBrace,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'[' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::LBracket, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::LBracket,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b']' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::RBracket, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::RBracket,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'(' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::LParen, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::LParen,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b')' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::RParen, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::RParen,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b';' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Semi, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Semi,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b':' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Colon, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Colon,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b',' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Comma, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Comma,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'+' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Plus, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Plus,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'-' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Minus, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Minus,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'<' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Lt, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Lt,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'>' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Gt, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Gt,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'.' => {
                     if self.src[self.pos..].starts_with("..=") {
                         self.pos += 3;
-                        tokens.push(Token { kind: TokenKind::DotDotEq, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::DotDotEq,
+                            span: Span::new(start, self.pos),
+                        });
                     } else if self.src[self.pos..].starts_with("..") {
                         self.pos += 2;
-                        tokens.push(Token { kind: TokenKind::DotDot, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::DotDot,
+                            span: Span::new(start, self.pos),
+                        });
                     } else {
                         self.pos += 1;
-                        tokens.push(Token { kind: TokenKind::Dot, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::Dot,
+                            span: Span::new(start, self.pos),
+                        });
                     }
                 }
                 b'=' => {
                     if self.peek_at(1) == Some(b'=') {
                         self.pos += 2;
-                        tokens.push(Token { kind: TokenKind::EqEq, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::EqEq,
+                            span: Span::new(start, self.pos),
+                        });
                     } else if self.peek_at(1) == Some(b'>') {
                         self.pos += 2;
-                        tokens.push(Token { kind: TokenKind::FatArrow, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::FatArrow,
+                            span: Span::new(start, self.pos),
+                        });
                     } else {
                         self.pos += 1;
-                        tokens.push(Token { kind: TokenKind::Assign, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::Assign,
+                            span: Span::new(start, self.pos),
+                        });
                     }
                 }
                 b'!' => {
                     if self.peek_at(1) == Some(b'=') {
                         self.pos += 2;
-                        tokens.push(Token { kind: TokenKind::BangEq, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::BangEq,
+                            span: Span::new(start, self.pos),
+                        });
                     } else {
                         self.pos += 1;
-                        tokens.push(Token { kind: TokenKind::Bang, span: Span::new(start, self.pos) });
+                        tokens.push(Token {
+                            kind: TokenKind::Bang,
+                            span: Span::new(start, self.pos),
+                        });
                     }
                 }
                 b'?' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Question, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Question,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'*' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Star, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Star,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'/' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Slash, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Slash,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'^' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Caret, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Caret,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'|' if self.peek_at(1) == Some(b'|') => {
                     self.pos += 2;
-                    tokens.push(Token { kind: TokenKind::PipePipe, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::PipePipe,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'|' => {
                     self.pos += 1;
-                    tokens.push(Token { kind: TokenKind::Pipe, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::Pipe,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'&' if self.peek_at(1) == Some(b'&') => {
                     self.pos += 2;
-                    tokens.push(Token { kind: TokenKind::AmpAmp, span: Span::new(start, self.pos) });
+                    tokens.push(Token {
+                        kind: TokenKind::AmpAmp,
+                        span: Span::new(start, self.pos),
+                    });
                 }
                 b'"' => {
                     tokens.push(self.lex_string()?);
@@ -269,7 +353,10 @@ impl<'a> Lexer<'a> {
                         "E0002",
                         &self.file,
                         Span::new(start, start + 1),
-                        format!("unexpected character '{}'", self.src[start..].chars().next().unwrap_or('?')),
+                        format!(
+                            "unexpected character '{}'",
+                            self.src[start..].chars().next().unwrap_or('?')
+                        ),
                     ));
                 }
             }
@@ -355,7 +442,9 @@ impl<'a> Lexer<'a> {
         }
         let content_start = self.pos;
         if let Some(rel_end) = self.src[content_start..].find("```") {
-            let content = self.src[content_start..content_start + rel_end].trim().to_string();
+            let content = self.src[content_start..content_start + rel_end]
+                .trim()
+                .to_string();
             self.pos = content_start + rel_end + 3;
             Ok(Token {
                 kind: TokenKind::RawTex(content),
@@ -423,7 +512,9 @@ impl<'a> Lexer<'a> {
                         Span::new(open, self.pos.min(self.bytes.len())),
                         "unterminated `${...}` interpolation in string literal",
                     )
-                    .with_hint("close the interpolation with `}` (write `\\${` for a literal `${`)"));
+                    .with_hint(
+                        "close the interpolation with `}` (write `\\${` for a literal `${`)",
+                    ));
                 }
                 if !s.is_empty() {
                     parts.push(StrPart::Lit(std::mem::take(&mut s)));
@@ -535,7 +626,9 @@ impl<'a> Lexer<'a> {
         let mut prev = ' ';
         for (i, c) in rest.char_indices() {
             let ok = match c {
-                c if c.is_ascii_alphabetic() || matches!(c, 'µ' | 'μ' | 'Ω' | '°' | '²' | '³') => true,
+                c if c.is_ascii_alphabetic() || matches!(c, 'µ' | 'μ' | 'Ω' | '°' | '²' | '³') => {
+                    true
+                }
                 '/' | '*' | '·' => !matches!(prev, '/' | '*' | '·' | '^'),
                 '^' => !matches!(prev, '/' | '*' | '·' | '^' | '('),
                 '-' => prev == '^',

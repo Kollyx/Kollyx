@@ -35,7 +35,12 @@ pub fn login(registry: &str, input: TokenInput) -> Result<(), Diagnostic> {
     let token = match input {
         TokenInput::Flag(t) => t.trim().to_string(),
         TokenInput::Stdin => read_token(registry).map_err(|e| {
-            Diagnostic::error("E0998", "kollyx login", Span::NONE, format!("could not read the token: {e}"))
+            Diagnostic::error(
+                "E0998",
+                "kollyx login",
+                Span::NONE,
+                format!("could not read the token: {e}"),
+            )
         })?,
     };
     if token.is_empty() {
@@ -50,7 +55,9 @@ pub fn login(registry: &str, input: TokenInput) -> Result<(), Diagnostic> {
         credentials::registry_key(registry),
         credentials::store_name()
     );
-    println!("  • `kollyx publish` and `kollyx yank` now send it to this registry without `--token`.");
+    println!(
+        "  • `kollyx publish` and `kollyx yank` now send it to this registry without `--token`."
+    );
     println!("  • Remove it with `kollyx logout`.");
     Ok(())
 }
@@ -58,11 +65,18 @@ pub fn login(registry: &str, input: TokenInput) -> Result<(), Diagnostic> {
 /// Removes the token for `registry`.
 pub fn logout(registry: &str) -> Result<(), Diagnostic> {
     let key = credentials::registry_key(registry);
-    let removed = credentials::delete_token(registry).map_err(|e| store_error("kollyx logout", e))?;
+    let removed =
+        credentials::delete_token(registry).map_err(|e| store_error("kollyx logout", e))?;
     if removed {
-        println!("✓ Removed the token for `{key}` from {}", credentials::store_name());
+        println!(
+            "✓ Removed the token for `{key}` from {}",
+            credentials::store_name()
+        );
     } else {
-        println!("• No token was stored for `{key}` in {}", credentials::store_name());
+        println!(
+            "• No token was stored for `{key}` in {}",
+            credentials::store_name()
+        );
     }
     Ok(())
 }
@@ -76,7 +90,10 @@ fn read_token(registry: &str) -> io::Result<String> {
         stdin.lock().read_to_string(&mut text)?;
         return Ok(text.trim().to_string());
     }
-    eprint!("Token for {} (input is hidden): ", credentials::registry_key(registry));
+    eprint!(
+        "Token for {} (input is hidden): ",
+        credentials::registry_key(registry)
+    );
     io::stderr().flush()?;
     let guard = echo::disable();
     let mut line = String::new();
@@ -117,7 +134,9 @@ mod echo {
             let mut mode = 0u32;
             if handle != 0 && handle != -1 && GetConsoleMode(handle, &mut mode) != 0 {
                 SetConsoleMode(handle, mode & !ENABLE_ECHO_INPUT);
-                return Guard { restore: Some((handle, mode)) };
+                return Guard {
+                    restore: Some((handle, mode)),
+                };
             }
         }
         Guard { restore: None }
@@ -144,7 +163,9 @@ mod echo {
 
     #[cfg(unix)]
     pub fn disable() -> Guard {
-        Guard { active: stty("-echo") }
+        Guard {
+            active: stty("-echo"),
+        }
     }
 
     #[cfg(unix)]

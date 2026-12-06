@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, TargetIr};
 use klx_resolve::{
-    blake3_bytes, blake3_hex, bytes_to_hex, sha256_hex, slh_sign, slh_verify, ResolutionReport,
-    KOLLYX_PQC_CONTEXT, PK_BYTES, SK_BYTES,
+    KOLLYX_PQC_CONTEXT, PK_BYTES, ResolutionReport, SK_BYTES, blake3_bytes, blake3_hex,
+    bytes_to_hex, sha256_hex, slh_sign, slh_verify,
 };
 use klx_syntax::{Diagnostic, Span};
 
@@ -58,45 +58,46 @@ pub fn build_reproducibility_capsule(
         _ => None,
     });
 
-    let (project_name, version, title, authors, license, homepage) = if let Some(pkg) = &plan.package {
-        (
-            pkg.name.clone(),
-            pkg.version.clone(),
-            first_paper
-                .map(|p| p.title.clone())
-                .unwrap_or_else(|| pkg.name.clone()),
-            if pkg.authors.is_empty() {
-                first_paper.map(|p| p.authors.clone()).unwrap_or_default()
-            } else {
-                pkg.authors.clone()
-            },
-            pkg.license.clone(),
-            pkg.homepage.clone(),
-        )
-    } else if let Some(paper) = first_paper {
-        (
-            paper.name.clone(),
-            "0.1.0".to_string(),
-            paper.title.clone(),
-            paper.authors.clone(),
-            "MIT".to_string(),
-            None,
-        )
-    } else {
-        let stem = klx_file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("kollyx-project")
-            .to_string();
-        (
-            stem.clone(),
-            "0.1.0".to_string(),
-            stem,
-            Vec::new(),
-            "MIT".to_string(),
-            None,
-        )
-    };
+    let (project_name, version, title, authors, license, homepage) =
+        if let Some(pkg) = &plan.package {
+            (
+                pkg.name.clone(),
+                pkg.version.clone(),
+                first_paper
+                    .map(|p| p.title.clone())
+                    .unwrap_or_else(|| pkg.name.clone()),
+                if pkg.authors.is_empty() {
+                    first_paper.map(|p| p.authors.clone()).unwrap_or_default()
+                } else {
+                    pkg.authors.clone()
+                },
+                pkg.license.clone(),
+                pkg.homepage.clone(),
+            )
+        } else if let Some(paper) = first_paper {
+            (
+                paper.name.clone(),
+                "0.1.0".to_string(),
+                paper.title.clone(),
+                paper.authors.clone(),
+                "MIT".to_string(),
+                None,
+            )
+        } else {
+            let stem = klx_file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("kollyx-project")
+                .to_string();
+            (
+                stem.clone(),
+                "0.1.0".to_string(),
+                stem,
+                Vec::new(),
+                "MIT".to_string(),
+                None,
+            )
+        };
 
     let mut payload: Vec<(String, Vec<u8>)> = Vec::new();
     let mut push_unique = |rel: String, bytes: Vec<u8>| {
@@ -233,7 +234,13 @@ pub fn build_reproducibility_capsule(
         pqc_sig_hex.as_deref(),
         &file_entries,
     );
-    payload.insert(0, ("CAPSULE_MANIFEST.json".to_string(), manifest_json.into_bytes()));
+    payload.insert(
+        0,
+        (
+            "CAPSULE_MANIFEST.json".to_string(),
+            manifest_json.into_bytes(),
+        ),
+    );
 
     let tar_refs: Vec<(&str, &[u8])> = payload
         .iter()
@@ -254,8 +261,7 @@ pub fn build_reproducibility_capsule(
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0981", parent, &e))?;
     }
-    fs::write(&out_path, &gz_bytes)
-        .map_err(|e| Diagnostic::file_error("E0981", &out_path, &e))?;
+    fs::write(&out_path, &gz_bytes).map_err(|e| Diagnostic::file_error("E0981", &out_path, &e))?;
 
     // Write detached `.sig.json` sidecar if signed so Zenodo/SWH reviewers can verify without unpacking
     let signature_path = if let (Some(alg), Some(pk_hex)) = (&pqc_alg, &pqc_pubkey_hex) {
@@ -264,15 +270,17 @@ pub fn build_reproducibility_capsule(
             "kollyx-capsule-archive-v1|{}|{}|{}|{}",
             project_name, version, archive_blake3, archive_sha256
         );
-        let outer_sig = slh_sign(outer_msg.as_bytes(), KOLLYX_PQC_CONTEXT, sk).map_err(|e| {
-            Diagnostic::error("E0980", "kollyx capsule", Span::NONE, e)
-        })?;
+        let outer_sig = slh_sign(outer_msg.as_bytes(), KOLLYX_PQC_CONTEXT, sk)
+            .map_err(|e| Diagnostic::error("E0980", "kollyx capsule", Span::NONE, e))?;
         let sig_path = PathBuf::from(format!("{}.sig.json", out_path.display()));
         let sig_json = format!(
             "{{\n  \"schema\": \"kollyx-capsule-signature-v1\",\n  \"project\": \"{}\",\n  \"version\": \"{}\",\n  \"archive\": \"{}\",\n  \"blake3\": \"{}\",\n  \"sha256\": \"{}\",\n  \"pqc_alg\": \"{}\",\n  \"pqc_pubkey\": \"{}\",\n  \"pqc_sig\": \"{}\"\n}}\n",
             esc(&project_name),
             esc(&version),
-            esc(out_path.file_name().and_then(|s| s.to_str()).unwrap_or("capsule.tar.gz")),
+            esc(out_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("capsule.tar.gz")),
             archive_blake3,
             archive_sha256,
             esc(alg),
@@ -309,7 +317,10 @@ pub fn verify_capsule_manifest_sig(
     sig: &[u8],
     pk: &[u8; PK_BYTES],
 ) -> bool {
-    let msg = format!("kollyx-capsule-v1|{}|{}|{}", project, version, bundle_blake3);
+    let msg = format!(
+        "kollyx-capsule-v1|{}|{}|{}",
+        project, version, bundle_blake3
+    );
     slh_verify(msg.as_bytes(), KOLLYX_PQC_CONTEXT, sig, pk)
 }
 

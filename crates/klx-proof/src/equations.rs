@@ -598,7 +598,11 @@ impl Elab {
                 }
                 let map: BTreeMap<String, String> =
                     renames.into_iter().filter(|(a, b)| a != b).collect();
-                Ok(lambda(&columns[bound.min(columns.len())..], rename(&row.body, &map), compiler.span))
+                Ok(lambda(
+                    &columns[bound.min(columns.len())..],
+                    rename(&row.body, &map),
+                    compiler.span,
+                ))
             }
         }
     }
@@ -666,8 +670,10 @@ impl Elab {
             // Specialize the rows to this constructor.
             let mut case_rows = Vec::new();
             for row in &rows {
-                let (field_patterns, rename_to) =
-                    match self.shape(&columns[c], &row.patterns[c]).map_err(MatchErr::Elab)? {
+                let (field_patterns, rename_to) = match self
+                    .shape(&columns[c], &row.patterns[c])
+                    .map_err(MatchErr::Elab)?
+                {
                     Shape::Ctor(name, args) if name == ctor => {
                         if args.len() != fields.len() {
                             return Err(MatchErr::Elab(ElabError::new(
@@ -740,7 +746,10 @@ impl Elab {
             };
             let inner = match inner_res {
                 Ok(expr) => expr,
-                Err(MatchErr::Missing { col: Some(sub_col), pat: sub_pat }) => {
+                Err(MatchErr::Missing {
+                    col: Some(sub_col),
+                    pat: sub_pat,
+                }) => {
                     if fields.is_empty() || (sub_col == c && sub_pat == ctor) {
                         return Err(MatchErr::Missing {
                             col: Some(c),
@@ -749,7 +758,13 @@ impl Elab {
                     } else if sub_col >= c && sub_col < c + fields.len() {
                         let field_idx = sub_col - c;
                         let parts: Vec<&str> = (0..fields.len())
-                            .map(|i| if i == field_idx { sub_pat.as_str() } else { "_" })
+                            .map(|i| {
+                                if i == field_idx {
+                                    sub_pat.as_str()
+                                } else {
+                                    "_"
+                                }
+                            })
                             .collect();
                         return Err(MatchErr::Missing {
                             col: Some(c),

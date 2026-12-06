@@ -4,22 +4,22 @@ pub mod linter;
 pub mod tex_syntax;
 
 pub use cas::{
-    lookup_oeis_sequence, run_symbolic_verifications, CasCheckSummary, CasVerificationReport,
+    CasCheckSummary, CasVerificationReport, lookup_oeis_sequence, run_symbolic_verifications,
 };
 pub use fmt::{
-    format_bib_source, format_klx_source, format_standalone_file, format_tex_source,
-    run_project_formatter, FormatFileResult, FormatProjectReport,
+    FormatFileResult, FormatProjectReport, format_bib_source, format_klx_source,
+    format_standalone_file, format_tex_source, run_project_formatter,
 };
 pub use linter::{
-    apply_lint_fixes, explain_lint_rule, run_linter, LintReport, LintRuleInfo, TextFix, LINT_RULES,
+    LINT_RULES, LintReport, LintRuleInfo, TextFix, apply_lint_fixes, explain_lint_rule, run_linter,
 };
 pub use tex_syntax::{blank_out_comments_preserving_spans, check_latex_syntax};
 
+use klx_eval::{BuildPlan, FormalBinding, FormalStatus, ProverKind, TargetIr};
+use klx_syntax::{Diagnostic, Severity, Span, suggest_closest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use klx_eval::{BuildPlan, FormalBinding, FormalStatus, ProverKind, TargetIr};
-use klx_syntax::{suggest_closest, Diagnostic, Severity, Span};
 
 fn normalize_rel_path(p: &str) -> String {
     let s = p.replace('\\', "/");
@@ -37,7 +37,11 @@ fn extract_comment_allow_codes(line: &str, marker: &str) -> Vec<String> {
         let after = &rest[pos + marker.len()..];
         if let Some(close) = after.find(')') {
             for part in after[..close].split(',') {
-                let c = part.trim().trim_matches('"').trim_matches('\'').to_ascii_uppercase();
+                let c = part
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .to_ascii_uppercase();
                 if !c.is_empty() {
                     codes.push(c);
                 }
@@ -166,9 +170,11 @@ pub fn is_warning_suppressed(
                     && tb.span.start >= allow.target_span.start
                     && tb.span.end <= allow.target_span.end
                 {
-                    if let Some(TargetIr::Paper(p)) = plan.targets.iter().find(|t| {
-                        matches!(t, TargetIr::Paper(p) if p.name == tb.name)
-                    }) {
+                    if let Some(TargetIr::Paper(p)) = plan
+                        .targets
+                        .iter()
+                        .find(|t| matches!(t, TargetIr::Paper(p) if p.name == tb.name))
+                    {
                         let matches_input = p
                             .inputs
                             .iter()
@@ -295,7 +301,12 @@ impl FormalCoverageReport {
         let filled = ((self.coverage_pct * width) + 50) / 100;
         let filled = filled.min(width);
         let empty = width.saturating_sub(filled);
-        format!("[{}{}] {}%", "█".repeat(filled), "░".repeat(empty), self.coverage_pct)
+        format!(
+            "[{}{}] {}%",
+            "█".repeat(filled),
+            "░".repeat(empty),
+            self.coverage_pct
+        )
     }
 
     pub fn summary_line(&self) -> String {
@@ -521,7 +532,10 @@ impl DocumentIndex {
                 .iter()
                 .map(|d| format!("`{} {}`", d.name, d.version_req))
                 .collect();
-            out.push_str(&format!("- **Package Dependencies**: {}\n", pkgs.join(", ")));
+            out.push_str(&format!(
+                "- **Package Dependencies**: {}\n",
+                pkgs.join(", ")
+            ));
         }
         if !plan.formal_sets.is_empty() {
             let sets: Vec<String> = plan
@@ -662,17 +676,28 @@ impl DocumentIndex {
     }
 
     pub fn to_dot(&self) -> String {
-        let mut out = String::from("digraph TheoremDAG {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Inter\"];\n");
+        let mut out = String::from(
+            "digraph TheoremDAG {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Inter\"];\n",
+        );
         for item in &self.items {
             if item.kind == MathKind::Equation {
                 continue;
             }
             let lbl = item.label.as_deref().unwrap_or("unlabeled");
             let formal_badge = match &item.formal_binding {
-                Some(fb) => format!(" [{} {} {}]", fb.prover.display_name(), fb.status.badge_icon(), fb.status.as_str()),
+                Some(fb) => format!(
+                    " [{} {} {}]",
+                    fb.prover.display_name(),
+                    fb.status.badge_icon(),
+                    fb.status.as_str()
+                ),
                 None => String::new(),
             };
-            let title_part = item.title.as_ref().map(|t| format!(" ({})", t)).unwrap_or_default();
+            let title_part = item
+                .title
+                .as_ref()
+                .map(|t| format!(" ({})", t))
+                .unwrap_or_default();
             out.push_str(&format!(
                 "  n{} [label=\"{}: {}{}{}\"];\n",
                 item.id,
@@ -742,14 +767,19 @@ impl DocumentIndex {
     }
 }
 
-pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex, Vec<Diagnostic>), Diagnostic> {
+pub fn analyze_plan(
+    plan: &BuildPlan,
+    base_dir: &Path,
+) -> Result<(DocumentIndex, Vec<Diagnostic>), Diagnostic> {
     let mut index = DocumentIndex::default();
     let mut diagnostics = Vec::new();
 
     // 1. Index all prelude macros for symbol glossary & conflict detection + compile-time LaTeX syntax check
     for (name, prelude) in &plan.preludes {
         let origin = format!("prelude:{}", name);
-        index.file_sources.insert(origin.clone(), prelude.raw_tex.clone());
+        index
+            .file_sources
+            .insert(origin.clone(), prelude.raw_tex.clone());
         diagnostics.extend(check_latex_syntax(&prelude.raw_tex, &origin));
         scan_macros(&prelude.raw_tex, &origin, &mut index.symbols);
     }
@@ -780,15 +810,23 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                     match resolved_path {
                         Ok(full_path) => match fs::read_to_string(&full_path) {
                             Ok(content) => {
-                                index.file_sources.insert(input_rel.clone(), content.clone());
+                                index
+                                    .file_sources
+                                    .insert(input_rel.clone(), content.clone());
                                 diagnostics.extend(check_latex_syntax(&content, input_rel));
                                 scan_document(&content, input_rel, &formal_bindings, &mut index);
                             }
                             Err(err) => {
                                 diagnostics.push(
                                     Diagnostic::file_error("E0400", &full_path, &err)
-                                        .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name))
-                                        .with_hint(format!("create `{}` or remove it from `inputs: [...]`", input_rel)),
+                                        .with_note(format!(
+                                            "referenced by target `paper {}` in `inputs`",
+                                            paper.name
+                                        ))
+                                        .with_hint(format!(
+                                            "create `{}` or remove it from `inputs: [...]`",
+                                            input_rel
+                                        )),
                                 );
                             }
                         },
@@ -800,7 +838,10 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                                     Span::NONE,
                                     format!("invalid input path `{}`: {}", input_rel, reason),
                                 )
-                                .with_note(format!("referenced by target `paper {}` in `inputs`", paper.name)),
+                                .with_note(format!(
+                                    "referenced by target `paper {}` in `inputs`",
+                                    paper.name
+                                )),
                             );
                         }
                     }
@@ -812,7 +853,9 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                         .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), &exam.bank))
                         && let Ok(content) = fs::read_to_string(&full_path)
                     {
-                        index.file_sources.insert(exam.bank.clone(), content.clone());
+                        index
+                            .file_sources
+                            .insert(exam.bank.clone(), content.clone());
                         diagnostics.extend(check_latex_syntax(&content, &exam.bank));
                     }
                 }
@@ -868,7 +911,9 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
         while let Some(rel) = src[from..].find("\\klxuse{") {
             let start = from + rel;
             let name_start = start + "\\klxuse{".len();
-            let Some(close) = src[name_start..].find('}') else { break };
+            let Some(close) = src[name_start..].find('}') else {
+                break;
+            };
             let name = src[name_start..name_start + close].trim();
             if !plan.fragments.contains_key(name) {
                 let mut diag = Diagnostic::error(
@@ -881,7 +926,9 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                 .with_source(src.clone());
                 diag = match suggest_closest(name, plan.fragments.keys().map(String::as_str)) {
                     Some(c) => diag.with_hint(format!("did you mean `\\klxuse{{{}}}`?", c)),
-                    None => diag.with_hint("declare it in the `.klx` file: `@name = my_template(...);`"),
+                    None => {
+                        diag.with_hint("declare it in the `.klx` file: `@name = my_template(...);`")
+                    }
                 };
                 diagnostics.push(diag);
             }
@@ -915,7 +962,9 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
                 if let Some(src) = index.file_sources.get(&tok.file) {
                     diag = diag.with_source(src.clone());
                 }
-                if let Some(closest) = suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str)) {
+                if let Some(closest) =
+                    suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str))
+                {
                     diag = diag.with_hint(format!("did you mean `\\ref{{{}}}`?", closest));
                 }
                 diagnostics.push(diag);
@@ -972,7 +1021,11 @@ pub fn analyze_plan(plan: &BuildPlan, base_dir: &Path) -> Result<(DocumentIndex,
     }
 
     let coverage_pct = if total_deductive == 0 {
-        if !rich_formal_bindings.is_empty() { 100 } else { 0 }
+        if !rich_formal_bindings.is_empty() {
+            100
+        } else {
+            0
+        }
     } else {
         (weighted_points + (total_deductive / 2)) / total_deductive
     };
@@ -1098,44 +1151,57 @@ pub fn scan_document(
             (None, raw_body, raw_body_abs_start)
         };
 
-        let label_tok = scan_located_args(body_after_title, "\\label{", file_name, false, after_title_abs_start)
-            .into_iter()
-            .next();
+        let label_tok = scan_located_args(
+            body_after_title,
+            "\\label{",
+            file_name,
+            false,
+            after_title_abs_start,
+        )
+        .into_iter()
+        .next();
         let label = label_tok.as_ref().map(|t| t.value.clone());
         let label_span = label_tok.as_ref().map(|t| t.span).unwrap_or(Span::NONE);
         let statement_tex = strip_label_commands(body_after_title);
 
         let after_env = body_end + end_tag.len();
         let trailing = content[after_env..].trim_start();
-        let (proof_tex, proof_refs, proof_ref_tokens, next_cursor) = if trailing.starts_with("\\begin{proof}") {
-            let ws_skipped = content.len() - after_env - trailing.len();
-            let p_start = after_env + ws_skipped + "\\begin{proof}".len();
-            if let Some(p_rel_end) = content[p_start..].find("\\end{proof}") {
-                let p_slice = &content[p_start..p_start + p_rel_end];
-                let p_trim_off = p_slice.len() - p_slice.trim_start().len();
-                let p_body = p_slice.trim().to_string();
-                let mut p_tokens = Vec::new();
-                for cmd in ["\\ref{", "\\cref{", "\\Cref{"] {
-                    p_tokens.extend(scan_located_args(&p_body, cmd, file_name, true, p_start + p_trim_off));
-                }
-                let mut prefs = Vec::new();
-                for t in &p_tokens {
-                    if !prefs.contains(&t.value) {
-                        prefs.push(t.value.clone());
+        let (proof_tex, proof_refs, proof_ref_tokens, next_cursor) =
+            if trailing.starts_with("\\begin{proof}") {
+                let ws_skipped = content.len() - after_env - trailing.len();
+                let p_start = after_env + ws_skipped + "\\begin{proof}".len();
+                if let Some(p_rel_end) = content[p_start..].find("\\end{proof}") {
+                    let p_slice = &content[p_start..p_start + p_rel_end];
+                    let p_trim_off = p_slice.len() - p_slice.trim_start().len();
+                    let p_body = p_slice.trim().to_string();
+                    let mut p_tokens = Vec::new();
+                    for cmd in ["\\ref{", "\\cref{", "\\Cref{"] {
+                        p_tokens.extend(scan_located_args(
+                            &p_body,
+                            cmd,
+                            file_name,
+                            true,
+                            p_start + p_trim_off,
+                        ));
                     }
+                    let mut prefs = Vec::new();
+                    for t in &p_tokens {
+                        if !prefs.contains(&t.value) {
+                            prefs.push(t.value.clone());
+                        }
+                    }
+                    (
+                        Some(p_body),
+                        prefs,
+                        p_tokens,
+                        p_start + p_rel_end + "\\end{proof}".len(),
+                    )
+                } else {
+                    (None, Vec::new(), Vec::new(), after_env)
                 }
-                (
-                    Some(p_body),
-                    prefs,
-                    p_tokens,
-                    p_start + p_rel_end + "\\end{proof}".len(),
-                )
             } else {
                 (None, Vec::new(), Vec::new(), after_env)
-            }
-        } else {
-            (None, Vec::new(), Vec::new(), after_env)
-        };
+            };
 
         let id = index.items.len();
         let formal_decl = label.as_ref().and_then(|l| formal_bindings.get(l).cloned());
@@ -1191,13 +1257,18 @@ fn run_static_checks(
                 "E0402",
                 &tok.file,
                 tok.span,
-                format!("citation `\\cite{{{}}}` is missing from `sources` / `.bib`", tok.value),
+                format!(
+                    "citation `\\cite{{{}}}` is missing from `sources` / `.bib`",
+                    tok.value
+                ),
             )
             .with_label("undefined citation key");
             if let Some(src) = index.file_sources.get(&tok.file) {
                 diag = diag.with_source(src.clone());
             }
-            if let Some(closest) = suggest_closest(&tok.value, defined_bib_keys.keys().map(String::as_str)) {
+            if let Some(closest) =
+                suggest_closest(&tok.value, defined_bib_keys.keys().map(String::as_str))
+            {
                 diag = diag.with_hint(format!(
                     "did you mean `\\cite{{{}}}`? Or add `{}` to your `sources` block in `kollyx.klx`",
                     closest, tok.value
@@ -1256,7 +1327,11 @@ fn run_static_checks(
     }
 
     // 3. Dead \ref / \eqref check (with exact span & fuzzy suggestions!)
-    for tok in index.ref_occurrences.iter().chain(index.eqref_occurrences.iter()) {
+    for tok in index
+        .ref_occurrences
+        .iter()
+        .chain(index.eqref_occurrences.iter())
+    {
         if !index.label_to_id.contains_key(&tok.value) {
             let mut diag = Diagnostic::error(
                 "E0403",
@@ -1268,7 +1343,9 @@ fn run_static_checks(
             if let Some(src) = index.file_sources.get(&tok.file) {
                 diag = diag.with_source(src.clone());
             }
-            if let Some(closest) = suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str)) {
+            if let Some(closest) =
+                suggest_closest(&tok.value, index.label_to_id.keys().map(String::as_str))
+            {
                 diag = diag.with_hint(format!("did you mean `{}`?", closest));
             }
             diagnostics.push(diag);
@@ -1295,7 +1372,9 @@ fn run_static_checks(
                     ),
                 )
                 .with_label("conflicting LaTeX macro redefinition")
-                .with_hint("unify the macro definition in `prelude global` or rename one of the operators");
+                .with_hint(
+                    "unify the macro definition in `prelude global` or rename one of the operators",
+                );
                 if let Some(src) = index.file_sources.get(&conflict.origin_file) {
                     diag = diag.with_source(src.clone());
                 }
@@ -1338,10 +1417,15 @@ fn run_static_checks(
                     lbl, decl, lbl
                 ),
             );
-            if let Some(closest) = suggest_closest(lbl, index.label_to_id.keys().map(String::as_str)) {
+            if let Some(closest) =
+                suggest_closest(lbl, index.label_to_id.keys().map(String::as_str))
+            {
                 diag = diag.with_hint(format!("did you mean label `{}`?", closest));
             } else {
-                diag = diag.with_hint(format!("add `\\label{{{}}}` to the corresponding theorem in your `.tex`/`.md` file", lbl));
+                diag = diag.with_hint(format!(
+                    "add `\\label{{{}}}` to the corresponding theorem in your `.tex`/`.md` file",
+                    lbl
+                ));
             }
             diagnostics.push(diag);
         }
@@ -1570,7 +1654,10 @@ mod tests {
         scan_document(doc, "01_descent.tex", &formal, &mut index);
         assert_eq!(index.items.len(), 2);
         assert_eq!(index.items[1].proof_refs, vec!["lem:flat".to_string()]);
-        assert_eq!(index.items[1].formal_decl.as_deref(), Some("Adic.etale_descent"));
+        assert_eq!(
+            index.items[1].formal_decl.as_deref(),
+            Some("Adic.etale_descent")
+        );
     }
 
     #[test]
@@ -1611,7 +1698,9 @@ mod tests {
             }
         "#;
 
-        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
             .with_source(src)
             .parse_program()
@@ -1675,7 +1764,9 @@ mod tests {
                 inputs: ["body.tex"];
             }
         "#;
-        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(src, "kollyx.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
             .with_source(src)
             .parse_program()
@@ -1698,7 +1789,11 @@ mod tests {
 
         let lint = run_linter(&program, &plan, &index, "kollyx.klx", src, &empty);
         let l201_count = lint.diagnostics.iter().filter(|d| d.code == "L201").count();
-        assert_eq!(l201_count, 1, "expected first $$ suppressed and second $$ reported: {:?}", lint.diagnostics);
+        assert_eq!(
+            l201_count, 1,
+            "expected first $$ suppressed and second $$ reported: {:?}",
+            lint.diagnostics
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1733,14 +1828,20 @@ mod tests {
             ],
         };
         let md = rep.render_formal_report_markdown();
-        assert!(md.contains("thm:zero_add") && md.contains("Nat.zero_add"), "{md}");
+        assert!(
+            md.contains("thm:zero_add") && md.contains("Nat.zero_add"),
+            "{md}"
+        );
         assert!(md.contains("Classical.em") && md.contains("Kollyx"), "{md}");
 
         let json = rep.render_formal_report_json();
         assert!(json.contains("\"claim\":\"thm:dne\""), "{json}");
         assert!(json.contains("\"theorem\":\"Classical.dne\""), "{json}");
         assert!(json.contains("\"kernel\":\"Kollyx\""), "{json}");
-        assert!(json.contains("\"axioms_used\":[\"Classical.em\"]"), "{json}");
+        assert!(
+            json.contains("\"axioms_used\":[\"Classical.em\"]"),
+            "{json}"
+        );
 
         let mut idx = DocumentIndex::default();
         idx.formal_coverage = rep;
@@ -1752,9 +1853,16 @@ mod tests {
         });
         let art_md = idx.render_article_report_markdown(&plan);
         assert!(art_md.contains("# Article Verification Report"), "{art_md}");
-        assert!(art_md.contains("comm-alg ^0.2.0") && art_md.contains("Stdlib"), "{art_md}");
+        assert!(
+            art_md.contains("comm-alg ^0.2.0") && art_md.contains("Stdlib"),
+            "{art_md}"
+        );
         let art_json = idx.render_article_report_json(&plan);
-        assert!(art_json.contains("\"package_dependencies\":[{\"name\":\"comm-alg\",\"req\":\"^0.2.0\"}]"), "{art_json}");
+        assert!(
+            art_json
+                .contains("\"package_dependencies\":[{\"name\":\"comm-alg\",\"req\":\"^0.2.0\"}]"),
+            "{art_json}"
+        );
         assert!(art_json.contains("\"stdlib\":{\"version\":"), "{art_json}");
     }
 }

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgSpec {
-    Mandatory,               // m -> {arg}
-    Optional(Option<String>),// o or O{default} -> [arg]
-    Star,                    // s -> optional *
+    Mandatory,                // m -> {arg}
+    Optional(Option<String>), // o or O{default} -> [arg]
+    Star,                     // s -> optional *
 }
 
 #[derive(Debug, Clone)]
@@ -59,7 +59,8 @@ pub fn extract_and_expand_macros(source: &str) -> String {
     }
 
     let joined = cleaned_lines.join("\n");
-    let cond_evaluated = evaluate_conditionals_and_includes(&joined, &booleans, include_only.as_ref());
+    let cond_evaluated =
+        evaluate_conditionals_and_includes(&joined, &booleans, include_only.as_ref());
     expand_macros_in_text(&cond_evaluated, &macros, 0)
 }
 
@@ -176,7 +177,10 @@ fn try_parse_boolean_decl(line: &str, booleans: &mut BTreeMap<String, bool>) -> 
     if let Some(rest) = line.strip_prefix("\\setboolean") {
         if let Some((name, after1)) = read_braced(rest.trim_start()) {
             if let Some((val, _)) = read_braced(after1.trim_start()) {
-                booleans.insert(name.trim().to_string(), val.trim().eq_ignore_ascii_case("true"));
+                booleans.insert(
+                    name.trim().to_string(),
+                    val.trim().eq_ignore_ascii_case("true"),
+                );
                 return true;
             }
         }

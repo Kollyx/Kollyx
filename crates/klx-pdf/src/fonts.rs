@@ -64,10 +64,10 @@ pub fn str_width_pt(text: &[u8], font: FontId, size_pt: f64) -> f64 {
 /// to its PostScript `Symbol` font single-byte character code and semantic kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolClass {
-    Ord,    // Ordinary symbol (Greek letters, \infty, \partial, \emptyset)
-    Bin,    // Binary operator (+, -, \times, \cdot, \cup, \cap, \pm)
-    Rel,    // Relation (=, \in, \subset, \subseteq, \cong, \approx, \le, \ge, \to, \Rightarrow)
-    BigOp,  // Large operator with limits (\sum, \prod, \int)
+    Ord,   // Ordinary symbol (Greek letters, \infty, \partial, \emptyset)
+    Bin,   // Binary operator (+, -, \times, \cdot, \cup, \cap, \pm)
+    Rel,   // Relation (=, \in, \subset, \subseteq, \cong, \approx, \le, \ge, \to, \Rightarrow)
+    BigOp, // Large operator with limits (\sum, \prod, \int)
 }
 
 pub struct SymbolGlyph {

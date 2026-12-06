@@ -99,10 +99,7 @@ fn reports_missing_delimiters_and_legacy_declarations() {
             "theorem bad : Prop := by rfl",
             "expected a declaration (`data`, `inductive`, `structure`, `class`, `define`, `instance`, `claim`, `assume`, or `primitive`)",
         ),
-        (
-            "primitive Quot",
-            "expected `;` after the primitive",
-        ),
+        ("primitive Quot", "expected `;` after the primitive"),
         (
             "define bad: Sort[u => Prop;",
             "expected `]` after the universe level",

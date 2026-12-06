@@ -52,6 +52,8 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`login`, `logout`](login.md) | | Save or remove a registry token in the system credential store. |
 | [`publish`](publish.md) | | Publish a package or paper to a registry. |
 | [`install`](install.md) | `add` | Install packages from a registry, Git, or a `.vlypkg` file. |
+| [`outdated`](outdated.md) | | List dependencies with newer versions, SemVer breaking changes, and yank/security status. |
+| [`update`](update.md) | | Selectively update `vellyum.lock` within SemVer constraints. |
 | [`search`](search.md) | | Search a registry. |
 | [`yank`](yank.md) | | Retract a published version, or restore it. |
 | [`trust`](trust.md) | | Manage the trust store of package signing keys. |

@@ -515,13 +515,7 @@ fn wots_pk_from_sig(sig: &[u8], msg: &[u8; N], pk_seed: &[u8; N], adrs: &mut Adr
 // XMSS & Hypertree (FIPS 205 Sections 6 & 7)
 // ============================================================================
 
-fn xmss_node(
-    sk_seed: &[u8; N],
-    i: u32,
-    z: usize,
-    pk_seed: &[u8; N],
-    adrs: &mut Adrs,
-) -> [u8; N] {
+fn xmss_node(sk_seed: &[u8; N], i: u32, z: usize, pk_seed: &[u8; N], adrs: &mut Adrs) -> [u8; N] {
     if z == 0 {
         adrs.set_type_and_clear(AdrsType::WotsHash);
         adrs.set_key_pair_address(i);
@@ -670,13 +664,7 @@ fn fors_sk_gen(sk_seed: &[u8; N], pk_seed: &[u8; N], adrs: &Adrs, idx: u32) -> [
     prf(pk_seed, sk_seed, &sk_adrs)
 }
 
-fn fors_node(
-    sk_seed: &[u8; N],
-    i: u32,
-    z: usize,
-    pk_seed: &[u8; N],
-    adrs: &mut Adrs,
-) -> [u8; N] {
+fn fors_node(sk_seed: &[u8; N], i: u32, z: usize, pk_seed: &[u8; N], adrs: &mut Adrs) -> [u8; N] {
     if z == 0 {
         let sk = fors_sk_gen(sk_seed, pk_seed, adrs, i);
         adrs.set_tree_height(0);
@@ -707,12 +695,7 @@ fn fors_sign(md: &[u8], sk_seed: &[u8; N], pk_seed: &[u8; N], adrs: &mut Adrs) -
     sig
 }
 
-fn fors_pk_from_sig(
-    sig_fors: &[u8],
-    md: &[u8],
-    pk_seed: &[u8; N],
-    adrs: &mut Adrs,
-) -> [u8; N] {
+fn fors_pk_from_sig(sig_fors: &[u8], md: &[u8], pk_seed: &[u8; N], adrs: &mut Adrs) -> [u8; N] {
     let indices = fors_indices(md);
     let mut roots = vec![0u8; K * N];
     let stride = (1 + A) * N;
@@ -763,13 +746,23 @@ mod tests {
         assert!(slh_verify(msg, KOLLYX_PQC_CONTEXT, &sig, &kp.public_key));
 
         // Tampered message must fail
-        assert!(!slh_verify(b"kollyx-package:comm-alg@0.2.0:sha256:00000000", KOLLYX_PQC_CONTEXT, &sig, &kp.public_key));
+        assert!(!slh_verify(
+            b"kollyx-package:comm-alg@0.2.0:sha256:00000000",
+            KOLLYX_PQC_CONTEXT,
+            &sig,
+            &kp.public_key
+        ));
         // Wrong context must fail
         assert!(!slh_verify(msg, b"other-context", &sig, &kp.public_key));
         // Tampered signature must fail
         let mut bad_sig = sig.clone();
         bad_sig[100] ^= 0x01;
-        assert!(!slh_verify(msg, KOLLYX_PQC_CONTEXT, &bad_sig, &kp.public_key));
+        assert!(!slh_verify(
+            msg,
+            KOLLYX_PQC_CONTEXT,
+            &bad_sig,
+            &kp.public_key
+        ));
         // Wrong public key must fail
         let mut bad_pk = kp.public_key;
         bad_pk[0] ^= 0xff;

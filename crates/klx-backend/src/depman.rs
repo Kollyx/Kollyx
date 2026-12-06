@@ -29,9 +29,10 @@ use klx_resolve::{blake3_bytes, blake3_hex};
 use klx_syntax::{Diagnostic, Span};
 
 use crate::pm::{
-    decompress_gzip, extract_ustar_archive, http_get_bytes, install_packages_with_options,
+    InstallOptions, InstallReport, KpmRegistry, LOCKFILE, LockedPackage, decompress_gzip,
+    extract_ustar_archive, http_get_bytes, install_packages_with_options,
     parse_klx_dependencies_fallback, read_lockfile, semver_matches, unwrap_vlypkg_payload,
-    update_kpm_lockfile, InstallOptions, InstallReport, KpmRegistry, LockedPackage, LOCKFILE,
+    update_kpm_lockfile,
 };
 
 /// File name of the dependency manifest, located at the project root.
@@ -127,9 +128,9 @@ impl DependencyManifest {
                 section = sec.trim().to_string();
                 continue;
             }
-            let (key, value) = line.split_once('=').ok_or_else(|| {
-                manifest_err(format!("line {}: expected `key = value`", idx + 1))
-            })?;
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| manifest_err(format!("line {}: expected `key = value`", idx + 1)))?;
             let key = key.trim().trim_matches('"').to_string();
             let value = value.trim();
             match section.as_str() {
@@ -169,7 +170,11 @@ impl DependencyManifest {
                         .strip_prefix('[')
                         .and_then(|r| r.strip_suffix(']'))
                         .ok_or_else(|| {
-                            manifest_err(format!("line {}: expected `[...]` list for slice `{}`", idx + 1, key))
+                            manifest_err(format!(
+                                "line {}: expected `[...]` list for slice `{}`",
+                                idx + 1,
+                                key
+                            ))
                         })?;
                     let files: Vec<String> = inner
                         .split(',')
@@ -238,8 +243,8 @@ impl DependencyManifest {
         if !path.exists() {
             return Ok(None);
         }
-        let src = fs::read_to_string(&path)
-            .map_err(|e| Diagnostic::file_error("E0991", &path, &e))?;
+        let src =
+            fs::read_to_string(&path).map_err(|e| Diagnostic::file_error("E0991", &path, &e))?;
         Self::parse(&src).map(Some)
     }
 
@@ -266,8 +271,7 @@ fn is_safe_component(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && !s.contains("..")
-        && s
-            .chars()
+        && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'))
 }
 
@@ -454,10 +458,11 @@ pub fn install_git_package(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = base_dir
-        .join(".kollyx")
-        .join("tmp")
-        .join(format!("git-{}-{}", std::process::id(), nanos));
+    let tmp =
+        base_dir
+            .join(".kollyx")
+            .join("tmp")
+            .join(format!("git-{}-{}", std::process::id(), nanos));
     fs::create_dir_all(tmp.parent().unwrap_or(base_dir))
         .map_err(|e| Diagnostic::file_error("E0971", &tmp, &e))?;
     let tmp_str = tmp.to_string_lossy().to_string();
@@ -521,7 +526,11 @@ pub fn install_git_package(
             files,
             dependencies,
             digest: blake3_hex(&blake3_bytes(&digest_input)),
-            origin: format!("git+{}{}", url, rev.map(|r| format!("#{}", r)).unwrap_or_default()),
+            origin: format!(
+                "git+{}{}",
+                url,
+                rev.map(|r| format!("#{}", r)).unwrap_or_default()
+            ),
         },
         rev.map(str::to_string),
     )?;
@@ -545,14 +554,24 @@ pub fn install_external_package(
         fs::read(source).map_err(|e| Diagnostic::file_error("E0993", Path::new(source), &e))?
     };
 
-    let (payload, _) = unwrap_vlypkg_payload(&raw)
-        .map_err(|e| install_err(format!("invalid `.vlypkg` container in `{}`: {}", source, e)))?;
+    let (payload, _) = unwrap_vlypkg_payload(&raw).map_err(|e| {
+        install_err(format!(
+            "invalid `.vlypkg` container in `{}`: {}",
+            source, e
+        ))
+    })?;
     let tar = decompress_gzip(&payload).map_err(|e| {
-        install_err(format!("`{}` has a corrupt `.vlypkg` payload ({})", source, e))
+        install_err(format!(
+            "`{}` has a corrupt `.vlypkg` payload ({})",
+            source, e
+        ))
     })?;
     let files = extract_ustar_archive(&tar);
     if files.is_empty() {
-        return Err(install_err(format!("archive `{}` contains no files", source)));
+        return Err(install_err(format!(
+            "archive `{}` contains no files",
+            source
+        )));
     }
 
     let klx_src = files
@@ -570,7 +589,12 @@ pub fn install_external_package(
         .trim_end_matches(".vlypkg")
         .to_string();
     let (stem_name, stem_version) = match stem.rfind('-') {
-        Some(i) if stem[i + 1..].chars().next().is_some_and(|c| c.is_ascii_digit()) => {
+        Some(i)
+            if stem[i + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit()) =>
+        {
             (Some(stem[..i].to_string()), Some(stem[i + 1..].to_string()))
         }
         _ => ((!stem.is_empty()).then(|| stem.clone()), None),
@@ -634,7 +658,11 @@ fn pin_spec(
             format!(
                 "`{}` ({}) is not pinned in `{}` or the pinned version no longer satisfies it",
                 name,
-                if req.trim().is_empty() { "*" } else { req.trim() },
+                if req.trim().is_empty() {
+                    "*"
+                } else {
+                    req.trim()
+                },
                 LOCKFILE
             ),
         )
@@ -681,7 +709,8 @@ pub fn install_manifest_dependencies(
         }
     }
 
-    let reports = install_manifest_dependencies_unchecked(&pinned, &lock, registries, base_dir, opts)?;
+    let reports =
+        install_manifest_dependencies_unchecked(&pinned, &lock, registries, base_dir, opts)?;
 
     for r in &reports {
         let Some(lp) = lock.get(&r.name) else {
@@ -724,13 +753,8 @@ fn install_manifest_dependencies_unchecked(
         match source {
             DependencySource::Registry(req) => {
                 let spec = registry_spec(name, req);
-                let rs = install_packages_with_options(
-                    Some(&spec),
-                    None,
-                    registries,
-                    base_dir,
-                    opts,
-                )?;
+                let rs =
+                    install_packages_with_options(Some(&spec), None, registries, base_dir, opts)?;
                 for r in rs {
                     done.insert(r.name.clone());
                     reports.push(r);
@@ -758,9 +782,8 @@ fn install_manifest_dependencies_unchecked(
             {
                 continue;
             }
-            let (dep_name_only, dep_req) = dep_spec
-                .split_once('@')
-                .unwrap_or((dep_spec.as_str(), "*"));
+            let (dep_name_only, dep_req) =
+                dep_spec.split_once('@').unwrap_or((dep_spec.as_str(), "*"));
             let dep_install_spec = pin_spec(lock, dep_name_only, dep_req, opts.locked)?;
             let rs = install_packages_with_options(
                 Some(&dep_install_spec),
@@ -828,7 +851,8 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
 
     #[test]
     fn parses_klx_identity() {
-        let (n, v) = parse_klx_identity("package cli-alg { version: \"0.1.0\"; kind: \"package\"; }");
+        let (n, v) =
+            parse_klx_identity("package cli-alg { version: \"0.1.0\"; kind: \"package\"; }");
         assert_eq!(n.as_deref(), Some("cli-alg"));
         assert_eq!(v.as_deref(), Some("0.1.0"));
     }
@@ -850,7 +874,10 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
             vec!["eq.kxp".to_string(), "logic.kxp".to_string()],
         );
         let toml = m.to_toml();
-        assert!(toml.contains("[slices]\nlogic = [\"eq.kxp\", \"logic.kxp\"]"), "{toml}");
+        assert!(
+            toml.contains("[slices]\nlogic = [\"eq.kxp\", \"logic.kxp\"]"),
+            "{toml}"
+        );
         let parsed = DependencyManifest::parse(&toml).unwrap();
         assert_eq!(parsed.slices, m.slices);
     }

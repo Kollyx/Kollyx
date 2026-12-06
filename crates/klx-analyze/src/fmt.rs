@@ -116,8 +116,11 @@ pub fn format_standalone_file(
                 "E0800",
                 path.to_string_lossy(),
                 Span::NONE,
-                format!("unsupported file extension `.{}` for `kollyx fmt` (expected `.klx`, `.tex`, or `.bib`)", ext),
-            ))
+                format!(
+                    "unsupported file extension `.{}` for `kollyx fmt` (expected `.klx`, `.tex`, or `.bib`)",
+                    ext
+                ),
+            ));
         }
     };
     let mut visited = BTreeSet::new();
@@ -357,10 +360,7 @@ fn format_sources_block_entries(raw_lines: &[&str], entry_indent: usize) -> Stri
     enum SrcItem {
         Blank,
         Comment(String),
-        Entry {
-            key: String,
-            rhs_lines: Vec<String>,
-        },
+        Entry { key: String, rhs_lines: Vec<String> },
     }
 
     let mut items = Vec::new();
@@ -527,20 +527,8 @@ fn count_braces_outside_strings(line: &str) -> (usize, usize) {
 // ============================================================================
 
 const ALIGNED_MATH_AND_TABLE_ENVS: &[&str] = &[
-    "align",
-    "align*",
-    "aligned",
-    "tabular",
-    "array",
-    "pmatrix",
-    "bmatrix",
-    "vmatrix",
-    "Vmatrix",
-    "Bmatrix",
-    "cases",
-    "dcases",
-    "rcases",
-    "tikzcd",
+    "align", "align*", "aligned", "tabular", "array", "pmatrix", "bmatrix", "vmatrix", "Vmatrix",
+    "Bmatrix", "cases", "dcases", "rcases", "tikzcd",
 ];
 
 const LIST_ENVS: &[&str] = &["itemize", "enumerate", "description", "choices"];
@@ -689,11 +677,7 @@ fn format_aligned_env_rows(rows: &[&str]) -> String {
 
         let (before_break, has_row_break, trailing_after_break) =
             if let Some(bs_pos) = t.rfind("\\\\") {
-                (
-                    t[..bs_pos].trim(),
-                    true,
-                    t[bs_pos + 2..].trim().to_string(),
-                )
+                (t[..bs_pos].trim(), true, t[bs_pos + 2..].trim().to_string())
             } else {
                 (t, false, String::new())
             };
@@ -863,12 +847,7 @@ pub fn format_bib_source(src: &str) -> String {
             out.push('\n');
         }
         out.push_str(&format!("@{}{{{},\n", entry.entry_type, entry.cite_key));
-        let max_field_len = entry
-            .fields
-            .iter()
-            .map(|(k, _)| k.len())
-            .max()
-            .unwrap_or(6);
+        let max_field_len = entry.fields.iter().map(|(k, _)| k.len()).max().unwrap_or(6);
         for (f_key, f_val) in &entry.fields {
             let key_padded = format!("{:<width$}", f_key, width = max_field_len);
             out.push_str(&format!("  {} = {{{}}},\n", key_padded, f_val));
@@ -913,7 +892,11 @@ mod tests {
         let formatted = format_klx_source(messy);
         let expected = "template t(\n    label: label,\n    refs: list<cite> = []\n) ```tex\n\\label{{{label}}}\n```\n\n@x = t(\n    label: \"thm:a\",\n    body: ```tex\n    A\n    ```,\n);\n";
         assert_eq!(formatted, expected);
-        assert_eq!(format_klx_source(&formatted), formatted, "formatter must be idempotent");
+        assert_eq!(
+            format_klx_source(&formatted),
+            formatted,
+            "formatter must be idempotent"
+        );
     }
 
     #[test]
@@ -978,6 +961,8 @@ g(x, y) &= y^3
         let groth_pos = fmt_bib.find("@book{grothendieck67,").unwrap();
         let scholze_pos = fmt_bib.find("@article{scholze12,").unwrap();
         assert!(groth_pos < scholze_pos);
-        assert!(fmt_bib.contains("  author = {Peter Scholze},\n  title  = {Perfectoid Spaces},\n  year   = {2012},"));
+        assert!(fmt_bib.contains(
+            "  author = {Peter Scholze},\n  title  = {Perfectoid Spaces},\n  year   = {2012},"
+        ));
     }
 }

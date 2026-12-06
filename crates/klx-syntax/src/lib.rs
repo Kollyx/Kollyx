@@ -6,10 +6,10 @@ pub mod parser;
 pub mod units;
 
 pub use ast::*;
-pub use diag::{edit_distance, locate_line, suggest_closest, Diagnostic, Severity, Span};
-pub use doc::{extract_doc_comments, DocComment};
+pub use diag::{Diagnostic, Severity, Span, edit_distance, locate_line, suggest_closest};
+pub use doc::{DocComment, extract_doc_comments};
 pub use lexer::{Lexer, StrPart, Token, TokenKind};
-pub use parser::{parse_str, Parser};
+pub use parser::{Parser, parse_str};
 
 /// Resolves `rel_path` strictly inside `base_dir` for reading an existing file,
 /// rejecting absolute paths, `..` traversal, and symlinks escaping `base_dir`.
@@ -35,8 +35,12 @@ pub fn resolve_contained_path(
             base_dir.display()
         ));
     }
-    let canon_base = std::fs::canonicalize(base_dir)
-        .map_err(|e| format!("cannot resolve base directory `{}`: {e}", base_dir.display()))?;
+    let canon_base = std::fs::canonicalize(base_dir).map_err(|e| {
+        format!(
+            "cannot resolve base directory `{}`: {e}",
+            base_dir.display()
+        )
+    })?;
     let canon_full = std::fs::canonicalize(canon_base.join(rel))
         .map_err(|e| format!("cannot resolve `{rel_path}`: {e}"))?;
     if !canon_full.starts_with(&canon_base) {
@@ -81,8 +85,12 @@ pub fn resolve_contained_write_path(
     if clean_rel.as_os_str().is_empty() {
         return Err(format!("empty relative path `{rel_path}`"));
     }
-    let canon_base = std::fs::canonicalize(base_dir)
-        .map_err(|e| format!("cannot resolve target directory `{}`: {e}", base_dir.display()))?;
+    let canon_base = std::fs::canonicalize(base_dir).map_err(|e| {
+        format!(
+            "cannot resolve target directory `{}`: {e}",
+            base_dir.display()
+        )
+    })?;
     let candidate = canon_base.join(&clean_rel);
     let mut existing = candidate.as_path();
     let mut tail = Vec::new();
@@ -168,11 +176,19 @@ mod tests {
     }
 
     fn kinds(src: &str) -> Vec<TokenKind> {
-        Lexer::new(src, "q.klx").tokenize().unwrap().into_iter().map(|t| t.kind).collect()
+        Lexer::new(src, "q.klx")
+            .tokenize()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.kind)
+            .collect()
     }
 
     fn qty(number: &str, unit: &str) -> TokenKind {
-        TokenKind::Quantity { number: number.into(), unit: unit.into() }
+        TokenKind::Quantity {
+            number: number.into(),
+            unit: unit.into(),
+        }
     }
 
     #[test]
@@ -191,10 +207,20 @@ mod tests {
             [qty("10", "km"), TokenKind::Slash, qty("2", "h")]
         );
         // Dangling operators and unbalanced parens are not part of the unit.
-        assert_eq!(kinds("2 m*3")[..3], [qty("2", "m"), TokenKind::Star, TokenKind::IntLit(3)]);
+        assert_eq!(
+            kinds("2 m*3")[..3],
+            [qty("2", "m"), TokenKind::Star, TokenKind::IntLit(3)]
+        );
         assert_eq!(kinds("f(5 m)")[2..4], [qty("5", "m"), TokenKind::RParen]);
         // Ranges keep working.
-        assert_eq!(kinds("1..=4")[..3], [TokenKind::IntLit(1), TokenKind::DotDotEq, TokenKind::IntLit(4)]);
+        assert_eq!(
+            kinds("1..=4")[..3],
+            [
+                TokenKind::IntLit(1),
+                TokenKind::DotDotEq,
+                TokenKind::IntLit(4)
+            ]
+        );
         assert!(parse_str("let v = 5 m/s;\nlet x = -2^2 * (1 + 2);", "q.klx").is_ok());
     }
 }

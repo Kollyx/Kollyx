@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
 use crate::macro_expand::read_braced;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub struct AcronymDef {
@@ -88,7 +88,9 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
         if let Some(rest) = uncommented.strip_prefix("\\klxformalcoverage") {
             if let Some((pct_s, r1)) = read_braced(rest.trim_start()) {
                 if let Some((summary, r2)) = read_braced(r1.trim_start()) {
-                    let provers = read_braced(r2.trim_start()).map(|(p, _)| p).unwrap_or_default();
+                    let provers = read_braced(r2.trim_start())
+                        .map(|(p, _)| p)
+                        .unwrap_or_default();
                     let pct = pct_s.trim().parse::<usize>().unwrap_or(100);
                     ctx.formal_coverage = Some(FormalCoverageSpec {
                         pct,
@@ -532,7 +534,11 @@ fn expand_acronyms_and_bundled_commands(text: &str, ctx: &mut PackageContext) ->
 
             if rest.starts_with("\\acresetall") || rest.starts_with("\\glsresetall") {
                 ctx.used_acronyms.clear();
-                pos += if rest.starts_with("\\acresetall") { 11 } else { 12 };
+                pos += if rest.starts_with("\\acresetall") {
+                    11
+                } else {
+                    12
+                };
                 continue;
             }
 
@@ -542,7 +548,11 @@ fn expand_acronyms_and_bundled_commands(text: &str, ctx: &mut PackageContext) ->
                     out.push_str(&format!("\\item[{}] {}\n", def.short, def.long));
                 }
                 out.push_str("\\end{description}\n");
-                pos += if rest.starts_with("\\printacronyms") { 14 } else { 14 };
+                pos += if rest.starts_with("\\printacronyms") {
+                    14
+                } else {
+                    14
+                };
                 continue;
             }
 
@@ -647,7 +657,10 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
             if let Some((arg2, after2)) = read_braced(after1.trim_start()) {
                 let consumed = rest.len() - after2.len();
                 let exp = match order {
-                    Some(n) => format!("\\frac{{{}^{{{}}} {}}}{{{} {}^{{{}}}}}", sym, n, arg1, sym, arg2, n),
+                    Some(n) => format!(
+                        "\\frac{{{}^{{{}}} {}}}{{{} {}^{{{}}}}}",
+                        sym, n, arg1, sym, arg2, n
+                    ),
                     None => format!("\\frac{{{} {}}}{{{} {}}}", sym, arg1, sym, arg2),
                 };
                 return Some((exp, consumed));
@@ -692,7 +705,10 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
                     rest.len() - after2.len(),
                 ));
             }
-            return Some((format!("\\langle {} \\rangle", a), rest.len() - after1.len()));
+            return Some((
+                format!("\\langle {} \\rangle", a),
+                rest.len() - after1.len(),
+            ));
         }
         "mel" => {
             let (n, a1) = read_braced(cursor.trim_start())?;
@@ -706,24 +722,37 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
         "comm" => {
             let (a, a1) = read_braced(cursor.trim_start())?;
             let (b, a2) = read_braced(a1.trim_start())?;
-            return Some((format!("\\left[ {}, {} \\right]", a, b), rest.len() - a2.len()));
+            return Some((
+                format!("\\left[ {}, {} \\right]", a, b),
+                rest.len() - a2.len(),
+            ));
         }
         "acomm" | "pb" => {
             let (a, a1) = read_braced(cursor.trim_start())?;
             let (b, a2) = read_braced(a1.trim_start())?;
-            return Some((format!("\\left\\{{ {}, {} \\right\\}}", a, b), rest.len() - a2.len()));
+            return Some((
+                format!("\\left\\{{ {}, {} \\right\\}}", a, b),
+                rest.len() - a2.len(),
+            ));
         }
 
         // --- siunitx package ---
         "SI" | "qty" => {
             let (val, a1) = read_braced(cursor.trim_start())?;
             let (unit, a2) = read_braced(a1.trim_start())?;
-            let formatted = format!("{}~\\mathrm{{{}}}", format_si_number(&val), format_si_unit(&unit));
+            let formatted = format!(
+                "{}~\\mathrm{{{}}}",
+                format_si_number(&val),
+                format_si_unit(&unit)
+            );
             return Some((formatted, rest.len() - a2.len()));
         }
         "si" | "unit" => {
             let (unit, a1) = read_braced(cursor.trim_start())?;
-            return Some((format!("\\mathrm{{{}}}", format_si_unit(&unit)), rest.len() - a1.len()));
+            return Some((
+                format!("\\mathrm{{{}}}", format_si_unit(&unit)),
+                rest.len() - a1.len(),
+            ));
         }
         "num" => {
             let (val, a1) = read_braced(cursor.trim_start())?;
@@ -783,7 +812,10 @@ fn format_mhchem(ce: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         let ch = chars[i];
-        if ch.is_ascii_digit() && i > 0 && (chars[i - 1].is_ascii_alphabetic() || chars[i - 1] == ')') {
+        if ch.is_ascii_digit()
+            && i > 0
+            && (chars[i - 1].is_ascii_alphabetic() || chars[i - 1] == ')')
+        {
             out.push_str(&format!("_{{{}}}", ch));
         } else if ch == '^' {
             out.push('^');

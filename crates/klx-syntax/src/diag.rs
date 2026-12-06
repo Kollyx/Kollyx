@@ -10,7 +10,10 @@ pub struct Span {
 }
 
 impl Span {
-    pub const NONE: Self = Self { start: usize::MAX, end: usize::MAX };
+    pub const NONE: Self = Self {
+        start: usize::MAX,
+        end: usize::MAX,
+    };
 
     pub const fn new(start: usize, end: usize) -> Self {
         Self { start, end }
@@ -31,8 +34,16 @@ impl Span {
         if other.is_none() {
             return self;
         }
-        let start = if self.start < other.start { self.start } else { other.start };
-        let end = if self.end > other.end { self.end } else { other.end };
+        let start = if self.start < other.start {
+            self.start
+        } else {
+            other.start
+        };
+        let end = if self.end > other.end {
+            self.end
+        } else {
+            other.end
+        };
         Self { start, end }
     }
 }
@@ -116,11 +127,7 @@ impl Diagnostic {
         }
     }
 
-    pub fn file_error(
-        code: &'static str,
-        path: &Path,
-        err: &io::Error,
-    ) -> Self {
+    pub fn file_error(code: &'static str, path: &Path, err: &io::Error) -> Self {
         let file_display = path.display().to_string();
         let friendly_reason = match err.kind() {
             io::ErrorKind::NotFound => "file does not exist on disk".to_string(),
@@ -191,10 +198,7 @@ impl Diagnostic {
             Severity::Note => (p.cyan, "note"),
         };
 
-        let active_source = self
-            .source_override
-            .as_deref()
-            .unwrap_or(fallback_source);
+        let active_source = self.source_override.as_deref().unwrap_or(fallback_source);
 
         let mut out = format!(
             "{}{}[{}]{}: {}{}{}{}",
@@ -253,10 +257,7 @@ impl Diagnostic {
             let caret_len = raw_len.min(max_rem);
             let pad = " ".repeat(col_idx);
             let carets = "^".repeat(caret_len);
-            let inline_label = self
-                .label
-                .as_deref()
-                .unwrap_or(&self.message);
+            let inline_label = self.label.as_deref().unwrap_or(&self.message);
 
             out.push_str(&format!(
                 "\n{} {} │{} {}{}{}{} {}{}{}",
@@ -308,7 +309,10 @@ impl Diagnostic {
         } else {
             // Spanless / File / Project diagnostic (no fake `:1:1` empty snippet)
             if !self.file.is_empty() {
-                out.push_str(&format!("\n  {}╭─▸{} target: `{}`", p.blue, p.reset, self.file));
+                out.push_str(&format!(
+                    "\n  {}╭─▸{} target: `{}`",
+                    p.blue, p.reset, self.file
+                ));
             }
             for note in &self.notes {
                 out.push_str(&format!(
@@ -367,16 +371,17 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in b_chars.iter().enumerate() {
             let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         prev.copy_from_slice(&curr);
     }
     prev[b_chars.len()]
 }
 
-pub fn suggest_closest<'a>(query: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+pub fn suggest_closest<'a>(
+    query: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
     let mut best: Option<(&'a str, usize)> = None;
     for cand in candidates {
         let dist = edit_distance(query, cand);

@@ -41,18 +41,45 @@ pub struct BundleReport {
 }
 
 const ARXIV_FORBIDDEN_PACKAGES: &[(&str, &str)] = &[
-    ("minted", "requires `-shell-escape` (`pygmentize`), which is disabled on ArXiv AutoTeX; use `listings` instead"),
-    ("pythontex", "requires arbitrary Python execution (`-shell-escape`), which is blocked by ArXiv"),
-    ("svg", "requires Inkscape `-shell-escape` invocation on ArXiv; pre-convert SVGs to PDF or TikZ"),
-    ("pst-pdf", "requires PostScript `dvips`/`ps2pdf` shell pipeline incompatible with `\\pdfoutput=1`"),
-    ("auto-pst-pdf", "requires `-shell-escape` external conversion disabled on ArXiv"),
+    (
+        "minted",
+        "requires `-shell-escape` (`pygmentize`), which is disabled on ArXiv AutoTeX; use `listings` instead",
+    ),
+    (
+        "pythontex",
+        "requires arbitrary Python execution (`-shell-escape`), which is blocked by ArXiv",
+    ),
+    (
+        "svg",
+        "requires Inkscape `-shell-escape` invocation on ArXiv; pre-convert SVGs to PDF or TikZ",
+    ),
+    (
+        "pst-pdf",
+        "requires PostScript `dvips`/`ps2pdf` shell pipeline incompatible with `\\pdfoutput=1`",
+    ),
+    (
+        "auto-pst-pdf",
+        "requires `-shell-escape` external conversion disabled on ArXiv",
+    ),
 ];
 
 const ARXIV_FORBIDDEN_COMMANDS: &[(&str, &str)] = &[
-    ("\\write18", "arbitrary shell execution (`\\write18`) is strictly prohibited by ArXiv security policy"),
-    ("\\immediate\\write18", "arbitrary shell execution (`\\immediate\\write18`) is prohibited by ArXiv"),
-    ("\\ShellEscape", "shell escape invocation is prohibited on ArXiv AutoTeX"),
-    ("\\input{|", "pipe input (`\\input{|...}`) requires shell escape and is blocked by ArXiv"),
+    (
+        "\\write18",
+        "arbitrary shell execution (`\\write18`) is strictly prohibited by ArXiv security policy",
+    ),
+    (
+        "\\immediate\\write18",
+        "arbitrary shell execution (`\\immediate\\write18`) is prohibited by ArXiv",
+    ),
+    (
+        "\\ShellEscape",
+        "shell escape invocation is prohibited on ArXiv AutoTeX",
+    ),
+    (
+        "\\input{|",
+        "pipe input (`\\input{|...}`) requires shell escape and is blocked by ArXiv",
+    ),
 ];
 
 pub fn bundle_project(
@@ -128,7 +155,8 @@ fn bundle_single_paper(
 
     // 4. Enforce double-blind `--anonymize` mode if active
     if effective_anonymize {
-        clean_body = enforce_anonymization(&clean_body, &paper.authors, &paper.name, &mut diagnostics);
+        clean_body =
+            enforce_anonymization(&clean_body, &paper.authors, &paper.name, &mut diagnostics);
     }
 
     // 5. Synthesize static `.bbl` bibliography from resolved sources / lockfile
@@ -171,28 +199,39 @@ fn bundle_single_paper(
 
     // (a) `ms.tex` — Primary self-contained LaTeX manuscript
     let ms_tex_bytes = flattened_tex.into_bytes();
-    fs::write(staging_dir.join("ms.tex"), &ms_tex_bytes).map_err(|e| {
-        Diagnostic::file_error("E0705", &staging_dir.join("ms.tex"), &e)
-    })?;
-    archive_entries.push(("ms.tex".to_string(), ms_tex_bytes, "flattened manuscript + inlined .bbl"));
+    fs::write(staging_dir.join("ms.tex"), &ms_tex_bytes)
+        .map_err(|e| Diagnostic::file_error("E0705", &staging_dir.join("ms.tex"), &e))?;
+    archive_entries.push((
+        "ms.tex".to_string(),
+        ms_tex_bytes,
+        "flattened manuscript + inlined .bbl",
+    ));
 
     // (b) `ms.bbl` — Standalone static BibTeX `.bbl` for ArXiv AutoTeX compatibility
     let ms_bbl_bytes = static_bbl.into_bytes();
-    fs::write(staging_dir.join("ms.bbl"), &ms_bbl_bytes).map_err(|e| {
-        Diagnostic::file_error("E0705", &staging_dir.join("ms.bbl"), &e)
-    })?;
-    archive_entries.push(("ms.bbl".to_string(), ms_bbl_bytes, "static pre-compiled bibliography"));
+    fs::write(staging_dir.join("ms.bbl"), &ms_bbl_bytes)
+        .map_err(|e| Diagnostic::file_error("E0705", &staging_dir.join("ms.bbl"), &e))?;
+    archive_entries.push((
+        "ms.bbl".to_string(),
+        ms_bbl_bytes,
+        "static pre-compiled bibliography",
+    ));
 
     // (c) `00README.XXX` — Official ArXiv AutoTeX submission configuration manifest
     let readme_xxx = build_arxiv_00readme(&paper.title, effective_anonymize);
     let readme_bytes = readme_xxx.into_bytes();
-    fs::write(staging_dir.join("00README.XXX"), &readme_bytes).map_err(|e| {
-        Diagnostic::file_error("E0705", &staging_dir.join("00README.XXX"), &e)
-    })?;
-    archive_entries.push(("00README.XXX".to_string(), readme_bytes, "ArXiv AutoTeX top-level manifest"));
+    fs::write(staging_dir.join("00README.XXX"), &readme_bytes)
+        .map_err(|e| Diagnostic::file_error("E0705", &staging_dir.join("00README.XXX"), &e))?;
+    archive_entries.push((
+        "00README.XXX".to_string(),
+        readme_bytes,
+        "ArXiv AutoTeX top-level manifest",
+    ));
 
     // (d) `anc/formal_verification.json` — ArXiv Ancillary File with multi-prover formalization & CAS certificate (when not anonymized)
-    if !effective_anonymize && (index.formal_coverage.formalized_items > 0 || index.cas_report.total_checks() > 0) {
+    if !effective_anonymize
+        && (index.formal_coverage.formalized_items > 0 || index.cas_report.total_checks() > 0)
+    {
         let anc_dir = staging_dir.join("anc");
         let _ = fs::create_dir_all(&anc_dir);
         let cert_json = build_ancillary_verification_json(index);
@@ -216,9 +255,8 @@ fn bundle_single_paper(
     let targz_bytes = compress_gzip(&tar_bytes);
     let archive_size_bytes = targz_bytes.len();
 
-    fs::write(&archive_path, &targz_bytes).map_err(|e| {
-        Diagnostic::file_error("E0705", &archive_path, &e)
-    })?;
+    fs::write(&archive_path, &targz_bytes)
+        .map_err(|e| Diagnostic::file_error("E0705", &archive_path, &e))?;
 
     let files = archive_entries
         .into_iter()
@@ -257,7 +295,10 @@ fn load_and_flatten_input(
             "E0706",
             rel_path,
             Span::NONE,
-            format!("recursive `\\input` cycle detected while flattening `{}`", rel_path),
+            format!(
+                "recursive `\\input` cycle detected while flattening `{}`",
+                rel_path
+            ),
         ));
     }
 
@@ -276,8 +317,10 @@ fn load_and_flatten_input(
     }
 
     let raw = fs::read_to_string(&candidate).map_err(|e| {
-        Diagnostic::file_error("E0705", &candidate, &e)
-            .with_hint(format!("ensure `{}` exists before running `kollyx bundle --arxiv`", rel_path))
+        Diagnostic::file_error("E0705", &candidate, &e).with_hint(format!(
+            "ensure `{}` exists before running `kollyx bundle --arxiv`",
+            rel_path
+        ))
     })?;
 
     let normalized = if rel_path.ends_with(".md") {
@@ -294,7 +337,8 @@ fn load_and_flatten_input(
         if !trimmed.starts_with('%') {
             if let Some(sub_path) = extract_input_or_include_target(trimmed) {
                 // Check for forbidden absolute paths in \input / \include
-                if sub_path.starts_with('/') || sub_path.contains(':') || sub_path.starts_with('\\') {
+                if sub_path.starts_with('/') || sub_path.contains(':') || sub_path.starts_with('\\')
+                {
                     diagnostics.push(
                         Diagnostic::error(
                             "E0703",
@@ -626,7 +670,9 @@ fn enforce_anonymization(
             }
             continue;
         }
-        if skipping_ack && (trimmed.starts_with("\\section") || trimmed.contains("\\end{acknowledgments}")) {
+        if skipping_ack
+            && (trimmed.starts_with("\\section") || trimmed.contains("\\end{acknowledgments}"))
+        {
             skipping_ack = false;
             if trimmed.contains("\\end{acknowledgments}") {
                 continue;

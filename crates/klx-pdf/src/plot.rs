@@ -73,7 +73,11 @@ const PALETTE: &[(f64, f64, f64)] = &[
 
 impl PlotSpec {
     /// Parses numeric `(x, y)` pairs from CSV text (skipping a non-numeric header row).
-    pub fn points_from_csv(csv_text: &str, x_col: usize, y_col: usize) -> Result<Vec<(f64, f64)>, String> {
+    pub fn points_from_csv(
+        csv_text: &str,
+        x_col: usize,
+        y_col: usize,
+    ) -> Result<Vec<(f64, f64)>, String> {
         let mut points = Vec::new();
         for (line_idx, raw_line) in csv_text.lines().enumerate() {
             let line = raw_line.trim();
@@ -82,10 +86,18 @@ impl PlotSpec {
             }
             let cols: Vec<&str> = line.split(',').map(str::trim).collect();
             let Some(xs) = cols.get(x_col) else {
-                return Err(format!("CSV line {} missing x column {}", line_idx + 1, x_col));
+                return Err(format!(
+                    "CSV line {} missing x column {}",
+                    line_idx + 1,
+                    x_col
+                ));
             };
             let Some(ys) = cols.get(y_col) else {
-                return Err(format!("CSV line {} missing y column {}", line_idx + 1, y_col));
+                return Err(format!(
+                    "CSV line {} missing y column {}",
+                    line_idx + 1,
+                    y_col
+                ));
             };
             match (xs.parse::<f64>(), ys.parse::<f64>()) {
                 (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => points.push((x, y)),
@@ -331,8 +343,16 @@ pub fn render_plot_to_canvas(
     let map_y = |vy: f64| py0 + ((vy - ymin) / (ymax - ymin)) * plot_h;
 
     let dark = canvas.dark_mode || spec.dark_mode;
-    let (fg_r, fg_g, fg_b) = if dark { (0.90, 0.93, 0.95) } else { (0.12, 0.16, 0.23) };
-    let (grid_r, grid_g, grid_b) = if dark { (0.20, 0.25, 0.34) } else { (0.86, 0.89, 0.93) };
+    let (fg_r, fg_g, fg_b) = if dark {
+        (0.90, 0.93, 0.95)
+    } else {
+        (0.12, 0.16, 0.23)
+    };
+    let (grid_r, grid_g, grid_b) = if dark {
+        (0.20, 0.25, 0.34)
+    } else {
+        (0.86, 0.89, 0.93)
+    };
 
     if !spec.title.is_empty() {
         canvas.set_fill_rgb(fg_r, fg_g, fg_b);
@@ -359,9 +379,21 @@ pub fn render_plot_to_canvas(
         }
         canvas.set_fill_rgb(fg_r, fg_g, fg_b);
         let xt = format_tick(xv);
-        canvas.draw_text(gx - (xt.len() as f64 * 2.0), py0 - 11.0, FontId::Roman, 7.5, &xt);
+        canvas.draw_text(
+            gx - (xt.len() as f64 * 2.0),
+            py0 - 11.0,
+            FontId::Roman,
+            7.5,
+            &xt,
+        );
         let yt = format_tick(yv);
-        canvas.draw_text(px0 - 6.0 - (yt.len() as f64 * 4.0), gy - 2.5, FontId::Roman, 7.5, &yt);
+        canvas.draw_text(
+            px0 - 6.0 - (yt.len() as f64 * 4.0),
+            gy - 2.5,
+            FontId::Roman,
+            7.5,
+            &yt,
+        );
     }
 
     canvas.set_stroke_rgb(fg_r, fg_g, fg_b);
@@ -384,7 +416,11 @@ pub fn render_plot_to_canvas(
         canvas.set_fill_rgb(r, g, b);
         match spec.kind {
             PlotKind::Line => {
-                let pts: Vec<(f64, f64)> = s.points.iter().map(|&(vx, vy)| (map_x(vx), map_y(vy))).collect();
+                let pts: Vec<(f64, f64)> = s
+                    .points
+                    .iter()
+                    .map(|&(vx, vy)| (map_x(vx), map_y(vy)))
+                    .collect();
                 canvas.draw_polyline(&pts, 1.4);
             }
             PlotKind::Scatter => {

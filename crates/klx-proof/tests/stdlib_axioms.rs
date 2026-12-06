@@ -1,8 +1,8 @@
 #![cfg(feature = "std")]
 
+use klx_proof::check_file;
 use std::fs;
 use std::path::PathBuf;
-use klx_proof::check_file;
 
 fn assert_axioms(src: &str, name: &str, expected: &[&str]) {
     let dir = std::env::temp_dir().join(format!("klx-proof-axioms-{}", std::process::id()));
@@ -161,10 +161,22 @@ fn trusted_stdlib_tour_example_checks_and_tracks_axioms() {
         "ex_const_converges",
         "ex_real_equiv_refl",
     ] {
-        let decl = checked.declarations.iter().find(|d| d.name == name).unwrap();
-        assert!(decl.axioms.is_empty(), "`{name}` leaked axioms: {:?}", decl.axioms);
+        let decl = checked
+            .declarations
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap();
+        assert!(
+            decl.axioms.is_empty(),
+            "`{name}` leaked axioms: {:?}",
+            decl.axioms
+        );
     }
-    let cls = checked.declarations.iter().find(|d| d.name == "ex_classical_dne").unwrap();
+    let cls = checked
+        .declarations
+        .iter()
+        .find(|d| d.name == "ex_classical_dne")
+        .unwrap();
     assert_eq!(cls.axioms, vec!["Classical.em".to_string()]);
 }
 
@@ -175,10 +187,8 @@ fn all_stdlib_modules_check_in_kernel() {
         .iter()
         .map(|(name, _)| format!("import \"std:{name}\";\n"))
         .collect::<String>();
-    let path = std::env::temp_dir().join(format!(
-        "klx-proof-all-stdlib-{}.kxp",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("klx-proof-all-stdlib-{}.kxp", std::process::id()));
     fs::write(&path, imports).expect("write stdlib import list");
     let checked = check_file(&path)
         .unwrap_or_else(|error| panic!("failed to check embedded standard library: {error}"));

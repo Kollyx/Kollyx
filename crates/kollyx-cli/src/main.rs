@@ -9,31 +9,32 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use klx_analyze::{
-    analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule,
+    LINT_RULES, analyze_plan, apply_lint_fixes, check_latex_syntax, explain_lint_rule,
     filter_allowed_diagnostics, format_standalone_file, run_linter, run_project_formatter,
-    LINT_RULES,
 };
 use klx_backend::{
-    build_registry_chain, build_reproducibility_capsule, bundle_project, compile_all_targets,
-    default_local_registry, default_pqc_key_dir, default_trust_store_path,
-    generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair,
-    install_packages_with_options, load_ml_kem_public_key, load_ml_kem_secret_key,
-    load_pqc_secret_key, load_trust_store, parse_journal_checked, parse_template_checked,
-    pin_trusted_key, publish_project, remove_trusted_key, render_project_docs_markdown,
-    run_doctests, generate_package_docs_markdown, add_dependency_to_manifest,
-    install_external_package, install_git_package, install_manifest_dependencies,
-    DependencyManifest, DependencySource, DoctestOutcome, MANIFEST_FILE,
-    run_watch_loop, scaffold_project, search_registry_with_mirrors, serve_kpm_registry,
-    sync_registry, yank_package, BundleOptions, CapsuleOptions, InitOptions, InstallOptions,
-    KpmRegistry, PublishOptions, WatchConfig, YankOptions,
+    BundleOptions, CapsuleOptions, DependencyManifest, DependencySource, DoctestOutcome,
+    InitOptions, InstallOptions, KpmRegistry, MANIFEST_FILE, PublishOptions, WatchConfig,
+    YankOptions, add_dependency_to_manifest, build_registry_chain, build_reproducibility_capsule,
+    bundle_project, check_outdated_packages, compile_all_targets, default_local_registry,
+    default_pqc_key_dir, default_trust_store_path, generate_and_save_ml_kem_keypair,
+    generate_and_save_pqc_keypair, generate_package_docs_markdown, install_external_package,
+    install_git_package, install_manifest_dependencies, install_packages_with_options,
+    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store,
+    parse_journal_checked, parse_template_checked, pin_trusted_key, publish_project,
+    remove_trusted_key, render_project_docs_markdown, run_doctests, run_watch_loop,
+    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
+    update_packages, yank_package,
 };
-use klx_eval::{ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile};
-use klx_pdf::{render_latex_to_pdf, LayoutPreset, TypesetConfig};
+use klx_eval::{
+    ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile,
+};
+use klx_pdf::{LayoutPreset, TypesetConfig, render_latex_to_pdf};
 use klx_resolve::{
-    check_urls_online, collect_plan_urls, describe_lockfile_drift, fetch_citation_metadata,
-    insert_source_into_klx, resolve_plan, verify_formal_provers, HashAlgorithm, ProverRunStatus,
+    HashAlgorithm, ProverRunStatus, check_urls_online, collect_plan_urls, describe_lockfile_drift,
+    fetch_citation_metadata, insert_source_into_klx, resolve_plan, verify_formal_provers,
 };
-use klx_syntax::{parse_str, suggest_closest, Diagnostic, Severity, Span};
+use klx_syntax::{Diagnostic, Severity, Span, parse_str, suggest_closest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -44,6 +45,8 @@ enum Command {
     Capsule,
     Publish,
     Install,
+    Outdated,
+    Update,
     Search,
     Yank,
     Registry,
@@ -93,6 +96,7 @@ struct CliArgs {
     mirrors: Vec<String>,
     sync_from: Option<String>,
     pkg_spec: Option<String>,
+    update_targets: Vec<String>,
     git: Option<String>,
     rev: Option<String>,
     external: Option<String>,
@@ -178,6 +182,7 @@ impl Default for CliArgs {
             mirrors: Vec::new(),
             sync_from: None,
             pkg_spec: None,
+            update_targets: Vec::new(),
             git: None,
             rev: None,
             external: None,
@@ -269,6 +274,14 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             }
             "install" | "add" => {
                 cfg.command = Command::Install;
+                cfg.online = false;
+            }
+            "outdated" => {
+                cfg.command = Command::Outdated;
+                cfg.online = false;
+            }
+            "update" => {
+                cfg.command = Command::Update;
                 cfg.online = false;
             }
             "search" => {
@@ -366,22 +379,20 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             }
             "graph" => cfg.command = Command::Graph,
             "lock" => cfg.command = Command::Lock,
-            "data" => {
-                match args.next().as_deref() {
-                    Some("lock") => cfg.command = Command::DataLock,
-                    other => {
-                        return Err(Diagnostic::error(
-                            "E0010",
-                            "cli",
-                            Span::NONE,
-                            format!(
-                                "unknown `data` subcommand `{}` (expected `kollyx data lock`)",
-                                other.unwrap_or("")
-                            ),
-                        ));
-                    }
+            "data" => match args.next().as_deref() {
+                Some("lock") => cfg.command = Command::DataLock,
+                other => {
+                    return Err(Diagnostic::error(
+                        "E0010",
+                        "cli",
+                        Span::NONE,
+                        format!(
+                            "unknown `data` subcommand `{}` (expected `kollyx data lock`)",
+                            other.unwrap_or("")
+                        ),
+                    ));
                 }
-            }
+            },
             "doctor" => {
                 cfg.command = Command::Doctor;
                 cfg.online = false;
@@ -425,7 +436,12 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.explicit_file = true;
             }
             unknown_cmd => {
-                let cmds = ["build", "init", "doc", "bundle", "capsule", "publish", "install", "search", "yank", "registry", "keygen", "trust", "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove", "login", "logout", "help"];
+                let cmds = [
+                    "build", "init", "doc", "bundle", "capsule", "publish", "install", "outdated",
+                    "update", "search", "yank", "registry", "keygen", "trust", "cite", "watch",
+                    "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove",
+                    "login", "logout", "help",
+                ];
                 let mut diag = Diagnostic::error(
                     "E0010",
                     "cli",
@@ -435,7 +451,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
                 }
                 return Err(diag);
             }
@@ -459,31 +475,56 @@ fn apply_flag(
         "--dry-run" => cfg.dry_run = true,
         "--registry" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0025", "cli", Span::NONE, "missing path or URL after `--registry`")
+                Diagnostic::error(
+                    "E0025",
+                    "cli",
+                    Span::NONE,
+                    "missing path or URL after `--registry`",
+                )
             })?;
             cfg.registry = Some(val);
         }
         "--mirror" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0028", "cli", Span::NONE, "missing URL or path after `--mirror`")
+                Diagnostic::error(
+                    "E0028",
+                    "cli",
+                    Span::NONE,
+                    "missing URL or path after `--mirror`",
+                )
             })?;
             cfg.mirrors.push(val);
         }
         "--git" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0031", "cli", Span::NONE, "missing repository URL after `--git`")
+                Diagnostic::error(
+                    "E0031",
+                    "cli",
+                    Span::NONE,
+                    "missing repository URL after `--git`",
+                )
             })?;
             cfg.git = Some(val);
         }
         "--rev" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0032", "cli", Span::NONE, "missing branch/tag/commit after `--rev`")
+                Diagnostic::error(
+                    "E0032",
+                    "cli",
+                    Span::NONE,
+                    "missing branch/tag/commit after `--rev`",
+                )
             })?;
             cfg.rev = Some(val);
         }
         "--external" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0033", "cli", Span::NONE, "missing archive URL or path after `--external`")
+                Diagnostic::error(
+                    "E0033",
+                    "cli",
+                    Span::NONE,
+                    "missing archive URL or path after `--external`",
+                )
             })?;
             cfg.external = Some(val);
         }
@@ -491,37 +532,67 @@ fn apply_flag(
         "--no-test" => cfg.no_test = true,
         "--from" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0029", "cli", Span::NONE, "missing upstream registry URL/path after `--from`")
+                Diagnostic::error(
+                    "E0029",
+                    "cli",
+                    Span::NONE,
+                    "missing upstream registry URL/path after `--from`",
+                )
             })?;
             cfg.sync_from = Some(val);
         }
         "--kind" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0026", "cli", Span::NONE, "missing `package` or `paper` after `--kind`")
+                Diagnostic::error(
+                    "E0026",
+                    "cli",
+                    Span::NONE,
+                    "missing `package` or `paper` after `--kind`",
+                )
             })?;
             cfg.pkg_kind = Some(val);
         }
         "--token" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0027", "cli", Span::NONE, "missing token string after `--token`")
+                Diagnostic::error(
+                    "E0027",
+                    "cli",
+                    Span::NONE,
+                    "missing token string after `--token`",
+                )
             })?;
             cfg.token = Some(val);
         }
         "--key" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0030", "cli", Span::NONE, "missing SLH-DSA secret key path after `--key`")
+                Diagnostic::error(
+                    "E0030",
+                    "cli",
+                    Span::NONE,
+                    "missing SLH-DSA secret key path after `--key`",
+                )
             })?;
             cfg.signing_key = Some(PathBuf::from(val));
         }
         "--kem-key" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0035", "cli", Span::NONE, "missing ML-KEM secret key path after `--kem-key`")
+                Diagnostic::error(
+                    "E0035",
+                    "cli",
+                    Span::NONE,
+                    "missing ML-KEM secret key path after `--kem-key`",
+                )
             })?;
             cfg.kem_key = Some(PathBuf::from(val));
         }
         "--encrypt-for" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0036", "cli", Span::NONE, "missing ML-KEM public key path after `--encrypt-for`")
+                Diagnostic::error(
+                    "E0036",
+                    "cli",
+                    Span::NONE,
+                    "missing ML-KEM public key path after `--encrypt-for`",
+                )
             })?;
             cfg.encrypt_for.push(PathBuf::from(val));
         }
@@ -569,67 +640,137 @@ fn apply_flag(
         }
         "--compute-allow-env" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0040", "cli", Span::NONE, "missing env var name after `--compute-allow-env`")
+                Diagnostic::error(
+                    "E0040",
+                    "cli",
+                    Span::NONE,
+                    "missing env var name after `--compute-allow-env`",
+                )
             })?;
             cfg.compute_allow_env.push(val);
         }
         "--compute-timeout" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0041", "cli", Span::NONE, "missing milliseconds after `--compute-timeout`")
+                Diagnostic::error(
+                    "E0041",
+                    "cli",
+                    Span::NONE,
+                    "missing milliseconds after `--compute-timeout`",
+                )
             })?;
             let ms = val.parse::<u64>().map_err(|_| {
-                Diagnostic::error("E0041", "cli", Span::NONE, format!("invalid `--compute-timeout` value `{}`", val))
+                Diagnostic::error(
+                    "E0041",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--compute-timeout` value `{}`", val),
+                )
             })?;
             cfg.compute_timeout_ms = Some(ms);
         }
         "--compute-max-output" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0042", "cli", Span::NONE, "missing bytes after `--compute-max-output`")
+                Diagnostic::error(
+                    "E0042",
+                    "cli",
+                    Span::NONE,
+                    "missing bytes after `--compute-max-output`",
+                )
             })?;
             let bytes = val.parse::<usize>().map_err(|_| {
-                Diagnostic::error("E0042", "cli", Span::NONE, format!("invalid `--compute-max-output` value `{}`", val))
+                Diagnostic::error(
+                    "E0042",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--compute-max-output` value `{}`", val),
+                )
             })?;
             cfg.compute_max_output_bytes = Some(bytes);
         }
         "--max-recursion" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0043", "cli", Span::NONE, "missing depth after `--max-recursion`")
+                Diagnostic::error(
+                    "E0043",
+                    "cli",
+                    Span::NONE,
+                    "missing depth after `--max-recursion`",
+                )
             })?;
             let depth = val.parse::<usize>().map_err(|_| {
-                Diagnostic::error("E0043", "cli", Span::NONE, format!("invalid `--max-recursion` value `{}`", val))
+                Diagnostic::error(
+                    "E0043",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--max-recursion` value `{}`", val),
+                )
             })?;
             cfg.max_recursion_depth = Some(depth);
         }
         "--max-range" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0044", "cli", Span::NONE, "missing limit after `--max-range`")
+                Diagnostic::error(
+                    "E0044",
+                    "cli",
+                    Span::NONE,
+                    "missing limit after `--max-range`",
+                )
             })?;
             let limit = val.parse::<i128>().map_err(|_| {
-                Diagnostic::error("E0044", "cli", Span::NONE, format!("invalid `--max-range` value `{}`", val))
+                Diagnostic::error(
+                    "E0044",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--max-range` value `{}`", val),
+                )
             })?;
             cfg.max_range_len = Some(limit);
         }
         "--max-steps" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0045", "cli", Span::NONE, "missing step limit after `--max-steps`")
+                Diagnostic::error(
+                    "E0045",
+                    "cli",
+                    Span::NONE,
+                    "missing step limit after `--max-steps`",
+                )
             })?;
             let steps = val.parse::<usize>().map_err(|_| {
-                Diagnostic::error("E0045", "cli", Span::NONE, format!("invalid `--max-steps` value `{}`", val))
+                Diagnostic::error(
+                    "E0045",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--max-steps` value `{}`", val),
+                )
             })?;
             cfg.max_eval_steps = Some(steps);
         }
         "--eval-timeout" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0049", "cli", Span::NONE, "missing milliseconds after `--eval-timeout`")
+                Diagnostic::error(
+                    "E0049",
+                    "cli",
+                    Span::NONE,
+                    "missing milliseconds after `--eval-timeout`",
+                )
             })?;
             let ms = val.parse::<u64>().map_err(|_| {
-                Diagnostic::error("E0049", "cli", Span::NONE, format!("invalid `--eval-timeout` value `{}`", val))
+                Diagnostic::error(
+                    "E0049",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--eval-timeout` value `{}`", val),
+                )
             })?;
             cfg.eval_timeout_ms = Some(ms);
         }
         "--file-access" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0050", "cli", Span::NONE, "missing policy (`project`, `allowlist`, `disabled`) after `--file-access`")
+                Diagnostic::error(
+                    "E0050",
+                    "cli",
+                    Span::NONE,
+                    "missing policy (`project`, `allowlist`, `disabled`) after `--file-access`",
+                )
             })?;
             cfg.file_access = Some(
                 FileAccessPolicy::parse(&val)
@@ -638,34 +779,64 @@ fn apply_flag(
         }
         "--allow-read" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0051", "cli", Span::NONE, "missing path after `--allow-read`")
+                Diagnostic::error(
+                    "E0051",
+                    "cli",
+                    Span::NONE,
+                    "missing path after `--allow-read`",
+                )
             })?;
             cfg.allowed_read_paths.push(val);
         }
         "--max-file-bytes" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0052", "cli", Span::NONE, "missing bytes after `--max-file-bytes`")
+                Diagnostic::error(
+                    "E0052",
+                    "cli",
+                    Span::NONE,
+                    "missing bytes after `--max-file-bytes`",
+                )
             })?;
             let bytes = val.parse::<usize>().map_err(|_| {
-                Diagnostic::error("E0052", "cli", Span::NONE, format!("invalid `--max-file-bytes` value `{}`", val))
+                Diagnostic::error(
+                    "E0052",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--max-file-bytes` value `{}`", val),
+                )
             })?;
             cfg.max_file_bytes = Some(bytes);
         }
         "--formal-report" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0046", "cli", Span::NONE, "missing output path after `--formal-report`")
+                Diagnostic::error(
+                    "E0046",
+                    "cli",
+                    Span::NONE,
+                    "missing output path after `--formal-report`",
+                )
             })?;
             cfg.formal_report = Some(PathBuf::from(val));
         }
         "--filter" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0047", "cli", Span::NONE, "missing filter pattern after `--filter`")
+                Diagnostic::error(
+                    "E0047",
+                    "cli",
+                    Span::NONE,
+                    "missing filter pattern after `--filter`",
+                )
             })?;
             cfg.unit_filter = Some(val);
         }
         "--trust-store" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0037", "cli", Span::NONE, "missing path after `--trust-store`")
+                Diagnostic::error(
+                    "E0037",
+                    "cli",
+                    Span::NONE,
+                    "missing path after `--trust-store`",
+                )
             })?;
             cfg.trust_store = Some(PathBuf::from(val));
         }
@@ -673,27 +844,46 @@ fn apply_flag(
         "--remove" => cfg.trust_remove = true,
         "--hash" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0031", "cli", Span::NONE, "missing hash algorithm (`blake3` or `sha256`) after `--hash`")
+                Diagnostic::error(
+                    "E0031",
+                    "cli",
+                    Span::NONE,
+                    "missing hash algorithm (`blake3` or `sha256`) after `--hash`",
+                )
             })?;
-            cfg.hash_alg = HashAlgorithm::parse(&val).map_err(|msg| {
-                Diagnostic::error("E0031", "cli", Span::NONE, msg)
-            })?;
+            cfg.hash_alg = HashAlgorithm::parse(&val)
+                .map_err(|msg| Diagnostic::error("E0031", "cli", Span::NONE, msg))?;
         }
         "--as" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0032", "cli", Span::NONE, "missing citation key after `--as`")
+                Diagnostic::error(
+                    "E0032",
+                    "cli",
+                    Span::NONE,
+                    "missing citation key after `--as`",
+                )
             })?;
             cfg.cite_as = Some(val);
         }
         "--bib" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0033", "cli", Span::NONE, "missing `.bib` path after `--bib`")
+                Diagnostic::error(
+                    "E0033",
+                    "cli",
+                    Span::NONE,
+                    "missing `.bib` path after `--bib`",
+                )
             })?;
             cfg.cite_bib = Some(val);
         }
         "--reason" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0034", "cli", Span::NONE, "missing reason string after `--reason`")
+                Diagnostic::error(
+                    "E0034",
+                    "cli",
+                    Span::NONE,
+                    "missing reason string after `--reason`",
+                )
             })?;
             cfg.yank_reason = Some(val);
         }
@@ -708,19 +898,34 @@ fn apply_flag(
         }
         "-d" | "--dir" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0022", "cli", Span::NONE, "missing directory path after `--dir`")
+                Diagnostic::error(
+                    "E0022",
+                    "cli",
+                    Span::NONE,
+                    "missing directory path after `--dir`",
+                )
             })?;
             cfg.init_dir = Some(PathBuf::from(val));
         }
         "--title" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0023", "cli", Span::NONE, "missing title string after `--title`")
+                Diagnostic::error(
+                    "E0023",
+                    "cli",
+                    Span::NONE,
+                    "missing title string after `--title`",
+                )
             })?;
             cfg.title = Some(val);
         }
         "--author" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0024", "cli", Span::NONE, "missing author name after `--author`")
+                Diagnostic::error(
+                    "E0024",
+                    "cli",
+                    Span::NONE,
+                    "missing author name after `--author`",
+                )
             })?;
             cfg.author = Some(val);
         }
@@ -728,11 +933,21 @@ fn apply_flag(
         "--once" => cfg.once = true,
         "-p" | "--port" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0020", "cli", Span::NONE, "missing port number after `--port`")
-                    .with_hint("example: `kollyx watch --serve --port 4000`")
+                Diagnostic::error(
+                    "E0020",
+                    "cli",
+                    Span::NONE,
+                    "missing port number after `--port`",
+                )
+                .with_hint("example: `kollyx watch --serve --port 4000`")
             })?;
             cfg.port = val.parse::<u16>().map_err(|_| {
-                Diagnostic::error("E0020", "cli", Span::NONE, format!("invalid port number `{}`", val))
+                Diagnostic::error(
+                    "E0020",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid port number `{}`", val),
+                )
             })?;
         }
         "--check" => cfg.check_fmt = true,
@@ -754,10 +969,20 @@ fn apply_flag(
         }
         "--epoch" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0048", "cli", Span::NONE, "missing Unix timestamp after `--epoch`")
+                Diagnostic::error(
+                    "E0048",
+                    "cli",
+                    Span::NONE,
+                    "missing Unix timestamp after `--epoch`",
+                )
             })?;
             let ts = val.parse::<i64>().map_err(|_| {
-                Diagnostic::error("E0048", "cli", Span::NONE, format!("invalid `--epoch` timestamp `{}`", val))
+                Diagnostic::error(
+                    "E0048",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid `--epoch` timestamp `{}`", val),
+                )
             })?;
             cfg.build_epoch = Some(ts);
         }
@@ -777,44 +1002,75 @@ fn apply_flag(
         }
         "--explain" => {
             let code = args.next().ok_or_else(|| {
-                Diagnostic::error("E0017", "cli", Span::NONE, "missing lint rule code after `--explain`")
-                    .with_hint("example: `kollyx lint --explain L202` or `kollyx lint --rules`")
+                Diagnostic::error(
+                    "E0017",
+                    "cli",
+                    Span::NONE,
+                    "missing lint rule code after `--explain`",
+                )
+                .with_hint("example: `kollyx lint --explain L202` or `kollyx lint --rules`")
             })?;
             cfg.command = Command::Lint;
             cfg.explain_code = Some(code);
         }
         "-A" | "--allow" => {
             let code = args.next().ok_or_else(|| {
-                Diagnostic::error("E0018", "cli", Span::NONE, "missing lint rule code after `--allow`")
-                    .with_hint("example: `kollyx lint --allow L201`")
+                Diagnostic::error(
+                    "E0018",
+                    "cli",
+                    Span::NONE,
+                    "missing lint rule code after `--allow`",
+                )
+                .with_hint("example: `kollyx lint --allow L201`")
             })?;
             cfg.allowed_lints.insert(code.trim().to_uppercase());
         }
         "-f" | "--file" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0011", "cli", Span::NONE, "missing file path after `--file`")
-                    .with_hint("example: `kollyx build --file ./kollyx.klx`")
+                Diagnostic::error(
+                    "E0011",
+                    "cli",
+                    Span::NONE,
+                    "missing file path after `--file`",
+                )
+                .with_hint("example: `kollyx build --file ./kollyx.klx`")
             })?;
             cfg.file = PathBuf::from(val);
             cfg.explicit_file = true;
         }
         "-o" | "--output" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0016", "cli", Span::NONE, "missing output file path after `--output`")
-                    .with_hint("example: `kollyx pdf src/01_intro.tex -o dist/intro.pdf`")
+                Diagnostic::error(
+                    "E0016",
+                    "cli",
+                    Span::NONE,
+                    "missing output file path after `--output`",
+                )
+                .with_hint("example: `kollyx pdf src/01_intro.tex -o dist/intro.pdf`")
             })?;
             cfg.output = Some(PathBuf::from(val));
         }
         "-D" | "--define" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0025", "cli", Span::NONE, "missing `name=value` after `--define`")
-                    .with_hint("example: `kollyx build -D year=2027 -D edition=\"2nd\"`")
+                Diagnostic::error(
+                    "E0025",
+                    "cli",
+                    Span::NONE,
+                    "missing `name=value` after `--define`",
+                )
+                .with_hint("example: `kollyx build -D year=2027 -D edition=\"2nd\"`")
             })?;
             let (name, value) = val.split_once('=').ok_or_else(|| {
-                Diagnostic::error("E0025", "cli", Span::NONE, format!("invalid define `{}`: expected `name=value`", val))
-                    .with_hint("example: `kollyx build -D year=2027`")
+                Diagnostic::error(
+                    "E0025",
+                    "cli",
+                    Span::NONE,
+                    format!("invalid define `{}`: expected `name=value`", val),
+                )
+                .with_hint("example: `kollyx build -D year=2027`")
             })?;
-            cfg.defines.insert(name.trim().to_string(), value.to_string());
+            cfg.defines
+                .insert(name.trim().to_string(), value.to_string());
         }
         "-t" | "--target" | "--preset" => {
             let val = args.next().ok_or_else(|| {
@@ -825,8 +1081,13 @@ fn apply_flag(
         }
         "--only" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0019", "cli", Span::NONE, "missing module/path after `--only`")
-                    .with_hint("example: `kollyx install stdlib --only logic`")
+                Diagnostic::error(
+                    "E0019",
+                    "cli",
+                    Span::NONE,
+                    "missing module/path after `--only`",
+                )
+                .with_hint("example: `kollyx install stdlib --only logic`")
             })?;
             for part in val.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 cfg.only.push(part.to_string());
@@ -834,19 +1095,22 @@ fn apply_flag(
         }
         "--format" => {
             let val = args.next().ok_or_else(|| {
-                Diagnostic::error("E0013", "cli", Span::NONE, "missing format after `--format`")
-                    .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`")
+                Diagnostic::error(
+                    "E0013",
+                    "cli",
+                    Span::NONE,
+                    "missing format after `--format`",
+                )
+                .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`")
             })?;
             if !matches!(val.as_str(), "mermaid" | "dot" | "json" | "sarif" | "text") {
-                return Err(
-                    Diagnostic::error(
-                        "E0014",
-                        "cli",
-                        Span::NONE,
-                        format!("unsupported format `{}`", val),
-                    )
-                    .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`"),
-                );
+                return Err(Diagnostic::error(
+                    "E0014",
+                    "cli",
+                    Span::NONE,
+                    format!("unsupported format `{}`", val),
+                )
+                .with_hint("supported formats: `text`, `json`, `sarif`, `mermaid`, `dot`"));
             }
             cfg.output_format = val.clone();
             if matches!(val.as_str(), "mermaid" | "dot" | "json") {
@@ -861,7 +1125,12 @@ fn apply_flag(
                 } else if cfg.init_dir.is_none() {
                     cfg.init_dir = Some(PathBuf::from(other));
                 }
-            } else if matches!(cfg.command, Command::Install | Command::Search | Command::Registry) {
+            } else if cfg.command == Command::Update {
+                cfg.update_targets.push(other.to_string());
+            } else if matches!(
+                cfg.command,
+                Command::Install | Command::Search | Command::Registry
+            ) {
                 if other == "serve" {
                     cfg.serve = true;
                 } else if cfg.pkg_spec.is_none() {
@@ -980,6 +1249,8 @@ COMMANDS:\n  \
   login    Save a registry token in the system credential store, so `publish` needs no --token\n  \
   logout   Remove the saved registry token\n  \
   install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
+  outdated List dependencies in `vellyum.toml` with newer versions, SemVer breaking changes, and yank/security status\n  \
+  update   Selectively update `vellyum.lock` within SemVer constraints (`kollyx update [<pkg>...] [--dry-run]`)\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
@@ -1103,6 +1374,8 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Capsule => "capsule",
             Command::Publish => "publish",
             Command::Install => "install",
+            Command::Outdated => "outdated",
+            Command::Update => "update",
             Command::Search => "search",
             Command::Yank => "yank",
             Command::Registry => "registry",
@@ -1130,7 +1403,10 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
         };
         let list_formatted: Vec<String> = nearby_klx.iter().map(|s| format!("`{}`", s)).collect();
         diag = diag
-            .with_note(format!("found `.klx` file(s) in workspace: {}", list_formatted.join(", ")))
+            .with_note(format!(
+                "found `.klx` file(s) in workspace: {}",
+                list_formatted.join(", ")
+            ))
             .with_hint(format!(
                 "pass `--file {}` (e.g. `kollyx {} --file {}`)",
                 suggested, cmd_name, suggested
@@ -1213,9 +1489,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     if args.command == Command::Search {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let chain = build_registry_chain(args.registry.as_deref(), &args.mirrors, &cwd);
-        let (matches, used_reg) =
-            search_registry_with_mirrors(args.pkg_spec.as_deref(), &chain)
-                .map_err(|d| (d, String::new()))?;
+        let (matches, used_reg) = search_registry_with_mirrors(args.pkg_spec.as_deref(), &chain)
+            .map_err(|d| (d, String::new()))?;
         println!(
             "Kollyx Package & Paper Registry (`{}`) — {} result(s):\n",
             used_reg,
@@ -1223,7 +1498,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         );
         for e in &matches {
             let yank_tag = if e.yanked {
-                format!(" [YANKED: {}]", e.yank_reason.as_deref().unwrap_or("retracted"))
+                format!(
+                    " [YANKED: {}]",
+                    e.yank_reason.as_deref().unwrap_or("retracted")
+                )
             } else {
                 String::new()
             };
@@ -1264,7 +1542,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             eval_ctx.compute_isolation = iso;
         }
         if !args.compute_allow_env.is_empty() {
-            eval_ctx.compute_allow_env.extend(args.compute_allow_env.clone());
+            eval_ctx
+                .compute_allow_env
+                .extend(args.compute_allow_env.clone());
         }
         if let Some(ms) = args.compute_timeout_ms {
             eval_ctx.compute_timeout_ms = ms;
@@ -1282,11 +1562,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             eval_ctx.max_eval_steps = steps;
         }
 
-        let report = unit_tests::run_unit_test_suite(
-            &roots,
-            args.unit_filter.as_deref(),
-            &eval_ctx,
-        );
+        let report =
+            unit_tests::run_unit_test_suite(&roots, args.unit_filter.as_deref(), &eval_ctx);
         if args.output_format == "json" {
             print!("{}", report.render_json());
         } else {
@@ -1303,7 +1580,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             }
             println!(
                 "\nunit-test result: {}. {} passed; {} failed; {} total.",
-                if report.failed == 0 && report.total() > 0 { "ok" } else { "FAILED" },
+                if report.failed == 0 && report.total() > 0 {
+                    "ok"
+                } else {
+                    "FAILED"
+                },
                 report.passed,
                 report.failed,
                 report.total()
@@ -1322,7 +1603,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     Span::NONE,
                     "missing `<name>@<version>` after `kollyx yank`",
                 )
-                .with_hint("example: `kollyx yank comm-alg@0.2.0 --reason \"Superseded by 0.3.0\"`"),
+                .with_hint(
+                    "example: `kollyx yank comm-alg@0.2.0 --reason \"Superseded by 0.3.0\"`",
+                ),
                 String::new(),
             ));
         };
@@ -1364,7 +1647,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             rep.name,
             rep.version,
             rep.registry_display,
-            if rep.pqc_signed { " [PQC SLH-DSA signed]" } else { "" }
+            if rep.pqc_signed {
+                " [PQC SLH-DSA signed]"
+            } else {
+                ""
+            }
         );
         if rep.yanked {
             println!("  • Reason: {}", rep.reason);
@@ -1449,8 +1736,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
 
         let klx_path = locate_klx_file(args)?;
-        let (line, inserted) = insert_source_into_klx(&klx_path, &meta, &bib_path)
-            .map_err(|d| (d, String::new()))?;
+        let (line, inserted) =
+            insert_source_into_klx(&klx_path, &meta, &bib_path).map_err(|d| (d, String::new()))?;
         if inserted {
             println!("  • Added to `{}`:\n    {}", klx_path.display(), line);
         } else {
@@ -1473,14 +1760,18 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             generate_and_save_pqc_keypair(&key_dir).map_err(|d| (d, String::new()))?;
         let (kem_kp, kem_pub, kem_sec) =
             generate_and_save_ml_kem_keypair(&key_dir).map_err(|d| (d, String::new()))?;
-        println!("✓ Generated post-quantum keypairs (NIST FIPS 205 SLH-DSA + FIPS 203 ML-KEM-768):");
+        println!(
+            "✓ Generated post-quantum keypairs (NIST FIPS 205 SLH-DSA + FIPS 203 ML-KEM-768):"
+        );
         println!("  • SLH-DSA Key ID:     {}", kp.key_id());
         println!("  • SLH-DSA Public key: {} (32 bytes)", pub_path.display());
         println!("  • SLH-DSA Secret key: {} (64 bytes)", sec_path.display());
         println!("  • ML-KEM Key ID:      {}", kem_kp.key_id());
         println!("  • ML-KEM Public key:  {} (1184 bytes)", kem_pub.display());
         println!("  • ML-KEM Secret key:  {} (2400 bytes)", kem_sec.display());
-        println!("  • Note:               `kollyx publish` signs with SLH-DSA and `--private`/`--encrypt-for` encrypts with ML-KEM-768.");
+        println!(
+            "  • Note:               `kollyx publish` signs with SLH-DSA and `--private`/`--encrypt-for` encrypts with ML-KEM-768."
+        );
         return Ok(false);
     }
 
@@ -1510,7 +1801,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
         let subject = args.pkg_spec.as_deref().unwrap();
         if args.trust_remove {
-            let removed = remove_trusted_key(&store_path, subject).map_err(|d| (d, String::new()))?;
+            let removed =
+                remove_trusted_key(&store_path, subject).map_err(|d| (d, String::new()))?;
             if removed {
                 println!("✓ Removed `{}` from `{}`", subject, store_path.display());
             } else {
@@ -1526,7 +1818,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     Span::NONE,
                     "missing SLH-DSA public key hex or `.pub` path",
                 )
-                .with_hint("usage: `kollyx trust <package> <pubkey.pub|hex>` or `kollyx trust --list`"),
+                .with_hint(
+                    "usage: `kollyx trust <package> <pubkey.pub|hex>` or `kollyx trust --list`",
+                ),
                 String::new(),
             ));
         };
@@ -1538,6 +1832,137 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             entry.subject,
             store_path.display()
         );
+        return Ok(false);
+    }
+
+    if matches!(args.command, Command::Outdated | Command::Update) {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let klx_path = locate_klx_file(args).ok();
+        let project_dir = klx_path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or(cwd);
+        let plan = klx_path.as_deref().and_then(|p| {
+            let src = fs::read_to_string(p).ok()?;
+            let name = p.display().to_string();
+            let prog = parse_str(&src, &name).ok()?;
+            Evaluator::new(EvalContext::default(), &project_dir, &name)
+                .eval_program(&prog)
+                .ok()
+        });
+        let mut all_mirrors = args.mirrors.clone();
+        if let Some(pkg) = plan.as_ref().and_then(|p| p.package.as_ref()) {
+            all_mirrors.extend(pkg.mirrors.clone());
+        }
+        let primary = args.registry.as_deref().or_else(|| {
+            plan.as_ref()
+                .and_then(|p| p.package.as_ref()?.registry.as_deref())
+        });
+        let chain = build_registry_chain(primary, &all_mirrors, &project_dir);
+
+        if args.command == Command::Outdated {
+            let report = check_outdated_packages(plan.as_ref(), &chain, &project_dir)
+                .map_err(|d| (d, String::new()))?;
+            if report.packages.is_empty() {
+                println!("No registry dependencies found in `vellyum.toml` or `kollyx.klx`.");
+                return Ok(false);
+            }
+            println!(
+                "Vellyum dependencies against `{}`:\n\n  {:<22} {:<12} {:<12} {:<12} {:<14} {}",
+                report.registry_used, "PACKAGE", "CURRENT", "WANTED", "LATEST", "REQ", "STATUS"
+            );
+            println!("  {}", "─".repeat(88));
+            for p in &report.packages {
+                let mut notes = Vec::new();
+                if p.breaking {
+                    notes.push("BREAKING".to_string());
+                }
+                if p.latest_yanked {
+                    let kind = p.latest_yank_kind.as_deref().unwrap_or("withdrawn");
+                    notes.push(format!("latest:yanked({kind})"));
+                }
+                if let Some(sec) = &p.latest_security_status
+                    && sec != "clean"
+                {
+                    notes.push(format!("latest:security={sec}"));
+                }
+                if p.latest_blocked_reason.is_some() {
+                    notes.push("latest:BLOCKED".to_string());
+                }
+                if p.current_yanked {
+                    notes.push("current:YANKED".to_string());
+                }
+                if let Some(sec) = &p.current_security_status
+                    && matches!(sec.as_str(), "suspicious" | "failed")
+                {
+                    notes.push(format!("current:security={sec}"));
+                }
+                if notes.is_empty() {
+                    if p.current == p.latest {
+                        notes.push("up-to-date".to_string());
+                    } else {
+                        notes.push("update available".to_string());
+                    }
+                }
+                println!(
+                    "  {:<22} {:<12} {:<12} {:<12} {:<14} {}",
+                    p.name,
+                    p.current.as_deref().unwrap_or("-"),
+                    p.wanted.as_deref().unwrap_or("-"),
+                    p.latest.as_deref().unwrap_or("-"),
+                    p.requirement,
+                    notes.join(", ")
+                );
+            }
+            return Ok(false);
+        }
+
+        let kem_dk = if let Some(kp) = &args.kem_key {
+            Some(load_ml_kem_secret_key(kp).map_err(|d| (d, String::new()))?)
+        } else {
+            None
+        };
+        let install_opts = InstallOptions {
+            kem_secret_key: kem_dk,
+            require_pqc: args.require_pqc,
+            tofu: !args.no_tofu,
+            trust_store_path: args.trust_store.clone(),
+            locked: args.locked,
+            only: args.only.clone(),
+        };
+        let report = update_packages(
+            &args.update_targets,
+            plan.as_ref(),
+            &chain,
+            &project_dir,
+            &install_opts,
+            args.dry_run,
+        )
+        .map_err(|d| (d, String::new()))?;
+        if report.changes.is_empty() {
+            println!("✓ All selected dependencies in `vellyum.lock` are already up to date.");
+        } else {
+            for c in &report.changes {
+                let from = c.from_version.as_deref().unwrap_or("unlocked");
+                if report.dry_run {
+                    println!(
+                        "• [dry-run] Would update `{}`: {} -> {} (from `{}`)",
+                        c.name, from, c.to_version, c.registry_used
+                    );
+                } else {
+                    println!(
+                        "✓ Updated `{}`: {} -> {} (from `{}`)",
+                        c.name, from, c.to_version, c.registry_used
+                    );
+                }
+                print_install_warnings(&c.warnings);
+            }
+        }
+        for skipped in &report.skipped_non_registry {
+            println!("  • skipped `{skipped}` (git/external dependency)");
+        }
         return Ok(false);
     }
 
@@ -1595,8 +2020,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 String::new(),
             ));
         } else if let Some(url) = &args.git {
-            let r = install_git_package(name_hint.as_deref(), url, args.rev.as_deref(), &project_dir)
-                .map_err(|d| (d, String::new()))?;
+            let r =
+                install_git_package(name_hint.as_deref(), url, args.rev.as_deref(), &project_dir)
+                    .map_err(|d| (d, String::new()))?;
             save_entry = Some((
                 r.name.clone(),
                 DependencySource::Git {
@@ -1645,7 +2071,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
                     None => (spec.trim().to_string(), None),
                 };
-                let resolved = reports.iter().find(|r| r.name == n).map(|r| r.version.clone());
+                let resolved = reports
+                    .iter()
+                    .find(|r| r.name == n)
+                    .map(|r| r.version.clone());
                 let req = req.or_else(|| resolved.map(|v| format!("^{}", v)));
                 if let Some(req) = req {
                     save_entry = Some((n, DependencySource::Registry(req)));
@@ -1695,10 +2124,21 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return run_standalone_pdf(args);
     }
 
-    if args.command == Command::Fmt && args.explicit_file && args.file.extension().is_some_and(|e| e == "tex" || e == "bib") {
-        let res = format_standalone_file(&args.file, args.check_fmt).map_err(|d| (d, String::new()))?;
+    if args.command == Command::Fmt
+        && args.explicit_file
+        && args
+            .file
+            .extension()
+            .is_some_and(|e| e == "tex" || e == "bib")
+    {
+        let res =
+            format_standalone_file(&args.file, args.check_fmt).map_err(|d| (d, String::new()))?;
         let status = if res.changed {
-            if args.check_fmt { "would reformat" } else { "formatted" }
+            if args.check_fmt {
+                "would reformat"
+            } else {
+                "formatted"
+            }
         } else {
             "unchanged"
         };
@@ -1709,7 +2149,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(args.check_fmt && res.changed);
     }
 
-    if args.command == Command::Syntax && args.explicit_file && args.file.extension().is_some_and(|e| e == "tex" || e == "md") {
+    if args.command == Command::Syntax
+        && args.explicit_file
+        && args
+            .file
+            .extension()
+            .is_some_and(|e| e == "tex" || e == "md")
+    {
         return run_standalone_tex_syntax(&args.file);
     }
 
@@ -1778,7 +2224,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         eval_ctx.compute_isolation = iso;
     }
     if !args.compute_allow_env.is_empty() {
-        eval_ctx.compute_allow_env.extend(args.compute_allow_env.clone());
+        eval_ctx
+            .compute_allow_env
+            .extend(args.compute_allow_env.clone());
     }
     if let Some(ms) = args.compute_timeout_ms {
         eval_ctx.compute_timeout_ms = ms;
@@ -1802,7 +2250,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         eval_ctx.file_access = policy;
     }
     if !args.allowed_read_paths.is_empty() {
-        eval_ctx.allowed_read_paths.extend(args.allowed_read_paths.clone());
+        eval_ctx
+            .allowed_read_paths
+            .extend(args.allowed_read_paths.clone());
     }
     if let Some(bytes) = args.max_file_bytes {
         eval_ctx.max_file_bytes = bytes;
@@ -1891,7 +2341,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             (
                 Diagnostic::file_error("E0307", &lock_path, &e)
                     .with_note("`--locked` requires an up-to-date `kollyx.lock` file")
-                    .with_hint("run `kollyx lock` or `kollyx build` first to generate `kollyx.lock`"),
+                    .with_hint(
+                        "run `kollyx lock` or `kollyx build` first to generate `kollyx.lock`",
+                    ),
                 dsl_source.clone(),
             )
         })?;
@@ -1913,7 +2365,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
     }
 
-    let (index, analysis_diags) = analyze_plan(&plan, base_dir).map_err(|d| (d, dsl_source.clone()))?;
+    let (index, analysis_diags) =
+        analyze_plan(&plan, base_dir).map_err(|d| (d, dsl_source.clone()))?;
 
     // Phase 1: Fail-fast on any compile-time LaTeX/Math syntax or static check errors BEFORE probing network URLs
     let mut pre_net_diags = resolution.diagnostics.clone();
@@ -1953,7 +2406,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             "✓ [1/3] Compile-time syntax & schema verified (`{}` + {} prelude(s) + {} manuscript file(s))",
             file_str,
             plan.preludes.len(),
-            index.file_sources.keys().filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:")).count()
+            index
+                .file_sources
+                .keys()
+                .filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:"))
+                .count()
         );
         if index.cas_report.total_checks() > 0 || index.formal_coverage.formalized_items > 0 {
             println!("✓ [2/3] Symbolic CAS (@verify) & Multi-Prover Formalization (@formal):");
@@ -1975,7 +2432,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 let cov = &index.formal_coverage;
                 println!("  • {}", cov.summary_line());
                 for (i, fb) in cov.bindings_list.iter().enumerate() {
-                    let branch = if i + 1 == cov.bindings_list.len() { "└─" } else { "├─" };
+                    let branch = if i + 1 == cov.bindings_list.len() {
+                        "└─"
+                    } else {
+                        "├─"
+                    };
                     let axioms = if fb.axioms.is_empty() {
                         String::new()
                     } else {
@@ -2004,14 +2465,26 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         let changed = report.changed_count();
         println!(
             "✓ kollyx fmt {} ({} file(s) scanned, {} {}):",
-            if args.check_fmt { "(--check)" } else { "completed" },
+            if args.check_fmt {
+                "(--check)"
+            } else {
+                "completed"
+            },
             report.files.len(),
             changed,
-            if args.check_fmt { "need formatting" } else { "reformatted" }
+            if args.check_fmt {
+                "need formatting"
+            } else {
+                "reformatted"
+            }
         );
         for f in &report.files {
             let badge = if f.changed {
-                if args.check_fmt { "✗ WOULD FORMAT" } else { "✓ FORMATTED   " }
+                if args.check_fmt {
+                    "✗ WOULD FORMAT"
+                } else {
+                    "✓ FORMATTED   "
+                }
             } else {
                 "• UNCHANGED   "
             };
@@ -2024,7 +2497,15 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     }
 
     if args.command == Command::Lint {
-        return run_lint_command(args, &program, &plan, &index, &file_str, &dsl_source, base_dir);
+        return run_lint_command(
+            args,
+            &program,
+            &plan,
+            &index,
+            &file_str,
+            &dsl_source,
+            base_dir,
+        );
     }
 
     if args.command == Command::Test {
@@ -2042,8 +2523,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     let mut all_diags = pre_net_diags;
 
-    let should_probe_urls =
-        args.online && matches!(args.command, Command::Build | Command::Check | Command::Urls | Command::Lock);
+    let should_probe_urls = args.online
+        && matches!(
+            args.command,
+            Command::Build | Command::Check | Command::Urls | Command::Lock
+        );
 
     if should_probe_urls {
         let manuscript_urls: Vec<_> = index
@@ -2072,7 +2556,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         );
         println!("  {}", "─".repeat(98));
         for r in &probe_results {
-            let status_badge = if r.online { "✓ ONLINE" } else { "✗ OFFLINE" };
+            let status_badge = if r.online {
+                "✓ ONLINE"
+            } else {
+                "✗ OFFLINE"
+            };
             let http_str = if r.http_code == 0 {
                 "ERR".to_string()
             } else {
@@ -2110,7 +2598,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
     match args.command {
         Command::Lock => {
             if error_count > 0 {
-                eprintln!("✗ Lock aborted due to {} error(s) (all URLs must be online).", error_count);
+                eprintln!(
+                    "✗ Lock aborted due to {} error(s) (all URLs must be online).",
+                    error_count
+                );
                 return Ok(true);
             }
             if write_lock {
@@ -2124,8 +2615,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         }
         Command::Check | Command::Urls => {
             if args.command == Command::Check && !plan.formal_sets.is_empty() {
-                let prover_results = verify_formal_provers(&plan, base_dir)
-                    .map_err(|d| (d, dsl_source.clone()))?;
+                let prover_results =
+                    verify_formal_provers(&plan, base_dir).map_err(|d| (d, dsl_source.clone()))?;
                 let mut any_real_artifacts = false;
                 for pr in &prover_results {
                     match &pr.status {
@@ -2178,10 +2669,17 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             }
             println!(
                 "✓ kollyx {} completed: {} theorems/equations indexed, {} citations verified, {} formal bindings linked ({} errors, {} warnings)",
-                if args.command == Command::Urls { "urls" } else { "check" },
+                if args.command == Command::Urls {
+                    "urls"
+                } else {
+                    "check"
+                },
                 index.items.len(),
                 index.citations.len(),
-                plan.formal_sets.values().map(|f| f.bindings.len()).sum::<usize>(),
+                plan.formal_sets
+                    .values()
+                    .map(|f| f.bindings.len())
+                    .sum::<usize>(),
                 error_count,
                 warning_count
             );
@@ -2196,18 +2694,20 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 program.statements.len(),
                 plan.targets.len(),
                 plan.preludes.len(),
-                index.file_sources.keys().filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:")).count(),
+                index
+                    .file_sources
+                    .keys()
+                    .filter(|k| !k.starts_with("prelude:") && !k.starts_with("fragment:"))
+                    .count(),
                 index.items.len(),
                 error_count
             );
         }
-        Command::Graph => {
-            match args.graph_format.as_str() {
-                "dot" => print!("{}", index.to_dot()),
-                "json" => print!("{}", index.to_json()),
-                _ => print!("{}", index.to_mermaid()),
-            }
-        }
+        Command::Graph => match args.graph_format.as_str() {
+            "dot" => print!("{}", index.to_dot()),
+            "json" => print!("{}", index.to_json()),
+            _ => print!("{}", index.to_mermaid()),
+        },
         Command::Bundle => {
             if error_count > 0 {
                 eprintln!(
@@ -2254,8 +2754,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 );
                 println!(
                     "  • Sanitized Comments:      {} comment(s) stripped ({} private `% TODO`/`FIXME` removed)",
-                    rep.stripped_comments_count,
-                    rep.stripped_todos_count
+                    rep.stripped_comments_count, rep.stripped_todos_count
                 );
                 println!(
                     "  • Static Bibliography:     {} `.bib` entry/entries inlined into `ms.tex` + `ms.bbl`",
@@ -2277,7 +2776,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     rep.archive_size_bytes
                 );
                 for (i, f) in rep.files.iter().enumerate() {
-                    let branch = if i + 1 == rep.files.len() { "└─" } else { "├─" };
+                    let branch = if i + 1 == rep.files.len() {
+                        "└─"
+                    } else {
+                        "├─"
+                    };
                     println!(
                         "    {} {:<32} ({:>5} bytes) — {}",
                         branch, f.archive_path, f.size_bytes, f.role
@@ -2345,9 +2848,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 return Ok(true);
             }
             let reg = KpmRegistry::parse(
-                args.registry.as_deref().or_else(|| {
-                    plan.package.as_ref().and_then(|p| p.registry.as_deref())
-                }),
+                args.registry
+                    .as_deref()
+                    .or_else(|| plan.package.as_ref().and_then(|p| p.registry.as_deref())),
                 base_dir,
             );
             let mut mirror_regs = Vec::new();
@@ -2372,11 +2875,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             };
             let mut encrypt_for = Vec::new();
             for pub_p in &args.encrypt_for {
-                encrypt_for.push(load_ml_kem_public_key(pub_p).map_err(|d| (d, dsl_source.clone()))?);
+                encrypt_for
+                    .push(load_ml_kem_public_key(pub_p).map_err(|d| (d, dsl_source.clone()))?);
             }
             if args.private_pkg {
                 let own_pub = default_pqc_key_dir(base_dir).join("ml-kem-768.pub");
-                encrypt_for.push(load_ml_kem_public_key(&own_pub).map_err(|d| (d, dsl_source.clone()))?);
+                encrypt_for
+                    .push(load_ml_kem_public_key(&own_pub).map_err(|d| (d, dsl_source.clone()))?);
             }
             let opts = PublishOptions {
                 kind_override,
@@ -2392,7 +2897,11 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 .map_err(|d| (d, dsl_source.clone()))?;
             println!(
                 "✓ [3/3] {} [{}] {}@{} ({} bytes, {} file(s))",
-                if rep.dry_run { "Packaged (dry-run)" } else { "Published" },
+                if rep.dry_run {
+                    "Packaged (dry-run)"
+                } else {
+                    "Published"
+                },
                 rep.entry.kind,
                 rep.entry.name,
                 rep.entry.version,
@@ -2437,14 +2946,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             if write_lock {
                 let _ = resolve_plan(&plan, &dsl_source, &file_str, base_dir, true);
             }
-            let artifacts = compile_all_targets(
-                &plan,
-                &index,
-                &resolution,
-                base_dir,
-                args.target.as_deref(),
-            )
-            .map_err(|d| (d, dsl_source.clone()))?;
+            let artifacts =
+                compile_all_targets(&plan, &index, &resolution, base_dir, args.target.as_deref())
+                    .map_err(|d| (d, dsl_source.clone()))?;
 
             println!(
                 "✓ Kollyx build succeeded ({} artifacts emitted, anonymize={}, solutions={}):",
@@ -2453,7 +2957,12 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 args.solutions
             );
             for art in &artifacts {
-                println!("  • [{:<18}] {} -> {}", art.kind, art.target_name, art.path.display());
+                println!(
+                    "  • [{:<18}] {} -> {}",
+                    art.kind,
+                    art.target_name,
+                    art.path.display()
+                );
             }
         }
         Command::Help
@@ -2467,6 +2976,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Init
         | Command::Doc
         | Command::Install
+        | Command::Outdated
+        | Command::Update
         | Command::Search
         | Command::Yank
         | Command::Registry
@@ -2500,7 +3011,11 @@ fn run_data_lock(
                 "E0501",
                 file_str,
                 Span::NONE,
-                format!("cannot resolve base directory `{}`: {}", base_dir.display(), e),
+                format!(
+                    "cannot resolve base directory `{}`: {}",
+                    base_dir.display(),
+                    e
+                ),
             ),
             dsl_source.to_string(),
         )
@@ -2544,7 +3059,10 @@ fn run_data_lock(
                             "E0501",
                             file_str,
                             entry.span,
-                            format!("data entry `{}.{}` could not resolve `{}`: {}", db.name, entry.id, rel_path, e),
+                            format!(
+                                "data entry `{}.{}` could not resolve `{}`: {}",
+                                db.name, entry.id, rel_path, e
+                            ),
                         ),
                         dsl_source.to_string(),
                     )
@@ -2660,7 +3178,11 @@ fn offset_to_line_col(src: &str, offset: usize) -> (usize, usize) {
     let clamped = offset.min(src.len());
     let prefix = &src[..clamped];
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = prefix.rsplit('\n').next().map(|l| l.chars().count() + 1).unwrap_or(1);
+    let col = prefix
+        .rsplit('\n')
+        .next()
+        .map(|l| l.chars().count() + 1)
+        .unwrap_or(1);
     (line, col)
 }
 
@@ -2687,7 +3209,11 @@ fn structured_from_diag(d: &Diagnostic, fallback_src: &str) -> StructuredDiag {
 }
 
 fn render_diagnostics_json(tool: &str, items: &[StructuredDiag], ok: bool) -> String {
-    let mut out = format!("{{\"tool\":\"{}\",\"ok\":{},\"diagnostics\":[", json_escape(tool), ok);
+    let mut out = format!(
+        "{{\"tool\":\"{}\",\"ok\":{},\"diagnostics\":[",
+        json_escape(tool),
+        ok
+    );
     for (i, it) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -2781,7 +3307,11 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
             let visible_warnings: Vec<_> = checked
                 .warnings
                 .iter()
-                .filter(|w| !args.allowed_lints.contains(&w.warning.code.to_ascii_uppercase()))
+                .filter(|w| {
+                    !args
+                        .allowed_lints
+                        .contains(&w.warning.code.to_ascii_uppercase())
+                })
                 .collect();
             let aborted = args.strict && !visible_warnings.is_empty();
             if matches!(args.output_format.as_str(), "json" | "sarif") {
@@ -2802,7 +3332,10 @@ fn run_prove_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
                 if args.output_format == "sarif" {
                     print!("{}", render_diagnostics_sarif("kollyx prove", &items));
                 } else {
-                    print!("{}", render_diagnostics_json("kollyx prove", &items, !aborted));
+                    print!(
+                        "{}",
+                        render_diagnostics_json("kollyx prove", &items, !aborted)
+                    );
                 }
                 return Ok(aborted);
             }
@@ -2870,13 +3403,18 @@ fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
         let source = fs::read_to_string(&canon).ok()?;
         let file = path.to_string_lossy().to_string();
         let program = parse_str(&source, &file).ok()?;
-        let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let base = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let ctx = EvalContext {
             offline: true,
             defines: args.defines.clone(),
             ..EvalContext::from_profile(SecurityProfile::Untrusted)
         };
-        let plan = Evaluator::new(ctx, base, &file).eval_program(&program).ok()?;
+        let plan = Evaluator::new(ctx, base, &file)
+            .eval_program(&program)
+            .ok()?;
         plan.package.and_then(|p| p.registry)
     };
     let raw = args.registry.clone().or_else(from_project);
@@ -2886,9 +3424,14 @@ fn token_registry(args: &CliArgs) -> Result<String, Diagnostic> {
             "E0996",
             "kollyx login",
             Span::NONE,
-            format!("`{}` is a local registry directory; tokens are only sent to HTTP registries", dir.display()),
+            format!(
+                "`{}` is a local registry directory; tokens are only sent to HTTP registries",
+                dir.display()
+            ),
         )
-        .with_hint("pass the registry URL, e.g. `kollyx login --registry https://registry.example.org`")),
+        .with_hint(
+            "pass the registry URL, e.g. `kollyx login --registry https://registry.example.org`",
+        )),
     }
 }
 
@@ -2925,7 +3468,11 @@ fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     println!("  • Template: {}", report.template.description());
     println!("  • Generated {} project file(s):", report.files.len());
     for (i, f) in report.files.iter().enumerate() {
-        let branch = if i + 1 == report.files.len() { "└─" } else { "├─" };
+        let branch = if i + 1 == report.files.len() {
+            "└─"
+        } else {
+            "├─"
+        };
         println!(
             "    {} {:<28} ({:>4} bytes) — {}",
             branch, f.rel_path, f.size_bytes, f.role
@@ -2954,11 +3501,7 @@ fn transitive_manifest(labels: &[String]) -> DependencyManifest {
     m
 }
 
-fn collect_klx_sources_recursive(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, Vec<u8>)>,
-) {
+fn collect_klx_sources_recursive(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -2967,7 +3510,10 @@ fn collect_klx_sources_recursive(
     for path in paths {
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(name, ".kollyx" | "target" | ".git" | "node_modules" | "docs") {
+            if matches!(
+                name,
+                ".kollyx" | "target" | ".git" | "node_modules" | "docs"
+            ) {
                 continue;
             }
             collect_klx_sources_recursive(root, &path, out);
@@ -3034,10 +3580,7 @@ fn run_doc_command(
     }
 
     let docs = generate_package_docs_markdown(plan, project, &klx_sources);
-    let out_dir = args
-        .output
-        .clone()
-        .unwrap_or_else(|| base_dir.join("docs"));
+    let out_dir = args.output.clone().unwrap_or_else(|| base_dir.join("docs"));
 
     for (doc_rel, bytes) in &docs {
         let rel = doc_rel.strip_prefix("docs/").unwrap_or(doc_rel);
@@ -3046,8 +3589,12 @@ fn run_doc_command(
             fs::create_dir_all(parent)
                 .map_err(|e| (Diagnostic::file_error("E0960", parent, &e), String::new()))?;
         }
-        fs::write(&target_path, bytes)
-            .map_err(|e| (Diagnostic::file_error("E0960", &target_path, &e), String::new()))?;
+        fs::write(&target_path, bytes).map_err(|e| {
+            (
+                Diagnostic::file_error("E0960", &target_path, &e),
+                String::new(),
+            )
+        })?;
     }
 
     let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
@@ -3131,11 +3678,19 @@ fn run_test_command(
         let (_, url_diags) = check_urls_online(&probe_targets);
         static_diags.extend(url_diags);
     }
-    let lint_report = run_linter(program, plan, index, file_str, dsl_source, &args.allowed_lints);
+    let lint_report = run_linter(
+        program,
+        plan,
+        index,
+        file_str,
+        dsl_source,
+        &args.allowed_lints,
+    );
     let mut lint_warnings = 0usize;
     let mut lint_errors = 0usize;
     for ld in &lint_report.diagnostics {
-        let eff_err = ld.severity == Severity::Error || (args.strict && ld.severity == Severity::Warning);
+        let eff_err =
+            ld.severity == Severity::Error || (args.strict && ld.severity == Severity::Warning);
         if eff_err {
             lint_errors += 1;
             eprintln!("{}\n", ld.render(dsl_source));
@@ -3327,10 +3882,7 @@ fn run_test_command(
         }
         return Ok(!all_ok);
     }
-    println!(
-        "\ntest result: {}.",
-        if all_ok { "ok" } else { "FAILED" }
-    );
+    println!("\ntest result: {}.", if all_ok { "ok" } else { "FAILED" });
     Ok(!all_ok)
 }
 
@@ -3350,11 +3902,19 @@ fn write_formal_report_file(
         index.render_article_report_markdown(plan)
     };
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)
-            .map_err(|e| (Diagnostic::file_error("E0971", parent, &e), dsl_source.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            (
+                Diagnostic::file_error("E0971", parent, &e),
+                dsl_source.to_string(),
+            )
+        })?;
     }
-    fs::write(path, content.as_bytes())
-        .map_err(|e| (Diagnostic::file_error("E0971", path, &e), dsl_source.to_string()))?;
+    fs::write(path, content.as_bytes()).map_err(|e| {
+        (
+            Diagnostic::file_error("E0971", path, &e),
+            dsl_source.to_string(),
+        )
+    })?;
     println!("✓ Formal verification report written to {}", path.display());
     Ok(())
 }
@@ -3405,10 +3965,14 @@ fn run_lint_command(
                 dsl_source.to_string(),
             )
         })?;
-        println!("✓ Applied {} automatic lint fix(es) across manuscript files.\n", fixed_count);
+        println!(
+            "✓ Applied {} automatic lint fix(es) across manuscript files.\n",
+            fixed_count
+        );
 
         // Re-analyze and re-lint after applying fixes
-        let (new_index, _) = analyze_plan(plan, base_dir).map_err(|d| (d, dsl_source.to_string()))?;
+        let (new_index, _) =
+            analyze_plan(plan, base_dir).map_err(|d| (d, dsl_source.to_string()))?;
         report = run_linter(
             program,
             plan,
@@ -3441,7 +4005,10 @@ fn run_lint_command(
         if args.output_format == "sarif" {
             print!("{}", render_diagnostics_sarif("kollyx lint", &items));
         } else {
-            print!("{}", render_diagnostics_json("kollyx lint", &items, !failed));
+            print!(
+                "{}",
+                render_diagnostics_json("kollyx lint", &items, !failed)
+            );
         }
         return Ok(failed);
     }
@@ -3484,8 +4051,9 @@ fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
     let file_str = args.file.to_string_lossy().to_string();
     let tex_source = fs::read_to_string(&args.file).map_err(|e| {
         (
-            Diagnostic::file_error("E0000", &args.file, &e)
-                .with_hint("pass a valid `.tex` file, e.g. `kollyx pdf dist/ams/main_manuscript.tex`"),
+            Diagnostic::file_error("E0000", &args.file, &e).with_hint(
+                "pass a valid `.tex` file, e.g. `kollyx pdf dist/ams/main_manuscript.tex`",
+            ),
             String::new(),
         )
     })?;
@@ -3567,12 +4135,8 @@ fn extract_tex_cmd(tex: &str, cmd: &str) -> Option<String> {
 
 fn run_standalone_tex_syntax(path: &Path) -> Result<bool, (Diagnostic, String)> {
     let file_str = path.to_string_lossy().to_string();
-    let tex_source = fs::read_to_string(path).map_err(|e| {
-        (
-            Diagnostic::file_error("E0000", path, &e),
-            String::new(),
-        )
-    })?;
+    let tex_source = fs::read_to_string(path)
+        .map_err(|e| (Diagnostic::file_error("E0000", path, &e), String::new()))?;
 
     let diags = check_latex_syntax(&tex_source, &file_str);
     for d in &diags {

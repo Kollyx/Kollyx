@@ -189,7 +189,11 @@ fn blank_out_comments_and_verbatim(
                 if content[i..].starts_with(&b_tag) {
                     let body_start = i + b_tag.len();
                     if let Some(rel_end) = content[body_start..].find(&e_tag) {
-                        blank_range_preserving_newlines(&mut bytes, body_start, body_start + rel_end);
+                        blank_range_preserving_newlines(
+                            &mut bytes,
+                            body_start,
+                            body_start + rel_end,
+                        );
                         i = body_start + rel_end + e_tag.len();
                         break;
                     }
@@ -280,7 +284,9 @@ fn check_environments(
             if rest.starts_with("\\begin{") {
                 let name_start = i + 7;
                 if let Some(rel_close) = stripped[name_start..].find('}') {
-                    let env_name = stripped[name_start..name_start + rel_close].trim().to_string();
+                    let env_name = stripped[name_start..name_start + rel_close]
+                        .trim()
+                        .to_string();
                     let span = Span::new(i, name_start + rel_close + 1);
                     stack.push((env_name, span));
                     i = name_start + rel_close + 1;
@@ -347,8 +353,14 @@ fn check_environments(
                     open_name, open_name
                 ),
             )
-            .with_label(format!("`\\begin{{{}}}` opened here is never closed", open_name))
-            .with_hint(format!("add `\\end{{{}}}` to close this environment", open_name))
+            .with_label(format!(
+                "`\\begin{{{}}}` opened here is never closed",
+                open_name
+            ))
+            .with_hint(format!(
+                "add `\\end{{{}}}` to close this environment",
+                open_name
+            ))
             .with_source(original.to_string()),
         );
     }
@@ -512,12 +524,18 @@ fn check_left_right_delimiters(
     while i < bytes.len() {
         if bytes[i] == b'\\' {
             let rest = &stripped[i..];
-            if is_cmd_token(rest, "\\left") && !rest.starts_with("\\leftarrow") && !rest.starts_with("\\leftrightarrow") {
+            if is_cmd_token(rest, "\\left")
+                && !rest.starts_with("\\leftarrow")
+                && !rest.starts_with("\\leftrightarrow")
+            {
                 stack.push(Span::new(i, i + 5));
                 i += 5;
                 continue;
             }
-            if is_cmd_token(rest, "\\right") && !rest.starts_with("\\rightarrow") && !rest.starts_with("\\rightharpoonup") {
+            if is_cmd_token(rest, "\\right")
+                && !rest.starts_with("\\rightarrow")
+                && !rest.starts_with("\\rightharpoonup")
+            {
                 if stack.pop().is_none() {
                     diagnostics.push(
                         Diagnostic::error(
@@ -561,14 +579,35 @@ fn check_macro_arities(
 ) {
     // Commands requiring exactly 2 braced arguments {arg1}{arg2} (with optional [opt] before or between)
     let binary_cmds: &[(&str, &str)] = &[
-        ("\\frac", "`\\frac{numerator}{denominator}` requires 2 braced arguments"),
-        ("\\dfrac", "`\\dfrac{numerator}{denominator}` requires 2 braced arguments"),
-        ("\\tfrac", "`\\tfrac{numerator}{denominator}` requires 2 braced arguments"),
+        (
+            "\\frac",
+            "`\\frac{numerator}{denominator}` requires 2 braced arguments",
+        ),
+        (
+            "\\dfrac",
+            "`\\dfrac{numerator}{denominator}` requires 2 braced arguments",
+        ),
+        (
+            "\\tfrac",
+            "`\\tfrac{numerator}{denominator}` requires 2 braced arguments",
+        ),
         ("\\binom", "`\\binom{n}{k}` requires 2 braced arguments"),
-        ("\\newcommand", "`\\newcommand{\\name}{body}` requires 2 braced arguments"),
-        ("\\renewcommand", "`\\renewcommand{\\name}{body}` requires 2 braced arguments"),
-        ("\\DeclareMathOperator", "`\\DeclareMathOperator{\\op}{text}` requires 2 braced arguments"),
-        ("\\textcolor", "`\\textcolor{color}{text}` requires 2 braced arguments"),
+        (
+            "\\newcommand",
+            "`\\newcommand{\\name}{body}` requires 2 braced arguments",
+        ),
+        (
+            "\\renewcommand",
+            "`\\renewcommand{\\name}{body}` requires 2 braced arguments",
+        ),
+        (
+            "\\DeclareMathOperator",
+            "`\\DeclareMathOperator{\\op}{text}` requires 2 braced arguments",
+        ),
+        (
+            "\\textcolor",
+            "`\\textcolor{color}{text}` requires 2 braced arguments",
+        ),
         ("\\href", "`\\href{url}{text}` requires 2 braced arguments"),
         ("\\SI", "`\\SI{value}{unit}` requires 2 braced arguments"),
         ("\\qty", "`\\qty{value}{unit}` requires 2 braced arguments"),
@@ -583,7 +622,10 @@ fn check_macro_arities(
             for &(cmd, usage_msg) in binary_cmds {
                 if is_cmd_token(rest, cmd) {
                     let cmd_span = Span::new(i, i + cmd.len());
-                    let mut cur = rest[cmd.len()..].trim_start().trim_start_matches('*').trim_start();
+                    let mut cur = rest[cmd.len()..]
+                        .trim_start()
+                        .trim_start_matches('*')
+                        .trim_start();
                     // Skip optional [opt]
                     if cur.starts_with('[') {
                         if let Some(c) = cur.find(']') {
@@ -617,7 +659,10 @@ fn check_macro_arities(
                                 "E0414",
                                 file_name,
                                 cmd_span,
-                                format!("malformed `{}` call: missing second `{{...}}` argument", cmd),
+                                format!(
+                                    "malformed `{}` call: missing second `{{...}}` argument",
+                                    cmd
+                                ),
                             )
                             .with_label("missing second `{...}` argument")
                             .with_hint(format!("syntax: {}", usage_msg))

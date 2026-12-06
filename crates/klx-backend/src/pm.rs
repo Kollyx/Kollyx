@@ -9,10 +9,10 @@ use std::process::{Command, Stdio};
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, PackageKind, TargetIr};
 use klx_resolve::{
-    blake3_bytes, blake3_hex, bytes_to_hex, hex_to_bytes, ml_kem_decaps, ml_kem_encaps,
-    ml_kem_keygen, open_blake3_aead, seal_blake3_aead, sha256_bytes, sha256_hex, slh_keygen,
-    slh_sign, slh_verify, HashAlgorithm, MlKemKeyPair, ResolutionReport, SlhDsaKeyPair, CT_BYTES,
-    DK_BYTES, EK_BYTES, KOLLYX_PQC_CONTEXT, PK_BYTES, SK_BYTES,
+    CT_BYTES, DK_BYTES, EK_BYTES, HashAlgorithm, KOLLYX_PQC_CONTEXT, MlKemKeyPair, PK_BYTES,
+    ResolutionReport, SK_BYTES, SlhDsaKeyPair, blake3_bytes, blake3_hex, bytes_to_hex,
+    hex_to_bytes, ml_kem_decaps, ml_kem_encaps, ml_kem_keygen, open_blake3_aead, seal_blake3_aead,
+    sha256_bytes, sha256_hex, slh_keygen, slh_sign, slh_verify,
 };
 use klx_syntax::{Diagnostic, Span};
 
@@ -35,7 +35,12 @@ impl KpmRegistry {
                 Self::RemoteHttp(s.trim_end_matches('/').to_string())
             }
             Some(s) if s.eq_ignore_ascii_case("local") => default_local_registry(base_dir),
-            Some(s) if !s.contains('\\') && !s.starts_with('.') && !s.starts_with('/') && s.contains('.') => {
+            Some(s)
+                if !s.contains('\\')
+                    && !s.starts_with('.')
+                    && !s.starts_with('/')
+                    && s.contains('.') =>
+            {
                 Self::RemoteHttp(format!("https://{}", s.trim_end_matches('/')))
             }
             Some(s) => Self::LocalDir(PathBuf::from(s)),
@@ -57,7 +62,10 @@ fn sanitize_env_path(raw: &std::ffi::OsStr) -> Option<PathBuf> {
         return None;
     }
     let p = Path::new(raw);
-    if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if !p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return None;
     }
     let mut existing = p;
@@ -79,7 +87,10 @@ fn sanitize_env_path(raw: &std::ffi::OsStr) -> Option<PathBuf> {
 }
 
 fn create_dir_all_sanitized(dir: &Path) -> Result<PathBuf, Diagnostic> {
-    if dir.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if dir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return Err(Diagnostic::error(
             "E0971",
             dir.to_string_lossy(),
@@ -99,7 +110,8 @@ fn create_dir_all_sanitized(dir: &Path) -> Result<PathBuf, Diagnostic> {
         };
         existing = parent;
     }
-    let canon_base = fs::canonicalize(existing).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
+    let canon_base =
+        fs::canonicalize(existing).map_err(|e| Diagnostic::file_error("E0971", dir, &e))?;
     let mut safe_dir = canon_base.clone();
     for part in tail.into_iter().rev() {
         safe_dir.push(part);
@@ -167,14 +179,24 @@ pub fn generate_and_save_ml_kem_keypair(
 pub fn load_ml_kem_public_key(path: &Path) -> Result<[u8; EK_BYTES], Diagnostic> {
     let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0984", path, &e))?;
     let bytes = hex_to_bytes(&raw).map_err(|e| {
-        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, format!("invalid ML-KEM public key `{}`: {}", path.display(), e))
+        Diagnostic::error(
+            "E0984",
+            "kollyx ml-kem",
+            Span::NONE,
+            format!("invalid ML-KEM public key `{}`: {}", path.display(), e),
+        )
     })?;
     bytes.try_into().map_err(|v: Vec<u8>| {
         Diagnostic::error(
             "E0984",
             "kollyx ml-kem",
             Span::NONE,
-            format!("invalid ML-KEM-768 public key length in `{}` (expected {} bytes, got {})", path.display(), EK_BYTES, v.len()),
+            format!(
+                "invalid ML-KEM-768 public key length in `{}` (expected {} bytes, got {})",
+                path.display(),
+                EK_BYTES,
+                v.len()
+            ),
         )
     })
 }
@@ -182,14 +204,24 @@ pub fn load_ml_kem_public_key(path: &Path) -> Result<[u8; EK_BYTES], Diagnostic>
 pub fn load_ml_kem_secret_key(path: &Path) -> Result<[u8; DK_BYTES], Diagnostic> {
     let raw = fs::read_to_string(path).map_err(|e| Diagnostic::file_error("E0984", path, &e))?;
     let bytes = hex_to_bytes(&raw).map_err(|e| {
-        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, format!("invalid ML-KEM secret key `{}`: {}", path.display(), e))
+        Diagnostic::error(
+            "E0984",
+            "kollyx ml-kem",
+            Span::NONE,
+            format!("invalid ML-KEM secret key `{}`: {}", path.display(), e),
+        )
     })?;
     bytes.try_into().map_err(|v: Vec<u8>| {
         Diagnostic::error(
             "E0984",
             "kollyx ml-kem",
             Span::NONE,
-            format!("invalid ML-KEM-768 secret key length in `{}` (expected {} bytes, got {})", path.display(), DK_BYTES, v.len()),
+            format!(
+                "invalid ML-KEM-768 secret key length in `{}` (expected {} bytes, got {})",
+                path.display(),
+                DK_BYTES,
+                v.len()
+            ),
         )
     })
 }
@@ -199,12 +231,16 @@ pub fn encrypt_package_for_recipients(
     recipients: &[[u8; EK_BYTES]],
 ) -> Result<(Vec<u8>, Vec<KemRecipientSlot>), Diagnostic> {
     if recipients.is_empty() {
-        return Err(Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, "no recipient ML-KEM public keys provided"));
+        return Err(Diagnostic::error(
+            "E0984",
+            "kollyx ml-kem",
+            Span::NONE,
+            "no recipient ML-KEM public keys provided",
+        ));
     }
     // Derive random 32-byte CEK via ml_kem_encaps on first recipient + hash
-    let (_, seed_ss) = ml_kem_encaps(&recipients[0]).map_err(|e| {
-        Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e)
-    })?;
+    let (_, seed_ss) = ml_kem_encaps(&recipients[0])
+        .map_err(|e| Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e))?;
     let cek = blake3_bytes(&seed_ss);
     let sealed = seal_blake3_aead(&cek, pkg_bytes);
 
@@ -214,9 +250,8 @@ pub fn encrypt_package_for_recipients(
 
     let mut slots = Vec::with_capacity(recipients.len());
     for ek in recipients {
-        let (ct, ss) = ml_kem_encaps(ek).map_err(|e| {
-            Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e)
-        })?;
+        let (ct, ss) = ml_kem_encaps(ek)
+            .map_err(|e| Diagnostic::error("E0984", "kollyx ml-kem", Span::NONE, e))?;
         let mut wrapped = [0u8; 32];
         for i in 0..32 {
             wrapped[i] = cek[i] ^ ss[i];
@@ -238,28 +273,51 @@ pub fn decrypt_package_with_kem_key(
     dk: &[u8; DK_BYTES],
 ) -> Result<Vec<u8>, Diagnostic> {
     let sealed = encrypted_pkg.strip_prefix(b"KLXENC1\0").ok_or_else(|| {
-        Diagnostic::error("E0984", "kollyx install", Span::NONE, "missing `KLXENC1` encrypted package header")
-    })?;
-    let ek_slice = &dk[384 * 3..768 * 3 + 32];
-    let my_key_id = bytes_to_hex(&blake3_bytes(ek_slice)[..8]);
-
-    let slot = slots.iter().find(|s| s.key_id == my_key_id).ok_or_else(|| {
         Diagnostic::error(
             "E0984",
             "kollyx install",
             Span::NONE,
-            format!("no ML-KEM-768 recipient slot matches local key `{}`", my_key_id),
+            "missing `KLXENC1` encrypted package header",
         )
-        .with_hint("pass `--kem-key <path/to/ml-kem-768.key>` for an authorized team member")
     })?;
+    let ek_slice = &dk[384 * 3..768 * 3 + 32];
+    let my_key_id = bytes_to_hex(&blake3_bytes(ek_slice)[..8]);
 
-    let ct_vec = hex_to_bytes(&slot.kem_ct_hex).map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
+    let slot = slots
+        .iter()
+        .find(|s| s.key_id == my_key_id)
+        .ok_or_else(|| {
+            Diagnostic::error(
+                "E0984",
+                "kollyx install",
+                Span::NONE,
+                format!(
+                    "no ML-KEM-768 recipient slot matches local key `{}`",
+                    my_key_id
+                ),
+            )
+            .with_hint("pass `--kem-key <path/to/ml-kem-768.key>` for an authorized team member")
+        })?;
+
+    let ct_vec = hex_to_bytes(&slot.kem_ct_hex)
+        .map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
     let ct: [u8; CT_BYTES] = ct_vec.try_into().map_err(|_| {
-        Diagnostic::error("E0984", "kollyx install", Span::NONE, "invalid ML-KEM-768 ciphertext length")
+        Diagnostic::error(
+            "E0984",
+            "kollyx install",
+            Span::NONE,
+            "invalid ML-KEM-768 ciphertext length",
+        )
     })?;
-    let wrapped_vec = hex_to_bytes(&slot.wrapped_cek_hex).map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
+    let wrapped_vec = hex_to_bytes(&slot.wrapped_cek_hex)
+        .map_err(|e| Diagnostic::error("E0984", "kollyx install", Span::NONE, e))?;
     let wrapped: [u8; 32] = wrapped_vec.try_into().map_err(|_| {
-        Diagnostic::error("E0984", "kollyx install", Span::NONE, "invalid wrapped CEK length")
+        Diagnostic::error(
+            "E0984",
+            "kollyx install",
+            Span::NONE,
+            "invalid wrapped CEK length",
+        )
     })?;
 
     let ss = ml_kem_decaps(dk, &ct);
@@ -268,7 +326,12 @@ pub fn decrypt_package_with_kem_key(
         cek[i] = wrapped[i] ^ ss[i];
     }
     open_blake3_aead(&cek, sealed).map_err(|e| {
-        Diagnostic::error("E0984", "kollyx install", Span::NONE, format!("ML-KEM decryption failed: {}", e))
+        Diagnostic::error(
+            "E0984",
+            "kollyx install",
+            Span::NONE,
+            format!("ML-KEM decryption failed: {}", e),
+        )
     })
 }
 
@@ -299,7 +362,10 @@ pub struct TrustStore {
 }
 
 pub fn load_trust_store(path: &Path) -> TrustStore {
-    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return TrustStore::default();
     }
     let Ok(canon) = fs::canonicalize(path) else {
@@ -384,14 +450,23 @@ pub fn pin_trusted_key(
         pubkey_hex_or_file.to_string()
     };
     let pk_bytes = hex_to_bytes(&raw_hex).map_err(|e| {
-        Diagnostic::error("E0985", "kollyx trust", Span::NONE, format!("invalid SLH-DSA public key: {}", e))
+        Diagnostic::error(
+            "E0985",
+            "kollyx trust",
+            Span::NONE,
+            format!("invalid SLH-DSA public key: {}", e),
+        )
     })?;
     let pk_arr: [u8; PK_BYTES] = pk_bytes.try_into().map_err(|v: Vec<u8>| {
         Diagnostic::error(
             "E0985",
             "kollyx trust",
             Span::NONE,
-            format!("invalid SLH-DSA public key length (expected {} bytes, got {})", PK_BYTES, v.len()),
+            format!(
+                "invalid SLH-DSA public key length (expected {} bytes, got {})",
+                PK_BYTES,
+                v.len()
+            ),
         )
     })?;
     let clean_hex = bytes_to_hex(&pk_arr);
@@ -533,7 +608,12 @@ pub fn kpm_signing_payload(entry: &KpmEntry) -> Vec<u8> {
 pub fn sign_kpm_entry(entry: &mut KpmEntry, sk: &[u8; SK_BYTES]) -> Result<(), Diagnostic> {
     let payload = kpm_signing_payload(entry);
     let sig = slh_sign(&payload, KOLLYX_PQC_CONTEXT, sk).map_err(|e| {
-        Diagnostic::error("E0978", "kollyx pqc", Span::NONE, format!("SLH-DSA sign failed: {}", e))
+        Diagnostic::error(
+            "E0978",
+            "kollyx pqc",
+            Span::NONE,
+            format!("SLH-DSA sign failed: {}", e),
+        )
     })?;
     let pk: [u8; PK_BYTES] = sk[2 * 16..4 * 16].try_into().unwrap();
     entry.pqc_alg = Some("SLH-DSA-SHA2-128s".to_string());
@@ -546,7 +626,8 @@ pub fn sign_kpm_entry(entry: &mut KpmEntry, sk: &[u8; SK_BYTES]) -> Result<(), D
 /// Returns `Ok(Some(key_id))` when signed & valid, `Ok(None)` when unsigned,
 /// or `Err(reason)` when signed with an invalid/tampered signature or key.
 pub fn verify_kpm_entry_pqc(entry: &KpmEntry) -> Result<Option<String>, String> {
-    let (Some(pk_hex), Some(sig_hex)) = (entry.pqc_pubkey.as_deref(), entry.pqc_sig.as_deref()) else {
+    let (Some(pk_hex), Some(sig_hex)) = (entry.pqc_pubkey.as_deref(), entry.pqc_sig.as_deref())
+    else {
         return Ok(None);
     };
     if let Some(alg) = entry.pqc_alg.as_deref() {
@@ -821,14 +902,15 @@ pub fn publish_project(
             payload.push((crate::depman::MANIFEST_FILE.to_string(), raw_toml));
         }
         if let Some(readme_rel) = &toml_manifest.readme {
-            let readme_path = klx_syntax::resolve_contained_path(base_dir, readme_rel).map_err(|e| {
-                Diagnostic::error(
-                    "E0992",
-                    "vellyum.toml",
-                    Span::NONE,
-                    format!("invalid `package.readme` path `{}`: {}", readme_rel, e),
-                )
-            })?;
+            let readme_path =
+                klx_syntax::resolve_contained_path(base_dir, readme_rel).map_err(|e| {
+                    Diagnostic::error(
+                        "E0992",
+                        "vellyum.toml",
+                        Span::NONE,
+                        format!("invalid `package.readme` path `{}`: {}", readme_rel, e),
+                    )
+                })?;
             let readme_bytes = fs::read(&readme_path).map_err(|e| {
                 Diagnostic::error(
                     "E0992",
@@ -853,7 +935,9 @@ pub fn publish_project(
         for e in entries.flatten() {
             let p = e.path();
             if p.extension().is_some_and(|ext| ext == "klx") {
-                if let (Some(fname), Ok(bytes)) = (p.file_name().and_then(|n| n.to_str()), fs::read(&p)) {
+                if let (Some(fname), Ok(bytes)) =
+                    (p.file_name().and_then(|n| n.to_str()), fs::read(&p))
+                {
                     payload.push((format!("shared/{}", fname), bytes));
                 }
             }
@@ -945,7 +1029,9 @@ pub fn publish_project(
         let mut toml_manifest = payload
             .iter()
             .find(|(p, _)| p == "vellyum.toml")
-            .and_then(|(_, b)| crate::depman::DependencyManifest::parse(&String::from_utf8_lossy(b)).ok())
+            .and_then(|(_, b)| {
+                crate::depman::DependencyManifest::parse(&String::from_utf8_lossy(b)).ok()
+            })
             .unwrap_or_default();
         if toml_manifest.name.is_none() {
             toml_manifest.name = Some(name.clone());
@@ -1008,7 +1094,9 @@ pub fn publish_project(
                     entry.encrypted,
                     Some(&sig_bytes),
                 )
-                .map_err(|e| Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string()))?;
+                .map_err(|e| {
+                    Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string())
+                })?;
                 entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
                 if opts.hash_alg == HashAlgorithm::Sha256 {
                     entry.sha256 = Some(sha256_hex(&sha256_bytes(&pkg_bytes)));
@@ -1067,7 +1155,10 @@ fn store_package_in_local_registry(
     pkg_bytes: &[u8],
     payload: &[(String, Vec<u8>)],
 ) -> Result<(), Diagnostic> {
-    let ver_dir = reg_dir.join("packages").join(&entry.name).join(&entry.version);
+    let ver_dir = reg_dir
+        .join("packages")
+        .join(&entry.name)
+        .join(&entry.version);
     fs::create_dir_all(&ver_dir).map_err(|e| Diagnostic::file_error("E0971", &ver_dir, &e))?;
 
     let archive_dest = ver_dir.join(format!("{}-{}.vlypkg", entry.name, entry.version));
@@ -1080,7 +1171,10 @@ fn store_package_in_local_registry(
 
     // If it's a public paper, also publish browsable `paper.html` & `paper.pdf` under `papers/<name>/<version>/`
     if entry.kind == "paper" && !entry.encrypted {
-        let paper_dir = reg_dir.join("papers").join(&entry.name).join(&entry.version);
+        let paper_dir = reg_dir
+            .join("papers")
+            .join(&entry.name)
+            .join(&entry.version);
         let _ = fs::create_dir_all(&paper_dir);
         for (fname, bytes) in payload {
             if fname == "paper.pdf" || fname == "paper.html" {
@@ -1355,7 +1449,9 @@ pub fn install_packages_with_options(
             Span::NONE,
             "no package specified and no `dependencies { ... }` block found in `kollyx.klx`",
         )
-        .with_hint("run `kollyx install <name>` or add a `dependencies { pkg: \"^0.1.0\"; }` block"));
+        .with_hint(
+            "run `kollyx install <name>` or add a `dependencies { pkg: \"^0.1.0\"; }` block",
+        ));
     }
 
     // Fetch index from every reachable registry in the failover chain
@@ -1412,13 +1508,21 @@ pub fn install_packages_with_options(
         let lock_pin = lock
             .get(&name)
             .filter(|lp| is_registry_lock(lp))
-            .filter(|lp| req_ver.as_deref().is_none_or(|req| semver_matches(&lp.version, req)));
+            .filter(|lp| {
+                req_ver
+                    .as_deref()
+                    .is_none_or(|req| semver_matches(&lp.version, req))
+            });
 
         for (reg, entries) in &available_indices {
             let candidates: Vec<KpmEntry> = entries
                 .iter()
                 .filter(|e| e.name == name)
-                .filter(|e| req_ver.as_deref().is_none_or(|req| semver_matches(&e.version, req)))
+                .filter(|e| {
+                    req_ver
+                        .as_deref()
+                        .is_none_or(|req| semver_matches(&e.version, req))
+                })
                 .cloned()
                 .collect();
             if candidates.is_empty() {
@@ -1430,7 +1534,11 @@ pub fn install_packages_with_options(
                 && let Some(locked_entry) = candidates.iter().find(|e| e.version == lp.version)
                 && let Some(reason) = entry_block_reason(locked_entry)
             {
-                security_blocks.push((locked_entry.clone(), reason, security_page_url(reg, locked_entry)));
+                security_blocks.push((
+                    locked_entry.clone(),
+                    reason,
+                    security_page_url(reg, locked_entry),
+                ));
                 failover_errors.push(format!(
                     "{}: {}@{} pinned in {} is blocked for security reasons",
                     reg.display(),
@@ -1466,7 +1574,11 @@ pub fn install_packages_with_options(
                             "{}@{} ({}: {})",
                             e.name,
                             e.version,
-                            if entry_block_reason(e).is_some() { "blocked for security" } else { "yanked" },
+                            if entry_block_reason(e).is_some() {
+                                "blocked for security"
+                            } else {
+                                "yanked"
+                            },
                             entry_block_reason(e)
                                 .or_else(|| e.yank_reason.clone())
                                 .unwrap_or_else(|| "no reason provided".to_string())
@@ -1526,7 +1638,11 @@ pub fn install_packages_with_options(
             let unwrapped_bytes = match unwrap_vlypkg_payload(&pkg_bytes) {
                 Ok((p, _)) => p,
                 Err(e) => {
-                    failover_errors.push(format!("{}: invalid `.vlypkg` container ({})", reg.display(), e));
+                    failover_errors.push(format!(
+                        "{}: invalid `.vlypkg` container ({})",
+                        reg.display(),
+                        e
+                    ));
                     continue;
                 }
             };
@@ -1591,7 +1707,10 @@ pub fn install_packages_with_options(
                     "E0971",
                     "kollyx install",
                     Span::NONE,
-                    format!("unsafe package identity `{}@{}`", matched.name, matched.version),
+                    format!(
+                        "unsafe package identity `{}@{}`",
+                        matched.name, matched.version
+                    ),
                 ));
             }
             fs::create_dir_all(&install_dir)
@@ -1624,7 +1743,8 @@ pub fn install_packages_with_options(
                         ),
                     ));
                 }
-                let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel_path) else {
+                let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel_path)
+                else {
                     continue;
                 };
                 if let Some(parent) = out_p.parent() {
@@ -1704,12 +1824,16 @@ pub fn install_packages_with_options(
                     format!(
                         "package `{}`{} could not be installed from any registry/mirror",
                         name,
-                        req_ver.as_ref().map(|v| format!("@{}", v)).unwrap_or_default()
+                        req_ver
+                            .as_ref()
+                            .map(|v| format!("@{}", v))
+                            .unwrap_or_default()
                     ),
                 )
                 .with_hint("run `kollyx search` or pass `--mirror <url|local>`");
                 if !failover_errors.is_empty() {
-                    diag = diag.with_note(format!("mirror errors: {}", failover_errors.join(" | ")));
+                    diag =
+                        diag.with_note(format!("mirror errors: {}", failover_errors.join(" | ")));
                 }
                 return Err(diag);
             }
@@ -1754,20 +1878,27 @@ fn is_registry_lock(lp: &LockedPackage) -> bool {
 fn exact_pinned_version(req: &str) -> Option<&str> {
     let v = req.trim().strip_prefix('=')?.trim();
     let plain = !v.is_empty()
-        && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
     plain.then_some(v)
 }
 
 /// Whether a withdrawn (yanked, not blocked) version may still install: it must be pinned,
 /// either by an exact requirement with a checksum the registry published, or by the lockfile
 /// with the same BLAKE3 digest.
-fn withdrawn_pin_allows(e: &KpmEntry, exact_pin: Option<&str>, lock_pin: Option<&LockedPackage>) -> bool {
+fn withdrawn_pin_allows(
+    e: &KpmEntry,
+    exact_pin: Option<&str>,
+    lock_pin: Option<&LockedPackage>,
+) -> bool {
     let known_checksum = !e.blake3.is_empty() || e.sha256.as_deref().is_some_and(|s| !s.is_empty());
     if exact_pin == Some(e.version.as_str()) && known_checksum {
         return true;
     }
     lock_pin.is_some_and(|lp| {
-        lp.version == e.version && !lp.blake3.is_empty() && (e.blake3.is_empty() || e.blake3 == lp.blake3)
+        lp.version == e.version
+            && !lp.blake3.is_empty()
+            && (e.blake3.is_empty() || e.blake3 == lp.blake3)
     })
 }
 
@@ -1794,7 +1925,10 @@ pub fn registry_web_url(reg: &KpmRegistry) -> Option<String> {
     }
     let host = match authority.split_once(':') {
         Some((h, "8080")) if h == "localhost" || h == "127.0.0.1" => format!("{}:5173", h),
-        _ => authority.strip_prefix("api.").unwrap_or(authority).to_string(),
+        _ => authority
+            .strip_prefix("api.")
+            .unwrap_or(authority)
+            .to_string(),
     };
     Some(format!("{}://{}", scheme, host))
 }
@@ -1802,11 +1936,19 @@ pub fn registry_web_url(reg: &KpmRegistry) -> Option<String> {
 /// Link to the package's Verification > Security tab for `e`'s version.
 pub fn security_page_url(reg: &KpmRegistry, e: &KpmEntry) -> Option<String> {
     let web = registry_web_url(reg)?;
-    let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '@' | '/'));
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '@' | '/')
+            })
+    };
     if !safe(&e.name) || !safe(&e.version) {
         return None;
     }
-    Some(format!("{}/package/{}/verification/security?version={}", web, e.name, e.version))
+    Some(format!(
+        "{}/package/{}/verification/security?version={}",
+        web, e.name, e.version
+    ))
 }
 
 /// The newest installable version of `name` newer than `than`, as a replacement suggestion.
@@ -1829,7 +1971,12 @@ fn install_warnings(
     let mut out = Vec::new();
     let suggest = |version: &str| {
         replacement_for(entries, &matched.name, version)
-            .map(|r| format!("; replacement: `{}@{}` (run `kollyx install {}@{}`)", r.name, r.version, r.name, r.version))
+            .map(|r| {
+                format!(
+                    "; replacement: `{}@{}` (run `kollyx install {}@{}`)",
+                    r.name, r.version, r.name, r.version
+                )
+            })
             .unwrap_or_else(|| "; no newer version is available yet".to_string())
     };
     if matched.yanked {
@@ -1852,7 +1999,9 @@ fn install_warnings(
     }
     if let Some(lp) = lock_pin
         && lp.version != matched.version
-        && let Some(locked) = entries.iter().find(|e| e.name == matched.name && e.version == lp.version)
+        && let Some(locked) = entries
+            .iter()
+            .find(|e| e.name == matched.name && e.version == lp.version)
         && locked.yanked
     {
         out.push(InstallWarning {
@@ -1865,7 +2014,9 @@ fn install_warnings(
         });
     }
     for e in candidates {
-        if e.version == matched.version || cmp_semver_str(&e.version, &matched.version) != std::cmp::Ordering::Greater {
+        if e.version == matched.version
+            || cmp_semver_str(&e.version, &matched.version) != std::cmp::Ordering::Greater
+        {
             continue;
         }
         if let Some(reason) = entry_block_reason(e) {
@@ -1892,7 +2043,10 @@ fn install_warnings(
     out
 }
 
-pub fn search_registry(query: Option<&str>, registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
+pub fn search_registry(
+    query: Option<&str>,
+    registry: &KpmRegistry,
+) -> Result<Vec<KpmEntry>, Diagnostic> {
     let (entries, _) = search_registry_with_mirrors(query, std::slice::from_ref(registry))?;
     Ok(entries)
 }
@@ -1916,8 +2070,12 @@ pub fn search_registry_with_mirrors(
                                 || e.title.to_ascii_lowercase().contains(&q)
                                 || e.description.to_ascii_lowercase().contains(&q)
                                 || e.kind.to_ascii_lowercase().contains(&q)
-                                || e.authors.iter().any(|a| a.to_ascii_lowercase().contains(&q))
-                                || e.keywords.iter().any(|k| k.to_ascii_lowercase().contains(&q))
+                                || e.authors
+                                    .iter()
+                                    .any(|a| a.to_ascii_lowercase().contains(&q))
+                                || e.keywords
+                                    .iter()
+                                    .any(|k| k.to_ascii_lowercase().contains(&q))
                         })
                         .collect()
                 };
@@ -1927,8 +2085,288 @@ pub fn search_registry_with_mirrors(
         }
     }
     Err(last_err.unwrap_or_else(|| {
-        Diagnostic::error("E0977", "kollyx search", Span::NONE, "no Vellyum registries available")
+        Diagnostic::error(
+            "E0977",
+            "kollyx search",
+            Span::NONE,
+            "no Vellyum registries available",
+        )
     }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedPackage {
+    pub name: String,
+    pub requirement: String,
+    pub current: Option<String>,
+    pub wanted: Option<String>,
+    pub latest: Option<String>,
+    pub breaking: bool,
+    pub latest_yanked: bool,
+    pub latest_yank_kind: Option<String>,
+    pub latest_security_status: Option<String>,
+    pub latest_blocked_reason: Option<String>,
+    pub current_yanked: bool,
+    pub current_security_status: Option<String>,
+    pub current_blocked_reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutdatedReport {
+    pub registry_used: String,
+    pub packages: Vec<OutdatedPackage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateChange {
+    pub name: String,
+    pub from_version: Option<String>,
+    pub to_version: String,
+    pub registry_used: String,
+    pub warnings: Vec<InstallWarning>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateReport {
+    pub changes: Vec<UpdateChange>,
+    pub skipped_non_registry: Vec<String>,
+    pub dry_run: bool,
+}
+
+fn is_semver_breaking(from: &str, to: &str) -> bool {
+    let (Some((fmaj, fmin, _, _)), Some((tmaj, tmin, _, _))) =
+        (parse_semver_tuple(from), parse_semver_tuple(to))
+    else {
+        return false;
+    };
+    if tmaj > fmaj {
+        return true;
+    }
+    fmaj == 0 && tmaj == 0 && tmin > fmin
+}
+
+fn collect_registry_deps(
+    plan: Option<&BuildPlan>,
+    base_dir: &Path,
+) -> Result<(BTreeMap<String, String>, Vec<String>), Diagnostic> {
+    let mut deps: BTreeMap<String, String> = BTreeMap::new();
+    let mut non_registry = Vec::new();
+    if let Some(p) = plan {
+        for dep in &p.dependencies {
+            deps.insert(dep.name.clone(), dep.version_req.clone());
+        }
+    }
+    if let Some(manifest) = crate::depman::DependencyManifest::load(base_dir)? {
+        for (name, src) in &manifest.dependencies {
+            match src {
+                crate::depman::DependencySource::Registry(req) => {
+                    deps.insert(name.clone(), req.clone());
+                }
+                crate::depman::DependencySource::Git { .. }
+                | crate::depman::DependencySource::External(_) => {
+                    non_registry.push(name.clone());
+                }
+            }
+        }
+    }
+    Ok((deps, non_registry))
+}
+
+/// Checks dependencies in `vellyum.toml` (and `kollyx.klx` `dependencies { }`) against the
+/// Vellyum registry chain, reporting current locked version, SemVer-compatible `wanted`,
+/// `latest` version, SemVer breaking changes, and `yanked` / `security_status` flags.
+pub fn check_outdated_packages(
+    plan: Option<&BuildPlan>,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+) -> Result<OutdatedReport, Diagnostic> {
+    let (deps, _) = collect_registry_deps(plan, base_dir)?;
+    let lock = read_lockfile(base_dir);
+    let (entries, reg_used) = search_registry_with_mirrors(None, registries)?;
+
+    let mut packages = Vec::new();
+    for (name, req) in deps {
+        let mut versions: Vec<&KpmEntry> = entries.iter().filter(|e| e.name == name).collect();
+        versions.sort_by(|a, b| cmp_semver_str(&a.version, &b.version));
+
+        let current = lock.get(&name).map(|lp| lp.version.clone());
+        let current_entry = current
+            .as_deref()
+            .and_then(|v| versions.iter().copied().find(|e| e.version == v));
+
+        let wanted = versions
+            .iter()
+            .copied()
+            .filter(|e| is_installable(e) && semver_matches(&e.version, &req))
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version));
+
+        let latest_installable = versions
+            .iter()
+            .copied()
+            .filter(|e| is_installable(e))
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version));
+
+        let newest_overall = versions
+            .iter()
+            .copied()
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version));
+
+        // Prefer newest overall if it's newer than latest_installable so yanked/security-flagged
+        // releases remain visible with their status flags.
+        let latest = match (latest_installable, newest_overall) {
+            (Some(inst), Some(all))
+                if cmp_semver_str(&all.version, &inst.version) == std::cmp::Ordering::Greater =>
+            {
+                Some(all)
+            }
+            (Some(inst), _) => Some(inst),
+            (None, Some(all)) => Some(all),
+            (None, None) => None,
+        };
+
+        let breaking = match (current.as_deref(), latest.map(|e| e.version.as_str())) {
+            (Some(cur), Some(lat)) => is_semver_breaking(cur, lat),
+            _ => false,
+        };
+
+        packages.push(OutdatedPackage {
+            name,
+            requirement: req,
+            current,
+            wanted: wanted.map(|e| e.version.clone()),
+            latest: latest.map(|e| e.version.clone()),
+            breaking,
+            latest_yanked: latest.is_some_and(|e| e.yanked),
+            latest_yank_kind: latest.and_then(|e| e.yank_kind.clone()),
+            latest_security_status: latest.and_then(|e| e.security_status.clone()),
+            latest_blocked_reason: latest.and_then(|e| entry_block_reason(e)),
+            current_yanked: current_entry.is_some_and(|e| e.yanked),
+            current_security_status: current_entry.and_then(|e| e.security_status.clone()),
+            current_blocked_reason: current_entry.and_then(|e| entry_block_reason(e)),
+        });
+    }
+
+    Ok(OutdatedReport {
+        registry_used: reg_used,
+        packages,
+    })
+}
+
+/// Selectively updates locked dependencies in `vellyum.lock` (within their manifest SemVer
+/// requirements) and installs the updated packages into `.kollyx/packages/`.
+/// When `targets` is empty, all registry dependencies in `vellyum.toml` / `kollyx.klx` are checked.
+pub fn update_packages(
+    targets: &[String],
+    plan: Option<&BuildPlan>,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    opts: &InstallOptions,
+    dry_run: bool,
+) -> Result<UpdateReport, Diagnostic> {
+    if opts.locked {
+        return Err(Diagnostic::error(
+            "E0994",
+            "kollyx update",
+            Span::NONE,
+            "cannot run `kollyx update` with `--locked`",
+        )
+        .with_hint("remove `--locked` to allow updating `vellyum.lock`"));
+    }
+
+    let (deps, non_registry) = collect_registry_deps(plan, base_dir)?;
+    let lock = read_lockfile(base_dir);
+    let (entries, _) = search_registry_with_mirrors(None, registries)?;
+
+    let selected: Vec<String> = if targets.is_empty() {
+        deps.keys().cloned().collect()
+    } else {
+        for t in targets {
+            let clean = t.split('@').next().unwrap_or(t.as_str()).trim();
+            if !deps.contains_key(clean) && !non_registry.iter().any(|n| n == clean) {
+                return Err(Diagnostic::error(
+                    "E0975",
+                    "kollyx update",
+                    Span::NONE,
+                    format!(
+                        "package `{clean}` is not declared in `{}` or `kollyx.klx`",
+                        crate::depman::MANIFEST_FILE
+                    ),
+                )
+                .with_hint("run `kollyx install <pkg>` to add a new dependency"));
+            }
+        }
+        targets
+            .iter()
+            .map(|t| t.split('@').next().unwrap_or(t.as_str()).trim().to_string())
+            .collect()
+    };
+
+    let mut skipped_non_registry = Vec::new();
+    let mut planned: Vec<(String, Option<String>, String)> = Vec::new();
+    for name in selected {
+        let Some(req) = deps.get(&name) else {
+            skipped_non_registry.push(name);
+            continue;
+        };
+        let current = lock.get(&name).map(|lp| lp.version.clone());
+        let Some(best) = entries
+            .iter()
+            .filter(|e| e.name == name && is_installable(e) && semver_matches(&e.version, req))
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+        else {
+            return Err(Diagnostic::error(
+                "E0975",
+                "kollyx update",
+                Span::NONE,
+                format!("no installable version of `{name}` satisfies `{req}`"),
+            ));
+        };
+        if current.as_deref() != Some(best.version.as_str()) {
+            planned.push((name, current, best.version.clone()));
+        }
+    }
+
+    if dry_run {
+        let changes = planned
+            .into_iter()
+            .map(|(name, from_version, to_version)| UpdateChange {
+                name,
+                from_version,
+                to_version,
+                registry_used: registries
+                    .first()
+                    .map(KpmRegistry::display)
+                    .unwrap_or_default(),
+                warnings: Vec::new(),
+            })
+            .collect();
+        return Ok(UpdateReport {
+            changes,
+            skipped_non_registry,
+            dry_run: true,
+        });
+    }
+
+    let mut changes = Vec::new();
+    for (name, from_version, to_version) in planned {
+        let spec = format!("{name}@={to_version}");
+        let reports = install_packages_with_options(Some(&spec), None, registries, base_dir, opts)?;
+        if let Some(rep) = reports.into_iter().find(|r| r.name == name) {
+            changes.push(UpdateChange {
+                name,
+                from_version,
+                to_version: rep.version,
+                registry_used: rep.registry_used,
+                warnings: rep.warnings,
+            });
+        }
+    }
+
+    Ok(UpdateReport {
+        changes,
+        skipped_non_registry,
+        dry_run: false,
+    })
 }
 
 /// Retracts (`yanked = true`) or restores (`undo = true`) a published version in a KPM registry,
@@ -1943,7 +2381,10 @@ pub fn yank_package(
             "E0982",
             "kollyx yank",
             Span::NONE,
-            format!("`kollyx yank` requires an explicit version: `<name>@<version>` (got `{}`)", spec),
+            format!(
+                "`kollyx yank` requires an explicit version: `<name>@<version>` (got `{}`)",
+                spec
+            ),
         ));
     };
     let name = raw_name.trim().to_string();
@@ -1963,7 +2404,12 @@ pub fn yank_package(
             name, version, !opts.undo, opts.reason
         );
         let sig = slh_sign(msg.as_bytes(), KOLLYX_PQC_CONTEXT, sk).map_err(|e| {
-            Diagnostic::error("E0982", "kollyx yank", Span::NONE, format!("SLH-DSA sign failed: {}", e))
+            Diagnostic::error(
+                "E0982",
+                "kollyx yank",
+                Span::NONE,
+                format!("SLH-DSA sign failed: {}", e),
+            )
         })?;
         let pk: [u8; PK_BYTES] = sk[32..64].try_into().unwrap();
         (Some(bytes_to_hex(&pk)), Some(bytes_to_hex(&sig)))
@@ -2032,7 +2478,12 @@ fn apply_yank_local(
             "E0982",
             "kollyx yank",
             Span::NONE,
-            format!("package `{}@{}` not found in registry `{}`", name, version, reg_dir.display()),
+            format!(
+                "package `{}@{}` not found in registry `{}`",
+                name,
+                version,
+                reg_dir.display()
+            ),
         ));
     };
 
@@ -2045,12 +2496,19 @@ fn apply_yank_local(
                 "E0983",
                 "kollyx yank",
                 Span::NONE,
-                format!("PQC key mismatch: `{}@{}` was published by a different SLH-DSA key", name, version),
+                format!(
+                    "PQC key mismatch: `{}@{}` was published by a different SLH-DSA key",
+                    name, version
+                ),
             ));
         }
-        let pk_vec = hex_to_bytes(signer_pk).map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
-        let pk: [u8; PK_BYTES] = pk_vec.try_into().map_err(|_| Diagnostic::error("E0983", "kollyx yank", Span::NONE, "invalid pubkey len"))?;
-        let sig = hex_to_bytes(sig_hex).map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
+        let pk_vec = hex_to_bytes(signer_pk)
+            .map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
+        let pk: [u8; PK_BYTES] = pk_vec.try_into().map_err(|_| {
+            Diagnostic::error("E0983", "kollyx yank", Span::NONE, "invalid pubkey len")
+        })?;
+        let sig = hex_to_bytes(sig_hex)
+            .map_err(|e| Diagnostic::error("E0983", "kollyx yank", Span::NONE, e))?;
         let msg = format!("kollyx-yank-v1|{}|{}|{}|{}", name, version, yanked, reason);
         if !slh_verify(msg.as_bytes(), KOLLYX_PQC_CONTEXT, &sig, &pk) {
             return Err(Diagnostic::error(
@@ -2063,8 +2521,16 @@ fn apply_yank_local(
     }
 
     entry.yanked = yanked;
-    entry.yank_reason = if yanked { Some(reason.to_string()) } else { None };
-    entry.yank_pqc_sig = if yanked { yank_sig.map(str::to_string) } else { None };
+    entry.yank_reason = if yanked {
+        Some(reason.to_string())
+    } else {
+        None
+    };
+    entry.yank_pqc_sig = if yanked {
+        yank_sig.map(str::to_string)
+    } else {
+        None
+    };
     let updated_entry = entry.clone();
 
     let meta_dest = reg_dir
@@ -2098,7 +2564,12 @@ fn yank_over_http(
     let token = resolved.as_deref();
     if let Some(t) = token {
         crate::credentials::check_token(t).map_err(|why| {
-            Diagnostic::error("E0977", "kollyx yank", Span::NONE, format!("invalid registry token for `{}`: {}", base_url, why))
+            Diagnostic::error(
+                "E0977",
+                "kollyx yank",
+                Span::NONE,
+                format!("invalid registry token for `{}`: {}", base_url, why),
+            )
         })?;
     }
     let url = format!("{}/api/yank", base_url);
@@ -2108,8 +2579,12 @@ fn yank_over_http(
         json_esc(version),
         yanked,
         json_esc(reason),
-        pqc_pubkey.map(|s| format!("\"{}\"", json_esc(s))).unwrap_or_else(|| "null".to_string()),
-        yank_sig.map(|s| format!("\"{}\"", json_esc(s))).unwrap_or_else(|| "null".to_string()),
+        pqc_pubkey
+            .map(|s| format!("\"{}\"", json_esc(s)))
+            .unwrap_or_else(|| "null".to_string()),
+        yank_sig
+            .map(|s| format!("\"{}\"", json_esc(s)))
+            .unwrap_or_else(|| "null".to_string()),
     );
 
     if url.starts_with("https://") {
@@ -2120,16 +2595,18 @@ fn yank_over_http(
                 "E0977",
                 "kollyx yank",
                 Span::NONE,
-                format!("remote yank failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+                format!(
+                    "remote yank failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
             ));
         }
         return Ok(());
     }
 
     let (host_port, base_path) = parse_http_host_and_path(&url)?;
-    let mut stream = TcpStream::connect(&host_port).map_err(|e| {
-        Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string())
-    })?;
+    let mut stream = TcpStream::connect(&host_port)
+        .map_err(|e| Diagnostic::error("E0977", "kollyx yank", Span::NONE, e.to_string()))?;
     let auth_hdr = token
         .map(|t| format!("Authorization: Bearer {}\r\n", t))
         .unwrap_or_default();
@@ -2152,7 +2629,10 @@ fn yank_over_http(
             "E0977",
             "kollyx yank",
             Span::NONE,
-            format!("remote registry rejected yank: {}", resp_str.lines().next().unwrap_or("error")),
+            format!(
+                "remote registry rejected yank: {}",
+                resp_str.lines().next().unwrap_or("error")
+            ),
         ));
     }
     Ok(())
@@ -2230,12 +2710,10 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             ));
         }
 
-        let (unwrapped, _) = unwrap_vlypkg_payload(&pkg_bytes).map_err(|e| {
-            Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
-        })?;
-        let tar_bytes = decompress_gzip(&unwrapped).map_err(|e| {
-            Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e)
-        })?;
+        let (unwrapped, _) = unwrap_vlypkg_payload(&pkg_bytes)
+            .map_err(|e| Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e))?;
+        let tar_bytes = decompress_gzip(&unwrapped)
+            .map_err(|e| Diagnostic::error("E0975", "kollyx registry sync", Span::NONE, e))?;
         let payload = extract_ustar_archive(&tar_bytes);
         store_package_in_local_registry(dest_dir, entry, &pkg_bytes, &payload)?;
 
@@ -2398,7 +2876,10 @@ pub fn serve_kpm_registry(reg_dir: &Path, port: u16, once: bool) -> Result<(), D
             "E0976",
             "kollyx registry serve",
             Span::NONE,
-            format!("failed to bind Vellyum registry server on `http://{}`: {}", addr, e),
+            format!(
+                "failed to bind Vellyum registry server on `http://{}`: {}",
+                addr, e
+            ),
         )
     })?;
 
@@ -2453,7 +2934,13 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     let first_line = header_str.lines().next().unwrap_or("GET / HTTP/1.1");
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_string();
-    let path = parts.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+    let path = parts
+        .next()
+        .unwrap_or("/")
+        .split('?')
+        .next()
+        .unwrap_or("/")
+        .to_string();
 
     let content_len = header_str
         .lines()
@@ -2484,7 +2971,12 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
             }
             Err(err) => {
                 let msg = format!("{{\"error\": \"{}\"}}", err.replace('"', "\\\""));
-                write_http_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes());
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    msg.as_bytes(),
+                );
             }
         }
         return;
@@ -2513,7 +3005,12 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
             }
             Err(d) => {
                 let msg = format!("{{\"error\": \"{}\"}}", json_esc(&d.message));
-                write_http_response(&mut stream, "400 Bad Request", "application/json", msg.as_bytes());
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    msg.as_bytes(),
+                );
             }
         }
         return;
@@ -2543,7 +3040,12 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
                 }
             }
         }
-        write_http_response(&mut stream, "404 Not Found", "text/plain", b"Package Not Found");
+        write_http_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"Package Not Found",
+        );
         return;
     }
 
@@ -2564,14 +3066,24 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
                 return;
             }
         }
-        write_http_response(&mut stream, "404 Not Found", "text/plain", b"Paper Not Found");
+        write_http_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"Paper Not Found",
+        );
         return;
     }
 
     if path == "/" {
         let entries = load_local_registry_index(&reg_dir.join("index.json"));
         let html = render_registry_portal_html(&entries);
-        write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+        write_http_response(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            html.as_bytes(),
+        );
         return;
     }
 
@@ -2631,8 +3143,7 @@ fn ingest_published_archive(
         entry.pqc_sig = pqc_sig;
     }
     verify_kpm_entry_pqc(&entry)?;
-    store_package_in_local_registry(reg_dir, &entry, pkg_bytes, &files)
-        .map_err(|d| d.message)?;
+    store_package_in_local_registry(reg_dir, &entry, pkg_bytes, &files).map_err(|d| d.message)?;
     Ok(entry)
 }
 
@@ -2650,7 +3161,11 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
 fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
     let mut cards = String::new();
     for e in entries {
-        let badge_cls = if e.kind == "paper" { "badge-paper" } else { "badge-pkg" };
+        let badge_cls = if e.kind == "paper" {
+            "badge-paper"
+        } else {
+            "badge-pkg"
+        };
         let paper_actions = if e.kind == "paper" {
             format!(
                 "<a class=\"btn\" href=\"/papers/{n}/{v}/paper.html\" target=\"_blank\">🌐 Read Web-Paper</a>\
@@ -2662,12 +3177,18 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
             String::new()
         };
         let formal_pill = if e.formal_coverage_pct > 0 {
-            format!("<span class=\"pill ok\">✓ Formalized {}%</span>", e.formal_coverage_pct)
+            format!(
+                "<span class=\"pill ok\">✓ Formalized {}%</span>",
+                e.formal_coverage_pct
+            )
         } else {
             String::new()
         };
         let cas_pill = if e.cas_total > 0 {
-            format!("<span class=\"pill cas\">CAS {}/{}</span>", e.cas_passed, e.cas_total)
+            format!(
+                "<span class=\"pill cas\">CAS {}/{}</span>",
+                e.cas_passed, e.cas_total
+            )
         } else {
             String::new()
         };
@@ -2770,7 +3291,11 @@ fn fetch_registry_index(registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnos
     }
 }
 
-fn fetch_package_bytes(registry: &KpmRegistry, name: &str, version: &str) -> Result<Vec<u8>, Diagnostic> {
+fn fetch_package_bytes(
+    registry: &KpmRegistry,
+    name: &str,
+    version: &str,
+) -> Result<Vec<u8>, Diagnostic> {
     match registry {
         KpmRegistry::LocalDir(dir) => {
             let p = dir
@@ -2798,7 +3323,12 @@ fn publish_over_http(
     let token = resolved.as_deref();
     if let Some(t) = token {
         crate::credentials::check_token(t).map_err(|why| {
-            Diagnostic::error("E0977", "kollyx publish", Span::NONE, format!("invalid registry token for `{}`: {}", base_url, why))
+            Diagnostic::error(
+                "E0977",
+                "kollyx publish",
+                Span::NONE,
+                format!("invalid registry token for `{}`: {}", base_url, why),
+            )
         })?;
     }
     let publish_url = format!("{}/publish", base_url.trim_end_matches('/'));
@@ -2812,7 +3342,10 @@ fn publish_over_http(
             "E0977",
             "kollyx publish",
             Span::NONE,
-            format!("failed to connect to Vellyum registry `{}`: {}", base_url, e),
+            format!(
+                "failed to connect to Vellyum registry `{}`: {}",
+                base_url, e
+            ),
         )
     })?;
     let auth_hdr = token
@@ -2851,7 +3384,10 @@ fn publish_over_http(
             "E0977",
             "kollyx publish",
             Span::NONE,
-            format!("remote registry rejected publish: {}", resp_str.lines().next().unwrap_or("error")),
+            format!(
+                "remote registry rejected publish: {}",
+                resp_str.lines().next().unwrap_or("error")
+            ),
         ));
     }
     Ok(())
@@ -2883,7 +3419,12 @@ pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
         .read_to_end(&mut resp)
         .map_err(|e| Diagnostic::error("E0977", "kollyx kpm", Span::NONE, e.to_string()))?;
     let pos = find_bytes(&resp, b"\r\n\r\n").ok_or_else(|| {
-        Diagnostic::error("E0977", "kollyx kpm", Span::NONE, "malformed HTTP response from registry")
+        Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            "malformed HTTP response from registry",
+        )
     })?;
     let hdr = String::from_utf8_lossy(&resp[..pos]);
     if !hdr.starts_with("HTTP/1.1 200") && !hdr.starts_with("HTTP/1.0 200") {
@@ -2891,7 +3432,11 @@ pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
             "E0977",
             "kollyx kpm",
             Span::NONE,
-            format!("registry returned `{}` for `{}`", hdr.lines().next().unwrap_or("error"), url),
+            format!(
+                "registry returned `{}` for `{}`",
+                hdr.lines().next().unwrap_or("error"),
+                url
+            ),
         ));
     }
     Ok(resp[pos + 4..].to_vec())
@@ -2949,8 +3494,10 @@ fn curl_post(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let body_path = env::temp_dir().join(format!("kollyx-upload-{}-{nanos}.bin", std::process::id()));
-    fs::write(&body_path, body).map_err(|e| fail(format!("could not stage the request body: {e}")))?;
+    let body_path =
+        env::temp_dir().join(format!("kollyx-upload-{}-{nanos}.bin", std::process::id()));
+    fs::write(&body_path, body)
+        .map_err(|e| fail(format!("could not stage the request body: {e}")))?;
 
     let mut cmd = Command::new("curl");
     cmd.args(["-fsSL", "--max-time", "30", "-X", "POST"]);
@@ -3005,16 +3552,17 @@ fn curl_post_bytes(
 }
 
 fn parse_http_host_and_path(url: &str) -> Result<(String, String), Diagnostic> {
-    let without_scheme = url
-        .strip_prefix("http://")
-        .ok_or_else(|| {
-            Diagnostic::error(
-                "E0977",
-                "kollyx kpm",
-                Span::NONE,
-                format!("remote Vellyum client supports `http://` registries (got `{}`)", url),
-            )
-        })?;
+    let without_scheme = url.strip_prefix("http://").ok_or_else(|| {
+        Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!(
+                "remote Vellyum client supports `http://` registries (got `{}`)",
+                url
+            ),
+        )
+    })?;
     let (host, path) = match without_scheme.find('/') {
         Some(idx) => (&without_scheme[..idx], &without_scheme[idx..]),
         None => (without_scheme, "/"),
@@ -3122,7 +3670,10 @@ pub fn render_kpm_entry_json(e: &KpmEntry) -> String {
 
 pub fn render_registry_index_json(entries: &[KpmEntry]) -> String {
     let items: Vec<String> = entries.iter().map(render_kpm_entry_json).collect();
-    format!("{{\n  \"registry_version\": 1,\n  \"packages\": [\n{}\n  ]\n}}\n", items.join(",\n"))
+    format!(
+        "{{\n  \"registry_version\": 1,\n  \"packages\": [\n{}\n  ]\n}}\n",
+        items.join(",\n")
+    )
 }
 
 fn load_local_registry_index(path: &Path) -> Vec<KpmEntry> {
@@ -3484,8 +4035,14 @@ fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64, usize)> {
         return None;
     }
     let major = parts[0].parse::<u64>().ok()?;
-    let minor = parts.get(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let patch = parts.get(2).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let minor = parts
+        .get(1)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .get(2)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
     Some((major, minor, patch, parts.len()))
 }
 
@@ -3730,7 +4287,8 @@ fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 if br.byte_pos + 4 > br.data.len() {
                     return Err("truncated stored DEFLATE block".to_string());
                 }
-                let len = u16::from_le_bytes([br.data[br.byte_pos], br.data[br.byte_pos + 1]]) as usize;
+                let len =
+                    u16::from_le_bytes([br.data[br.byte_pos], br.data[br.byte_pos + 1]]) as usize;
                 br.byte_pos += 4;
                 if br.byte_pos + len > br.data.len() {
                     return Err("truncated stored DEFLATE payload".to_string());
@@ -3744,39 +4302,37 @@ fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 out.extend_from_slice(&br.data[br.byte_pos..br.byte_pos + len]);
                 br.byte_pos += len;
             }
-            1 => {
-                loop {
-                    let sym = read_fixed_lit_len(&mut br)?;
-                    if sym < 256 {
-                        if out.len() >= MAX_DECOMPRESSED_BYTES {
-                            return Err(format!(
-                                "decompressed `.vlypkg` payload exceeds {} bytes limit",
-                                MAX_DECOMPRESSED_BYTES
-                            ));
-                        }
-                        out.push(sym as u8);
-                    } else if sym == 256 {
-                        break;
-                    } else {
-                        let length = decode_length_sym(&mut br, sym)?;
-                        let dist_code = read_fixed_dist(&mut br)?;
-                        let dist = decode_dist_sym(&mut br, dist_code)?;
-                        if dist == 0 || dist > out.len() {
-                            return Err("invalid LZ77 back-reference distance".to_string());
-                        }
-                        if out.len().saturating_add(length) > MAX_DECOMPRESSED_BYTES {
-                            return Err(format!(
-                                "decompressed `.vlypkg` payload exceeds {} bytes limit",
-                                MAX_DECOMPRESSED_BYTES
-                            ));
-                        }
-                        for _ in 0..length {
-                            let b = out[out.len() - dist];
-                            out.push(b);
-                        }
+            1 => loop {
+                let sym = read_fixed_lit_len(&mut br)?;
+                if sym < 256 {
+                    if out.len() >= MAX_DECOMPRESSED_BYTES {
+                        return Err(format!(
+                            "decompressed `.vlypkg` payload exceeds {} bytes limit",
+                            MAX_DECOMPRESSED_BYTES
+                        ));
+                    }
+                    out.push(sym as u8);
+                } else if sym == 256 {
+                    break;
+                } else {
+                    let length = decode_length_sym(&mut br, sym)?;
+                    let dist_code = read_fixed_dist(&mut br)?;
+                    let dist = decode_dist_sym(&mut br, dist_code)?;
+                    if dist == 0 || dist > out.len() {
+                        return Err("invalid LZ77 back-reference distance".to_string());
+                    }
+                    if out.len().saturating_add(length) > MAX_DECOMPRESSED_BYTES {
+                        return Err(format!(
+                            "decompressed `.vlypkg` payload exceeds {} bytes limit",
+                            MAX_DECOMPRESSED_BYTES
+                        ));
+                    }
+                    for _ in 0..length {
+                        let b = out[out.len() - dist];
+                        out.push(b);
                     }
                 }
-            }
+            },
             _ => return Err(format!("unsupported DEFLATE block type {}", btype)),
         }
 
@@ -3818,28 +4374,89 @@ fn read_fixed_dist(br: &mut BitReader) -> Result<u16, String> {
 
 fn decode_length_sym(br: &mut BitReader, sym: u16) -> Result<usize, String> {
     const BASE: &[(usize, u8)] = &[
-        (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0),
-        (11, 1), (13, 1), (15, 1), (17, 1), (19, 2), (23, 2), (27, 2), (31, 2),
-        (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4),
-        (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
+        (3, 0),
+        (4, 0),
+        (5, 0),
+        (6, 0),
+        (7, 0),
+        (8, 0),
+        (9, 0),
+        (10, 0),
+        (11, 1),
+        (13, 1),
+        (15, 1),
+        (17, 1),
+        (19, 2),
+        (23, 2),
+        (27, 2),
+        (31, 2),
+        (35, 3),
+        (43, 3),
+        (51, 3),
+        (59, 3),
+        (67, 4),
+        (83, 4),
+        (99, 4),
+        (115, 4),
+        (131, 5),
+        (163, 5),
+        (195, 5),
+        (227, 5),
+        (258, 0),
     ];
     let idx = (sym as usize).saturating_sub(257);
-    let &(base, extra) = BASE.get(idx).ok_or_else(|| "invalid length symbol".to_string())?;
-    let add = if extra > 0 { br.read_bits_lsb(extra)? as usize } else { 0 };
+    let &(base, extra) = BASE
+        .get(idx)
+        .ok_or_else(|| "invalid length symbol".to_string())?;
+    let add = if extra > 0 {
+        br.read_bits_lsb(extra)? as usize
+    } else {
+        0
+    };
     Ok(base + add)
 }
 
 fn decode_dist_sym(br: &mut BitReader, code: u16) -> Result<usize, String> {
     const DIST: &[(usize, u8)] = &[
-        (1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), (9, 2), (13, 2),
-        (17, 3), (25, 3), (33, 4), (49, 4), (65, 5), (97, 5), (129, 6), (193, 6),
-        (257, 7), (385, 7), (513, 8), (769, 8), (1025, 9), (1537, 9), (2049, 10),
-        (3073, 10), (4097, 11), (6145, 11), (8193, 12), (12289, 12), (16385, 13), (24577, 13),
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (4, 0),
+        (5, 1),
+        (7, 1),
+        (9, 2),
+        (13, 2),
+        (17, 3),
+        (25, 3),
+        (33, 4),
+        (49, 4),
+        (65, 5),
+        (97, 5),
+        (129, 6),
+        (193, 6),
+        (257, 7),
+        (385, 7),
+        (513, 8),
+        (769, 8),
+        (1025, 9),
+        (1537, 9),
+        (2049, 10),
+        (3073, 10),
+        (4097, 11),
+        (6145, 11),
+        (8193, 12),
+        (12289, 12),
+        (16385, 13),
+        (24577, 13),
     ];
     let &(base, extra) = DIST
         .get(code as usize)
         .ok_or_else(|| "invalid distance symbol".to_string())?;
-    let add = if extra > 0 { br.read_bits_lsb(extra)? as usize } else { 0 };
+    let add = if extra > 0 {
+        br.read_bits_lsb(extra)? as usize
+    } else {
+        0
+    };
     Ok(base + add)
 }
 
@@ -3873,16 +4490,46 @@ pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
 pub(crate) fn is_dangerous_package_file(rel_path: &str) -> bool {
     let lower = rel_path.trim().to_ascii_lowercase();
     const BLOCKED_EXTS: &[&str] = &[
-        ".exe", ".dll", ".so", ".dylib", ".sys", ".drv", ".scr", ".msi", ".msix",
-        ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
-        ".wsh", ".hta", ".com", ".pif", ".cpl", ".appimage", ".deb", ".rpm", ".dmg",
+        ".exe",
+        ".dll",
+        ".so",
+        ".dylib",
+        ".sys",
+        ".drv",
+        ".scr",
+        ".msi",
+        ".msix",
+        ".bat",
+        ".cmd",
+        ".ps1",
+        ".psm1",
+        ".vbs",
+        ".vbe",
+        ".js",
+        ".jse",
+        ".wsf",
+        ".wsh",
+        ".hta",
+        ".com",
+        ".pif",
+        ".cpl",
+        ".appimage",
+        ".deb",
+        ".rpm",
+        ".dmg",
     ];
     BLOCKED_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
 fn sanitize_pkg_name(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect()
 }
 
@@ -3911,18 +4558,28 @@ mod tests {
 
     #[test]
     fn yank_kinds_and_scans_decide_blocking() {
-        let withdrawn = entry(r#"{"name":"kstd","version":"1.0.0","blake3":"aa","yanked":true,"yank_kind":"withdrawn"}"#);
+        let withdrawn = entry(
+            r#"{"name":"kstd","version":"1.0.0","blake3":"aa","yanked":true,"yank_kind":"withdrawn"}"#,
+        );
         assert_eq!(entry_block_reason(&withdrawn), None);
         assert!(!is_installable(&withdrawn));
         let legacy = entry(r#"{"name":"kstd","version":"1.0.0","yanked":true}"#);
         assert_eq!(entry_block_reason(&legacy), None);
-        let security = entry(r#"{"name":"kstd","version":"1.0.0","yanked":true,"yank_kind":"security","yank_reason":"malware"}"#);
+        let security = entry(
+            r#"{"name":"kstd","version":"1.0.0","yanked":true,"yank_kind":"security","yank_reason":"malware"}"#,
+        );
         assert_eq!(entry_block_reason(&security).as_deref(), Some("malware"));
-        let suspicious = entry(r#"{"name":"kstd","version":"1.0.0","yanked":false,"security_status":"suspicious"}"#);
+        let suspicious = entry(
+            r#"{"name":"kstd","version":"1.0.0","yanked":false,"security_status":"suspicious"}"#,
+        );
         assert!(entry_block_reason(&suspicious).is_some());
         assert!(!is_installable(&suspicious));
-        let registry_block = entry(r#"{"name":"kstd","version":"1.0.0","blocked_reason":"taken down"}"#);
-        assert_eq!(entry_block_reason(&registry_block).as_deref(), Some("taken down"));
+        let registry_block =
+            entry(r#"{"name":"kstd","version":"1.0.0","blocked_reason":"taken down"}"#);
+        assert_eq!(
+            entry_block_reason(&registry_block).as_deref(),
+            Some("taken down")
+        );
         let clean = entry(r#"{"name":"kstd","version":"1.0.0","security_status":"clean"}"#);
         assert!(is_installable(&clean));
     }
@@ -3949,19 +4606,39 @@ mod tests {
             blake3: blake3.into(),
             dependencies: Vec::new(),
         };
-        assert!(withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", "b3"))));
-        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", "other"))));
-        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.2.0", ""))));
-        assert!(!withdrawn_pin_allows(&with_sum, None, Some(&lock("1.1.0", "b3"))));
+        assert!(withdrawn_pin_allows(
+            &with_sum,
+            None,
+            Some(&lock("1.2.0", "b3"))
+        ));
+        assert!(!withdrawn_pin_allows(
+            &with_sum,
+            None,
+            Some(&lock("1.2.0", "other"))
+        ));
+        assert!(!withdrawn_pin_allows(
+            &with_sum,
+            None,
+            Some(&lock("1.2.0", ""))
+        ));
+        assert!(!withdrawn_pin_allows(
+            &with_sum,
+            None,
+            Some(&lock("1.1.0", "b3"))
+        ));
     }
 
     #[test]
     fn warnings_suggest_a_replacement_and_flag_skipped_blocked_versions() {
         let reg = KpmRegistry::RemoteHttp("https://api.vellyum.com/packages".into());
         let entries = vec![
-            entry(r#"{"name":"kstd","version":"1.0.0","blake3":"a","yanked":true,"yank_reason":"broken build"}"#),
+            entry(
+                r#"{"name":"kstd","version":"1.0.0","blake3":"a","yanked":true,"yank_reason":"broken build"}"#,
+            ),
             entry(r#"{"name":"kstd","version":"1.1.0","blake3":"b"}"#),
-            entry(r#"{"name":"kstd","version":"1.2.0","blake3":"c","security_status":"suspicious"}"#),
+            entry(
+                r#"{"name":"kstd","version":"1.2.0","blake3":"c","security_status":"suspicious"}"#,
+            ),
         ];
         let warnings = install_warnings(&reg, &entries, &entries, &entries[0], None);
         let yank = warnings.iter().find(|w| !w.security).unwrap();
@@ -3969,7 +4646,12 @@ mod tests {
         assert!(yank.message.contains("`kstd@1.1.0`"));
         let security = warnings.iter().find(|w| w.security).unwrap();
         assert!(security.message.contains("kstd@1.2.0"));
-        assert!(security.link.as_deref().is_some_and(|l| l.ends_with("/package/kstd/verification/security?version=1.2.0")));
+        assert!(
+            security
+                .link
+                .as_deref()
+                .is_some_and(|l| l.ends_with("/package/kstd/verification/security?version=1.2.0"))
+        );
     }
 
     #[test]
@@ -3978,11 +4660,23 @@ mod tests {
             return;
         }
         let web = |url: &str| registry_web_url(&KpmRegistry::RemoteHttp(url.into()));
-        assert_eq!(web("https://api.vellyum.com/packages").as_deref(), Some("https://vellyum.com"));
-        assert_eq!(web("http://localhost:8080").as_deref(), Some("http://localhost:5173"));
-        assert_eq!(web("https://user:secret@api.vellyum.com/x").as_deref(), Some("https://vellyum.com"));
+        assert_eq!(
+            web("https://api.vellyum.com/packages").as_deref(),
+            Some("https://vellyum.com")
+        );
+        assert_eq!(
+            web("http://localhost:8080").as_deref(),
+            Some("http://localhost:5173")
+        );
+        assert_eq!(
+            web("https://user:secret@api.vellyum.com/x").as_deref(),
+            Some("https://vellyum.com")
+        );
         assert_eq!(web("ftp://example.com"), None);
-        assert_eq!(registry_web_url(&KpmRegistry::LocalDir(PathBuf::from("reg"))), None);
+        assert_eq!(
+            registry_web_url(&KpmRegistry::LocalDir(PathBuf::from("reg"))),
+            None
+        );
     }
 
     #[test]
@@ -4014,7 +4708,11 @@ mod tests {
                 if let Some(end) = text.find("\r\n\r\n") {
                     let len = text
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
                         .unwrap_or(0);
                     if raw.len() >= end + 4 + len || n == 0 {
                         break;
@@ -4023,7 +4721,8 @@ mod tests {
                     break;
                 }
             }
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
             String::from_utf8_lossy(&raw).to_string()
         });
         let before: std::collections::BTreeSet<_> = fs::read_dir(env::temp_dir())
@@ -4033,10 +4732,24 @@ mod tests {
             .filter(|n| n.to_string_lossy().starts_with("kollyx-upload-"))
             .collect();
         let url = format!("http://127.0.0.1:{port}/publish");
-        let out = curl_post(&url, &["X-Test: 1".into()], b"payload-bytes", Some("s3cret.Token"), "test").unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let out = curl_post(
+            &url,
+            &["X-Test: 1".into()],
+            b"payload-bytes",
+            Some("s3cret.Token"),
+            "test",
+        )
+        .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let request = server.join().unwrap();
-        assert!(request.contains("Authorization: Bearer s3cret.Token"), "{request}");
+        assert!(
+            request.contains("Authorization: Bearer s3cret.Token"),
+            "{request}"
+        );
         assert!(request.contains("X-Test: 1"), "{request}");
         assert!(request.ends_with("payload-bytes"), "{request}");
         let after: std::collections::BTreeSet<_> = fs::read_dir(env::temp_dir())
@@ -4055,9 +4768,14 @@ mod tests {
         let err = unwrap_vlypkg_payload(&bare).unwrap_err();
         assert!(err.contains("not a `.vlypkg` container"), "{err}");
 
-        let encoded =
-            encode_vlypkg_container(b"{\"name\":\"a\"}", b"gz", HashAlgorithm::Blake3, false, None)
-                .unwrap();
+        let encoded = encode_vlypkg_container(
+            b"{\"name\":\"a\"}",
+            b"gz",
+            HashAlgorithm::Blake3,
+            false,
+            None,
+        )
+        .unwrap();
         let (payload, manifest) = unwrap_vlypkg_payload(&encoded).unwrap();
         assert_eq!(payload, b"gz");
         assert!(manifest.contains("\"a\""));
@@ -4135,13 +4853,19 @@ mod tests {
         let found = search_registry(Some("comm-alg"), &registry).unwrap();
         assert_eq!(found.len(), 1);
 
-        let installed = install_packages(Some("comm-alg@0.2.0"), None, &registry, &consumer_dir).unwrap();
+        let installed =
+            install_packages(Some("comm-alg@0.2.0"), None, &registry, &consumer_dir).unwrap();
         assert_eq!(installed.len(), 1);
         assert!(installed[0].pqc_verified);
-        assert_eq!(installed[0].pqc_key_id.as_deref(), Some(pqc_kp.key_id().as_str()));
-        assert!(consumer_dir
-            .join(".kollyx/packages/comm-alg/0.2.0/kollyx.klx")
-            .exists());
+        assert_eq!(
+            installed[0].pqc_key_id.as_deref(),
+            Some(pqc_kp.key_id().as_str())
+        );
+        assert!(
+            consumer_dir
+                .join(".kollyx/packages/comm-alg/0.2.0/kollyx.klx")
+                .exists()
+        );
         assert!(consumer_dir.join("vellyum.lock").exists());
 
         // 3. Consumer imports `pkg:comm-alg@0.2.0` and builds!
@@ -4164,7 +4888,8 @@ mod tests {
         let c_plan = Evaluator::new(EvalContext::default(), &consumer_dir, "kollyx.klx")
             .eval_program(&c_prog)
             .unwrap();
-        let c_res = resolve_plan(&c_plan, consumer_klx, "kollyx.klx", &consumer_dir, false).unwrap();
+        let c_res =
+            resolve_plan(&c_plan, consumer_klx, "kollyx.klx", &consumer_dir, false).unwrap();
         let (c_idx, _) = analyze_plan(&c_plan, &consumer_dir).unwrap();
 
         let paper_pub = publish_project(
@@ -4187,7 +4912,11 @@ mod tests {
         .unwrap();
         assert_eq!(paper_pub.entry.kind, "package");
         assert!(paper_pub.files_included.contains(&"kollyx.klx".to_string()));
-        assert!(reg_dir.join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg").exists());
+        assert!(
+            reg_dir
+                .join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg")
+                .exists()
+        );
 
         // 4. Test mirror failover: dead primary HTTP registry -> falls back to `reg_dir` mirror!
         let failover_dir = tmp_root.join("failover_consumer");
@@ -4206,8 +4935,16 @@ mod tests {
         let mirror_dir = tmp_root.join("mirror_registry");
         let sync_rep = sync_registry(&registry, &mirror_dir).expect("sync_registry should succeed");
         assert_eq!(sync_rep.synced_count, 2);
-        assert!(mirror_dir.join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg").exists());
-        assert!(mirror_dir.join("packages/comm-alg/0.2.0/comm-alg-0.2.0.vlypkg").exists());
+        assert!(
+            mirror_dir
+                .join("packages/my-paper/1.0.0/my-paper-1.0.0.vlypkg")
+                .exists()
+        );
+        assert!(
+            mirror_dir
+                .join("packages/comm-alg/0.2.0/comm-alg-0.2.0.vlypkg")
+                .exists()
+        );
 
         // 6. Test SemVer ranges (`^0.2.0`, `~1.1`) & transitive dependency resolution
         let semver_reg_dir = tmp_root.join("semver_reg");
@@ -4219,19 +4956,29 @@ mod tests {
         "#;
         fs::write(leaf_dir.join("kollyx.klx"), leaf_klx).unwrap();
         let lp = parse_str(leaf_klx, "kollyx.klx").unwrap();
-        let lplan = Evaluator::new(EvalContext::default(), &leaf_dir, "kollyx.klx").eval_program(&lp).unwrap();
+        let lplan = Evaluator::new(EvalContext::default(), &leaf_dir, "kollyx.klx")
+            .eval_program(&lp)
+            .unwrap();
         let lres = resolve_plan(&lplan, leaf_klx, "kollyx.klx", &leaf_dir, false).unwrap();
         let (lidx, _) = analyze_plan(&lplan, &leaf_dir).unwrap();
-        publish_project(&leaf_dir.join("kollyx.klx"), &lplan, &lidx, &lres, &leaf_dir, &PublishOptions {
-            kind_override: None,
-            registry: semver_reg.clone(),
-            mirrors: Vec::new(),
-            token: None,
-            signing_key: None,
-            encrypt_for: Vec::new(),
-            hash_alg: HashAlgorithm::Blake3,
-            dry_run: false,
-        }).unwrap();
+        publish_project(
+            &leaf_dir.join("kollyx.klx"),
+            &lplan,
+            &lidx,
+            &lres,
+            &leaf_dir,
+            &PublishOptions {
+                kind_override: None,
+                registry: semver_reg.clone(),
+                mirrors: Vec::new(),
+                token: None,
+                signing_key: None,
+                encrypt_for: Vec::new(),
+                hash_alg: HashAlgorithm::Blake3,
+                dry_run: false,
+            },
+        )
+        .unwrap();
 
         let mid_dir = tmp_root.join("mid_pkg");
         fs::create_dir_all(&mid_dir).unwrap();
@@ -4241,23 +4988,34 @@ mod tests {
         "#;
         fs::write(mid_dir.join("kollyx.klx"), mid_klx).unwrap();
         let mp = parse_str(mid_klx, "kollyx.klx").unwrap();
-        let mplan = Evaluator::new(EvalContext::default(), &mid_dir, "kollyx.klx").eval_program(&mp).unwrap();
+        let mplan = Evaluator::new(EvalContext::default(), &mid_dir, "kollyx.klx")
+            .eval_program(&mp)
+            .unwrap();
         let mres = resolve_plan(&mplan, mid_klx, "kollyx.klx", &mid_dir, false).unwrap();
         let (midx, _) = analyze_plan(&mplan, &mid_dir).unwrap();
-        publish_project(&mid_dir.join("kollyx.klx"), &mplan, &midx, &mres, &mid_dir, &PublishOptions {
-            kind_override: None,
-            registry: semver_reg.clone(),
-            mirrors: Vec::new(),
-            token: None,
-            signing_key: None,
-            encrypt_for: Vec::new(),
-            hash_alg: HashAlgorithm::Blake3,
-            dry_run: false,
-        }).unwrap();
+        publish_project(
+            &mid_dir.join("kollyx.klx"),
+            &mplan,
+            &midx,
+            &mres,
+            &mid_dir,
+            &PublishOptions {
+                kind_override: None,
+                registry: semver_reg.clone(),
+                mirrors: Vec::new(),
+                token: None,
+                signing_key: None,
+                encrypt_for: Vec::new(),
+                hash_alg: HashAlgorithm::Blake3,
+                dry_run: false,
+            },
+        )
+        .unwrap();
 
         let trans_consumer = tmp_root.join("trans_consumer");
         fs::create_dir_all(&trans_consumer).unwrap();
-        let trans_rep = install_packages(Some("mid-alg@~1.1"), None, &semver_reg, &trans_consumer).unwrap();
+        let trans_rep =
+            install_packages(Some("mid-alg@~1.1"), None, &semver_reg, &trans_consumer).unwrap();
         assert_eq!(trans_rep.len(), 2);
         assert_eq!(trans_rep[0].name, "mid-alg");
         assert_eq!(trans_rep[0].version, "1.1.3");
@@ -4283,20 +5041,28 @@ mod tests {
         assert!(yank_rep.yanked);
         assert!(yank_rep.pqc_signed);
 
-        let yanked_install = install_packages(Some("comm-alg@0.2.0"), None, &registry, &trans_consumer);
+        let yanked_install =
+            install_packages(Some("comm-alg@0.2.0"), None, &registry, &trans_consumer);
         assert!(yanked_install.is_err());
 
         // 7b. A withdrawn yank still installs when pinned: exact `=x.y.z` with a known checksum...
-        let pinned = install_packages(Some("comm-alg@=0.2.0"), None, &registry, &trans_consumer).unwrap();
+        let pinned =
+            install_packages(Some("comm-alg@=0.2.0"), None, &registry, &trans_consumer).unwrap();
         let pinned_comm = pinned.iter().find(|r| r.name == "comm-alg").unwrap();
         assert_eq!(pinned_comm.version, "0.2.0");
-        assert!(pinned_comm
-            .warnings
-            .iter()
-            .any(|w| !w.security && w.message.contains("was yanked") && w.message.contains("lemma typo")));
+        assert!(pinned_comm.warnings.iter().any(|w| !w.security
+            && w.message.contains("was yanked")
+            && w.message.contains("lemma typo")));
         // ...or by `vellyum.lock`, even with an open requirement.
         let locked = install_packages(Some("comm-alg"), None, &registry, &trans_consumer).unwrap();
-        assert_eq!(locked.iter().find(|r| r.name == "comm-alg").unwrap().version, "0.2.0");
+        assert_eq!(
+            locked
+                .iter()
+                .find(|r| r.name == "comm-alg")
+                .unwrap()
+                .version,
+            "0.2.0"
+        );
         // Without a pin it stays out of resolution.
         let fresh_dir = tmp_root.join("fresh_consumer");
         fs::create_dir_all(&fresh_dir).unwrap();
@@ -4304,7 +5070,8 @@ mod tests {
 
         // 7c. A security block refuses the version even when it is pinned in the lockfile.
         let index_path = reg_dir.join("index.json");
-        let mut index_entries = parse_registry_index_json(&fs::read_to_string(&index_path).unwrap());
+        let mut index_entries =
+            parse_registry_index_json(&fs::read_to_string(&index_path).unwrap());
         for e in index_entries
             .iter_mut()
             .filter(|e| e.name == "comm-alg" && e.version == "0.2.0")
@@ -4314,13 +5081,19 @@ mod tests {
         }
         fs::write(&index_path, render_registry_index_json(&index_entries)).unwrap();
         for spec in ["comm-alg@=0.2.0", "comm-alg"] {
-            let blocked = install_packages(Some(spec), None, &registry, &trans_consumer).unwrap_err();
+            let blocked =
+                install_packages(Some(spec), None, &registry, &trans_consumer).unwrap_err();
             assert_eq!(blocked.code, "E0986", "{spec}: {}", blocked.message);
-            assert!(blocked.message.contains("credential stealer"), "{}", blocked.message);
+            assert!(
+                blocked.message.contains("credential stealer"),
+                "{}",
+                blocked.message
+            );
         }
 
         // 8. Test ML-KEM-768 private encrypted package/paper for team recipients
-        let (alice_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("alice_keys")).unwrap();
+        let (alice_kem, _, _) =
+            generate_and_save_ml_kem_keypair(&tmp_root.join("alice_keys")).unwrap();
         let (bob_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("bob_keys")).unwrap();
         let (eve_kem, _, _) = generate_and_save_ml_kem_keypair(&tmp_root.join("eve_keys")).unwrap();
 
@@ -4333,7 +5106,9 @@ mod tests {
         "#;
         fs::write(priv_dir.join("kollyx.klx"), priv_klx).unwrap();
         let pp = parse_str(priv_klx, "kollyx.klx").unwrap();
-        let pplan = Evaluator::new(EvalContext::default(), &priv_dir, "kollyx.klx").eval_program(&pp).unwrap();
+        let pplan = Evaluator::new(EvalContext::default(), &priv_dir, "kollyx.klx")
+            .eval_program(&pp)
+            .unwrap();
         let pres = resolve_plan(&pplan, priv_klx, "kollyx.klx", &priv_dir, false).unwrap();
         let (pidx, _) = analyze_plan(&pplan, &priv_dir).unwrap();
         let priv_pub = publish_project(
@@ -4370,7 +5145,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bob_inst.len(), 1);
-        assert!(bob_dir.join(".kollyx/packages/secret-exam/1.0.0/kollyx.klx").exists());
+        assert!(
+            bob_dir
+                .join(".kollyx/packages/secret-exam/1.0.0/kollyx.klx")
+                .exists()
+        );
 
         // Unauthorized user (Eve) is rejected
         let eve_dir = tmp_root.join("eve_consumer");
@@ -4423,7 +5202,10 @@ mod tests {
         assert!(tofu_ok.is_ok());
         let loaded_store = load_trust_store(&trust_path);
         assert_eq!(
-            loaded_store.entries.get("secret-exam").map(|e| e.key_id.as_str()),
+            loaded_store
+                .entries
+                .get("secret-exam")
+                .map(|e| e.key_id.as_str()),
             Some(pqc_kp.key_id().as_str())
         );
 
@@ -4503,7 +5285,8 @@ mod tests {
         assert!(!names.contains(&"real.kxp"), "{names:?}");
         assert!(!names.contains(&"snapshots/real.kxp.snapshot"), "{names:?}");
 
-        let err = select_sparse_files(&archive, &["nonexistent".to_string()], "stdlib").unwrap_err();
+        let err =
+            select_sparse_files(&archive, &["nonexistent".to_string()], "stdlib").unwrap_err();
         assert_eq!(err.code, "E0974");
 
         let slices = compute_standalone_slices(&archive);
@@ -4513,12 +5296,163 @@ mod tests {
         );
         assert_eq!(
             slices.get("logic").map(Vec::as_slice),
-            Some(&[
-                "eq.kxp".to_string(),
-                "logic.kxp".to_string(),
-                "snapshots/logic.kxp.snapshot".to_string(),
-            ][..])
+            Some(
+                &[
+                    "eq.kxp".to_string(),
+                    "logic.kxp".to_string(),
+                    "snapshots/logic.kxp.snapshot".to_string(),
+                ][..]
+            )
         );
         assert!(slices.contains_key("real"));
+    }
+
+    #[test]
+    fn outdated_and_selective_update_respect_semver_and_security_status() {
+        let tmp_base = fs::canonicalize(env::temp_dir()).unwrap();
+        let tmp_root = tmp_base.join(format!("klx_outdated_update_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("registry");
+        let app_dir = tmp_root.join("app");
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let publish_ver = |pkg_name: &str,
+                           ver: &str,
+                           yanked: bool,
+                           yank_kind: Option<&str>,
+                           sec: Option<&str>| {
+            let klx_src = format!("package {pkg_name} {{ version: \"{ver}\"; }}\n");
+            let tar = build_ustar_archive(&[("kollyx.klx", klx_src.as_bytes())]);
+            let gz = compress_gzip(&tar);
+            let vly = encode_vlypkg_container(
+                format!("{{\"name\":\"{pkg_name}\",\"version\":\"{ver}\"}}").as_bytes(),
+                &gz,
+                HashAlgorithm::Blake3,
+                false,
+                None,
+            )
+            .unwrap();
+            let pkg_b3 = blake3_hex(&blake3_bytes(&vly));
+            let art_dir = reg_dir.join("packages").join(pkg_name).join(ver);
+            fs::create_dir_all(&art_dir).unwrap();
+            fs::write(art_dir.join(format!("{pkg_name}-{ver}.vlypkg")), &vly).unwrap();
+            KpmEntry {
+                name: pkg_name.to_string(),
+                version: ver.to_string(),
+                kind: "package".to_string(),
+                title: pkg_name.to_string(),
+                description: String::new(),
+                authors: Vec::new(),
+                license: "MIT".to_string(),
+                homepage: None,
+                keywords: Vec::new(),
+                blake3: pkg_b3,
+                sha256: None,
+                size_bytes: vly.len(),
+                formal_coverage_pct: 100,
+                cas_passed: 0,
+                cas_total: 0,
+                dependencies: BTreeMap::new(),
+                slices: BTreeMap::new(),
+                yanked,
+                yank_reason: yanked.then(|| "retracted".to_string()),
+                yank_pqc_sig: None,
+                yank_kind: yank_kind.map(str::to_string),
+                security_status: sec.map(str::to_string),
+                blocked_reason: None,
+                encrypted: false,
+                kem_alg: None,
+                kem_recipients: Vec::new(),
+                pqc_alg: None,
+                pqc_pubkey: None,
+                pqc_sig: None,
+            }
+        };
+
+        let entries = vec![
+            publish_ver("alpha", "1.0.0", false, None, Some("clean")),
+            publish_ver("alpha", "1.2.0", false, None, Some("clean")),
+            publish_ver("alpha", "2.0.0", false, None, Some("clean")),
+            publish_ver("beta", "0.1.0", false, None, Some("clean")),
+            publish_ver("beta", "0.1.5", false, None, Some("clean")),
+            publish_ver("beta", "0.2.0", true, Some("withdrawn"), Some("suspicious")),
+        ];
+        fs::write(
+            reg_dir.join("index.json"),
+            render_registry_index_json(&entries),
+        )
+        .unwrap();
+
+        let mut manifest = crate::depman::DependencyManifest::default();
+        manifest.dependencies.insert(
+            "alpha".to_string(),
+            crate::depman::DependencySource::Registry("^1.0.0".to_string()),
+        );
+        manifest.dependencies.insert(
+            "beta".to_string(),
+            crate::depman::DependencySource::Registry("^0.1.0".to_string()),
+        );
+        manifest.save(&app_dir).unwrap();
+
+        let reg = KpmRegistry::LocalDir(reg_dir.clone());
+        let opts = InstallOptions::default();
+        // Install initial 1.0.0 and 0.1.0 into vellyum.lock
+        install_packages_with_options(
+            Some("alpha@=1.0.0"),
+            None,
+            std::slice::from_ref(&reg),
+            &app_dir,
+            &opts,
+        )
+        .unwrap();
+        install_packages_with_options(
+            Some("beta@=0.1.0"),
+            None,
+            std::slice::from_ref(&reg),
+            &app_dir,
+            &opts,
+        )
+        .unwrap();
+
+        let outdated = check_outdated_packages(None, std::slice::from_ref(&reg), &app_dir).unwrap();
+        assert_eq!(outdated.packages.len(), 2);
+        let alpha = outdated
+            .packages
+            .iter()
+            .find(|p| p.name == "alpha")
+            .unwrap();
+        assert_eq!(alpha.current.as_deref(), Some("1.0.0"));
+        assert_eq!(alpha.wanted.as_deref(), Some("1.2.0"));
+        assert_eq!(alpha.latest.as_deref(), Some("2.0.0"));
+        assert!(alpha.breaking);
+
+        let beta = outdated.packages.iter().find(|p| p.name == "beta").unwrap();
+        assert_eq!(beta.current.as_deref(), Some("0.1.0"));
+        assert_eq!(beta.wanted.as_deref(), Some("0.1.5"));
+        assert_eq!(beta.latest.as_deref(), Some("0.2.0"));
+        assert!(beta.breaking);
+        assert!(beta.latest_yanked);
+        assert_eq!(beta.latest_security_status.as_deref(), Some("suspicious"));
+
+        // Selective update of `alpha` only -> updates alpha to 1.2.0, leaves beta at 0.1.0
+        let upd = update_packages(
+            &["alpha".to_string()],
+            None,
+            std::slice::from_ref(&reg),
+            &app_dir,
+            &opts,
+            false,
+        )
+        .unwrap();
+        assert_eq!(upd.changes.len(), 1);
+        assert_eq!(upd.changes[0].name, "alpha");
+        assert_eq!(upd.changes[0].to_version, "1.2.0");
+
+        let lock = read_lockfile(&app_dir);
+        assert_eq!(lock.get("alpha").unwrap().version, "1.2.0");
+        assert_eq!(lock.get("beta").unwrap().version, "0.1.0");
+
+        let _ = fs::remove_dir_all(&tmp_root);
     }
 }

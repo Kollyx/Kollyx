@@ -1,7 +1,7 @@
 pub mod blake3;
 pub mod hir;
-pub mod typed;
 pub mod quantity;
+pub mod typed;
 
 pub use quantity::Quantity;
 
@@ -22,15 +22,15 @@ pub fn stdlib_fingerprint() -> (&'static str, String) {
     (klx_proof::stdlib_version(), blake3::blake3_hex(&buf))
 }
 
+use klx_syntax::{
+    BinaryOp, BodyItem, CallStmt, ComputeBlock, DataBlock, Diagnostic, Expr, FnDecl, ForStmt,
+    FormalDecl, IfStmt, KvPair, MacroDecl, Modifier, PackageDecl, PreludeBlock, Program,
+    ScopedItem, SourceBlock, Span, Stmt, TargetBlock, TargetKind, TemplateDecl, VerifyDecl,
+    parse_str, suggest_closest,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use klx_syntax::{
-    parse_str, suggest_closest, BinaryOp, BodyItem, CallStmt, ComputeBlock, DataBlock,
-    Diagnostic, Expr, FnDecl, ForStmt, FormalDecl, IfStmt, KvPair, MacroDecl, Modifier,
-    PackageDecl, PreludeBlock, Program, ScopedItem, SourceBlock, Span, Stmt, TargetBlock,
-    TargetKind, TemplateDecl, VerifyDecl,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
@@ -69,7 +69,11 @@ impl Value {
                     .join(", ");
                 format!("{} {{ {} }}", type_name, inner)
             }
-            Self::Enum { type_name, variant, fields } => {
+            Self::Enum {
+                type_name,
+                variant,
+                fields,
+            } => {
                 if fields.is_empty() {
                     format!("{}.{}", type_name, variant)
                 } else {
@@ -83,7 +87,11 @@ impl Value {
             }
             Self::Int(i) => i.to_string(),
             Self::Bool(b) => b.to_string(),
-            Self::List(items) => items.iter().map(Self::as_string).collect::<Vec<_>>().join(", "),
+            Self::List(items) => items
+                .iter()
+                .map(Self::as_string)
+                .collect::<Vec<_>>()
+                .join(", "),
             Self::Map(_) => "<map>".to_string(),
         }
     }
@@ -294,7 +302,10 @@ impl Evaluator {
             .with_label("not declared in any `sources` block");
             d = match suggest_closest(key, known.iter().copied()) {
                 Some(c) => d.with_hint(format!("did you mean `{}`?", c)),
-                None => d.with_hint(format!("declare it: `sources refs {{ {} = doi:...; }}`", key)),
+                None => d.with_hint(format!(
+                    "declare it: `sources refs {{ {} = doi:...; }}`",
+                    key
+                )),
             };
             return Err(d);
         }
@@ -312,11 +323,17 @@ impl Evaluator {
                 "E0242",
                 "kollyx -D",
                 Span::NONE,
-                format!("`-D {}=...` does not match any top-level `let` constant", name),
+                format!(
+                    "`-D {}=...` does not match any top-level `let` constant",
+                    name
+                ),
             );
             d = match suggest_closest(name, consts.iter().copied()) {
                 Some(c) => d.with_hint(format!("did you mean `-D {}=...`?", c)),
-                None => d.with_hint(format!("declare it in `{}`: `let {} = ...;`", self.file, name)),
+                None => d.with_hint(format!(
+                    "declare it in `{}`: `let {} = ...;`",
+                    self.file, name
+                )),
             };
             return Err(d);
         }
@@ -324,13 +341,22 @@ impl Evaluator {
     }
 
     /// Converts a `-D name=value` string to the type of the constant's declared value.
-    fn apply_define(&self, name: &str, raw: &str, declared: Value, span: Span) -> Result<Value, Diagnostic> {
+    fn apply_define(
+        &self,
+        name: &str,
+        raw: &str,
+        declared: Value,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         let bad = |expected: &str| {
             Diagnostic::error(
                 "E0241",
                 &self.cur_file,
                 span,
-                format!("`-D {}={}` does not match the type of constant `{}`: expected `{}`", name, raw, name, expected),
+                format!(
+                    "`-D {}={}` does not match the type of constant `{}`: expected `{}`",
+                    name, raw, name, expected
+                ),
             )
             .with_label("constant declared here")
         };
@@ -346,7 +372,9 @@ impl Evaluator {
             Value::List(_) => return Err(bad("list (lists cannot be overridden from the CLI)")),
             Value::Map(_) => return Err(bad("map (maps cannot be overridden from the CLI)")),
             Value::Struct { .. } | Value::Enum { .. } => {
-                return Err(bad("struct/enum (compound values cannot be overridden from the CLI)"));
+                return Err(bad(
+                    "struct/enum (compound values cannot be overridden from the CLI)",
+                ));
             }
             // `-D speed=120` keeps the declared unit; `-D "speed=120 km/h"` names one.
             Value::Quantity(q) => {
@@ -357,8 +385,15 @@ impl Evaluator {
                     .find(|&i| raw.is_char_boundary(i) && raw[..i].parse::<f64>().is_ok())
                     .unwrap_or(0);
                 let (num, rest) = (raw[..split].trim(), raw[split..].trim());
-                let unit = if rest.is_empty() { q.unit.as_str() } else { rest };
-                let expected = format!("quantity<{}>", if q.unit.is_empty() { "1" } else { &q.unit });
+                let unit = if rest.is_empty() {
+                    q.unit.as_str()
+                } else {
+                    rest
+                };
+                let expected = format!(
+                    "quantity<{}>",
+                    if q.unit.is_empty() { "1" } else { &q.unit }
+                );
                 let parsed = Quantity::parse(num, unit).map_err(|_| bad(&expected))?;
                 if parsed.dim != q.dim {
                     return Err(bad(&expected));
@@ -417,7 +452,11 @@ impl Evaluator {
                     Some(c) => diag.with_hint(format!("did you mean `build.{}`?", c)),
                     None => diag.with_hint(format!(
                         "available: {}",
-                        BUILD_VARS.iter().map(|v| format!("build.{}", v)).collect::<Vec<_>>().join(", ")
+                        BUILD_VARS
+                            .iter()
+                            .map(|v| format!("build.{}", v))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     )),
                 };
                 return Err(diag);
@@ -455,14 +494,27 @@ impl Evaluator {
     fn compile_template(&self, t: &TemplateDecl) -> Result<CompiledTemplate, Diagnostic> {
         let file = self.cur_file.clone();
         let kt = self.known_type_names();
-        let params = typed::resolve_params_with_types(&t.params, &file, (!kt.is_empty()).then_some(&kt))?;
+        let params =
+            typed::resolve_params_with_types(&t.params, &file, (!kt.is_empty()).then_some(&kt))?;
         let nodes = typed::parse_template_body(&t.body).map_err(|e| {
-            Diagnostic::error("E0232", &file, t.body_span, format!("invalid template `{}`: {}", t.name, e))
+            Diagnostic::error(
+                "E0232",
+                &file,
+                t.body_span,
+                format!("invalid template `{}`: {}", t.name, e),
+            )
         })?;
-        let scope: BTreeMap<String, typed::ParamType> =
-            params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+        let scope: BTreeMap<String, typed::ParamType> = params
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
         if let Err((msg, hint)) = typed::check_template_scope(&nodes, &scope) {
-            let mut d = Diagnostic::error("E0233", &file, t.body_span, format!("template `{}`: {}", t.name, msg));
+            let mut d = Diagnostic::error(
+                "E0233",
+                &file,
+                t.body_span,
+                format!("template `{}`: {}", t.name, msg),
+            );
             if let Some(h) = hint {
                 d = d.with_hint(h);
             }
@@ -562,10 +614,20 @@ impl Evaluator {
         key.to_string()
     }
 
-    fn eval_template_call(&mut self, key: &str, args: &[Expr], span: Span) -> Result<Value, Diagnostic> {
+    fn eval_template_call(
+        &mut self,
+        key: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         self.check_visibility(key, span)?;
         let tpl = self.templates.get(key).cloned().ok_or_else(|| {
-            Diagnostic::error("E0211", &self.cur_file, span, format!("undefined template `{}`", key))
+            Diagnostic::error(
+                "E0211",
+                &self.cur_file,
+                span,
+                format!("undefined template `{}`", key),
+            )
         })?;
         let bound = self.bind_args("template", key, &tpl.params, args, span)?;
         for (name, v, ty) in &bound {
@@ -581,9 +643,15 @@ impl Evaluator {
                     "E0226",
                     &self.cur_file,
                     span,
-                    format!("duplicate label `{}` (argument `{}` of template `{}`)", label, name, key),
+                    format!(
+                        "duplicate label `{}` (argument `{}` of template `{}`)",
+                        label, name, key
+                    ),
                 )
-                .with_note(format!("first defined by an expansion of template `{}`", prev))
+                .with_note(format!(
+                    "first defined by an expansion of template `{}`",
+                    prev
+                ))
                 .with_hint("every `label` passed to a template must be unique in the project"));
             }
             self.labels_seen.insert(label, key.to_string());
@@ -591,14 +659,22 @@ impl Evaluator {
         let ctx: BTreeMap<String, (Value, typed::ParamType)> =
             bound.into_iter().map(|(n, v, t)| (n, (v, t))).collect();
         let out = typed::render_nodes(&tpl.nodes, &ctx).map_err(|e| {
-            Diagnostic::error("E0228", &self.cur_file, span, format!("cannot expand template `{}`: {}", key, e))
+            Diagnostic::error(
+                "E0228",
+                &self.cur_file,
+                span,
+                format!("cannot expand template `{}`: {}", key, e),
+            )
         })?;
         typed::check_tex_balance(&out).map_err(|e| {
             Diagnostic::error(
                 "E0229",
                 &self.cur_file,
                 span,
-                format!("expansion of template `{}` produces malformed TeX: {}", key, e),
+                format!(
+                    "expansion of template `{}` produces malformed TeX: {}",
+                    key, e
+                ),
             )
             .with_note(format!("template declared in `{}`", tpl.file))
         })?;
@@ -660,7 +736,10 @@ impl Evaluator {
                         item.span,
                         format!("symbol `{}` not found in `{}`", item.name, imp.path),
                     )
-                    .with_hint(format!("check the exported names in `{}`", cached.origin_file)));
+                    .with_hint(format!(
+                        "check the exported names in `{}`",
+                        cached.origin_file
+                    )));
                 }
             }
             return Ok(());
@@ -880,15 +959,15 @@ impl Evaluator {
         let (checked, session) =
             klx_proof::check_file_with_session(resolved_path, klx_proof::ProveOptions::default())
                 .map_err(|e| {
-                    Diagnostic::error(
-                        "E0201",
-                        &self.cur_file,
-                        imp.span,
-                        format!("failed to verify `{}`: {}", imp.path, e),
-                    )
-                    .with_label("proof module failed kernel verification")
-                    .with_note(format!("resolved path: `{}`", resolved_path.display()))
-                })?;
+                Diagnostic::error(
+                    "E0201",
+                    &self.cur_file,
+                    imp.span,
+                    format!("failed to verify `{}`: {}", imp.path, e),
+                )
+                .with_label("proof module failed kernel verification")
+                .with_note(format!("resolved path: `{}`", resolved_path.display()))
+            })?;
 
         self.plan
             .native_proofs
@@ -994,7 +1073,10 @@ impl Evaluator {
                     "E0222",
                     &self.cur_file,
                     span,
-                    format!("failed to evaluate `.kxp` definition `{}`: {}", kxp_fn.decl_name, msg),
+                    format!(
+                        "failed to evaluate `.kxp` definition `{}`: {}",
+                        kxp_fn.decl_name, msg
+                    ),
                 )
             })?;
 
@@ -1026,7 +1108,12 @@ impl Evaluator {
                     let mut chain: Vec<String> = self
                         .import_stack
                         .iter()
-                        .map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string())
+                        .map(|p| {
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("?")
+                                .to_string()
+                        })
                         .collect();
                     chain.push(
                         canonical
@@ -1041,17 +1128,18 @@ impl Evaluator {
                         imp.span,
                         format!("circular import detected: {}", chain.join(" -> ")),
                     )
-                    .with_hint("break the cycle by moving shared declarations into a third module"));
+                    .with_hint(
+                        "break the cycle by moving shared declarations into a third module",
+                    ));
                 }
                 let cached = if let Some(existing) = self.module_cache.get(&canonical).cloned() {
                     existing
-                } else if resolved_path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    == Some("kxp")
-                {
+                } else if resolved_path.extension().and_then(|e| e.to_str()) == Some("kxp") {
                     let entry = self.import_kxp_module(&resolved_path, &canonical, imp)?;
-                    *self.module_eval_counts.entry(canonical.clone()).or_insert(0) += 1;
+                    *self
+                        .module_eval_counts
+                        .entry(canonical.clone())
+                        .or_insert(0) += 1;
                     self.module_cache.insert(canonical, entry.clone());
                     entry
                 } else {
@@ -1091,7 +1179,10 @@ impl Evaluator {
                     self.cur_dir = saved_dir;
                     result?;
 
-                    *self.module_eval_counts.entry(canonical.clone()).or_insert(0) += 1;
+                    *self
+                        .module_eval_counts
+                        .entry(canonical.clone())
+                        .or_insert(0) += 1;
                     let entry = CachedModule {
                         mod_ns,
                         origin_file: imported_file,
@@ -1199,7 +1290,11 @@ impl Evaluator {
             }
             Stmt::FnDef(f) => {
                 let kt = self.known_type_names();
-                typed::resolve_params_with_types(&f.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
+                typed::resolve_params_with_types(
+                    &f.params,
+                    &self.cur_file,
+                    (!kt.is_empty()).then_some(&kt),
+                )?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, f.name),
                     None => f.name.clone(),
@@ -1218,7 +1313,11 @@ impl Evaluator {
             }
             Stmt::MacroDef(m) => {
                 let kt = self.known_type_names();
-                typed::resolve_params_with_types(&m.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
+                typed::resolve_params_with_types(
+                    &m.params,
+                    &self.cur_file,
+                    (!kt.is_empty()).then_some(&kt),
+                )?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, m.name),
                     None => m.name.clone(),
@@ -1238,7 +1337,8 @@ impl Evaluator {
             Stmt::StructDef(s) => {
                 let mut kt = self.known_type_names();
                 kt.insert(s.name.clone());
-                let resolved = typed::resolve_params_with_types(&s.fields, &self.cur_file, Some(&kt))?;
+                let resolved =
+                    typed::resolve_params_with_types(&s.fields, &self.cur_file, Some(&kt))?;
                 let key = match ns {
                     Some(prefix) => format!("{}.{}", prefix, s.name),
                     None => s.name.clone(),
@@ -1260,7 +1360,8 @@ impl Evaluator {
                 kt.insert(e.name.clone());
                 let mut variants = BTreeMap::new();
                 for v in &e.variants {
-                    let resolved = typed::resolve_params_with_types(&v.fields, &self.cur_file, Some(&kt))?;
+                    let resolved =
+                        typed::resolve_params_with_types(&v.fields, &self.cur_file, Some(&kt))?;
                     variants.insert(v.name.clone(), resolved);
                 }
                 let key = match ns {
@@ -1270,10 +1371,8 @@ impl Evaluator {
                 self.symbol_origins
                     .insert(key.clone(), (ns.map(str::to_string), self.cur_file.clone()));
                 if !self.import_stack.is_empty() && !e.is_pub {
-                    self.private_symbols.insert(
-                        key.clone(),
-                        ("enum", self.cur_file.clone(), e.name.clone()),
-                    );
+                    self.private_symbols
+                        .insert(key.clone(), ("enum", self.cur_file.clone(), e.name.clone()));
                 } else {
                     self.private_symbols.remove(&key);
                 }
@@ -1520,7 +1619,8 @@ impl Evaluator {
                     if let Some(c) = suggest_closest(unknown, allowed) {
                         diag = diag.with_hint(format!("did you mean `{}`?", c));
                     } else {
-                        diag = diag.with_hint(format!("allowed properties: {}", allowed.join(", ")));
+                        diag =
+                            diag.with_hint(format!("allowed properties: {}", allowed.join(", ")));
                     }
                     return Err(diag);
                 }
@@ -1560,8 +1660,13 @@ impl Evaluator {
                     if !axioms.is_empty() && status == FormalStatus::Verified {
                         status = FormalStatus::AxiomDependent;
                     }
-                    let source_file = m.get("file").or_else(|| m.get("source")).map(Value::as_string);
-                    if let Some(sf) = &source_file && prover != ProverKind::Kollyx {
+                    let source_file = m
+                        .get("file")
+                        .or_else(|| m.get("source"))
+                        .map(Value::as_string);
+                    if let Some(sf) = &source_file
+                        && prover != ProverKind::Kollyx
+                    {
                         if let Some(extracted_status) = self.inspect_proof_file_status(sf, &decl) {
                             status = extracted_status;
                         }
@@ -1581,7 +1686,8 @@ impl Evaluator {
                 }
                 other => {
                     let raw_str = other.as_string();
-                    let (decl, status, prover_override) = parse_inline_formal_binding(&raw_str, default_prover);
+                    let (decl, status, prover_override) =
+                        parse_inline_formal_binding(&raw_str, default_prover);
                     bindings.insert(label.clone(), decl.clone());
                     rich_bindings.insert(
                         label.clone(),
@@ -1639,12 +1745,15 @@ impl Evaluator {
             )
         };
         if Path::new(entry).extension().is_none_or(|ext| ext != "kxp") {
-            return Err(error("expected a local `.kxp` entry point in `repo` or the binding's `file`".into()));
+            return Err(error(
+                "expected a local `.kxp` entry point in `repo` or the binding's `file`".into(),
+            ));
         }
         let checked = match self.plan.native_proofs.entry(path) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let proof = klx_proof::check_file(entry.key()).map_err(|cause| error(cause.to_string()))?;
+                let proof =
+                    klx_proof::check_file(entry.key()).map_err(|cause| error(cause.to_string()))?;
                 entry.insert(proof)
             }
         };
@@ -1653,10 +1762,16 @@ impl Evaluator {
             .iter()
             .find(|decl| decl.name == binding.decl)
             .ok_or_else(|| {
-                error(format!("claim `{}` was not found in `{entry}` or its imports", binding.decl))
+                error(format!(
+                    "claim `{}` was not found in `{entry}` or its imports",
+                    binding.decl
+                ))
             })?;
         if decl.kind != klx_proof::DeclKind::Theorem {
-            return Err(error(format!("`{}` must be a checked `claim`", binding.decl)));
+            return Err(error(format!(
+                "`{}` must be a checked `claim`",
+                binding.decl
+            )));
         }
         binding.axioms.clone_from(&decl.axioms);
         binding.status = if binding.axioms.is_empty() {
@@ -1673,7 +1788,10 @@ impl Evaluator {
         let content = fs::read_to_string(full).ok()?;
         if content.contains("sorry") || content.contains("Admitted") || content.contains("oops") {
             Some(FormalStatus::Incomplete)
-        } else if content.contains("axiom ") || content.contains("Axiom ") || content.contains("Classical.choice") {
+        } else if content.contains("axiom ")
+            || content.contains("Axiom ")
+            || content.contains("Classical.choice")
+        {
             Some(FormalStatus::AxiomDependent)
         } else {
             Some(FormalStatus::Verified)
@@ -1690,7 +1808,9 @@ impl Evaluator {
 
         // 1. If top-level properties specify a direct check (e.g. `@check_eq foo { lhs: "..."; rhs: "..."; }`)
         if !top_props.is_empty() {
-            if let Some(chk) = self.build_verify_check(&v.kind_keyword, &v.name, &top_props, v.span)? {
+            if let Some(chk) =
+                self.build_verify_check(&v.kind_keyword, &v.name, &top_props, v.span)?
+            {
                 checks.push(chk);
             }
         }
@@ -1735,7 +1855,11 @@ impl Evaluator {
                 Some(Value::List(items)) => items.iter().filter_map(Value::as_int).collect(),
                 _ => Vec::new(),
             };
-            let terms = props.get("terms").and_then(Value::as_int).unwrap_or(8).max(1) as usize;
+            let terms = props
+                .get("terms")
+                .and_then(Value::as_int)
+                .unwrap_or(8)
+                .max(1) as usize;
             let offset = props.get("offset").and_then(Value::as_int).unwrap_or(0);
             return Ok(Some(VerifyCheckIr {
                 name: name.to_string(),
@@ -1763,7 +1887,10 @@ impl Evaluator {
                     if let Value::List(pair) = d_val {
                         if pair.len() == 2 {
                             if let (Some(r), Some(c)) = (pair[0].as_int(), pair[1].as_int()) {
-                                dims.insert(mat_name.clone(), (r.max(1) as usize, c.max(1) as usize));
+                                dims.insert(
+                                    mat_name.clone(),
+                                    (r.max(1) as usize, c.max(1) as usize),
+                                );
                             }
                         }
                     }
@@ -1826,7 +1953,10 @@ impl Evaluator {
                         "E0423",
                         &self.cur_file,
                         span,
-                        format!("`vars` of units check `{}` must be a map of symbol → unit", name),
+                        format!(
+                            "`vars` of units check `{}` must be a map of symbol → unit",
+                            name
+                        ),
                     )
                     .with_hint("e.g. `vars: { F: \"N\"; m: \"kg\"; a: \"m/s^2\"; };`"));
                 };
@@ -1929,19 +2059,23 @@ impl Evaluator {
         for entry in &d.entries {
             self.record_item_doc("data", format!("{}.{}", d.name, entry.id), entry.span.start);
             let rel_path = self.eval_expr(&entry.path)?.as_string();
-            let full_path = klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
-                Diagnostic::error(
-                    "E0501",
-                    &self.cur_file,
-                    entry.span,
-                    format!("data entry `{}.{}` rejected path: {}", d.name, entry.id, e),
-                )
-            })?;
+            let full_path =
+                klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
+                    Diagnostic::error(
+                        "E0501",
+                        &self.cur_file,
+                        entry.span,
+                        format!("data entry `{}.{}` rejected path: {}", d.name, entry.id, e),
+                    )
+                })?;
             let bytes = self.read_project_bytes(
                 &full_path,
                 entry.span,
                 "E0501",
-                &format!("data entry `{}.{}` could not read `{}`", d.name, entry.id, rel_path),
+                &format!(
+                    "data entry `{}.{}` could not read `{}`",
+                    d.name, entry.id, rel_path
+                ),
             )?;
             let actual_blake3 = blake3::blake3_hex(&bytes);
             if let Some(expected) = &entry.expected_blake3 {
@@ -1993,8 +2127,8 @@ impl Evaluator {
                 ));
             }
             FileAccessPolicy::Allowlist => {
-                let canon_target = fs::canonicalize(resolved_path)
-                    .unwrap_or_else(|_| resolved_path.to_path_buf());
+                let canon_target =
+                    fs::canonicalize(resolved_path).unwrap_or_else(|_| resolved_path.to_path_buf());
                 let allowed = self.ctx.allowed_read_paths.iter().any(|entry| {
                     let p = Path::new(entry);
                     let candidate = if p.is_absolute() {
@@ -2080,19 +2214,21 @@ impl Evaluator {
         span: Span,
     ) -> Result<(String, String, Vec<u8>), Diagnostic> {
         let key_or_path = raw.strip_prefix("data:").unwrap_or(raw);
-        let (rel_path, expected_hash) = if let Some(entry) = self.plan.data_entries.get(key_or_path) {
+        let (rel_path, expected_hash) = if let Some(entry) = self.plan.data_entries.get(key_or_path)
+        {
             (entry.path.clone(), Some(entry.actual_blake3.clone()))
         } else {
             (key_or_path.to_string(), None)
         };
-        let full_path = klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
-            Diagnostic::error(
-                "E0503",
-                &self.cur_file,
-                span,
-                format!("compute input `{}` rejected path: {}", rel_path, e),
-            )
-        })?;
+        let full_path =
+            klx_syntax::resolve_contained_path(&self.base_dir, &rel_path).map_err(|e| {
+                Diagnostic::error(
+                    "E0503",
+                    &self.cur_file,
+                    span,
+                    format!("compute input `{}` rejected path: {}", rel_path, e),
+                )
+            })?;
         let bytes = self.read_project_bytes(
             &full_path,
             span,
@@ -2295,7 +2431,9 @@ impl Evaluator {
                     ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
                         self.eval_top_if(inner_i, ns)?
                     }
-                    ScopedItem::Body(BodyItem::Match(inner_m)) => self.eval_top_match(inner_m, ns)?,
+                    ScopedItem::Body(BodyItem::Match(inner_m)) => {
+                        self.eval_top_match(inner_m, ns)?
+                    }
                     ScopedItem::Body(_) => {}
                 }
             }
@@ -2339,7 +2477,9 @@ impl Evaluator {
                     for scoped in &arm.body {
                         match scoped {
                             ScopedItem::Stmt(st) => self.eval_stmt(st, ns)?,
-                            ScopedItem::Body(BodyItem::For(inner_f)) => self.eval_top_for(inner_f, ns)?,
+                            ScopedItem::Body(BodyItem::For(inner_f)) => {
+                                self.eval_top_for(inner_f, ns)?
+                            }
                             ScopedItem::Body(BodyItem::If(inner_i) | BodyItem::When(inner_i)) => {
                                 self.eval_top_if(inner_i, ns)?
                             }
@@ -2452,8 +2592,9 @@ impl Evaluator {
                     let pv = self.eval_expr(pexpr)?;
                     return Ok(*val == pv || val.as_string() == pv.as_string());
                 };
-                let name_matches = (name.len() == 2 && name[0] == *type_name && name[1] == *variant)
-                    || (name.len() == 1 && name[0] == *variant);
+                let name_matches =
+                    (name.len() == 2 && name[0] == *type_name && name[1] == *variant)
+                        || (name.len() == 1 && name[0] == *variant);
                 if !name_matches {
                     return Ok(false);
                 }
@@ -2597,7 +2738,11 @@ impl Evaluator {
             ));
         }
         let kt = self.known_type_names();
-        let params = typed::resolve_params_with_types(&m.params, &self.cur_file, (!kt.is_empty()).then_some(&kt))?;
+        let params = typed::resolve_params_with_types(
+            &m.params,
+            &self.cur_file,
+            (!kt.is_empty()).then_some(&kt),
+        )?;
         let bound = self.bind_args("macro", &m.name, &params, args, span)?;
         let mut saved: Vec<(String, Option<Value>)> = Vec::with_capacity(bound.len());
         for (param, val, _) in bound {
@@ -2647,10 +2792,10 @@ impl Evaluator {
             Some(prefix) => {
                 let q = format!("{}.{}", prefix, imp.target_type);
                 if self.struct_defs.contains_key(&q)
-                || self.enum_defs.contains_key(&q)
-                || self.traits.contains_key(&q)
-                || self.profiles.contains_key(&q)
-            {
+                    || self.enum_defs.contains_key(&q)
+                    || self.traits.contains_key(&q)
+                    || self.profiles.contains_key(&q)
+                {
                     q
                 } else {
                     self.resolve_type_key(&imp.target_type)
@@ -2714,10 +2859,7 @@ impl Evaluator {
                         "E0238",
                         &self.cur_file,
                         mdecl.span,
-                        format!(
-                            "method `{}` is not a member of trait `{}`",
-                            mname, tr.name
-                        ),
+                        format!("method `{}` is not a member of trait `{}`", mname, tr.name),
                     ));
                 };
                 if mdecl.params.len() != sig.params.len() {
@@ -2863,12 +3005,7 @@ impl Evaluator {
         Ok(None)
     }
 
-    fn eval_fn_call(
-        &mut self,
-        key: &str,
-        args: &[Expr],
-        span: Span,
-    ) -> Result<Value, Diagnostic> {
+    fn eval_fn_call(&mut self, key: &str, args: &[Expr], span: Span) -> Result<Value, Diagnostic> {
         self.check_visibility(key, span)?;
         let f = self.fns.get(key).cloned().ok_or_else(|| {
             Diagnostic::error(
@@ -2920,7 +3057,10 @@ impl Evaluator {
                         ),
                     ));
                 }
-                saved.push(("self".to_string(), self.vars.insert("self".to_string(), recv_val)));
+                saved.push((
+                    "self".to_string(),
+                    self.vars.insert("self".to_string(), recv_val),
+                ));
                 &params[1..]
             }
             None => {
@@ -2929,10 +3069,7 @@ impl Evaluator {
                         "E0213",
                         &self.file,
                         span,
-                        format!(
-                            "method `{}` requires a `self` receiver value",
-                            origin_key
-                        ),
+                        format!("method `{}` requires a `self` receiver value", origin_key),
                     ));
                 }
                 &params[..]
@@ -3168,11 +3305,8 @@ impl Evaluator {
             None,
         )?;
 
-        let mut profile_refs: Vec<String> = t
-            .profiles
-            .iter()
-            .map(|parts| parts.join("."))
-            .collect();
+        let mut profile_refs: Vec<String> =
+            t.profiles.iter().map(|parts| parts.join(".")).collect();
         for key in ["profile", "use"] {
             if let Some(val) = own_props.remove(key) {
                 own_spans.remove(key);
@@ -3209,7 +3343,10 @@ impl Evaluator {
 
         match t.kind {
             TargetKind::Paper => {
-                let mut title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let mut title = props
+                    .get("title")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| t.name.clone());
                 let anonymize = self.ctx.anonymize
                     || props.get("anonymize").map(Value::as_bool).unwrap_or(false);
                 let mut authors = props
@@ -3224,8 +3361,14 @@ impl Evaluator {
                     .get("strip_git_metadata")
                     .map(Value::as_bool)
                     .unwrap_or(anonymize);
-                let mut inputs = props.get("inputs").map(Value::as_string_vec).unwrap_or_default();
-                let mut preludes = props.get("prelude").map(Value::as_string_vec).unwrap_or_default();
+                let mut inputs = props
+                    .get("inputs")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_default();
+                let mut preludes = props
+                    .get("prelude")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_default();
                 let bibliography = props.get("bibliography").map(Value::as_string);
                 let formal = props.get("formal").map(Value::as_string);
                 let journal = props
@@ -3298,8 +3441,14 @@ impl Evaluator {
                         }
                         "glossary" => {
                             glossary = Some(GlossaryConfig {
-                                extract_symbols: bprops.get("extract_symbols").map(Value::as_bool).unwrap_or(true),
-                                detect_conflicts: bprops.get("detect_conflicts").map(Value::as_bool).unwrap_or(true),
+                                extract_symbols: bprops
+                                    .get("extract_symbols")
+                                    .map(Value::as_bool)
+                                    .unwrap_or(true),
+                                detect_conflicts: bprops
+                                    .get("detect_conflicts")
+                                    .map(Value::as_bool)
+                                    .unwrap_or(true),
                                 output: bprops
                                     .get("output")
                                     .map(Value::as_string)
@@ -3378,7 +3527,13 @@ impl Evaluator {
                 let include_envs = props
                     .get("include_envs")
                     .map(Value::as_string_vec)
-                    .unwrap_or_else(|| vec!["theorem".to_string(), "lemma".to_string(), "definition".to_string()]);
+                    .unwrap_or_else(|| {
+                        vec![
+                            "theorem".to_string(),
+                            "lemma".to_string(),
+                            "definition".to_string(),
+                        ]
+                    });
                 let strip_envs = props
                     .get("strip_envs")
                     .map(Value::as_string_vec)
@@ -3405,11 +3560,23 @@ impl Evaluator {
                 }));
             }
             TargetKind::Anthology => {
-                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
-                let members = props.get("members").map(Value::as_string_vec).unwrap_or_default();
+                let title = props
+                    .get("title")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| t.name.clone());
+                let members = props
+                    .get("members")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_default();
                 let auto_toc = props.get("auto_toc").map(Value::as_bool).unwrap_or(true);
-                let merge_bibliography = props.get("merge_bibliography").map(Value::as_bool).unwrap_or(true);
-                let unify_glossary = props.get("unify_glossary").map(Value::as_bool).unwrap_or(true);
+                let merge_bibliography = props
+                    .get("merge_bibliography")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
+                let unify_glossary = props
+                    .get("unify_glossary")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
                 let journal = props
                     .get("journal")
                     .and_then(|v| JournalPreset::parse(&v.as_string()))
@@ -3442,8 +3609,14 @@ impl Evaluator {
                 let seed = props.get("seed").and_then(Value::as_int).unwrap_or(42) as u64;
                 let bank = props.get("bank").map(Value::as_string).unwrap_or_default();
                 let pick = props.get("pick").and_then(Value::as_int).unwrap_or(5) as usize;
-                let shuffle_questions = props.get("shuffle_questions").map(Value::as_bool).unwrap_or(true);
-                let shuffle_choices = props.get("shuffle_choices").map(Value::as_bool).unwrap_or(true);
+                let shuffle_questions = props
+                    .get("shuffle_questions")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
+                let shuffle_choices = props
+                    .get("shuffle_choices")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
                 let include_solutions = props
                     .get("include_solutions")
                     .map(Value::as_bool)
@@ -3525,12 +3698,18 @@ impl Evaluator {
                 }));
             }
             TargetKind::Atlas => {
-                let title = props.get("title").map(Value::as_string).unwrap_or_else(|| t.name.clone());
+                let title = props
+                    .get("title")
+                    .map(Value::as_string)
+                    .unwrap_or_else(|| t.name.clone());
                 let theme = props
                     .get("theme")
                     .map(Value::as_string)
                     .unwrap_or_else(|| "default".to_string());
-                let styles = props.get("styles").map(Value::as_string_vec).unwrap_or_default();
+                let styles = props
+                    .get("styles")
+                    .map(Value::as_string_vec)
+                    .unwrap_or_default();
                 if theme == "custom" && styles.is_empty() {
                     return Err(Diagnostic::error(
                         "E0320",
@@ -3553,7 +3732,10 @@ impl Evaluator {
                         if modes.iter().any(|m| m == "light") {
                             "light".to_string()
                         } else {
-                            modes.first().cloned().unwrap_or_else(|| "light".to_string())
+                            modes
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "light".to_string())
                         }
                     });
                 if !modes.is_empty() && !modes.iter().any(|m| m == &default_mode) {
@@ -3568,8 +3750,14 @@ impl Evaluator {
                     ));
                 }
                 let auto_toc = props.get("auto_toc").map(Value::as_bool).unwrap_or(true);
-                let merge_bibliography = props.get("merge_bibliography").map(Value::as_bool).unwrap_or(true);
-                let unify_glossary = props.get("unify_glossary").map(Value::as_bool).unwrap_or(true);
+                let merge_bibliography = props
+                    .get("merge_bibliography")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
+                let unify_glossary = props
+                    .get("unify_glossary")
+                    .map(Value::as_bool)
+                    .unwrap_or(true);
                 let journal = props
                     .get("journal")
                     .and_then(|v| JournalPreset::parse(&v.as_string()))
@@ -3665,13 +3853,7 @@ impl Evaluator {
                 "style",
                 "outputs",
             ],
-            TargetKind::Extract => &[
-                "from",
-                "include_envs",
-                "strip_envs",
-                "outputs",
-                "out_file",
-            ],
+            TargetKind::Extract => &["from", "include_envs", "strip_envs", "outputs", "out_file"],
             TargetKind::Anthology => &[
                 "title",
                 "members",
@@ -3797,19 +3979,17 @@ impl Evaluator {
             if let Some(v) = props.get(int_key) {
                 if v.as_int().is_none() {
                     let span = prop_spans.get(int_key).copied().unwrap_or(Span::NONE);
-                    return Err(
-                        Diagnostic::error(
-                            "E0213",
-                            &self.file,
-                            span,
-                            format!(
-                                "type mismatch for `{}`: expected integer, found `{}`",
-                                int_key,
-                                v.as_string()
-                            ),
-                        )
-                        .with_label("expected integer expression"),
-                    );
+                    return Err(Diagnostic::error(
+                        "E0213",
+                        &self.file,
+                        span,
+                        format!(
+                            "type mismatch for `{}`: expected integer, found `{}`",
+                            int_key,
+                            v.as_string()
+                        ),
+                    )
+                    .with_label("expected integer expression"));
                 }
             }
         }
@@ -3821,27 +4001,23 @@ impl Evaluator {
                     if let Some(j_val) = b_props.get("journal") {
                         let js = j_val.as_string();
                         if JournalPreset::parse(&js).is_none() {
-                            return Err(
-                                Diagnostic::error(
-                                    "E0211",
-                                    &self.file,
-                                    *b_span,
-                                    format!("invalid journal preset `{}` in `variant` block", js),
-                                )
-                                .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"),
-                            );
+                            return Err(Diagnostic::error(
+                                "E0211",
+                                &self.file,
+                                *b_span,
+                                format!("invalid journal preset `{}` in `variant` block", js),
+                            )
+                            .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"));
                         }
                     } else if let Some(lbl) = b_label {
                         if JournalPreset::parse(lbl).is_none() {
-                            return Err(
-                                Diagnostic::error(
-                                    "E0211",
-                                    &self.file,
-                                    *b_span,
-                                    format!("invalid variant preset `{}`", lbl),
-                                )
-                                .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"),
-                            );
+                            return Err(Diagnostic::error(
+                                "E0211",
+                                &self.file,
+                                *b_span,
+                                format!("invalid variant preset `{}`", lbl),
+                            )
+                            .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"));
                         }
                     }
                 }
@@ -3852,12 +4028,17 @@ impl Evaluator {
                         "E0210",
                         &self.file,
                         *b_span,
-                        format!("unknown nested block `{}` inside `{}`", unknown_blk, kind.as_str()),
+                        format!(
+                            "unknown nested block `{}` inside `{}`",
+                            unknown_blk,
+                            kind.as_str()
+                        ),
                     );
                     if let Some(c) = suggest_closest(unknown_blk, allowed_blks) {
                         diag = diag.with_hint(format!("did you mean `{}`?", c));
                     } else {
-                        diag = diag.with_hint("allowed nested blocks: `variant`, `glossary`, `web`");
+                        diag =
+                            diag.with_hint("allowed nested blocks: `variant`, `glossary`, `web`");
                     }
                     return Err(diag);
                 }
@@ -3886,8 +4067,12 @@ impl Evaluator {
         variant_ctx: Option<(&str, &str)>,
     ) -> Result<(), Diagnostic> {
         let saved_vj = if let Some((vname, jname)) = variant_ctx {
-            let prev_v = self.vars.insert("variant".to_string(), Value::String(vname.to_string()));
-            let prev_j = self.vars.insert("journal".to_string(), Value::String(jname.to_string()));
+            let prev_v = self
+                .vars
+                .insert("variant".to_string(), Value::String(vname.to_string()));
+            let prev_j = self
+                .vars
+                .insert("journal".to_string(), Value::String(jname.to_string()));
             Some((prev_v, prev_j))
         } else {
             None
@@ -3929,7 +4114,12 @@ impl Evaluator {
                     props.insert(key.clone(), val);
                     prop_spans.insert(key.clone(), *span);
                 }
-                BodyItem::NestedBlock { kind, label, body, span } => {
+                BodyItem::NestedBlock {
+                    kind,
+                    label,
+                    body,
+                    span,
+                } => {
                     let lbl = match label {
                         Some(expr) => Some(self.eval_expr(expr)?.as_string()),
                         None => None,
@@ -3965,14 +4155,26 @@ impl Evaluator {
                     let cond = self.eval_expr(&i.condition)?.as_bool();
                     let branch = if cond { &i.then_branch } else { &i.else_branch };
                     let body_only = scoped_to_body_items(branch);
-                    self.collect_body_items_inner(&body_only, props, prop_spans, blocks, variant_ctx)?;
+                    self.collect_body_items_inner(
+                        &body_only,
+                        props,
+                        prop_spans,
+                        blocks,
+                        variant_ctx,
+                    )?;
                 }
                 BodyItem::When(w) => {
                     if variant_ctx.is_some() {
                         let cond = self.eval_expr(&w.condition)?.as_bool();
                         let branch = if cond { &w.then_branch } else { &w.else_branch };
                         let body_only = scoped_to_body_items(branch);
-                        self.collect_body_items_inner(&body_only, props, prop_spans, blocks, variant_ctx)?;
+                        self.collect_body_items_inner(
+                            &body_only,
+                            props,
+                            prop_spans,
+                            blocks,
+                            variant_ctx,
+                        )?;
                     }
                 }
                 BodyItem::Match(m) => {
@@ -4009,7 +4211,10 @@ impl Evaluator {
                 "E0202",
                 &self.file,
                 expr.span(),
-                format!("expected iterable list or range in `for` loop, found `{}`", other.as_string()),
+                format!(
+                    "expected iterable list or range in `for` loop, found `{}`",
+                    other.as_string()
+                ),
             )),
         }
     }
@@ -4061,7 +4266,7 @@ impl Evaluator {
                                     e.span(),
                                     "a `map` cannot be interpolated into a string",
                                 )
-                                .with_hint("interpolate one of its fields instead"))
+                                .with_hint("interpolate one of its fields instead"));
                             }
                             v => out.push_str(&v.as_string()),
                         },
@@ -4112,11 +4317,15 @@ impl Evaluator {
                         format!("undefined variable `@{}`", raw_key),
                     )
                     .with_label("not found in scope");
-                    if let Some(closest) = suggest_closest(&raw_key, self.vars.keys().map(String::as_str)) {
+                    if let Some(closest) =
+                        suggest_closest(&raw_key, self.vars.keys().map(String::as_str))
+                    {
                         diag = diag.with_hint(format!("did you mean `@{}`?", closest));
                     } else if !self.vars.is_empty() {
-                        let available: Vec<String> = self.vars.keys().map(|k| format!("@{}", k)).collect();
-                        diag = diag.with_hint(format!("available variables: {}", available.join(", ")));
+                        let available: Vec<String> =
+                            self.vars.keys().map(|k| format!("@{}", k)).collect();
+                        diag = diag
+                            .with_hint(format!("available variables: {}", available.join(", ")));
                     }
                     Err(diag)
                 }
@@ -4126,7 +4335,10 @@ impl Evaluator {
                 "solutions" => Ok(Value::Bool(self.ctx.solutions)),
                 "locked" => Ok(Value::Bool(self.ctx.locked)),
                 "target" => Ok(Value::String(
-                    self.ctx.target_filter.clone().unwrap_or_else(|| "ams".to_string()),
+                    self.ctx
+                        .target_filter
+                        .clone()
+                        .unwrap_or_else(|| "ams".to_string()),
                 )),
                 _ => Ok(Value::Bool(false)),
             },
@@ -4136,7 +4348,8 @@ impl Evaluator {
                     self.check_visibility(&joined, *span)?;
                     Ok(v)
                 } else if parts.len() >= 2 {
-                    if let Some(root_val) = self.vars.get(&self.resolve_var_key(&parts[0])).cloned() {
+                    if let Some(root_val) = self.vars.get(&self.resolve_var_key(&parts[0])).cloned()
+                    {
                         if let Some(val) = traverse_value_fields(root_val, &parts[1..]) {
                             return Ok(val);
                         }
@@ -4157,7 +4370,11 @@ impl Evaluator {
                         let callee = format!("{}.{}", enum_key, vname);
                         let bound = self.bind_args("enum variant", &callee, vfields, &[], *span)?;
                         let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
-                        let bare_enum = resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
+                        let bare_enum = resolved_enum
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or(&enum_key)
+                            .to_string();
                         return Ok(Value::Enum {
                             type_name: bare_enum,
                             variant: vname.clone(),
@@ -4188,8 +4405,11 @@ impl Evaluator {
                             let bound =
                                 self.bind_args("enum variant", &callee, &vfields, args, *span)?;
                             let fields = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
-                            let bare_enum =
-                                resolved_enum.rsplit('.').next().unwrap_or(&enum_key).to_string();
+                            let bare_enum = resolved_enum
+                                .rsplit('.')
+                                .next()
+                                .unwrap_or(&enum_key)
+                                .to_string();
                             return Ok(Value::Enum {
                                 type_name: bare_enum,
                                 variant: vname.clone(),
@@ -4220,14 +4440,18 @@ impl Evaluator {
                 let raw_key = name.join(".");
                 let resolved_key = self.resolve_type_key(&raw_key);
                 self.check_visibility(&resolved_key, *span)?;
-                let params = self.struct_defs.get(&resolved_key).cloned().ok_or_else(|| {
-                    Diagnostic::error(
-                        "E0230",
-                        &self.cur_file,
-                        *span,
-                        format!("unknown struct `{}`", raw_key),
-                    )
-                })?;
+                let params = self
+                    .struct_defs
+                    .get(&resolved_key)
+                    .cloned()
+                    .ok_or_else(|| {
+                        Diagnostic::error(
+                            "E0230",
+                            &self.cur_file,
+                            *span,
+                            format!("unknown struct `{}`", raw_key),
+                        )
+                    })?;
                 let as_args: Vec<Expr> = fields
                     .iter()
                     .map(|kv| Expr::NamedArg {
@@ -4238,7 +4462,11 @@ impl Evaluator {
                     .collect();
                 let bound = self.bind_args("struct", &raw_key, &params, &as_args, *span)?;
                 let map = bound.into_iter().map(|(n, v, _)| (n, v)).collect();
-                let bare_name = resolved_key.rsplit('.').next().unwrap_or(&raw_key).to_string();
+                let bare_name = resolved_key
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(&raw_key)
+                    .to_string();
                 Ok(Value::Struct {
                     type_name: bare_name,
                     fields: map,
@@ -4368,7 +4596,12 @@ impl Evaluator {
             },
             BinaryOp::Div => {
                 if b == 0 {
-                    return Err(Diagnostic::error("E0250", &self.cur_file, span, "division by zero"));
+                    return Err(Diagnostic::error(
+                        "E0250",
+                        &self.cur_file,
+                        span,
+                        "division by zero",
+                    ));
                 }
                 if a % b == 0 {
                     Value::Int(a / b)
@@ -4392,10 +4625,13 @@ impl Evaluator {
         span: Span,
     ) -> Result<Option<Value>, Diagnostic> {
         let q = |r: Result<Quantity, quantity::QtyError>| -> Result<Option<Value>, Diagnostic> {
-            r.map(|v| Some(Value::Quantity(v))).map_err(|e| self.qty_diag(e, span))
+            r.map(|v| Some(Value::Quantity(v)))
+                .map_err(|e| self.qty_diag(e, span))
         };
         let cmp = |pred: fn(std::cmp::Ordering) -> bool| -> Result<Option<Value>, Diagnostic> {
-            a.compare(b).map(|o| Some(Value::Bool(pred(o)))).map_err(|e| self.qty_diag(e, span))
+            a.compare(b)
+                .map(|o| Some(Value::Bool(pred(o))))
+                .map_err(|e| self.qty_diag(e, span))
         };
         match op {
             BinaryOp::Add => q(a.add(b, false)),
@@ -4421,7 +4657,10 @@ impl Evaluator {
                         "E0250",
                         &self.cur_file,
                         span,
-                        format!("`{}` ^ {}: a dimensional quantity needs an integer exponent", a, e),
+                        format!(
+                            "`{}` ^ {}: a dimensional quantity needs an integer exponent",
+                            a, e
+                        ),
                     ))
                 }
             }
@@ -4467,7 +4706,10 @@ impl Evaluator {
                     "E0252",
                     &self.cur_file,
                     span,
-                    format!("unknown plot kind `{}` (expected `line`, `scatter`, or `bar`)", other),
+                    format!(
+                        "unknown plot kind `{}` (expected `line`, `scatter`, or `bar`)",
+                        other
+                    ),
                 ));
             }
         };
@@ -4552,14 +4794,15 @@ impl Evaluator {
                 pts
             }
             Value::String(csv_path) => {
-                let resolved = klx_syntax::resolve_contained_path(&self.cur_dir, &csv_path).map_err(|e| {
-                    Diagnostic::error(
-                        "E0201",
-                        &self.cur_file,
-                        span,
-                        format!("plot CSV `{}` rejected path: {}", csv_path, e),
-                    )
-                })?;
+                let resolved = klx_syntax::resolve_contained_path(&self.cur_dir, &csv_path)
+                    .map_err(|e| {
+                        Diagnostic::error(
+                            "E0201",
+                            &self.cur_file,
+                            span,
+                            format!("plot CSV `{}` rejected path: {}", csv_path, e),
+                        )
+                    })?;
                 let text = fs::read_to_string(&resolved).map_err(|e| {
                     Diagnostic::error(
                         "E0201",
@@ -4580,7 +4823,12 @@ impl Evaluator {
                             "E0252",
                             &self.cur_file,
                             span,
-                            format!("CSV line {} missing requested columns ({}, {})", line_idx + 1, x_col, y_col),
+                            format!(
+                                "CSV line {} missing requested columns ({}, {})",
+                                line_idx + 1,
+                                x_col,
+                                y_col
+                            ),
                         ));
                     };
                     match (xs.parse::<f64>(), ys.parse::<f64>()) {
@@ -4591,7 +4839,12 @@ impl Evaluator {
                                 "E0252",
                                 &self.cur_file,
                                 span,
-                                format!("CSV line {} has non-numeric value (`{}`, `{}`)", line_idx + 1, xs, ys),
+                                format!(
+                                    "CSV line {} has non-numeric value (`{}`, `{}`)",
+                                    line_idx + 1,
+                                    xs,
+                                    ys
+                                ),
                             ));
                         }
                     }
@@ -4608,17 +4861,23 @@ impl Evaluator {
             }
         };
 
-        let title = get_arg("title", 2).map(|v| v.as_string()).unwrap_or_default();
+        let title = get_arg("title", 2)
+            .map(|v| v.as_string())
+            .unwrap_or_default();
         let mut x_label = get_arg("x_label", 3)
             .map(|v| v.as_string())
             .unwrap_or_else(|| "x".to_string());
         let mut y_label = get_arg("y_label", 4)
             .map(|v| v.as_string())
             .unwrap_or_else(|| "y".to_string());
-        if let Some(u) = x_unit && !x_label.contains('[') {
+        if let Some(u) = x_unit
+            && !x_label.contains('[')
+        {
             x_label = format!("{} [{}]", x_label, u);
         }
-        if let Some(u) = y_unit && !y_label.contains('[') {
+        if let Some(u) = y_unit
+            && !y_label.contains('[')
+        {
             y_label = format!("{} [{}]", y_label, u);
         }
         let grid = get_arg("grid", 7).map(|v| v.as_bool()).unwrap_or(true);
@@ -4645,7 +4904,12 @@ impl Evaluator {
         Ok(Value::Tex(format!("\\klxplot{{{}}}", id)))
     }
 
-    fn eval_builtin(&mut self, key: &str, args: &[Expr], span: Span) -> Option<Result<Value, Diagnostic>> {
+    fn eval_builtin(
+        &mut self,
+        key: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
         if key == "plot" {
             return Some(self.eval_plot_builtin(args, span));
         }
@@ -4715,7 +4979,10 @@ pub const BUILD_VARS: &[&str] = &[
 
 /// Build time for `build.*`: `SOURCE_DATE_EPOCH` (reproducible builds) or the system clock.
 fn build_epoch_now() -> i64 {
-    if let Some(e) = std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|s| s.trim().parse().ok()) {
+    if let Some(e) = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+    {
         return e;
     }
     std::time::SystemTime::now()
@@ -4797,8 +5064,14 @@ fn locked_package_version(base_dir: &Path, name: &str) -> Option<String> {
 }
 
 fn lock_str_value(line: &str, key: &str) -> Option<String> {
-    let rest = line.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
-    rest.strip_prefix('"')?.strip_suffix('"').map(str::to_string)
+    let rest = line
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim();
+    rest.strip_prefix('"')?
+        .strip_suffix('"')
+        .map(str::to_string)
 }
 
 fn version_sort_key(v: &str) -> Vec<u64> {
@@ -4860,13 +5133,15 @@ fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir() && entry_in(p).is_some())
         .collect();
-    versions.sort_by_key(|p| {
-        version_sort_key(p.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-    });
+    versions
+        .sort_by_key(|p| version_sort_key(p.file_name().and_then(|n| n.to_str()).unwrap_or("")));
     versions.pop().and_then(|v| entry_in(&v))
 }
 
-fn parse_inline_formal_binding(raw: &str, default_prover: ProverKind) -> (String, FormalStatus, ProverKind) {
+fn parse_inline_formal_binding(
+    raw: &str,
+    default_prover: ProverKind,
+) -> (String, FormalStatus, ProverKind) {
     let mut s = raw.trim().to_string();
     let mut prover = default_prover;
     let mut status = FormalStatus::Verified;
@@ -4939,7 +5214,8 @@ fn run_compute_command(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("klx-compute-{}-{}", std::process::id(), nanos));
+        let dir =
+            std::env::temp_dir().join(format!("klx-compute-{}-{}", std::process::id(), nanos));
         fs::create_dir_all(&dir).map_err(|e| {
             Diagnostic::error(
                 "E0507",
@@ -5073,15 +5349,32 @@ fn run_compute_command(
     let (stdout_bytes, out_exceeded) = out_handle
         .and_then(|h| h.join().ok())
         .transpose()
-        .map_err(|e| Diagnostic::error("E0507", file, span, format!("failed reading `compute` stdout: {}", e)))?
+        .map_err(|e| {
+            Diagnostic::error(
+                "E0507",
+                file,
+                span,
+                format!("failed reading `compute` stdout: {}", e),
+            )
+        })?
         .unwrap_or_default();
     let (stderr_bytes, err_exceeded) = err_handle
         .and_then(|h| h.join().ok())
         .transpose()
-        .map_err(|e| Diagnostic::error("E0507", file, span, format!("failed reading `compute` stderr: {}", e)))?
+        .map_err(|e| {
+            Diagnostic::error(
+                "E0507",
+                file,
+                span,
+                format!("failed reading `compute` stderr: {}", e),
+            )
+        })?
         .unwrap_or_default();
 
-    if out_exceeded || err_exceeded || stdout_bytes.len().saturating_add(stderr_bytes.len()) > max_bytes {
+    if out_exceeded
+        || err_exceeded
+        || stdout_bytes.len().saturating_add(stderr_bytes.len()) > max_bytes
+    {
         return Err(Diagnostic::error(
             "E0507",
             file,
@@ -5200,8 +5493,14 @@ fn render_compute_chart(
     let yi = y_col
         .and_then(|name| headers.iter().position(|h| h == name))
         .unwrap_or(1);
-    let xlabel = headers.get(xi).map(|s| escape_tex_cell(s)).unwrap_or_default();
-    let ylabel = headers.get(yi).map(|s| escape_tex_cell(s)).unwrap_or_default();
+    let xlabel = headers
+        .get(xi)
+        .map(|s| escape_tex_cell(s))
+        .unwrap_or_default();
+    let ylabel = headers
+        .get(yi)
+        .map(|s| escape_tex_cell(s))
+        .unwrap_or_default();
     let plot_opts = if kind == "bar" { "ybar" } else { "mark=*" };
 
     let mut coords = Vec::new();
@@ -5270,9 +5569,7 @@ fn format_kxp_decl_tex(decl: &klx_proof::Checked, ty_text: Option<&str>) -> Stri
             .join(", ");
         format!("\\quad \\text{{(axioms: {})}}", list)
     };
-    format!(
-        "\\begin{{{env}}}[{name}]\n{body}{axioms_note}\n\\end{{{env}}}\n"
-    )
+    format!("\\begin{{{env}}}[{name}]\n{body}{axioms_note}\n\\end{{{env}}}\n")
 }
 
 #[cfg(test)]
@@ -5313,7 +5610,9 @@ mod tests {
             solutions: true,
             ..Default::default()
         };
-        let plan = Evaluator::new(ctx, ".", "eval_test.klx").eval_program(&prog).unwrap();
+        let plan = Evaluator::new(ctx, ".", "eval_test.klx")
+            .eval_program(&prog)
+            .unwrap();
         assert_eq!(plan.targets.len(), 3);
         if let TargetIr::Paper(p) = &plan.targets[0] {
             assert_eq!(p.authors, vec!["Anonymous".to_string()]);
@@ -5389,7 +5688,8 @@ mod tests {
     }
 
     fn eval_err(extra: &str) -> Diagnostic {
-        eval_src(&format!("{}\n{}", THM_TEMPLATE, extra)).expect_err("expected a compile-time error")
+        eval_src(&format!("{}\n{}", THM_TEMPLATE, extra))
+            .expect_err("expected a compile-time error")
     }
 
     #[test]
@@ -5411,30 +5711,43 @@ mod tests {
         );
         let plan = eval_src(&src).unwrap();
         let frag = &plan.fragments["main_thm"].tex;
-        assert!(frag.contains(r"\begin{theorem}[Étale descent \& gluing]\label{thm:etale-descent}"));
+        assert!(
+            frag.contains(r"\begin{theorem}[Étale descent \& gluing]\label{thm:etale-descent}")
+        );
         assert!(frag.contains(r"\cite{scholze12,hartshorne77}"));
         assert!(frag.contains(r"\mathcal{F})$"));
-        assert!(!frag.contains("remark"), "optional `remark` omitted → `#if` branch skipped");
+        assert!(
+            !frag.contains("remark"),
+            "optional `remark` omitted → `#if` branch skipped"
+        );
     }
 
     #[test]
     fn rejects_mistyped_and_malformed_arguments() {
-        let d = eval_err(r#"@t = theorem_block(label: "Main theorem", title: "T", statement: "x", proof: "y");"#);
+        let d = eval_err(
+            r#"@t = theorem_block(label: "Main theorem", title: "T", statement: "x", proof: "y");"#,
+        );
         assert_eq!(d.code, "E0220");
         assert!(d.label.unwrap().contains("not a valid label"));
 
-        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: 3, statement: "x", proof: "y");"#);
+        let d = eval_err(
+            r#"@t = theorem_block(label: "thm:a", title: 3, statement: "x", proof: "y");"#,
+        );
         assert_eq!(d.code, "E0220");
         assert!(d.message.contains("expected `string`"));
 
-        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: "T", statement: "\frac{a}{b", proof: "y");"#);
+        let d = eval_err(
+            r#"@t = theorem_block(label: "thm:a", title: "T", statement: "\frac{a}{b", proof: "y");"#,
+        );
         assert_eq!(d.code, "E0220");
         assert!(d.label.unwrap().contains("unclosed"));
     }
 
     #[test]
     fn reports_bad_names_missing_args_and_unknown_citations() {
-        let d = eval_err(r#"@t = theorem_block(label: "thm:a", titel: "T", statement: "x", proof: "y");"#);
+        let d = eval_err(
+            r#"@t = theorem_block(label: "thm:a", titel: "T", statement: "x", proof: "y");"#,
+        );
         assert_eq!(d.code, "E0222");
         assert_eq!(d.hint.as_deref(), Some("did you mean `title`?"));
 
@@ -5442,7 +5755,9 @@ mod tests {
         assert_eq!(d.code, "E0224");
         assert!(d.message.contains("`statement: tex`") && d.message.contains("`proof: tex`"));
 
-        let d = eval_err(r#"@t = theorem_block(label: "thm:a", title: "T", statement: "x", proof: "y", refs: [scholz12]);"#);
+        let d = eval_err(
+            r#"@t = theorem_block(label: "thm:a", title: "T", statement: "x", proof: "y", refs: [scholz12]);"#,
+        );
         assert_eq!(d.code, "E0225");
         assert_eq!(d.hint.as_deref(), Some("did you mean `scholze12`?"));
 
@@ -5456,7 +5771,10 @@ mod tests {
     #[test]
     fn checks_calls_in_branches_that_never_run() {
         let d = eval_err(r#"if false { @t = theorem_block("thm:a", "T", "x", 42); }"#);
-        assert_eq!(d.code, "E0220", "static pass must catch the literal `42` passed as `proof: tex`");
+        assert_eq!(
+            d.code, "E0220",
+            "static pass must catch the literal `42` passed as `proof: tex`"
+        );
     }
 
     #[test]
@@ -5471,7 +5789,8 @@ mod tests {
         let d = eval_src("template t(x: tex) ```tex\n\\begin{proof}{{x}}\n```").unwrap_err();
         assert_eq!(d.code, "E0234");
 
-        let d = eval_src("template t(x: string) ```tex\n{{#each x as y}}{{y}}{{/each}}\n```").unwrap_err();
+        let d = eval_src("template t(x: string) ```tex\n{{#each x as y}}{{y}}{{/each}}\n```")
+            .unwrap_err();
         assert_eq!(d.code, "E0233");
 
         let d = eval_src("template t(x: tex) ```tex\n{{x}}\n```\nt(\"a\");").unwrap_err();
@@ -5505,7 +5824,10 @@ mod tests {
     fn eval_with(src: &str, defines: &[(&str, &str)]) -> Result<BuildPlan, Diagnostic> {
         let prog = parse_str(src, "consts.klx")?;
         let ctx = EvalContext {
-            defines: defines.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            defines: defines
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             build_epoch: Some(EPOCH_2026_11_30),
             ..Default::default()
         };
@@ -5541,12 +5863,22 @@ mod tests {
     #[test]
     fn let_constants_interpolate_into_titles_file_names_and_metadata() {
         let plan = eval_with(CONST_SRC, &[]).unwrap();
-        let TargetIr::Paper(p) = &plan.targets[0] else { panic!("paper first") };
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!("paper first")
+        };
         assert_eq!(p.title, "Annual Report 2026 (2nd ed.)");
-        assert_eq!(p.authors, vec!["C. Almeida".to_string(), "E. Noether".to_string()]);
-        let TargetIr::Anthology(a) = &plan.targets[1] else { panic!("anthology second") };
+        assert_eq!(
+            p.authors,
+            vec!["C. Almeida".to_string(), "E. Noether".to_string()]
+        );
+        let TargetIr::Anthology(a) = &plan.targets[1] else {
+            panic!("anthology second")
+        };
         assert_eq!(a.title, "Collected Works 2025–2026, built 2026-11-30");
-        assert_eq!(a.out_file, format!("dist/collected_2026_{}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            a.out_file,
+            format!("dist/collected_2026_{}", env!("CARGO_PKG_VERSION"))
+        );
         let exams: Vec<&str> = plan
             .targets
             .iter()
@@ -5555,15 +5887,28 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(exams, ["dist/exams/midterm_2026_v1.pdf", "dist/exams/midterm_2026_v2.pdf"]);
-        let docs: Vec<&str> = plan.item_docs.iter().filter(|d| d.kind == "const").map(|d| d.name.as_str()).collect();
+        assert_eq!(
+            exams,
+            [
+                "dist/exams/midterm_2026_v1.pdf",
+                "dist/exams/midterm_2026_v2.pdf"
+            ]
+        );
+        let docs: Vec<&str> = plan
+            .item_docs
+            .iter()
+            .filter(|d| d.kind == "const")
+            .map(|d| d.name.as_str())
+            .collect();
         assert!(docs.contains(&"year") && docs.contains(&"edition"));
     }
 
     #[test]
     fn cli_defines_override_constants_with_type_checks() {
         let plan = eval_with(CONST_SRC, &[("year", "2027"), ("edition", "3rd")]).unwrap();
-        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!()
+        };
         assert_eq!(p.title, "Annual Report 2027 (3rd ed.)");
 
         let d = eval_with(CONST_SRC, &[("year", "next")]).unwrap_err();
@@ -5617,7 +5962,9 @@ mod tests {
             &[],
         )
         .unwrap();
-        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!()
+        };
         assert_eq!(p.title, format!("2026/11/30 {} []", EPOCH_2026_11_30));
 
         let d = eval_with("paper p { title: \"${build.yaer}\"; }", &[]).unwrap_err();
@@ -5627,12 +5974,23 @@ mod tests {
         let d = eval_with("let m = { a: 1; };\npaper p { title: \"${m}\"; }", &[]).unwrap_err();
         assert_eq!(d.code, "E0244");
 
-        assert_eq!(parse_str("@x = \"${}\";", "e.klx").unwrap_err().code, "E0110");
-        assert_eq!(parse_str("@x = \"${year\";", "e.klx").unwrap_err().code, "E0006");
-        assert_eq!(parse_str("@x = \"${year 1}\";", "e.klx").unwrap_err().code, "E0110");
+        assert_eq!(
+            parse_str("@x = \"${}\";", "e.klx").unwrap_err().code,
+            "E0110"
+        );
+        assert_eq!(
+            parse_str("@x = \"${year\";", "e.klx").unwrap_err().code,
+            "E0006"
+        );
+        assert_eq!(
+            parse_str("@x = \"${year 1}\";", "e.klx").unwrap_err().code,
+            "E0110"
+        );
 
         let plan = eval_with("paper p { title: \"literal \\${x} and \\$5\"; }", &[]).unwrap();
-        let TargetIr::Paper(p) = &plan.targets[0] else { panic!() };
+        let TargetIr::Paper(p) = &plan.targets[0] else {
+            panic!()
+        };
         assert_eq!(p.title, "literal ${x} and \\$5");
     }
 
@@ -5685,7 +6043,11 @@ mod tests {
     fn dimension_mismatches_and_unknown_units_are_compile_errors() {
         let d = eval_with("let x = 3 m + 2 s;", &[]).unwrap_err();
         assert_eq!(d.code, "E0250");
-        assert!(d.message.contains("length (m)") && d.message.contains("time (s)"), "{}", d.message);
+        assert!(
+            d.message.contains("length (m)") && d.message.contains("time (s)"),
+            "{}",
+            d.message
+        );
 
         let d = eval_with("let x = 5 meters;", &[]).unwrap_err();
         assert_eq!(d.code, "E0251");
@@ -5711,17 +6073,33 @@ mod tests {
             race(name: "b", v: 10 m/s, dist: 5 km);
         "#;
         let plan = eval_with(src, &[]).unwrap();
-        assert_eq!(paper_titles(&plan), ["36 km/h over 1 km", "36 km/h over 5 km"]);
+        assert_eq!(
+            paper_titles(&plan),
+            ["36 km/h over 1 km", "36 km/h over 5 km"]
+        );
 
         // Literal arguments are checked before evaluation, even in branches that never run.
         let d = eval_with(&format!("{}\nif false {{ race(\"c\", 3 kg); }}", src), &[]).unwrap_err();
         assert_eq!(d.code, "E0220");
-        assert!(d.label.as_deref().unwrap().contains("velocity"), "{:?}", d.label);
+        assert!(
+            d.label.as_deref().unwrap().contains("velocity"),
+            "{:?}",
+            d.label
+        );
 
         let limit = "let limit = 100 km/h;\npaper p { title: \"${limit}\"; }";
-        assert_eq!(paper_titles(&eval_with(limit, &[("limit", "120")]).unwrap()), ["120 km/h"]);
-        assert_eq!(paper_titles(&eval_with(limit, &[("limit", "30 m/s")]).unwrap()), ["30 m/s"]);
-        assert_eq!(eval_with(limit, &[("limit", "120 s")]).unwrap_err().code, "E0241");
+        assert_eq!(
+            paper_titles(&eval_with(limit, &[("limit", "120")]).unwrap()),
+            ["120 km/h"]
+        );
+        assert_eq!(
+            paper_titles(&eval_with(limit, &[("limit", "30 m/s")]).unwrap()),
+            ["30 m/s"]
+        );
+        assert_eq!(
+            eval_with(limit, &[("limit", "120 s")]).unwrap_err().code,
+            "E0241"
+        );
     }
 
     #[test]
@@ -5773,10 +6151,7 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
 
         let canon_d = fs::canonicalize(tmp.join("d.klx")).unwrap();
         assert_eq!(ev.module_eval_counts.get(&canon_d).copied(), Some(1));
-        assert_eq!(
-            paper_titles(&ev.plan),
-            ["Shared D", "b=17, c=26"]
-        );
+        assert_eq!(paper_titles(&ev.plan), ["Shared D", "b=17, c=26"]);
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -5807,10 +6182,7 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
             paper p { title: "${@a.name} | ${@invited.speaker.orcid}"; }
         "#;
         let plan = eval_with(src, &[]).unwrap();
-        assert_eq!(
-            paper_titles(&plan),
-            ["E. Noether | 0000-0001-2345-6789"]
-        );
+        assert_eq!(paper_titles(&plan), ["E. Noether | 0000-0001-2345-6789"]);
         let frag = &plan.fragments["card"].tex;
         assert!(frag.contains("E. Noether (0000-0001-2345-6789)"), "{frag}");
         assert!(frag.contains("[Track.Short(pages: 4)]"), "{frag}");
@@ -5887,13 +6259,22 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         assert_eq!(arxiv.name, "arxiv");
         assert_eq!(arxiv.title.as_deref(), Some("Adic Descent (Preprint)"));
         assert_eq!(arxiv.authors, None);
-        assert_eq!(arxiv.inputs.as_deref(), Some(&["arxiv_main.tex".to_string()][..]));
-        assert_eq!(arxiv.preludes.as_deref(), Some(&["arxiv_mac".to_string()][..]));
+        assert_eq!(
+            arxiv.inputs.as_deref(),
+            Some(&["arxiv_main.tex".to_string()][..])
+        );
+        assert_eq!(
+            arxiv.preludes.as_deref(),
+            Some(&["arxiv_mac".to_string()][..])
+        );
 
         let ams = &p.variants[1];
         assert_eq!(ams.name, "ams");
         assert_eq!(ams.title, None);
-        assert_eq!(ams.authors.as_deref(), Some(&["C. Almeida (AMS)".to_string()][..]));
+        assert_eq!(
+            ams.authors.as_deref(),
+            Some(&["C. Almeida (AMS)".to_string()][..])
+        );
         assert_eq!(ams.inputs, None);
         assert_eq!(ams.preludes, None);
     }
@@ -5937,7 +6318,9 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         "#
         );
 
-        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
             .with_source(&src)
             .parse_program()
@@ -5950,8 +6333,16 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         assert!(!plan1.compute_artifacts["perf_table"].cache_hit);
         assert!(!plan1.compute_artifacts["perf_chart"].cache_hit);
         assert!(plan1.fragments["perf_table"].tex.contains("kollyx & 12"));
-        assert!(plan1.fragments["perf_table"].tex.contains("\\label{tab:latency}"));
-        assert!(plan1.fragments["perf_chart"].tex.contains("\\addplot coordinates { (kollyx, 12) (baseline, 48) }"));
+        assert!(
+            plan1.fragments["perf_table"]
+                .tex
+                .contains("\\label{tab:latency}")
+        );
+        assert!(
+            plan1.fragments["perf_chart"]
+                .tex
+                .contains("\\addplot coordinates { (kollyx, 12) (baseline, 48) }")
+        );
 
         // Second run: cache hit!
         let plan2 = Evaluator::new(EvalContext::default(), &dir, "kollyx.klx")
@@ -5959,7 +6350,10 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
             .unwrap();
         assert!(plan2.compute_artifacts["perf_table"].cache_hit);
         assert!(plan2.compute_artifacts["perf_chart"].cache_hit);
-        assert_eq!(plan2.fragments["perf_table"].tex, plan1.fragments["perf_table"].tex);
+        assert_eq!(
+            plan2.fragments["perf_table"].tex,
+            plan1.fragments["perf_table"].tex
+        );
 
         // Silent mutation of `bench.csv` must fail with E0502!
         fs::write(dir.join("bench.csv"), b"method,latency_ms\nkollyx,99\n").unwrap();
@@ -6002,7 +6396,9 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
             }}
         "#
         );
-        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(&src, "kollyx.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "kollyx.klx")
             .with_source(&src)
             .parse_program()
@@ -6061,7 +6457,9 @@ pub fn from_c(x: int) { return calc(x) + shared_const; }
         "#;
         let plan = eval_with(src, &[]).unwrap();
         let _ = plan;
-        let tokens = klx_syntax::Lexer::new(src, "consts.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(src, "consts.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "consts.klx")
             .with_source(src)
             .parse_program()
@@ -6189,7 +6587,9 @@ impl Renderable for Status {
 @st = Status.Published(doi: "10.1000/klx");
 @st_tex = st.to_tex();
 "#;
-        let tokens = klx_syntax::Lexer::new(src, "traits.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(src, "traits.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "traits.klx")
             .with_source(src)
             .parse_program()
@@ -6223,7 +6623,9 @@ trait Renderable {
 impl Renderable for Paper {
 }
 "#;
-        let tokens = klx_syntax::Lexer::new(missing_src, "bad_trait.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(missing_src, "bad_trait.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "bad_trait.klx")
             .with_source(missing_src)
             .parse_program()
@@ -6246,7 +6648,9 @@ impl Paper {
 @p = Paper { title: "A" };
 @c = p.count();
 "#;
-        let tokens = klx_syntax::Lexer::new(bad_ret_src, "bad_ret.klx").tokenize().unwrap();
+        let tokens = klx_syntax::Lexer::new(bad_ret_src, "bad_ret.klx")
+            .tokenize()
+            .unwrap();
         let program = klx_syntax::Parser::new(tokens, "bad_ret.klx")
             .with_source(bad_ret_src)
             .parse_program()
@@ -6320,7 +6724,10 @@ paper my_paper use blind_review {
         assert_eq!(p.title, "Displacement");
         assert_eq!(p.x_label, "Time [s]");
         assert_eq!(p.y_label, "Distance [m]");
-        assert_eq!(p.series[0].points, vec![(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)]);
+        assert_eq!(
+            p.series[0].points,
+            vec![(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)]
+        );
         assert_eq!(plan.fragments["traj"].tex, "\\klxplot{plot_1}");
     }
 
@@ -6407,10 +6814,18 @@ let a = 1 + 2 + 3 + 4 + 5;
         )
         .unwrap_err();
         assert_eq!(err_out.code, "E0507");
-        assert!(err_out.message.contains("memory limit"), "{}", err_out.message);
+        assert!(
+            err_out.message.contains("memory limit"),
+            "{}",
+            err_out.message
+        );
 
         // Strict isolation runs in a clean scratch dir with staged inputs
-        let ok_cmd = if cfg!(windows) { "type in.txt" } else { "cat in.txt" };
+        let ok_cmd = if cfg!(windows) {
+            "type in.txt"
+        } else {
+            "cat in.txt"
+        };
         let ctx_strict = EvalContext::from_profile(SecurityProfile::Restricted);
         let out = run_compute_command(
             &dir,
@@ -6431,8 +6846,8 @@ let a = 1 + 2 + 3 + 4 + 5;
         };
         let mut ctx_to = EvalContext::from_profile(SecurityProfile::Restricted);
         ctx_to.compute_timeout_ms = 50;
-        let err_to = run_compute_command(&dir, slow_cmd, &[], &ctx_to, "sec.klx", Span::NONE)
-            .unwrap_err();
+        let err_to =
+            run_compute_command(&dir, slow_cmd, &[], &ctx_to, "sec.klx", Span::NONE).unwrap_err();
         assert_eq!(err_to.code, "E0507");
         assert!(err_to.message.contains("timed out"), "{}", err_to.message);
 

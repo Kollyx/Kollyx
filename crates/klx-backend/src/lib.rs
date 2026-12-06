@@ -4,70 +4,71 @@ pub mod credentials;
 pub mod depman;
 pub mod docgen;
 pub mod init;
-pub mod vlypkg;
 pub mod pm;
+pub mod vlypkg;
 pub mod watch;
 
 pub use bundle::{
-    audit_arxiv_compliance, build_ustar_archive, bundle_project, compress_gzip,
-    strip_private_comments, synthesize_static_bbl, BundleFileEntry, BundleOptions, BundleReport,
+    BundleFileEntry, BundleOptions, BundleReport, audit_arxiv_compliance, build_ustar_archive,
+    bundle_project, compress_gzip, strip_private_comments, synthesize_static_bbl,
 };
 pub use capsule::{
-    build_reproducibility_capsule, verify_capsule_manifest_sig, CapsuleFileEntry, CapsuleOptions,
-    CapsuleReport,
-};
-pub use vlypkg::{
-    encode_vlypkg_container, has_vlypkg_magic, read_and_verify_stream, read_manifest_only,
-    DecodedVlyPkg, VlyPkgError, PackageHeader, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES,
-    MAX_PAYLOAD_BYTES,
-};
-pub use docgen::{
-    extract_doctests, generate_package_docs_markdown, render_project_docs_markdown, run_doctests,
-    DoctestCase, DoctestOutcome, DoctestReport, DoctestResult,
+    CapsuleFileEntry, CapsuleOptions, CapsuleReport, build_reproducibility_capsule,
+    verify_capsule_manifest_sig,
 };
 pub use depman::{
-    add_dependency_to_manifest, install_external_package, install_git_package,
-    install_manifest_dependencies, DependencyManifest, DependencySource, MANIFEST_FILE,
+    DependencyManifest, DependencySource, MANIFEST_FILE, add_dependency_to_manifest,
+    install_external_package, install_git_package, install_manifest_dependencies,
+};
+pub use docgen::{
+    DoctestCase, DoctestOutcome, DoctestReport, DoctestResult, extract_doctests,
+    generate_package_docs_markdown, render_project_docs_markdown, run_doctests,
 };
 pub use init::{
-    parse_journal_checked, parse_template_checked, scaffold_project, InitOptions, InitReport,
-    InitTemplate, ScaffoldedFile,
+    InitOptions, InitReport, InitTemplate, ScaffoldedFile, parse_journal_checked,
+    parse_template_checked, scaffold_project,
 };
 pub use pm::{
-    build_registry_chain, decrypt_package_with_kem_key, default_local_registry,
-    default_pqc_key_dir, default_registry, default_trust_store_path,
-    encrypt_package_for_recipients, enforce_trust_store, generate_and_save_ml_kem_keypair,
-    generate_and_save_pqc_keypair, install_packages, install_packages_with_kem,
-    install_packages_with_mirrors, install_packages_with_options, kpm_signing_payload,
-    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_public_key, load_pqc_secret_key,
-    load_trust_store, pin_trusted_key, publish_project, remove_trusted_key, save_trust_store,
-    search_registry, search_registry_with_mirrors, serve_kpm_registry, sign_kpm_entry,
-    sync_registry, verify_kpm_entry_pqc, yank_package, InstallOptions, InstallReport,
-    KemRecipientSlot, InstallWarning, KpmEntry, KpmRegistry, LockedPackage, PublishOptions, PublishReport,
-    SyncReport, read_lockfile, LOCKFILE,
-    TrustStore, TrustedKeyEntry, YankOptions, YankReport, DEFAULT_REMOTE_REGISTRY,
+    DEFAULT_REMOTE_REGISTRY, InstallOptions, InstallReport, InstallWarning, KemRecipientSlot,
+    KpmEntry, KpmRegistry, LOCKFILE, LockedPackage, OutdatedPackage, OutdatedReport,
+    PublishOptions, PublishReport, SyncReport, TrustStore, TrustedKeyEntry, UpdateChange,
+    UpdateReport, YankOptions, YankReport, build_registry_chain, check_outdated_packages,
+    decrypt_package_with_kem_key, default_local_registry, default_pqc_key_dir, default_registry,
+    default_trust_store_path, encrypt_package_for_recipients, enforce_trust_store,
+    generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair, install_packages,
+    install_packages_with_kem, install_packages_with_mirrors, install_packages_with_options,
+    kpm_signing_payload, load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_public_key,
+    load_pqc_secret_key, load_trust_store, pin_trusted_key, publish_project, read_lockfile,
+    remove_trusted_key, save_trust_store, search_registry, search_registry_with_mirrors,
+    serve_kpm_registry, sign_kpm_entry, sync_registry, update_packages, verify_kpm_entry_pqc,
+    yank_package,
+};
+pub use vlypkg::{
+    DecodedVlyPkg, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, PackageHeader,
+    VlyPkgError, encode_vlypkg_container, has_vlypkg_magic, read_and_verify_stream,
+    read_manifest_only,
 };
 pub use watch::{
-    collect_watched_files, compute_affected_targets, execute_incremental_cycle,
-    format_status_json, inject_hot_reload_client, run_watch_loop, snapshot_file_hashes,
-    IncrementalBuildResult, LiveServerState, WatchConfig,
+    IncrementalBuildResult, LiveServerState, WatchConfig, collect_watched_files,
+    compute_affected_targets, execute_incremental_cycle, format_status_json,
+    inject_hot_reload_client, run_watch_loop, snapshot_file_hashes,
 };
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
 use klx_analyze::DocumentIndex;
 use klx_eval::{
     AnthologyTarget, AtlasTarget, BuildPlan, ExamTarget, ExtractTarget, FragmentIr, JournalPreset,
     OutputFormat, PaperTarget, SlidesTarget, TargetIr,
 };
 use klx_pdf::{
+    BibEntrySummary, KLX_MATH_CSS, LayoutPreset, SlideDeckSpec, SlideFrame, TypesetConfig,
     build_omr_answer_sheet_page, render_latex_to_pdf, render_latex_to_pdf_with_extra_pages,
     render_math_to_html, render_mixed_tex_to_html, render_slides_to_pdf, render_tikzcd_to_svg,
-    BibEntrySummary, LayoutPreset, SlideDeckSpec, SlideFrame, TypesetConfig, KLX_MATH_CSS,
 };
 use klx_resolve::ResolutionReport;
 use klx_syntax::{Diagnostic, Span};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct EmittedArtifact {
@@ -106,13 +107,29 @@ pub fn compile_all_targets(
 
         match target {
             TargetIr::Paper(p) => {
-                compile_paper(p, plan, index, resolution, base_dir, target_filter, &mut artifacts)?;
+                compile_paper(
+                    p,
+                    plan,
+                    index,
+                    resolution,
+                    base_dir,
+                    target_filter,
+                    &mut artifacts,
+                )?;
             }
             TargetIr::Extract(e) => {
                 compile_extract(e, &paper_map, plan, index, base_dir, &mut artifacts)?;
             }
             TargetIr::Anthology(a) => {
-                compile_anthology(a, &paper_map, plan, index, resolution, base_dir, &mut artifacts)?;
+                compile_anthology(
+                    a,
+                    &paper_map,
+                    plan,
+                    index,
+                    resolution,
+                    base_dir,
+                    &mut artifacts,
+                )?;
             }
             TargetIr::Exam(ex) => {
                 if answer_key_base_path.is_none() {
@@ -125,7 +142,15 @@ pub fn compile_all_targets(
                 compile_slides(sl, &paper_map, plan, index, base_dir, &mut artifacts)?;
             }
             TargetIr::Atlas(at) => {
-                compile_atlas(at, plan, index, resolution, base_dir, target_filter, &mut artifacts)?;
+                compile_atlas(
+                    at,
+                    plan,
+                    index,
+                    resolution,
+                    base_dir,
+                    target_filter,
+                    &mut artifacts,
+                )?;
             }
         }
     }
@@ -388,7 +413,17 @@ fn compile_extract(
         match fmt {
             OutputFormat::Pdf => {
                 let pdf_path = base_out.with_extension("pdf");
-                let pdf_bytes = synthesize_pdf_binary(&title, &authors, false, false, JournalPreset::Ams, &full_tex, None, None, None);
+                let pdf_bytes = synthesize_pdf_binary(
+                    &title,
+                    &authors,
+                    false,
+                    false,
+                    JournalPreset::Ams,
+                    &full_tex,
+                    None,
+                    None,
+                    None,
+                );
                 write_file_checked(&pdf_path, &pdf_bytes)?;
                 artifacts.push(EmittedArtifact {
                     target_name: extract.name.clone(),
@@ -463,7 +498,8 @@ fn compile_anthology(
                     all_preludes.push(pr.clone());
                 }
             }
-            let body = load_and_normalize_inputs(&p.inputs, p.anonymize, base_dir, &plan.fragments)?;
+            let body =
+                load_and_normalize_inputs(&p.inputs, p.anonymize, base_dir, &plan.fragments)?;
             merged_body.push_str(&format!("\\part{{{}}}\n{}\n\n", p.title, body));
         } else {
             merged_body.push_str(&format!("\\part{{External Module: {}}}\n\n", member));
@@ -569,7 +605,8 @@ fn compile_atlas(
     docgen::confine_atlas_dir(base_dir, &atlas.input_dir, "input_dir")?;
     let out_dir = docgen::confine_atlas_dir(base_dir, &atlas.out_dir, "out_dir")?;
     fs::create_dir_all(&out_dir).map_err(|e| Diagnostic::file_error("E0500", &out_dir, &e))?;
-    let out_real = fs::canonicalize(&out_dir).map_err(|e| Diagnostic::file_error("E0500", &out_dir, &e))?;
+    let out_real =
+        fs::canonicalize(&out_dir).map_err(|e| Diagnostic::file_error("E0500", &out_dir, &e))?;
     let write_file_checked = |path: &Path, bytes: &[u8]| write_atlas_file(&out_real, path, bytes);
     let md_path = out_dir.join("README.md");
     let md = docgen::render_atlas_markdown(atlas, plan, base_dir);
@@ -585,7 +622,12 @@ fn compile_atlas(
     combined_prelude.push_str("\\sloppy\n\\emergencystretch 3em\n");
     let has_bib_sources = atlas.merge_bibliography && !resolution.lockfile.sources.is_empty();
     let root_has_cites = body.contains("\\cite");
-    if has_bib_sources && (root_has_cites || docgen::collect_atlas_input_pages(atlas, base_dir).iter().any(|p| p.latex_body.contains("\\cite"))) {
+    if has_bib_sources
+        && (root_has_cites
+            || docgen::collect_atlas_input_pages(atlas, base_dir)
+                .iter()
+                .any(|p| p.latex_body.contains("\\cite")))
+    {
         let bib_dir = out_dir.join("generated");
         let bib_content: String = resolution
             .lockfile
@@ -768,7 +810,7 @@ fn compile_exam(
         .ok()
         .and_then(|p| fs::read_to_string(&p).ok())
         .unwrap_or_else(|| {
-        r#"
+            r#"
 \begin{question}
 Prove that $\operatorname{Spec}(\mathbb{Z})$ is connected.
 \begin{choices}
@@ -780,8 +822,8 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
 \end{solution}
 \end{question}
 "#
-        .to_string()
-    });
+            .to_string()
+        });
 
     let mut questions = parse_exam_questions(&raw_bank);
     let mut rng = SplitMix64::new(exam.seed);
@@ -983,7 +1025,11 @@ fn render_answer_keys_csv(variants: &[ExamVariantAnswerKey]) -> String {
         for item in &v.items {
             out.push_str(&format!(
                 "{},{},{},{},{}\n",
-                v.variant_name, v.seed, item.question_no, item.original_bank_id, item.correct_letter
+                v.variant_name,
+                v.seed,
+                item.question_no,
+                item.original_bank_id,
+                item.correct_letter
             ));
         }
     }
@@ -1027,8 +1073,14 @@ fn compile_slides(
                 is_equation: item.kind == klx_analyze::MathKind::Equation,
                 is_tikzcd: false,
                 formal_decl: item.formal_decl.clone(),
-                formal_prover: item.formal_binding.as_ref().map(|fb| fb.prover.display_name().to_string()),
-                formal_status: item.formal_binding.as_ref().map(|fb| fb.status.as_str().to_string()),
+                formal_prover: item
+                    .formal_binding
+                    .as_ref()
+                    .map(|fb| fb.prover.display_name().to_string()),
+                formal_status: item
+                    .formal_binding
+                    .as_ref()
+                    .map(|fb| fb.status.as_str().to_string()),
             });
         }
     }
@@ -1129,7 +1181,11 @@ fn compile_slides(
 }
 
 fn render_beamer_latex(spec: &SlideDeckSpec) -> String {
-    let ar = if spec.aspect_ratio == "4:3" { "43" } else { "169" };
+    let ar = if spec.aspect_ratio == "4:3" {
+        "43"
+    } else {
+        "169"
+    };
     let mut frames_tex = String::new();
     for f in &spec.frames {
         frames_tex.push_str(&format!(
@@ -1165,7 +1221,10 @@ fn render_slides_html(spec: &SlideDeckSpec) -> String {
 
     // Slide 1: Title Slide
     let cov_slide_html = if let Some(pct) = spec.formal_coverage_pct {
-        let sum = spec.formal_summary.as_deref().unwrap_or("Multi-Prover Verified");
+        let sum = spec
+            .formal_summary
+            .as_deref()
+            .unwrap_or("Multi-Prover Verified");
         format!(
             r#"<div style="margin-top: 1.8rem; max-width: 540px;">
       <div style="font-size: 0.85rem; color: #93c5fd; margin-bottom: 0.35rem; font-weight: 600;">Formalization Coverage: {pct}% ({sum})</div>
@@ -1321,7 +1380,9 @@ fn extract_sub_env(block: &str, env: &str) -> (String, Option<String>) {
     if let Some(s) = block.find(&b_tag) {
         let content_start = s + b_tag.len();
         if let Some(e_rel) = block[content_start..].find(&e_tag) {
-            let extracted = block[content_start..content_start + e_rel].trim().to_string();
+            let extracted = block[content_start..content_start + e_rel]
+                .trim()
+                .to_string();
             let mut stripped = String::with_capacity(block.len());
             stripped.push_str(&block[..s]);
             stripped.push_str(&block[content_start + e_rel + e_tag.len()..]);
@@ -1380,7 +1441,9 @@ pub fn expand_fragment_uses(
     while let Some(rel) = raw[from..].find(NEEDLE) {
         let start = from + rel;
         let name_start = start + NEEDLE.len();
-        let Some(close) = raw[name_start..].find('}') else { break };
+        let Some(close) = raw[name_start..].find('}') else {
+            break;
+        };
         let name = raw[name_start..name_start + close].trim();
         if !fragments.contains_key(name) {
             let mut d = Diagnostic::error(
@@ -1390,7 +1453,8 @@ pub fn expand_fragment_uses(
                 format!("`\\klxuse{{{}}}` names an undefined fragment", name),
             )
             .with_source(raw.to_string());
-            if let Some(c) = klx_syntax::suggest_closest(name, fragments.keys().map(String::as_str)) {
+            if let Some(c) = klx_syntax::suggest_closest(name, fragments.keys().map(String::as_str))
+            {
                 d = d.with_hint(format!("did you mean `\\klxuse{{{}}}`?", c));
             }
             return Err(d);
@@ -1410,7 +1474,10 @@ pub fn expand_fragment_uses(
         let name = after[..close].trim();
         match fragments.get(name) {
             Some(f) => {
-                out.push_str(&format!("% --- Fragment: {} ---\n{}\n% --- End fragment: {} ---", name, f.tex, name));
+                out.push_str(&format!(
+                    "% --- Fragment: {} ---\n{}\n% --- End fragment: {} ---",
+                    name, f.tex, name
+                ));
             }
             None => out.push_str(&rest[pos..pos + NEEDLE.len() + close + 1]),
         }
@@ -1480,7 +1547,8 @@ fn strip_acknowledgments(tex: &str) -> String {
     let mut out = String::new();
     let mut skipping = false;
     for line in tex.lines() {
-        if line.contains("\\section*{Acknowledgments}") || line.contains("\\begin{acknowledgments}") {
+        if line.contains("\\section*{Acknowledgments}") || line.contains("\\begin{acknowledgments}")
+        {
             skipping = true;
             continue;
         }
@@ -1499,7 +1567,8 @@ fn strip_acknowledgments(tex: &str) -> String {
 }
 
 fn render_glossary_tex(index: &DocumentIndex) -> String {
-    let mut out = String::from("% Automatically extracted Symbol Glossary (Kollyx)\n\\begin{description}\n");
+    let mut out =
+        String::from("% Automatically extracted Symbol Glossary (Kollyx)\n\\begin{description}\n");
     for (macro_name, entries) in &index.symbols {
         if let Some(first) = entries.first() {
             let desc = first
@@ -1553,7 +1622,9 @@ fn render_formal_badge_html(item: &klx_analyze::MathItem) -> String {
             klx_eval::FormalStatus::AxiomDependent => ("klx-axiom-badge", "◈"),
             klx_eval::FormalStatus::Incomplete => ("klx-sorry-badge", "⚠"),
         };
-        let axioms = if fb.axioms.is_empty() { String::new() } else {
+        let axioms = if fb.axioms.is_empty() {
+            String::new()
+        } else {
             format!(" · Axioms: {}", html_escape(&fb.axioms.join(", ")))
         };
         format!(
@@ -1693,7 +1764,9 @@ fn synthesize_pdf_binary(
     }
 
     let style = style_src.and_then(|s| klx_pdf::StyleSheet::parse(s).ok());
-    let plots = plan.map(|p| convert_plots(p, dark_mode)).unwrap_or_default();
+    let plots = plan
+        .map(|p| convert_plots(p, dark_mode))
+        .unwrap_or_default();
     let cfg = TypesetConfig {
         preset: LayoutPreset::from_str(journal.as_str()),
         title: title.to_string(),
@@ -2802,13 +2875,20 @@ fn write_atlas_file(out_real: &Path, path: &Path, bytes: &[u8]) -> Result<(), Di
             "E0511",
             path.to_string_lossy(),
             Span::NONE,
-            format!("refusing to write Atlas output '{}': {}", path.display(), why),
+            format!(
+                "refusing to write Atlas output '{}': {}",
+                path.display(),
+                why
+            ),
         )
         .with_hint("remove the symbolic link from the Atlas output folder and build again")
     };
-    let parent = path.parent().ok_or_else(|| escape("it has no parent folder"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| escape("it has no parent folder"))?;
     fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0500", parent, &e))?;
-    let parent_real = fs::canonicalize(parent).map_err(|e| Diagnostic::file_error("E0500", parent, &e))?;
+    let parent_real =
+        fs::canonicalize(parent).map_err(|e| Diagnostic::file_error("E0500", parent, &e))?;
     if !parent_real.starts_with(out_real) {
         return Err(escape("its folder resolves outside the Atlas `out_dir`"));
     }
@@ -2827,7 +2907,11 @@ fn write_file_checked(path: &Path, bytes: &[u8]) -> Result<(), Diagnostic> {
             "E0500",
             path.to_string_lossy(),
             Span::new(0, 0),
-            format!("failed to write output artifact '{}': {}", path.display(), e),
+            format!(
+                "failed to write output artifact '{}': {}",
+                path.display(),
+                e
+            ),
         )
     })
 }

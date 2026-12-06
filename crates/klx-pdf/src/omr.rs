@@ -1,4 +1,4 @@
-use crate::fonts::{encode_win_ansi, str_width_pt, FontId};
+use crate::fonts::{FontId, encode_win_ansi, str_width_pt};
 use crate::writer::PdfCanvas;
 
 /// Appends an Optical Mark Recognition (OMR) Bubble Answer Sheet & 2D Seed/Variant QR Matrix
@@ -58,13 +58,31 @@ pub fn build_omr_answer_sheet_page(
     canvas.set_stroke_rgb(0.45, 0.52, 0.62);
     canvas.stroke_rect(60.0, id_box_y, page_w - 215.0, 76.0, 0.8);
     canvas.set_fill_rgb(0.10, 0.14, 0.22);
-    canvas.draw_text(72.0, id_box_y + 54.0, FontId::Bold, 10.0, "Student Full Name:");
+    canvas.draw_text(
+        72.0,
+        id_box_y + 54.0,
+        FontId::Bold,
+        10.0,
+        "Student Full Name:",
+    );
     canvas.draw_line(175.0, id_box_y + 52.0, page_w - 170.0, id_box_y + 52.0, 0.5);
 
-    canvas.draw_text(72.0, id_box_y + 30.0, FontId::Bold, 10.0, "Registration / ID:");
+    canvas.draw_text(
+        72.0,
+        id_box_y + 30.0,
+        FontId::Bold,
+        10.0,
+        "Registration / ID:",
+    );
     canvas.draw_line(175.0, id_box_y + 28.0, page_w - 170.0, id_box_y + 28.0, 0.5);
 
-    canvas.draw_text(72.0, id_box_y + 10.0, FontId::Italic, 8.5, "Instructions: Fill the circle completely using a dark black or blue pen.");
+    canvas.draw_text(
+        72.0,
+        id_box_y + 10.0,
+        FontId::Italic,
+        8.5,
+        "Instructions: Fill the circle completely using a dark black or blue pen.",
+    );
 
     // 4. OMR Bubble Grid for Questions 1..=num_questions
     let grid_top = id_box_y - 32.0;
@@ -86,13 +104,7 @@ pub fn build_omr_answer_sheet_page(
         }
 
         canvas.set_fill_rgb(0.08, 0.12, 0.20);
-        canvas.draw_text(
-            82.0,
-            row_y,
-            FontId::Bold,
-            11.0,
-            &format!("Q{:02}", q_idx),
-        );
+        canvas.draw_text(82.0, row_y, FontId::Bold, 11.0, &format!("Q{:02}", q_idx));
 
         for c_idx in 0..num_choices {
             let bx = 175.0 + (c_idx as f64) * 54.0;
@@ -139,7 +151,17 @@ fn draw_seed_qr_matrix(canvas: &mut PdfCanvas, x: f64, y: f64, size: f64, seed: 
 
             let bit = if in_top_left || in_top_right || in_bot_left {
                 // Finder ring
-                r == 0 || r == 2 || r == n - 3 || r == n - 1 || c == 0 || c == 2 || c == n - 3 || c == n - 1 || (r == 1 && c == 1) || (r == 1 && c == n - 2) || (r == n - 2 && c == 1)
+                r == 0
+                    || r == 2
+                    || r == n - 3
+                    || r == n - 1
+                    || c == 0
+                    || c == 2
+                    || c == n - 3
+                    || c == n - 1
+                    || (r == 1 && c == 1)
+                    || (r == 1 && c == n - 2)
+                    || (r == n - 2 && c == 1)
             } else {
                 let bit_idx = ((r * n + c) % 64) as u32;
                 let mixed = seed.wrapping_mul(0x9E3779B97F4A7C15).rotate_left(bit_idx);

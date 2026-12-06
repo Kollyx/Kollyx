@@ -168,7 +168,12 @@ mod platform {
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
-        fn CredReadW(target: *const u16, kind: u32, flags: u32, credential: *mut *mut CredentialW) -> i32;
+        fn CredReadW(
+            target: *const u16,
+            kind: u32,
+            flags: u32,
+            credential: *mut *mut CredentialW,
+        ) -> i32;
         fn CredDeleteW(target: *const u16, kind: u32, flags: u32) -> i32;
         fn CredFree(buffer: *mut c_void);
     }
@@ -222,12 +227,15 @@ mod platform {
             if err.raw_os_error() == Some(ERROR_NOT_FOUND) {
                 return Ok(None);
             }
-            return Err(CredentialError::Failed(format!("could not read {NAME}: {err}")));
+            return Err(CredentialError::Failed(format!(
+                "could not read {NAME}: {err}"
+            )));
         }
         // SAFETY: `credential` was returned by `CredReadW` and is freed below.
         let token = unsafe {
             let c = &*credential;
-            let bytes = std::slice::from_raw_parts(c.credential_blob, c.credential_blob_size as usize);
+            let bytes =
+                std::slice::from_raw_parts(c.credential_blob, c.credential_blob_size as usize);
             let token = String::from_utf8_lossy(bytes).into_owned();
             CredFree(credential.cast());
             token
@@ -244,7 +252,9 @@ mod platform {
             if err.raw_os_error() == Some(ERROR_NOT_FOUND) {
                 return Ok(false);
             }
-            return Err(CredentialError::Failed(format!("could not delete from {NAME}: {err}")));
+            return Err(CredentialError::Failed(format!(
+                "could not delete from {NAME}: {err}"
+            )));
         }
         Ok(true)
     }
@@ -305,7 +315,10 @@ mod platform {
     }
 
     /// Finds the item; returns it (to be released) and optionally its data.
-    fn find(key: &str, want_data: bool) -> Result<Option<(*mut c_void, Option<String>)>, CredentialError> {
+    fn find(
+        key: &str,
+        want_data: bool,
+    ) -> Result<Option<(*mut c_void, Option<String>)>, CredentialError> {
         let service = super::SERVICE.as_bytes();
         let account = key.as_bytes();
         let mut len: u32 = 0;
@@ -320,7 +333,11 @@ mod platform {
                 account.len() as u32,
                 account.as_ptr(),
                 if want_data { &mut len } else { ptr::null_mut() },
-                if want_data { &mut data } else { ptr::null_mut() },
+                if want_data {
+                    &mut data
+                } else {
+                    ptr::null_mut()
+                },
                 &mut item,
             )
         };
@@ -356,7 +373,11 @@ mod platform {
                 CFRelease(item);
                 s
             };
-            return if status == 0 { Ok(()) } else { Err(failed("update", status)) };
+            return if status == 0 {
+                Ok(())
+            } else {
+                Err(failed("update", status))
+            };
         }
         let service = super::SERVICE.as_bytes();
         let account = key.as_bytes();
@@ -373,7 +394,11 @@ mod platform {
                 ptr::null_mut(),
             )
         };
-        if status == 0 { Ok(()) } else { Err(failed("write to", status)) }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(failed("write to", status))
+        }
     }
 
     pub fn load(key: &str) -> Result<Option<String>, CredentialError> {
@@ -394,7 +419,11 @@ mod platform {
             CFRelease(item);
             s
         };
-        if status == 0 { Ok(true) } else { Err(failed("delete from", status)) }
+        if status == 0 {
+            Ok(true)
+        } else {
+            Err(failed("delete from", status))
+        }
     }
 }
 
@@ -408,7 +437,10 @@ mod platform {
 
     pub const NAME: &str = "Secret Service (secret-tool)";
 
-    fn secret_tool(args: &[&str], stdin: Option<&str>) -> Result<std::process::Output, CredentialError> {
+    fn secret_tool(
+        args: &[&str],
+        stdin: Option<&str>,
+    ) -> Result<std::process::Output, CredentialError> {
         let mut child = Command::new("secret-tool")
             .args(args)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -443,7 +475,15 @@ mod platform {
     pub fn save(key: &str, token: &str) -> Result<(), CredentialError> {
         let label = format!("Kollyx registry token ({key})");
         let out = secret_tool(
-            &["store", "--label", &label, "service", super::SERVICE, "registry", key],
+            &[
+                "store",
+                "--label",
+                &label,
+                "service",
+                super::SERVICE,
+                "registry",
+                key,
+            ],
             Some(token),
         )?;
         if out.status.success() {
@@ -457,8 +497,13 @@ mod platform {
     }
 
     pub fn load(key: &str) -> Result<Option<String>, CredentialError> {
-        let out = secret_tool(&["lookup", "service", super::SERVICE, "registry", key], None)?;
-        let token = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
+        let out = secret_tool(
+            &["lookup", "service", super::SERVICE, "registry", key],
+            None,
+        )?;
+        let token = String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
         if out.status.success() && !token.is_empty() {
             return Ok(Some(token));
         }
@@ -466,7 +511,9 @@ mod platform {
         if err.is_empty() {
             Ok(None)
         } else {
-            Err(CredentialError::Unavailable(format!("could not read the Secret Service: {err}")))
+            Err(CredentialError::Unavailable(format!(
+                "could not read the Secret Service: {err}"
+            )))
         }
     }
 
@@ -496,7 +543,9 @@ mod platform {
     pub const NAME: &str = "no credential store";
 
     fn unavailable() -> CredentialError {
-        CredentialError::Unavailable("this platform has no supported credential store; set KOLLYX_TOKEN instead".into())
+        CredentialError::Unavailable(
+            "this platform has no supported credential store; set KOLLYX_TOKEN instead".into(),
+        )
     }
     pub fn save(_: &str, _: &str) -> Result<(), CredentialError> {
         Err(unavailable())
@@ -540,7 +589,11 @@ mod tests {
     fn tokens_that_could_inject_headers_are_rejected() {
         assert!(check_token("abc.DEF-123_~+/=").is_ok());
         assert!(check_token("").is_err());
-        assert!(check_token("abc\r\nX-Evil: 1").unwrap_err().contains("line break"));
+        assert!(
+            check_token("abc\r\nX-Evil: 1")
+                .unwrap_err()
+                .contains("line break")
+        );
         assert!(check_token("two words").unwrap_err().contains("space"));
         assert!(check_token("nul\0").unwrap_err().contains("U+0000"));
     }
@@ -548,7 +601,10 @@ mod tests {
     #[test]
     fn registry_keys_ignore_trailing_slashes() {
         assert_eq!(registry_key("https://r.example/"), "https://r.example");
-        assert_eq!(registry_key(" https://r.example/api// "), "https://r.example/api");
+        assert_eq!(
+            registry_key(" https://r.example/api// "),
+            "https://r.example/api"
+        );
     }
 
     /// Writes, reads, replaces and deletes a token in the real store. It runs
@@ -564,9 +620,17 @@ mod tests {
         let _ = delete_token(&registry);
         assert_eq!(load_token(&registry).unwrap(), None);
         save_token(&registry, "first-token").unwrap();
-        assert_eq!(load_token(&registry).unwrap().as_deref(), Some("first-token"));
+        assert_eq!(
+            load_token(&registry).unwrap().as_deref(),
+            Some("first-token")
+        );
         save_token(&registry, "second-token").unwrap();
-        assert_eq!(load_token(registry.trim_end_matches('/')).unwrap().as_deref(), Some("second-token"));
+        assert_eq!(
+            load_token(registry.trim_end_matches('/'))
+                .unwrap()
+                .as_deref(),
+            Some("second-token")
+        );
         assert!(delete_token(&registry).unwrap());
         assert!(!delete_token(&registry).unwrap());
         assert_eq!(load_token(&registry).unwrap(), None);

@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use klx_syntax::{ProviderEndpoint, Span};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SecurityProfile {

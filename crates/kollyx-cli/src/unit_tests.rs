@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use klx_analyze::analyze_plan;
-use klx_backend::{run_doctests, DoctestOutcome};
+use klx_backend::{DoctestOutcome, run_doctests};
 use klx_eval::{EvalContext, Evaluator};
 use klx_pdf::style::StyleSheet;
 use klx_proof::check_file;
-use klx_syntax::{parse_str, Severity};
+use klx_syntax::{Severity, parse_str};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestFileKind {
@@ -95,7 +95,10 @@ fn should_skip_dir(name: &str) -> bool {
     )
 }
 
-pub fn discover_test_files(roots: &[PathBuf], filter: Option<&str>) -> Vec<(PathBuf, TestFileKind)> {
+pub fn discover_test_files(
+    roots: &[PathBuf],
+    filter: Option<&str>,
+) -> Vec<(PathBuf, TestFileKind)> {
     let mut out = Vec::new();
     let mut stack: Vec<PathBuf> = roots.to_vec();
     while let Some(path) = stack.pop() {
@@ -186,11 +189,15 @@ fn run_klx_unit_test(path: &Path, base_ctx: &EvalContext) -> (bool, String) {
                     )
                 };
             }
-            return (false, format!("parse error [{}]: {}", diag.code, diag.message));
+            return (
+                false,
+                format!("parse error [{}]: {}", diag.code, diag.message),
+            );
         }
     };
 
-    let plan = match Evaluator::new(base_ctx.clone(), parent_dir, &file_str).eval_program(&program) {
+    let plan = match Evaluator::new(base_ctx.clone(), parent_dir, &file_str).eval_program(&program)
+    {
         Ok(p) => p,
         Err(diag) => {
             if let Some(expected_code) = expect_err {
@@ -209,7 +216,10 @@ fn run_klx_unit_test(path: &Path, base_ctx: &EvalContext) -> (bool, String) {
                     )
                 };
             }
-            return (false, format!("eval error [{}]: {}", diag.code, diag.message));
+            return (
+                false,
+                format!("eval error [{}]: {}", diag.code, diag.message),
+            );
         }
     };
 
@@ -232,7 +242,10 @@ fn run_klx_unit_test(path: &Path, base_ctx: &EvalContext) -> (bool, String) {
                     )
                 };
             }
-            return (false, format!("analyze error [{}]: {}", diag.code, diag.message));
+            return (
+                false,
+                format!("analyze error [{}]: {}", diag.code, diag.message),
+            );
         }
     };
 
@@ -242,7 +255,10 @@ fn run_klx_unit_test(path: &Path, base_ctx: &EvalContext) -> (bool, String) {
                 .as_deref()
                 .is_none_or(|code| first_err.code == code);
             return if matched {
-                (true, format!("expected error `{}` observed", first_err.code))
+                (
+                    true,
+                    format!("expected error `{}` observed", first_err.code),
+                )
             } else {
                 (
                     false,
@@ -270,15 +286,14 @@ fn run_klx_unit_test(path: &Path, base_ctx: &EvalContext) -> (bool, String) {
     }
 
     // Check CAS results
-    let cas_failed = index
-        .cas_report
-        .results
-        .iter()
-        .find(|r| !r.passed);
+    let cas_failed = index.cas_report.results.iter().find(|r| !r.passed);
     if let Some(fail) = cas_failed {
         return (
             false,
-            format!("CAS check `{}.{}` failed: {}", fail.suite_name, fail.check_name, fail.detail),
+            format!(
+                "CAS check `{}.{}` failed: {}",
+                fail.suite_name, fail.check_name, fail.detail
+            ),
         );
     }
 
@@ -340,7 +355,10 @@ fn run_kxp_unit_test(path: &Path) -> (bool, String) {
                 let list: Vec<String> = axioms.into_iter().collect();
                 return (
                     false,
-                    format!("`@expect-no-axioms` violated: used axioms [{}]", list.join(", ")),
+                    format!(
+                        "`@expect-no-axioms` violated: used axioms [{}]",
+                        list.join(", ")
+                    ),
                 );
             }
             let ax_summary = if axioms.is_empty() {
@@ -351,7 +369,11 @@ fn run_kxp_unit_test(path: &Path) -> (bool, String) {
             };
             (
                 true,
-                format!("{} declaration(s) kernel-checked ({})", checked.declarations.len(), ax_summary),
+                format!(
+                    "{} declaration(s) kernel-checked ({})",
+                    checked.declarations.len(),
+                    ax_summary
+                ),
             )
         }
         Err(err) => {
@@ -359,9 +381,15 @@ fn run_kxp_unit_test(path: &Path) -> (bool, String) {
             if let Some(expected) = expect_err {
                 let matched = expected.as_deref().is_none_or(|sub| msg.contains(sub));
                 return if matched {
-                    (true, "expected kernel/elaboration error observed".to_string())
+                    (
+                        true,
+                        "expected kernel/elaboration error observed".to_string(),
+                    )
                 } else {
-                    (false, format!("expected error `{:?}`, got: {}", expected, msg))
+                    (
+                        false,
+                        format!("expected error `{:?}`, got: {}", expected, msg),
+                    )
                 };
             }
             (false, msg)
@@ -405,7 +433,10 @@ fn run_kxs_unit_test(path: &Path) -> (bool, String) {
                 return if matched {
                     (true, "expected `.kxs` parse error observed".to_string())
                 } else {
-                    (false, format!("expected error `{:?}`, got: {}", expected, err))
+                    (
+                        false,
+                        format!("expected error `{:?}`, got: {}", expected, err),
+                    )
                 };
             }
             (false, format!("stylesheet error: {}", err))

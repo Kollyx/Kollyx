@@ -1,6 +1,6 @@
 use crate::ast::*;
-use crate::diag::{suggest_closest, Diagnostic, Span};
-use crate::doc::{extract_doc_comments, DocComment};
+use crate::diag::{Diagnostic, Span, suggest_closest};
+use crate::doc::{DocComment, extract_doc_comments};
 use crate::lexer::{Lexer, StrPart, Token, TokenKind};
 use std::collections::BTreeMap;
 
@@ -268,7 +268,10 @@ impl Parser {
                     break;
                 }
             }
-            self.expect(&TokenKind::RBrace, "expected `}` after selective import list")?;
+            self.expect(
+                &TokenKind::RBrace,
+                "expected `}` after selective import list",
+            )?;
             let from_ok = matches!(&self.current().kind, TokenKind::Ident(w) if w == "from");
             if !from_ok {
                 return Err(self
@@ -277,7 +280,9 @@ impl Parser {
             }
             self.advance();
             let path = self.expect_string("expected module path string after `from`")?;
-            let end = self.expect(&TokenKind::Semi, "expected `;` after import statement")?.span;
+            let end = self
+                .expect(&TokenKind::Semi, "expected `;` after import statement")?
+                .span;
             return Ok(ImportStmt {
                 path,
                 alias: None,
@@ -291,7 +296,9 @@ impl Parser {
         } else {
             None
         };
-        let end = self.expect(&TokenKind::Semi, "expected `;` after import statement")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after import statement")?
+            .span;
         Ok(ImportStmt {
             path,
             alias,
@@ -316,7 +323,7 @@ impl Parser {
                     &self.file,
                     tok.span,
                     "expected ```tex ... ``` block in prelude declaration",
-                ))
+                ));
             }
         };
         Ok(PreludeBlock {
@@ -333,9 +340,14 @@ impl Parser {
             TokenKind::AtIdent(n) => n,
             _ => unreachable!(),
         };
-        self.expect(&TokenKind::Assign, "expected `=` after variable declaration")?;
+        self.expect(
+            &TokenKind::Assign,
+            "expected `=` after variable declaration",
+        )?;
         let value = self.parse_expr()?;
-        let end = self.expect(&TokenKind::Semi, "expected `;` after variable declaration")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after variable declaration")?
+            .span;
         Ok(VarDecl {
             name,
             value,
@@ -347,7 +359,8 @@ impl Parser {
 
     /// `let` followed by `name =` (so `let` stays usable as a property key or identifier).
     fn is_let_ahead(&self) -> bool {
-        matches!(self.peek_kind(1), Some(TokenKind::Ident(_))) && self.peek_kind(2) == Some(&TokenKind::Assign)
+        matches!(self.peek_kind(1), Some(TokenKind::Ident(_)))
+            && self.peek_kind(2) == Some(&TokenKind::Assign)
     }
 
     /// `let name = expr;`
@@ -437,12 +450,17 @@ impl Parser {
                             code_span,
                             "empty `${}` interpolation",
                         )
-                        .with_hint("write an expression inside, e.g. `${year}` or `${build.date}`"));
+                        .with_hint(
+                            "write an expression inside, e.g. `${year}` or `${build.date}`",
+                        ));
                     }
-                    let mut tokens = Lexer::new(&src, self.file.clone()).tokenize().map_err(|mut d| {
-                        d.span = Span::new(d.span.start + offset, d.span.end + offset);
-                        d
-                    })?;
+                    let mut tokens =
+                        Lexer::new(&src, self.file.clone())
+                            .tokenize()
+                            .map_err(|mut d| {
+                                d.span = Span::new(d.span.start + offset, d.span.end + offset);
+                                d
+                            })?;
                     for t in &mut tokens {
                         t.span = Span::new(t.span.start + offset, t.span.end + offset);
                     }
@@ -455,7 +473,9 @@ impl Parser {
                             sub.current().span,
                             "unexpected tokens after the expression in `${...}`",
                         )
-                        .with_hint("an interpolation holds a single expression, e.g. `${\"v\" + version}`"));
+                        .with_hint(
+                            "an interpolation holds a single expression, e.g. `${\"v\" + version}`",
+                        ));
                     }
                     out.push(InterpPart::Expr(expr));
                 }
@@ -472,7 +492,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             properties.push(self.parse_kv_pair()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `@formal` block")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `@formal` block")?
+            .span;
         Ok(FormalDecl {
             name,
             properties,
@@ -504,13 +526,19 @@ impl Parser {
 
     fn parse_dependencies(&mut self) -> Result<DependenciesBlock, Diagnostic> {
         let start = self.advance().span;
-        self.expect(&TokenKind::LBrace, "expected `{` to open `dependencies` block")?;
+        self.expect(
+            &TokenKind::LBrace,
+            "expected `{` to open `dependencies` block",
+        )?;
         let mut entries = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             entries.push(self.parse_kv_pair()?);
         }
         let end = self
-            .expect(&TokenKind::RBrace, "expected `}` to close `dependencies` block")?
+            .expect(
+                &TokenKind::RBrace,
+                "expected `}` to close `dependencies` block",
+            )?
             .span;
         Ok(DependenciesBlock {
             entries,
@@ -530,13 +558,19 @@ impl Parser {
         } else {
             "default".to_string()
         };
-        self.expect(&TokenKind::LBrace, "expected `{` to open `@verify` / `@check_eq` block")?;
+        self.expect(
+            &TokenKind::LBrace,
+            "expected `{` to open `@verify` / `@check_eq` block",
+        )?;
         let mut body = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             body.push(self.parse_body_item()?);
         }
         let end = self
-            .expect(&TokenKind::RBrace, "expected `}` to close `@verify` / `@check_eq` block")?
+            .expect(
+                &TokenKind::RBrace,
+                "expected `}` to close `@verify` / `@check_eq` block",
+            )?
             .span;
         Ok(VerifyDecl {
             kind_keyword,
@@ -558,7 +592,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             entries.push(self.parse_source_entry()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `sources` block")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `sources` block")?
+            .span;
         Ok(SourceBlock {
             name,
             entries,
@@ -580,7 +616,10 @@ impl Parser {
             self.attach_doc(doc_start);
             let estart = self.current().span;
             let id = self.expect_ident("expected entry identifier in `data` block")?;
-            self.expect(&TokenKind::Assign, "expected `=` after data entry identifier")?;
+            self.expect(
+                &TokenKind::Assign,
+                "expected `=` after data entry identifier",
+            )?;
             let path = self.parse_expr()?;
             let mut expected_blake3 = None;
             while self.eat(&TokenKind::Bang) {
@@ -597,7 +636,10 @@ impl Parser {
                         "E0105",
                         &self.file,
                         self.current().span,
-                        format!("unknown data modifier `!{}` (supported: `!blake3(\"...\")`)", mod_name),
+                        format!(
+                            "unknown data modifier `!{}` (supported: `!blake3(\"...\")`)",
+                            mod_name
+                        ),
                     ));
                 }
             }
@@ -653,7 +695,9 @@ impl Parser {
 
         let mut modifiers = Vec::new();
         while self.eat(&TokenKind::Bang) {
-            let mod_name = self.expect_ident("expected modifier name after `!` (`retry`, `sha256`, `bib`, `pin`)")?;
+            let mod_name = self.expect_ident(
+                "expected modifier name after `!` (`retry`, `sha256`, `bib`, `pin`)",
+            )?;
             match mod_name.as_str() {
                 "retry" => {
                     self.expect(&TokenKind::LParen, "expected `(` after `!retry`")?;
@@ -663,19 +707,22 @@ impl Parser {
                 }
                 "blake3" => {
                     self.expect(&TokenKind::LParen, "expected `(` after `!blake3`")?;
-                    let digest = self.expect_string("expected hex BLAKE3 string inside `!blake3(\"...\")`")?;
+                    let digest =
+                        self.expect_string("expected hex BLAKE3 string inside `!blake3(\"...\")`")?;
                     self.expect(&TokenKind::RParen, "expected `)` after `!blake3(...)`")?;
                     modifiers.push(Modifier::Blake3(digest));
                 }
                 "sha256" => {
                     self.expect(&TokenKind::LParen, "expected `(` after `!sha256`")?;
-                    let digest = self.expect_string("expected hex SHA-256 string inside `!sha256(\"...\")`")?;
+                    let digest = self
+                        .expect_string("expected hex SHA-256 string inside `!sha256(\"...\")`")?;
                     self.expect(&TokenKind::RParen, "expected `)` after `!sha256(...)`")?;
                     modifiers.push(Modifier::Sha256(digest));
                 }
                 "bib" => {
                     let path = if self.eat(&TokenKind::LParen) {
-                        let p = self.expect_string("expected output `.bib` path inside `!bib(\"...\")`")?;
+                        let p = self
+                            .expect_string("expected output `.bib` path inside `!bib(\"...\")`")?;
                         self.expect(&TokenKind::RParen, "expected `)` after `!bib(...)`")?;
                         Some(p)
                     } else {
@@ -691,13 +738,18 @@ impl Parser {
                         "E0102",
                         &self.file,
                         self.previous().span,
-                        format!("unknown source modifier `!{}` (supported: `!retry`, `!sha256`, `!bib`, `!pin`)", other),
+                        format!(
+                            "unknown source modifier `!{}` (supported: `!retry`, `!sha256`, `!bib`, `!pin`)",
+                            other
+                        ),
                     ));
                 }
             }
         }
 
-        let end = self.expect(&TokenKind::Semi, "expected `;` after source entry")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after source entry")?
+            .span;
         Ok(SourceEntry {
             id,
             chain,
@@ -722,7 +774,7 @@ impl Parser {
                             &self.file,
                             tok.span,
                             format!("unsupported scientific provider `{}`", scheme),
-                        ))
+                        ));
                     }
                 };
                 Ok(ProviderEndpoint::Provider {
@@ -763,7 +815,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             body.push(self.parse_body_item()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close target block")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close target block")?
+            .span;
         Ok(TargetBlock {
             kind,
             name,
@@ -875,7 +929,9 @@ impl Parser {
         };
         self.expect(&TokenKind::Colon, "expected `:` after property key")?;
         let value = self.parse_expr()?;
-        let end = self.expect(&TokenKind::Semi, "expected `;` after property value")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after property value")?
+            .span;
         Ok(KvPair {
             key,
             value,
@@ -919,7 +975,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             body.push(self.parse_scoped_item()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `for` loop body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `for` loop body")?
+            .span;
         Ok(ForStmt {
             var,
             iterable,
@@ -936,7 +994,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             then_branch.push(self.parse_scoped_item()?);
         }
-        let mut end = self.expect(&TokenKind::RBrace, "expected `}` to close `if` block")?.span;
+        let mut end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `if` block")?
+            .span;
 
         let mut else_branch = Vec::new();
         if self.eat(&TokenKind::Else) {
@@ -949,7 +1009,9 @@ impl Parser {
                 while !self.check(&TokenKind::RBrace) && !self.at_eof() {
                     else_branch.push(self.parse_scoped_item()?);
                 }
-                end = self.expect(&TokenKind::RBrace, "expected `}` to close `else` block")?.span;
+                end = self
+                    .expect(&TokenKind::RBrace, "expected `}` to close `else` block")?
+                    .span;
             }
         }
 
@@ -1065,7 +1127,9 @@ impl Parser {
                 span: astart.merge(aend),
             });
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `match`")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `match`")?
+            .span;
         Ok(MatchStmt {
             expr,
             arms,
@@ -1094,11 +1158,17 @@ impl Parser {
             }
             TokenKind::For => self.parse_for().map(|f| ScopedItem::Body(BodyItem::For(f))),
             TokenKind::If => self.parse_if().map(|i| ScopedItem::Body(BodyItem::If(i))),
-            TokenKind::Ident(name) if name == "when" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
-                self.parse_when().map(|w| ScopedItem::Body(BodyItem::When(w)))
+            TokenKind::Ident(name)
+                if name == "when" && self.peek_kind(1) != Some(&TokenKind::Colon) =>
+            {
+                self.parse_when()
+                    .map(|w| ScopedItem::Body(BodyItem::When(w)))
             }
-            TokenKind::Ident(name) if name == "match" && self.peek_kind(1) != Some(&TokenKind::Colon) => {
-                self.parse_match().map(|m| ScopedItem::Body(BodyItem::Match(m)))
+            TokenKind::Ident(name)
+                if name == "match" && self.peek_kind(1) != Some(&TokenKind::Colon) =>
+            {
+                self.parse_match()
+                    .map(|m| ScopedItem::Body(BodyItem::Match(m)))
             }
             TokenKind::Ident(name) if matches!(name.as_str(), "fn" | "macro" | "return") => {
                 self.parse_stmt().map(ScopedItem::Stmt)
@@ -1310,7 +1380,10 @@ impl Parser {
             }),
             TokenKind::LParen => {
                 let inner = self.parse_expr()?;
-                self.expect(&TokenKind::RParen, "expected `)` to close parenthesized expression")?;
+                self.expect(
+                    &TokenKind::RParen,
+                    "expected `)` to close parenthesized expression",
+                )?;
                 Ok(inner)
             }
             TokenKind::True => Ok(Expr::Bool(true, tok.span)),
@@ -1340,7 +1413,9 @@ impl Parser {
                 }
                 if self.eat(&TokenKind::LParen) {
                     let args = self.parse_call_args()?;
-                    let rparen = self.expect(&TokenKind::RParen, "expected `)` after call arguments")?.span;
+                    let rparen = self
+                        .expect(&TokenKind::RParen, "expected `)` after call arguments")?
+                        .span;
                     Ok(Expr::Call {
                         name: parts,
                         args,
@@ -1364,7 +1439,9 @@ impl Parser {
                             span: fstart.merge(fend),
                         });
                     }
-                    let rbrace = self.expect(&TokenKind::RBrace, "expected `}` to close struct literal")?.span;
+                    let rbrace = self
+                        .expect(&TokenKind::RBrace, "expected `}` to close struct literal")?
+                        .span;
                     Ok(Expr::StructInit {
                         name: parts,
                         fields,
@@ -1384,7 +1461,9 @@ impl Parser {
                         break;
                     }
                 }
-                let end = self.expect(&TokenKind::RBracket, "expected `]` to close list")?.span;
+                let end = self
+                    .expect(&TokenKind::RBracket, "expected `]` to close list")?
+                    .span;
                 Ok(Expr::List(items, tok.span.merge(end)))
             }
             TokenKind::LBrace => {
@@ -1392,7 +1471,9 @@ impl Parser {
                 while !self.check(&TokenKind::RBrace) && !self.at_eof() {
                     pairs.push(self.parse_kv_pair()?);
                 }
-                let end = self.expect(&TokenKind::RBrace, "expected `}` to close map")?.span;
+                let end = self
+                    .expect(&TokenKind::RBrace, "expected `}` to close map")?
+                    .span;
                 Ok(Expr::Map(pairs, tok.span.merge(end)))
             }
             _ => Err(Diagnostic::error(
@@ -1480,16 +1561,25 @@ impl Parser {
 
     fn is_call_stmt_ahead(&self) -> bool {
         let mut idx = self.pos;
-        if !matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::Ident(_))) {
+        if !matches!(
+            self.tokens.get(idx).map(|t| &t.kind),
+            Some(TokenKind::Ident(_))
+        ) {
             return false;
         }
         idx += 1;
         while matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::Dot))
-            && matches!(self.tokens.get(idx + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+            && matches!(
+                self.tokens.get(idx + 1).map(|t| &t.kind),
+                Some(TokenKind::Ident(_))
+            )
         {
             idx += 2;
         }
-        matches!(self.tokens.get(idx).map(|t| &t.kind), Some(TokenKind::LParen))
+        matches!(
+            self.tokens.get(idx).map(|t| &t.kind),
+            Some(TokenKind::LParen)
+        )
     }
 
     /// `(a, b: int, refs: list<cite> = [], note: tex?)`
@@ -1528,48 +1618,53 @@ impl Parser {
     fn parse_type(&mut self) -> Result<TypeExpr, Diagnostic> {
         let start = self.current().span;
         let name = self.expect_ident("expected type name (`string`, `int`, `bool`, `tex`, `label`, `cite`, `quantity<unit>`, `list<T>`, `map`, `any`)")?;
-        let mut ty = if name == "quantity" {
-            if self.eat(&TokenKind::Lt) {
-                // Rebuild the unit text from tokens: `m/s^2`, `kg*m^2/s^2`, `J/(mol*K)`, `1/s`.
-                let mut unit = String::new();
-                while !self.check(&TokenKind::Gt) && !self.at_eof() {
-                    let tok = self.advance();
-                    match tok.kind {
-                        TokenKind::Ident(s) => unit.push_str(&s),
-                        TokenKind::IntLit(i) => unit.push_str(&i.to_string()),
-                        TokenKind::Quantity { number, unit: u } => {
-                            unit.push_str(&number);
-                            unit.push_str(&u);
-                        }
-                        TokenKind::Slash => unit.push('/'),
-                        TokenKind::Star => unit.push('*'),
-                        TokenKind::Caret => unit.push('^'),
-                        TokenKind::Minus => unit.push('-'),
-                        TokenKind::LParen => unit.push('('),
-                        TokenKind::RParen => unit.push(')'),
-                        _ => {
-                            return Err(Diagnostic::error(
+        let mut ty =
+            if name == "quantity" {
+                if self.eat(&TokenKind::Lt) {
+                    // Rebuild the unit text from tokens: `m/s^2`, `kg*m^2/s^2`, `J/(mol*K)`, `1/s`.
+                    let mut unit = String::new();
+                    while !self.check(&TokenKind::Gt) && !self.at_eof() {
+                        let tok = self.advance();
+                        match tok.kind {
+                            TokenKind::Ident(s) => unit.push_str(&s),
+                            TokenKind::IntLit(i) => unit.push_str(&i.to_string()),
+                            TokenKind::Quantity { number, unit: u } => {
+                                unit.push_str(&number);
+                                unit.push_str(&u);
+                            }
+                            TokenKind::Slash => unit.push('/'),
+                            TokenKind::Star => unit.push('*'),
+                            TokenKind::Caret => unit.push('^'),
+                            TokenKind::Minus => unit.push('-'),
+                            TokenKind::LParen => unit.push('('),
+                            TokenKind::RParen => unit.push(')'),
+                            _ => return Err(Diagnostic::error(
                                 "E0111",
                                 &self.file,
                                 tok.span,
                                 "unexpected token in `quantity<...>` unit",
                             )
-                            .with_hint("write a unit such as `quantity<m/s>` or `quantity<kg*m^2/s^2>`"))
+                            .with_hint(
+                                "write a unit such as `quantity<m/s>` or `quantity<kg*m^2/s^2>`",
+                            )),
                         }
                     }
+                    let end = self
+                        .expect(&TokenKind::Gt, "expected `>` to close `quantity<...>`")?
+                        .span;
+                    TypeExpr::Quantity(Some(unit), start.merge(end))
+                } else {
+                    TypeExpr::Quantity(None, start)
                 }
-                let end = self.expect(&TokenKind::Gt, "expected `>` to close `quantity<...>`")?.span;
-                TypeExpr::Quantity(Some(unit), start.merge(end))
+            } else if name == "list" && self.eat(&TokenKind::Lt) {
+                let inner = self.parse_type()?;
+                let end = self
+                    .expect(&TokenKind::Gt, "expected `>` to close `list<...>`")?
+                    .span;
+                TypeExpr::List(Box::new(inner), start.merge(end))
             } else {
-                TypeExpr::Quantity(None, start)
-            }
-        } else if name == "list" && self.eat(&TokenKind::Lt) {
-            let inner = self.parse_type()?;
-            let end = self.expect(&TokenKind::Gt, "expected `>` to close `list<...>`")?.span;
-            TypeExpr::List(Box::new(inner), start.merge(end))
-        } else {
-            TypeExpr::Named(name, start)
-        };
+                TypeExpr::Named(name, start)
+            };
         if self.check(&TokenKind::Question) {
             let end = self.advance().span;
             ty = TypeExpr::Optional(Box::new(ty), start.merge(end));
@@ -1641,7 +1736,9 @@ impl Parser {
                 span: fstart.merge(fend),
             });
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `struct` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `struct` body")?
+            .span;
         Ok(StructDecl {
             name,
             fields,
@@ -1673,7 +1770,9 @@ impl Parser {
                 span: vstart.merge(vend),
             });
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `enum` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `enum` body")?
+            .span;
         Ok(EnumDecl {
             name,
             variants,
@@ -1687,18 +1786,19 @@ impl Parser {
         let name = self.expect_ident("expected template name after `template`")?;
         let params = self.parse_param_list()?;
         let tok = self.advance();
-        let body = match tok.kind {
-            TokenKind::RawTex(tex) => tex,
-            _ => {
-                return Err(Diagnostic::error(
+        let body =
+            match tok.kind {
+                TokenKind::RawTex(tex) => tex,
+                _ => return Err(Diagnostic::error(
                     "E0109",
                     &self.file,
                     tok.span,
                     "expected ```tex ... ``` body after template parameter list",
                 )
-                .with_hint("templates are written as `template name(param: type, ...) ```tex ... ``` `"))
-            }
-        };
+                .with_hint(
+                    "templates are written as `template name(param: type, ...) ```tex ... ``` `",
+                )),
+            };
         let mut end = tok.span;
         if self.check(&TokenKind::Semi) {
             end = self.advance().span;
@@ -1727,7 +1827,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             body.push(self.parse_scoped_item()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `fn` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `fn` body")?
+            .span;
         Ok(FnDecl {
             name,
             params,
@@ -1768,12 +1870,18 @@ impl Parser {
                     body.push(self.parse_scoped_item()?);
                 }
                 let end = self
-                    .expect(&TokenKind::RBrace, "expected `}` to close default trait method body")?
+                    .expect(
+                        &TokenKind::RBrace,
+                        "expected `}` to close default trait method body",
+                    )?
                     .span;
                 (Some(body), end)
             } else {
                 let end = self
-                    .expect(&TokenKind::Semi, "expected `;` or `{ ... }` after trait method signature")?
+                    .expect(
+                        &TokenKind::Semi,
+                        "expected `;` or `{ ... }` after trait method signature",
+                    )?
                     .span;
                 (None, end)
             };
@@ -1785,7 +1893,9 @@ impl Parser {
                 span: mstart.merge(mend),
             });
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `trait` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `trait` body")?
+            .span;
         Ok(TraitDecl {
             name,
             methods,
@@ -1824,7 +1934,9 @@ impl Parser {
                 }
             }
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `impl` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `impl` body")?
+            .span;
         Ok(ImplDecl {
             trait_name,
             target_type,
@@ -1843,7 +1955,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.at_eof() {
             body.push(self.parse_scoped_item()?);
         }
-        let end = self.expect(&TokenKind::RBrace, "expected `}` to close `macro` body")?.span;
+        let end = self
+            .expect(&TokenKind::RBrace, "expected `}` to close `macro` body")?
+            .span;
         Ok(MacroDecl {
             name,
             params,
@@ -1860,7 +1974,9 @@ impl Parser {
         } else {
             Some(self.parse_expr()?)
         };
-        let end = self.expect(&TokenKind::Semi, "expected `;` after `return`")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after `return`")?
+            .span;
         Ok(Stmt::Return(val, start.merge(end)))
     }
 
@@ -1873,7 +1989,9 @@ impl Parser {
         self.expect(&TokenKind::LParen, "expected `(` in call")?;
         let args = self.parse_call_args()?;
         self.expect(&TokenKind::RParen, "expected `)` after arguments")?;
-        let end = self.expect(&TokenKind::Semi, "expected `;` after call statement")?.span;
+        let end = self
+            .expect(&TokenKind::Semi, "expected `;` after call statement")?
+            .span;
         Ok(CallStmt {
             name,
             args,

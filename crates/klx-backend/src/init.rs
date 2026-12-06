@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use klx_eval::JournalPreset;
-use klx_syntax::{suggest_closest, Diagnostic, Span};
+use klx_syntax::{Diagnostic, Span, suggest_closest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitTemplate {
@@ -41,10 +41,18 @@ impl InitTemplate {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Paper => "Scientific research article with multi-prover @formal, @verify CAS, and PDF/HTML output",
-            Self::Thesis => "Multi-chapter thesis / monograph with anthology, symbol glossary, and ABNT/institutional layout",
-            Self::Exam => "Deterministic multi-variant assessment with SplitMix64 seed, OMR bubble sheet, and JSON/CSV answer key",
-            Self::Slides => "16:9 Beamer PDF & interactive HTML presentation deck extracted from a mathematical manuscript",
+            Self::Paper => {
+                "Scientific research article with multi-prover @formal, @verify CAS, and PDF/HTML output"
+            }
+            Self::Thesis => {
+                "Multi-chapter thesis / monograph with anthology, symbol glossary, and ABNT/institutional layout"
+            }
+            Self::Exam => {
+                "Deterministic multi-variant assessment with SplitMix64 seed, OMR bubble sheet, and JSON/CSV answer key"
+            }
+            Self::Slides => {
+                "16:9 Beamer PDF & interactive HTML presentation deck extracted from a mathematical manuscript"
+            }
         }
     }
 }
@@ -109,7 +117,9 @@ pub fn parse_journal_checked(raw: &str) -> Result<JournalPreset, Diagnostic> {
         if let Some(c) = suggest_closest(raw, valid) {
             diag = diag.with_hint(format!("did you mean `--journal {}`?", c));
         } else {
-            diag = diag.with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`, `llncs`, `institutional`");
+            diag = diag.with_hint(
+                "valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`, `llncs`, `institutional`",
+            );
         }
         Err(diag)
     }
@@ -152,8 +162,7 @@ pub fn scaffold_project(opts: &InitOptions) -> Result<InitReport, Diagnostic> {
     for (rel_path, content, role) in specs {
         let full_path = opts.target_dir.join(&rel_path);
         if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| Diagnostic::file_error("E0953", parent, &e))?;
+            fs::create_dir_all(parent).map_err(|e| Diagnostic::file_error("E0953", parent, &e))?;
         }
         let content = if rel_path == ".gitignore" {
             merge_gitignore(fs::read_to_string(&full_path).ok().as_deref(), &content)
@@ -332,11 +341,31 @@ By~\cref{def:ring-spec} and standard faithfully flat descent~\cite{scholze12}, e
     .to_string();
 
     vec![
-        ("kollyx.klx".to_string(), klx, "declarative Kollyx project specification"),
-        ("shared/macros.klx".to_string(), shared_macros_klx(), "shared LaTeX operator prelude"),
-        ("src/01_intro.tex".to_string(), intro_tex, "introduction & definitions"),
-        ("src/02_results.tex".to_string(), results_tex, "main theorems & proofs"),
-        (".gitignore".to_string(), default_gitignore(), "Git ignore rules"),
+        (
+            "kollyx.klx".to_string(),
+            klx,
+            "declarative Kollyx project specification",
+        ),
+        (
+            "shared/macros.klx".to_string(),
+            shared_macros_klx(),
+            "shared LaTeX operator prelude",
+        ),
+        (
+            "src/01_intro.tex".to_string(),
+            intro_tex,
+            "introduction & definitions",
+        ),
+        (
+            "src/02_results.tex".to_string(),
+            results_tex,
+            "main theorems & proofs",
+        ),
+        (
+            ".gitignore".to_string(),
+            default_gitignore(),
+            "Git ignore rules",
+        ),
     ]
 }
 
@@ -452,11 +481,31 @@ Immediate from~\cref{def:huber-ring} and the spectral comparison in~\cite{scholz
     .to_string();
 
     vec![
-        ("kollyx.klx".to_string(), klx, "thesis & anthology pipeline specification"),
-        ("shared/macros.klx".to_string(), shared_macros_klx(), "shared algebraic macros"),
-        ("src/ch01_foundations.tex".to_string(), ch1, "Chapter 1: Foundations"),
-        ("src/ch02_cohomology.tex".to_string(), ch2, "Chapter 2: Main Theorem & Index"),
-        (".gitignore".to_string(), default_gitignore(), "Git ignore rules"),
+        (
+            "kollyx.klx".to_string(),
+            klx,
+            "thesis & anthology pipeline specification",
+        ),
+        (
+            "shared/macros.klx".to_string(),
+            shared_macros_klx(),
+            "shared algebraic macros",
+        ),
+        (
+            "src/ch01_foundations.tex".to_string(),
+            ch1,
+            "Chapter 1: Foundations",
+        ),
+        (
+            "src/ch02_cohomology.tex".to_string(),
+            ch2,
+            "Chapter 2: Main Theorem & Index",
+        ),
+        (
+            ".gitignore".to_string(),
+            default_gitignore(),
+            "Git ignore rules",
+        ),
     ]
 }
 
@@ -534,9 +583,21 @@ For any field $k$, $\dim k[x_1, \dots, x_n] = n$ by Noether normalization.
     .to_string();
 
     vec![
-        ("kollyx.klx".to_string(), klx, "multi-variant exam & OMR pipeline specification"),
-        ("exams/question_bank.tex".to_string(), bank_tex, "question bank with choices and solutions"),
-        (".gitignore".to_string(), default_gitignore(), "Git ignore rules"),
+        (
+            "kollyx.klx".to_string(),
+            klx,
+            "multi-variant exam & OMR pipeline specification",
+        ),
+        (
+            "exams/question_bank.tex".to_string(),
+            bank_tex,
+            "question bank with choices and solutions",
+        ),
+        (
+            ".gitignore".to_string(),
+            default_gitignore(),
+            "Git ignore rules",
+        ),
     ]
 }
 
@@ -596,7 +657,11 @@ mod tests {
         let lines: Vec<&str> = merged.lines().collect();
         assert!(lines.contains(&"node_modules"), "{merged}");
         assert!(lines.contains(&".kollyx/"), "{merged}");
-        assert_eq!(lines.iter().filter(|l| **l == "/dist").count(), 1, "{merged}");
+        assert_eq!(
+            lines.iter().filter(|l| **l == "/dist").count(),
+            1,
+            "{merged}"
+        );
 
         // Running it again adds nothing.
         assert_eq!(merge_gitignore(Some(&merged), &default_gitignore()), merged);
@@ -606,9 +671,21 @@ mod tests {
     #[test]
     fn scaffolds_paper_thesis_and_exam_templates_and_builds_cleanly() {
         let cases = [
-            (InitTemplate::Paper, JournalPreset::Ams, "klx_test_init_paper"),
-            (InitTemplate::Thesis, JournalPreset::Abnt, "klx_test_init_thesis"),
-            (InitTemplate::Exam, JournalPreset::Abnt, "klx_test_init_exam"),
+            (
+                InitTemplate::Paper,
+                JournalPreset::Ams,
+                "klx_test_init_paper",
+            ),
+            (
+                InitTemplate::Thesis,
+                JournalPreset::Abnt,
+                "klx_test_init_thesis",
+            ),
+            (
+                InitTemplate::Exam,
+                JournalPreset::Abnt,
+                "klx_test_init_exam",
+            ),
         ];
 
         for (tmpl, journal, folder_name) in cases {
@@ -635,12 +712,17 @@ mod tests {
                 .expect("scaffolded .klx must evaluate");
             let res = resolve_plan(&plan, &dsl, "kollyx.klx", &tmp_dir, false)
                 .expect("scaffolded sources must resolve");
-            let (index, diags) = analyze_plan(&plan, &tmp_dir).expect("scaffolded manuscript must analyze");
+            let (index, diags) =
+                analyze_plan(&plan, &tmp_dir).expect("scaffolded manuscript must analyze");
             let err_count = diags
                 .iter()
                 .filter(|d| d.severity == klx_syntax::Severity::Error)
                 .count();
-            assert_eq!(err_count, 0, "scaffolded template {:?} had errors: {:?}", tmpl, diags);
+            assert_eq!(
+                err_count, 0,
+                "scaffolded template {:?} had errors: {:?}",
+                tmpl, diags
+            );
 
             let artifacts = compile_all_targets(&plan, &index, &res, &tmp_dir, None)
                 .expect("scaffolded template must compile to PDF/HTML");

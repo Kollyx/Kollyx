@@ -1,11 +1,9 @@
+use crate::{DocumentIndex, MathKind};
+use klx_eval::{BuildPlan, TargetIr};
+use klx_syntax::{BodyItem, Diagnostic, Expr, Program, ScopedItem, Severity, Span, Stmt};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use klx_eval::{BuildPlan, TargetIr};
-use klx_syntax::{
-    BodyItem, Diagnostic, Expr, Program, ScopedItem, Severity, Span, Stmt,
-};
-use crate::{DocumentIndex, MathKind};
 
 #[derive(Debug, Clone)]
 pub struct LintRuleInfo {
@@ -74,7 +72,6 @@ pub const LINT_RULES: &[LintRuleInfo] = &[
         summary: "TeX fragment (`@name = template(...)`) is never placed with `\\klxuse{name}`",
         explanation: "A fragment produced by a `template` (or a ```tex block bound to `@name`) only reaches the manuscript where an input file writes `\\klxuse{name}`.\n\nBad:\n  @main_thm = theorem_block(label: \"thm:main\", ...);   // never used\n\nGood:\n  % src/02_descent.tex\n  \\klxuse{main_thm}",
     },
-
     // --- L2xx: LaTeX & Mathematical Typography Lints (Auto-Fixable!) ---
     LintRuleInfo {
         code: "L201",
@@ -130,7 +127,6 @@ pub const LINT_RULES: &[LintRuleInfo] = &[
         summary: "Raw ASCII ellipsis `...` used instead of `\\dots`, `\\ldots`, or `\\cdots`",
         explanation: "Raw `...` produces cramped periods in LaTeX. Use `\\dots` (or `\\cdots` / `\\ldots`).\n\nAuto-fix (`--fix`) replaces `...` with `\\dots`.",
     },
-
     // --- L3xx: Mathematical Proof & Structure Lints ---
     LintRuleInfo {
         code: "L301",
@@ -199,7 +195,13 @@ pub fn explain_lint_rule(code: &str) -> Option<String> {
         Auto-Fixable:   {}\n\
         Summary:        {}\n\n\
         Explanation:\n{}\n",
-        rule.code, rule.name, rule.category, rule.default_severity, fix_badge, rule.summary, rule.explanation
+        rule.code,
+        rule.name,
+        rule.category,
+        rule.default_severity,
+        fix_badge,
+        rule.summary,
+        rule.explanation
     ))
 }
 
@@ -236,7 +238,10 @@ pub fn run_linter(
     for frag in plan.fragments.values() {
         let needle = format!("\\klxuse{{{}}}", frag.name);
         let placed = index.file_sources.values().any(|src| src.contains(&needle))
-            || plan.fragments.values().any(|f| f.name != frag.name && f.tex.contains(&needle));
+            || plan
+                .fragments
+                .values()
+                .any(|f| f.name != frag.name && f.tex.contains(&needle));
         if !placed {
             report.diagnostics.push(
                 Diagnostic::warning(
@@ -246,7 +251,10 @@ pub fn run_linter(
                     format!("fragment `{}` is never placed in a manuscript", frag.name),
                 )
                 .with_label("unplaced TeX fragment")
-                .with_hint(format!("write `\\klxuse{{{}}}` in one of the paper's input files", frag.name)),
+                .with_hint(format!(
+                    "write `\\klxuse{{{}}}` in one of the paper's input files",
+                    frag.name
+                )),
             );
         }
     }
@@ -355,11 +363,23 @@ fn lint_klx_dsl(
         // Fragments are consumed by `\klxuse{...}` in input files (checked by L106).
         if !referenced_vars.contains(&var_name) && !plan.fragments.contains_key(&var_name) {
             let (what, label, usage) = if is_const {
-                ("constant", "unused `let` constant", format!("`{}` or `${{{}}}`", var_name, var_name))
+                (
+                    "constant",
+                    "unused `let` constant",
+                    format!("`{}` or `${{{}}}`", var_name, var_name),
+                )
             } else {
-                ("variable", "unused `@var` declaration", format!("`@{}`", var_name))
+                (
+                    "variable",
+                    "unused `@var` declaration",
+                    format!("`@{}`", var_name),
+                )
             };
-            let shown = if is_const { var_name.clone() } else { format!("@{}", var_name) };
+            let shown = if is_const {
+                var_name.clone()
+            } else {
+                format!("@{}", var_name)
+            };
             report.diagnostics.push(
                 Diagnostic::warning(
                     "L101",
@@ -368,7 +388,10 @@ fn lint_klx_dsl(
                     format!("{} `{}` is declared but never used", what, shown),
                 )
                 .with_label(label)
-                .with_hint(format!("reference {} in a target or remove this declaration", usage))
+                .with_hint(format!(
+                    "reference {} in a target or remove this declaration",
+                    usage
+                ))
                 .with_source(klx_source.to_string()),
             );
         }
@@ -390,10 +413,16 @@ fn lint_klx_dsl(
                     "L102",
                     klx_file,
                     prelude.span,
-                    format!("`prelude {}` is defined but not included in any `paper` target", name),
+                    format!(
+                        "`prelude {}` is defined but not included in any `paper` target",
+                        name
+                    ),
                 )
                 .with_label("unused LaTeX prelude block")
-                .with_hint(format!("add `{}` to `prelude: [...]` in your `paper` target", name))
+                .with_hint(format!(
+                    "add `{}` to `prelude: [...]` in your `paper` target",
+                    name
+                ))
                 .with_source(klx_source.to_string()),
             );
         }
@@ -413,7 +442,11 @@ fn lint_klx_dsl(
                 _ => false,
             });
 
-            if spec.expected_blake3.is_none() && spec.expected_sha256.is_none() && !spec.pinned && !has_explicit_version {
+            if spec.expected_blake3.is_none()
+                && spec.expected_sha256.is_none()
+                && !spec.pinned
+                && !has_explicit_version
+            {
                 report.diagnostics.push(
                     Diagnostic::warning(
                         "L103",
@@ -431,27 +464,30 @@ fn lint_klx_dsl(
             }
 
             if spec.chain.len() == 1 && spec.retries <= 1 {
-                report.diagnostics.push(
-                    Diagnostic {
-                        severity: Severity::Note,
-                        code: "L104",
-                        message: format!(
-                            "source `{}` has no fallback mirror (`||`) and no `!retry(n)` policy",
-                            spec.id
-                        ),
-                        span: spec.span,
-                        file: klx_file.to_string(),
-                        label: Some("single endpoint without retry policy".to_string()),
-                        hint: Some("consider adding `!retry(3)` or a fallback mirror `|| \"https://...\"`".to_string()),
-                        notes: Vec::new(),
-                        source_override: Some(klx_source.to_string()),
-                    },
-                );
+                report.diagnostics.push(Diagnostic {
+                    severity: Severity::Note,
+                    code: "L104",
+                    message: format!(
+                        "source `{}` has no fallback mirror (`||`) and no `!retry(n)` policy",
+                        spec.id
+                    ),
+                    span: spec.span,
+                    file: klx_file.to_string(),
+                    label: Some("single endpoint without retry policy".to_string()),
+                    hint: Some(
+                        "consider adding `!retry(3)` or a fallback mirror `|| \"https://...\"`"
+                            .to_string(),
+                    ),
+                    notes: Vec::new(),
+                    source_override: Some(klx_source.to_string()),
+                });
             }
 
             if let Some(first) = spec.chain.first() {
                 let key_uri = match first {
-                    klx_syntax::ProviderEndpoint::Provider { scheme, reference, .. } => {
+                    klx_syntax::ProviderEndpoint::Provider {
+                        scheme, reference, ..
+                    } => {
                         format!("{}:{}", scheme.as_str(), reference)
                     }
                     klx_syntax::ProviderEndpoint::MirrorUrl { url, .. } => url.clone(),
@@ -694,7 +730,9 @@ fn lint_manuscript_text(file: &str, content: &str, report: &mut LintReport) {
                     "archaic Plain-TeX `$$ ... $$` display math delimiter used",
                 )
                 .with_label("prefer LaTeX `\\[ ... \\]` or `\\begin{equation}`")
-                .with_hint("run `kollyx lint --fix` to automatically convert `$$ ... $$` to `\\[ ... \\]`")
+                .with_hint(
+                    "run `kollyx lint --fix` to automatically convert `$$ ... $$` to `\\[ ... \\]`",
+                )
                 .with_source(content.to_string()),
             );
 
@@ -720,7 +758,10 @@ fn lint_manuscript_text(file: &str, content: &str, report: &mut LintReport) {
             if abs > 0 {
                 let prev_byte = content.as_bytes()[abs - 1];
                 // Check if preceded by a regular horizontal space ' ' (and not start of line/indent)
-                if prev_byte == b' ' && abs >= 2 && !content.as_bytes()[abs - 2].is_ascii_whitespace() {
+                if prev_byte == b' '
+                    && abs >= 2
+                    && !content.as_bytes()[abs - 2].is_ascii_whitespace()
+                {
                     let cmd_end = content[abs..]
                         .find('}')
                         .map(|i| abs + i + 1)
@@ -736,7 +777,10 @@ fn lint_manuscript_text(file: &str, content: &str, report: &mut LintReport) {
                             span,
                             format!("missing non-breaking tie `~` before `{}`", cmd_name),
                         )
-                        .with_label(format!("use `~{}{{...}}` to prevent an orphaned line break", cmd_name))
+                        .with_label(format!(
+                            "use `~{}{{...}}` to prevent an orphaned line break",
+                            cmd_name
+                        ))
                         .with_hint("run `kollyx lint --fix` to replace the space with `~`")
                         .with_source(content.to_string()),
                     );
@@ -756,7 +800,10 @@ fn lint_manuscript_text(file: &str, content: &str, report: &mut LintReport) {
 
     // L203: Bare multi-letter math operators inside $...$ (e.g. `Spec(`, `Hom(`, `Ker(`, `Gal(`, `sin(`, `log(`)
     for (m_start, m_end, math_slice) in iter_inline_math_spans(content) {
-        for op in ["Spec", "Hom", "Proj", "Ext", "Tor", "Ker", "Coker", "Gal", "Aut", "sin", "cos", "log", "lim"] {
+        for op in [
+            "Spec", "Hom", "Proj", "Ext", "Tor", "Ker", "Coker", "Gal", "Aut", "sin", "cos", "log",
+            "lim",
+        ] {
             let pat = format!("{}(", op);
             let mut mpos = 0usize;
             while let Some(rel) = math_slice[mpos..].find(&pat) {
@@ -775,8 +822,14 @@ fn lint_manuscript_text(file: &str, content: &str, report: &mut LintReport) {
                             span,
                             format!("bare multi-letter operator `{}` in math mode", op),
                         )
-                        .with_label(format!("typesets as italic product of letters; use `\\{}`", op))
-                        .with_hint(format!("run `kollyx lint --fix` to replace `{}` with `\\{}`", op, op))
+                        .with_label(format!(
+                            "typesets as italic product of letters; use `\\{}`",
+                            op
+                        ))
+                        .with_hint(format!(
+                            "run `kollyx lint --fix` to replace `{}` with `\\{}`",
+                            op, op
+                        ))
                         .with_source(content.to_string()),
                     );
                     report.fixes.push(TextFix {
@@ -900,7 +953,9 @@ fn lint_proof_structure(plan: &BuildPlan, index: &DocumentIndex, report: &mut Li
                 ),
             )
             .with_label("unproven mathematical claim")
-            .with_hint("add a `\\begin{proof}...\\end{proof}` block or link a Lean 4 proof in `@formal`");
+            .with_hint(
+                "add a `\\begin{proof}...\\end{proof}` block or link a Lean 4 proof in `@formal`",
+            );
             if let Some(s) = &src_opt {
                 diag = diag.with_source(s.clone());
             }
@@ -992,9 +1047,9 @@ fn expected_label_prefix(kind: MathKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan_document;
     use klx_eval::{EvalContext, Evaluator};
     use klx_syntax::parse_str;
-    use crate::scan_document;
 
     #[test]
     fn linter_detects_dsl_typography_and_proof_issues_and_produces_fixes() {
@@ -1019,7 +1074,9 @@ Statement without proof.
 \end{theorem}
 "#;
         let mut index = DocumentIndex::default();
-        index.file_sources.insert("test.tex".to_string(), tex_src.to_string());
+        index
+            .file_sources
+            .insert("test.tex".to_string(), tex_src.to_string());
         scan_document(tex_src, "test.tex", &BTreeMap::new(), &mut index);
 
         let report = run_linter(&prog, &plan, &index, "test.klx", klx_src, &BTreeSet::new());

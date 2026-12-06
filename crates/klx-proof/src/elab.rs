@@ -57,7 +57,9 @@ fn collect_body_proof_warnings(
                 out.push(crate::ProofWarning {
                     code: "PW002",
                     span,
-                    message: format!("unused hypothesis `{name}` in proof context of `{decl_name}`"),
+                    message: format!(
+                        "unused hypothesis `{name}` in proof context of `{decl_name}`"
+                    ),
                 });
             }
             collect_body_proof_warnings(lbody, decl_name, span, out);
@@ -498,9 +500,9 @@ impl Elab {
             }
             Expr::Term(index, span) => {
                 let term = self.quoted_terms[*index].clone();
-                let ty = self
-                    .infer_term(ctx, &term)
-                    .ok_or_else(|| ElabError::new(*span, "internal error: cannot type a quoted term"))?;
+                let ty = self.infer_term(ctx, &term).ok_or_else(|| {
+                    ElabError::new(*span, "internal error: cannot type a quoted term")
+                })?;
                 Ok((term, ty))
             }
             Expr::Var(name, span) | Expr::Explicit(name, span) => self.infer_name(ctx, name, *span),
@@ -621,7 +623,9 @@ impl Elab {
         if let Some(origin) = self.private_decls.get(name) {
             return Err(ElabError::new(
                 span,
-                format!("declaration `{name}` is private to `{origin}`; mark it with `pub` to export it"),
+                format!(
+                    "declaration `{name}` is private to `{origin}`; mark it with `pub` to export it"
+                ),
             ));
         }
         let Some(sig) = self.sigs.get(name) else {
@@ -1408,7 +1412,8 @@ impl Elab {
                     return Err(e);
                 }
             };
-            let family_ty = match self.zonked(&pis(&params, indices_ty), fam.ty.span(), "the type") {
+            let family_ty = match self.zonked(&pis(&params, indices_ty), fam.ty.span(), "the type")
+            {
                 Ok(t) => t,
                 Err(e) => {
                     for n in inserted_names {
@@ -1592,8 +1597,10 @@ impl Elab {
         span: Span,
         declared: &mut Vec<String>,
     ) -> Result<(), ElabError> {
-        let fam_names: alloc::collections::BTreeSet<&str> =
-            fam_data.iter().map(|(f, _, _, _)| f.name.as_str()).collect();
+        let fam_names: alloc::collections::BTreeSet<&str> = fam_data
+            .iter()
+            .map(|(f, _, _, _)| f.name.as_str())
+            .collect();
         let mut containers = Vec::new();
         for (fam, _, _, _) in fam_data {
             for c in &fam.constructors {
@@ -1625,7 +1632,10 @@ impl Elab {
 
         let g_decl = self.kernel.declaration(g_name).expect("inductive decl");
         let universe_params = g_decl.universe_params;
-        let Some(Term::Pi { domain: a_domain, .. }) = self.kernel.term(g_decl.ty).cloned() else {
+        let Some(Term::Pi {
+            domain: a_domain, ..
+        }) = self.kernel.term(g_decl.ty).cloned()
+        else {
             return Ok(());
         };
         let levels: Vec<Level> = (0..universe_params).map(Level::Param).collect();
@@ -1664,8 +1674,10 @@ impl Elab {
         let mut ctors = Vec::new();
         for c_view in &g_view.constructors {
             let c_decl = self.kernel.declaration(&c_view.name).expect("ctor decl");
-            let Some(Term::Pi { codomain: mut cursor, .. }) =
-                self.kernel.term(c_decl.ty).cloned()
+            let Some(Term::Pi {
+                codomain: mut cursor,
+                ..
+            }) = self.kernel.term(c_decl.ty).cloned()
             else {
                 return Ok(());
             };
@@ -1792,16 +1804,10 @@ impl Elab {
                 constructors: ctors.clone(),
             })
             .map_err(|e| {
-                ElabError::new(
-                    span,
-                    format!("internal error declaring `{all_name}`: {e}"),
-                )
+                ElabError::new(span, format!("internal error declaring `{all_name}`: {e}"))
             })?;
 
-        let all_view = self
-            .kernel
-            .inductive_view(&all_name)
-            .expect("declared All");
+        let all_view = self.kernel.inductive_view(&all_name).expect("declared All");
         let all_decl_k = self.kernel.declaration(&all_name).expect("All decl");
         self.sigs.insert(
             all_name.clone(),
@@ -1891,15 +1897,25 @@ impl Elab {
         Ok(())
     }
 
-    fn kernel_lift(&mut self, term: klx_kernel::TermId, amount: usize, cutoff: usize) -> klx_kernel::TermId {
+    fn kernel_lift(
+        &mut self,
+        term: klx_kernel::TermId,
+        amount: usize,
+        cutoff: usize,
+    ) -> klx_kernel::TermId {
         use klx_kernel::Term;
         match self.kernel.term(term).cloned().expect("valid term") {
-            Term::Var(i) => self.kernel.alloc(Term::Var(if i >= cutoff { i + amount } else { i })),
+            Term::Var(i) => self
+                .kernel
+                .alloc(Term::Var(if i >= cutoff { i + amount } else { i })),
             Term::Sort(_) | Term::Const { .. } | Term::NatLit(_) => term,
             Term::Pi { domain, codomain } => {
                 let d = self.kernel_lift(domain, amount, cutoff);
                 let c = self.kernel_lift(codomain, amount, cutoff + 1);
-                self.kernel.alloc(Term::Pi { domain: d, codomain: c })
+                self.kernel.alloc(Term::Pi {
+                    domain: d,
+                    codomain: c,
+                })
             }
             Term::Lam { domain, body } => {
                 let d = self.kernel_lift(domain, amount, cutoff);
@@ -1909,13 +1925,20 @@ impl Elab {
             Term::App { function, argument } => {
                 let f = self.kernel_lift(function, amount, cutoff);
                 let a = self.kernel_lift(argument, amount, cutoff);
-                self.kernel.alloc(Term::App { function: f, argument: a })
+                self.kernel.alloc(Term::App {
+                    function: f,
+                    argument: a,
+                })
             }
             Term::Let { ty, value, body } => {
                 let t = self.kernel_lift(ty, amount, cutoff);
                 let v = self.kernel_lift(value, amount, cutoff);
                 let b = self.kernel_lift(body, amount, cutoff + 1);
-                self.kernel.alloc(Term::Let { ty: t, value: v, body: b })
+                self.kernel.alloc(Term::Let {
+                    ty: t,
+                    value: v,
+                    body: b,
+                })
             }
         }
     }

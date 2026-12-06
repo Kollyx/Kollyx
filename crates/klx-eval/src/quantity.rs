@@ -1,6 +1,6 @@
 //! Physical quantities (`5 m/s`, `9.81 m/s^2`, `3e8 m/s`) and dimension-checked arithmetic.
 
-use klx_syntax::units::{self, Dim, DIMENSIONLESS};
+use klx_syntax::units::{self, DIMENSIONLESS, Dim};
 
 /// A magnitude in coherent SI units plus the unit it is displayed in.
 #[derive(Debug, Clone)]
@@ -31,7 +31,12 @@ pub type QtyError = (&'static str, String, Option<String>);
 
 impl Quantity {
     pub fn dimensionless(v: f64) -> Self {
-        Self { si: v, dim: DIMENSIONLESS, unit: String::new(), scale: 1.0 }
+        Self {
+            si: v,
+            dim: DIMENSIONLESS,
+            unit: String::new(),
+            scale: 1.0,
+        }
     }
 
     /// `number` in `unit` (`""` for a plain number).
@@ -50,7 +55,12 @@ impl Quantity {
                 Some("units: m, g (kg), s, A, K, mol, cd, N, J, W, Pa, V, Ω, Hz, eV, L, min, h, … with SI prefixes, `^n`, `*`, `/`".to_string()),
             )
         })?;
-        Ok(Self { si: v * u.scale, dim: u.dim, unit: unit.trim().to_string(), scale: u.scale })
+        Ok(Self {
+            si: v * u.scale,
+            dim: u.dim,
+            unit: unit.trim().to_string(),
+            scale: u.scale,
+        })
     }
 
     /// Magnitude in the display unit.
@@ -66,37 +76,84 @@ impl Quantity {
     pub fn to_unit(&self, unit: &str) -> Result<Self, QtyError> {
         let target = Self::with_unit(1.0, unit)?;
         if target.dim != self.dim {
-            return Err(mismatch("convert", self, &target, "conversion needs units of the same dimension"));
+            return Err(mismatch(
+                "convert",
+                self,
+                &target,
+                "conversion needs units of the same dimension",
+            ));
         }
-        Ok(Self { si: self.si, dim: self.dim, unit: target.unit, scale: target.scale })
+        Ok(Self {
+            si: self.si,
+            dim: self.dim,
+            unit: target.unit,
+            scale: target.scale,
+        })
     }
 
     fn derived(si: f64, dim: Dim) -> Self {
-        Self { si, dim, unit: units::canonical_unit(&dim), scale: 1.0 }
+        Self {
+            si,
+            dim,
+            unit: units::canonical_unit(&dim),
+            scale: 1.0,
+        }
     }
 
     pub fn add(&self, rhs: &Self, sub: bool) -> Result<Self, QtyError> {
         if self.dim != rhs.dim {
             let op = if sub { "subtract" } else { "add" };
-            return Err(mismatch(op, self, rhs, "`+`, `-` and comparisons need operands of the same dimension"));
+            return Err(mismatch(
+                op,
+                self,
+                rhs,
+                "`+`, `-` and comparisons need operands of the same dimension",
+            ));
         }
-        let si = if sub { self.si - rhs.si } else { self.si + rhs.si };
+        let si = if sub {
+            self.si - rhs.si
+        } else {
+            self.si + rhs.si
+        };
         // Keep the left operand's unit (`1 km + 500 m` → `1.5 km`) unless it is a bare number.
-        let keep = if self.unit.is_empty() && !rhs.unit.is_empty() { rhs } else { self };
-        Ok(Self { si, dim: self.dim, unit: keep.unit.clone(), scale: keep.scale })
+        let keep = if self.unit.is_empty() && !rhs.unit.is_empty() {
+            rhs
+        } else {
+            self
+        };
+        Ok(Self {
+            si,
+            dim: self.dim,
+            unit: keep.unit.clone(),
+            scale: keep.scale,
+        })
     }
 
     pub fn mul(&self, rhs: &Self, div: bool) -> Result<Self, QtyError> {
         if div && rhs.si == 0.0 {
             return Err(("E0250", format!("division by zero (`{}`)", rhs), None));
         }
-        let si = if div { self.si / rhs.si } else { self.si * rhs.si };
+        let si = if div {
+            self.si / rhs.si
+        } else {
+            self.si * rhs.si
+        };
         // Scaling by a plain number keeps the unit: `2 * 3 km` → `6 km`, `10 km / 2` → `5 km`.
         if rhs.is_dimensionless() && rhs.unit.is_empty() {
-            return Ok(Self { si, dim: self.dim, unit: self.unit.clone(), scale: self.scale });
+            return Ok(Self {
+                si,
+                dim: self.dim,
+                unit: self.unit.clone(),
+                scale: self.scale,
+            });
         }
         if !div && self.is_dimensionless() && self.unit.is_empty() {
-            return Ok(Self { si, dim: rhs.dim, unit: rhs.unit.clone(), scale: rhs.scale });
+            return Ok(Self {
+                si,
+                dim: rhs.dim,
+                unit: rhs.unit.clone(),
+                scale: rhs.scale,
+            });
         }
         let mut dim = self.dim;
         for i in 0..7 {
@@ -118,12 +175,20 @@ impl Quantity {
 
     pub fn compare(&self, rhs: &Self) -> Result<std::cmp::Ordering, QtyError> {
         if self.dim != rhs.dim {
-            return Err(mismatch("compare", self, rhs, "`+`, `-` and comparisons need operands of the same dimension"));
+            return Err(mismatch(
+                "compare",
+                self,
+                rhs,
+                "`+`, `-` and comparisons need operands of the same dimension",
+            ));
         }
         if approx_eq(self.si, rhs.si) {
             return Ok(std::cmp::Ordering::Equal);
         }
-        Ok(self.si.partial_cmp(&rhs.si).unwrap_or(std::cmp::Ordering::Equal))
+        Ok(self
+            .si
+            .partial_cmp(&rhs.si)
+            .unwrap_or(std::cmp::Ordering::Equal))
     }
 
     /// `\SI{5}{m/s}` — `siunitx` markup (rendered natively by the Kollyx typesetter).
@@ -131,7 +196,11 @@ impl Quantity {
         if self.unit.is_empty() {
             format!("\\num{{{}}}", format_number(self.value()))
         } else {
-            format!("\\SI{{{}}}{{{}}}", format_number(self.value()), units::to_siunitx_literal(&self.unit))
+            format!(
+                "\\SI{{{}}}{{{}}}",
+                format_number(self.value()),
+                units::to_siunitx_literal(&self.unit)
+            )
         }
     }
 }
@@ -196,12 +265,24 @@ mod tests {
         let v = d.mul(&t, true).unwrap();
         assert_eq!(v.to_string(), "13.8888888889 m/s");
         assert_eq!(v.to_unit("km/h").unwrap().to_string(), "50 km/h");
-        let f = Quantity::parse("2", "kg").unwrap().mul(&Quantity::parse("9.81", "m/s^2").unwrap(), false).unwrap();
+        let f = Quantity::parse("2", "kg")
+            .unwrap()
+            .mul(&Quantity::parse("9.81", "m/s^2").unwrap(), false)
+            .unwrap();
         assert_eq!(f.to_string(), "19.62 N");
         assert_eq!(Quantity::dimensionless(0.1 + 0.2).to_string(), "0.3");
-        assert_eq!(Quantity::parse("3e8", "m/s").unwrap().to_string(), "300000000 m/s");
-        assert_eq!(Quantity::parse("1.602e-19", "J").unwrap().to_string(), "1.602e-19 J");
+        assert_eq!(
+            Quantity::parse("3e8", "m/s").unwrap().to_string(),
+            "300000000 m/s"
+        );
+        assert_eq!(
+            Quantity::parse("1.602e-19", "J").unwrap().to_string(),
+            "1.602e-19 J"
+        );
         assert_eq!(km.add(&t, false).unwrap_err().0, "E0250");
-        assert_eq!(Quantity::parse("5", "m/s").unwrap().to_siunitx(), "\\SI{5}{m/s}");
+        assert_eq!(
+            Quantity::parse("5", "m/s").unwrap().to_siunitx(),
+            "\\SI{5}{m/s}"
+        );
     }
 }

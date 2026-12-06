@@ -6,17 +6,19 @@ use std::path::PathBuf;
 
 use klx_analyze::analyze_plan;
 use klx_backend::{
-    build_registry_chain, build_reproducibility_capsule, compile_all_targets,
-    generate_and_save_ml_kem_keypair, install_packages, install_packages_with_kem,
-    install_packages_with_mirrors, publish_project, search_registry_with_mirrors, sync_registry,
-    yank_package, CapsuleOptions, KpmRegistry, PublishOptions, YankOptions,
+    CapsuleOptions, KpmRegistry, PublishOptions, YankOptions, build_registry_chain,
+    build_reproducibility_capsule, compile_all_targets, generate_and_save_ml_kem_keypair,
+    install_packages, install_packages_with_kem, install_packages_with_mirrors, publish_project,
+    search_registry_with_mirrors, sync_registry, yank_package,
 };
-use klx_eval::{EvalContext, Evaluator, FormalBinding, FormalSpec, FormalStatus, ProverKind, TargetIr};
+use klx_eval::{
+    EvalContext, Evaluator, FormalBinding, FormalSpec, FormalStatus, ProverKind, TargetIr,
+};
 use klx_resolve::{
-    blake3_hex, hash_prover_artifacts, load_cached_formal_hashes, ml_kem_decaps, ml_kem_encaps,
-    ml_kem_keygen, resolve_plan, HashAlgorithm,
+    HashAlgorithm, blake3_hex, hash_prover_artifacts, load_cached_formal_hashes, ml_kem_decaps,
+    ml_kem_encaps, ml_kem_keygen, resolve_plan,
 };
-use klx_syntax::{parse_str, Span};
+use klx_syntax::{Span, parse_str};
 
 fn fresh_tmp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(name);
@@ -88,7 +90,9 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
     let leaf_klx = r#"package core-alg { version: "0.2.5"; kind: "package"; }"#;
     fs::write(leaf_dir.join("kollyx.klx"), leaf_klx).unwrap();
     let lp = parse_str(leaf_klx, "kollyx.klx").unwrap();
-    let lplan = Evaluator::new(EvalContext::default(), &leaf_dir, "kollyx.klx").eval_program(&lp).unwrap();
+    let lplan = Evaluator::new(EvalContext::default(), &leaf_dir, "kollyx.klx")
+        .eval_program(&lp)
+        .unwrap();
     let lres = resolve_plan(&lplan, leaf_klx, "kollyx.klx", &leaf_dir, false).unwrap();
     let (lidx, _) = analyze_plan(&lplan, &leaf_dir).unwrap();
     publish_project(
@@ -118,7 +122,9 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
     "#;
     fs::write(mid_dir.join("kollyx.klx"), mid_klx).unwrap();
     let mp = parse_str(mid_klx, "kollyx.klx").unwrap();
-    let mplan = Evaluator::new(EvalContext::default(), &mid_dir, "kollyx.klx").eval_program(&mp).unwrap();
+    let mplan = Evaluator::new(EvalContext::default(), &mid_dir, "kollyx.klx")
+        .eval_program(&mp)
+        .unwrap();
     let mres = resolve_plan(&mplan, mid_klx, "kollyx.klx", &mid_dir, false).unwrap();
     let (midx, _) = analyze_plan(&mplan, &mid_dir).unwrap();
     publish_project(
@@ -157,7 +163,8 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
 
     let consumer = tmp.join("consumer");
     fs::create_dir_all(&consumer).unwrap();
-    let installed = install_packages_with_mirrors(Some("sheaf-kit@~1.1"), None, &chain, &consumer).unwrap();
+    let installed =
+        install_packages_with_mirrors(Some("sheaf-kit@~1.1"), None, &chain, &consumer).unwrap();
     assert_eq!(installed.len(), 2);
     assert_eq!(installed[0].name, "sheaf-kit");
     assert_eq!(installed[1].name, "core-alg");
@@ -188,12 +195,17 @@ fn kpm_mirrors_semver_transitive_yank_and_sync_end_to_end() {
     let pinned_core = pinned.iter().find(|r| r.name == "core-alg").unwrap();
     assert_eq!(pinned_core.version, "0.2.5");
     assert!(pinned_core.warnings.iter().any(|w| {
-        !w.security && w.message.contains("was yanked") && w.message.contains("Critical proof correction")
+        !w.security
+            && w.message.contains("was yanked")
+            && w.message.contains("Critical proof correction")
     }));
 
     let locked = install_packages(Some("core-alg@0.2.5"), None, &reg, &consumer).unwrap();
     assert_eq!(
-        locked.iter().find(|r| r.name == "core-alg").map(|r| r.version.as_str()),
+        locked
+            .iter()
+            .find(|r| r.name == "core-alg")
+            .map(|r| r.version.as_str()),
         Some("0.2.5")
     );
 
@@ -217,7 +229,9 @@ fn ml_kem_private_exam_encryption_and_access_control() {
     let klx = r#"package midterm-2026 { version: "1.0.0"; kind: "paper"; }"#;
     fs::write(exam_dir.join("kollyx.klx"), klx).unwrap();
     let prog = parse_str(klx, "kollyx.klx").unwrap();
-    let plan = Evaluator::new(EvalContext::default(), &exam_dir, "kollyx.klx").eval_program(&prog).unwrap();
+    let plan = Evaluator::new(EvalContext::default(), &exam_dir, "kollyx.klx")
+        .eval_program(&prog)
+        .unwrap();
     let res = resolve_plan(&plan, klx, "kollyx.klx", &exam_dir, false).unwrap();
     let (idx, _) = analyze_plan(&plan, &exam_dir).unwrap();
 
@@ -311,7 +325,9 @@ fn reproducibility_capsule_and_formal_cache_lockfile() {
     )
     .unwrap();
     assert_eq!(
-        load_cached_formal_hashes(&tmp, "adic_lean").get("thm:adic").map(String::as_str),
+        load_cached_formal_hashes(&tmp, "adic_lean")
+            .get("thm:adic")
+            .map(String::as_str),
         Some(expected_b3.as_str())
     );
 

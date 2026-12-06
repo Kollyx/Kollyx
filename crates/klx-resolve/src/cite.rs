@@ -129,21 +129,16 @@ pub fn fetch_citation_metadata(raw_id: &str) -> Result<CiteMetadata, Diagnostic>
 
     match scheme {
         CiteScheme::Arxiv => {
-            let api_url = format!(
-                "https://export.arxiv.org/api/query?id_list={}",
-                reference
-            );
+            let api_url = format!("https://export.arxiv.org/api/query?id_list={}", reference);
             let body = curl_get_text(&api_url)?;
-            parse_arxiv_atom_xml(&reference, &body).map_err(|msg| {
-                Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg)
-            })
+            parse_arxiv_atom_xml(&reference, &body)
+                .map_err(|msg| Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg))
         }
         CiteScheme::Doi => {
             let api_url = format!("https://api.crossref.org/works/{}", reference);
             let body = curl_get_text(&api_url)?;
-            parse_crossref_json(&reference, &body).map_err(|msg| {
-                Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg)
-            })
+            parse_crossref_json(&reference, &body)
+                .map_err(|msg| Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg))
         }
         CiteScheme::Isbn => {
             let clean_isbn: String = reference
@@ -155,9 +150,8 @@ pub fn fetch_citation_metadata(raw_id: &str) -> Result<CiteMetadata, Diagnostic>
                 clean_isbn
             );
             let body = curl_get_text(&api_url)?;
-            parse_openlibrary_json(&reference, &clean_isbn, &body).map_err(|msg| {
-                Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg)
-            })
+            parse_openlibrary_json(&reference, &clean_isbn, &body)
+                .map_err(|msg| Diagnostic::error("E0321", "kollyx cite", Span::NONE, msg))
         }
     }
 }
@@ -390,12 +384,17 @@ pub fn insert_source_into_klx(
         let cache_file = cache_dir.join(format!("{}.blake3", meta.cite_key));
         let _ = fs::write(
             cache_file,
-            format!("{}:{}={}\n", meta.scheme.as_str(), meta.reference, meta.blake3),
+            format!(
+                "{}:{}={}\n",
+                meta.scheme.as_str(),
+                meta.reference,
+                meta.blake3
+            ),
         );
     }
 
-    let existing = fs::read_to_string(klx_path)
-        .map_err(|e| Diagnostic::file_error("E0323", klx_path, &e))?;
+    let existing =
+        fs::read_to_string(klx_path).map_err(|e| Diagnostic::file_error("E0323", klx_path, &e))?;
 
     let target_ref = format!("{}:{}", meta.scheme.as_str(), meta.reference);
     if existing.contains(&target_ref) {
@@ -418,10 +417,18 @@ pub fn insert_source_into_klx(
             out.push_str(&existing[insert_at..]);
             out
         } else {
-            format!("{}\n\nsources refs {{\n    {}\n}}\n", existing.trim_end(), source_line)
+            format!(
+                "{}\n\nsources refs {{\n    {}\n}}\n",
+                existing.trim_end(),
+                source_line
+            )
         }
     } else {
-        format!("{}\n\nsources refs {{\n    {}\n}}\n", existing.trim_end(), source_line)
+        format!(
+            "{}\n\nsources refs {{\n    {}\n}}\n",
+            existing.trim_end(),
+            source_line
+        )
     };
 
     fs::write(klx_path, updated.as_bytes())
@@ -676,7 +683,10 @@ mod tests {
         let m2 = parse_crossref_json("10.1007/BF02684747", crossref_json).unwrap();
         assert_eq!(m2.authors, vec!["Alexandre Grothendieck"]);
         assert_eq!(m2.year, "1967");
-        assert_eq!(m2.venue.as_deref(), Some("Publications Mathématiques de l'IHÉS"));
+        assert_eq!(
+            m2.venue.as_deref(),
+            Some("Publications Mathématiques de l'IHÉS")
+        );
 
         let openlib_json = r#"{"ISBN:9780387902449":{"title":"Algebraic Geometry","authors":[{"name":"Robin Hartshorne"}],"publishers":[{"name":"Springer-Verlag"}],"publish_date":"1977"}}"#;
         let m3 = parse_openlibrary_json("978-0387902449", "9780387902449", openlib_json).unwrap();
