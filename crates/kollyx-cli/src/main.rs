@@ -15,18 +15,18 @@ use klx_analyze::{
     filter_allowed_diagnostics, format_standalone_file, run_linter, run_project_formatter,
 };
 use klx_backend::{
-    BundleOptions, CapsuleOptions, DependencyManifest, DependencySource, DoctestOutcome,
-    InitOptions, InstallOptions, KpmRegistry, MANIFEST_FILE, PublishOptions, WatchConfig,
-    YankOptions, add_dependency_to_manifest, build_registry_chain, build_reproducibility_capsule,
-    bundle_project, check_outdated_packages, compile_all_targets, default_local_registry,
-    default_pqc_key_dir, default_trust_store_path, generate_and_save_ml_kem_keypair,
-    generate_and_save_pqc_keypair, generate_package_docs_markdown, install_external_package,
-    install_git_package, install_manifest_dependencies, install_packages_with_options,
-    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store,
-    parse_journal_checked, parse_template_checked, pin_trusted_key, publish_project,
-    remove_trusted_key, render_project_docs_markdown, run_doctests, run_watch_loop,
-    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
-    update_packages, yank_package,
+    AuditSeverity, BundleOptions, CapsuleOptions, DependencyManifest, DependencySource,
+    DoctestOutcome, InitOptions, InstallOptions, KpmRegistry, MANIFEST_FILE, PublishOptions,
+    WatchConfig, YankOptions, add_dependency_to_manifest, audit_lockfile, build_registry_chain,
+    build_reproducibility_capsule, bundle_project, check_outdated_packages, compile_all_targets,
+    default_local_registry, default_pqc_key_dir, default_trust_store_path,
+    generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair,
+    generate_package_docs_markdown, install_external_package, install_git_package,
+    install_manifest_dependencies, install_packages_with_options, load_ml_kem_public_key,
+    load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store, parse_journal_checked,
+    parse_template_checked, pin_trusted_key, publish_project, remove_trusted_key,
+    render_project_docs_markdown, run_doctests, run_watch_loop, scaffold_project,
+    search_registry_with_mirrors, serve_kpm_registry, sync_registry, update_packages, yank_package,
 };
 use klx_eval::{
     ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile,
@@ -49,6 +49,7 @@ enum Command {
     Install,
     Outdated,
     Update,
+    Audit,
     Search,
     Yank,
     Registry,
@@ -286,6 +287,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.command = Command::Update;
                 cfg.online = false;
             }
+            "audit" => {
+                cfg.command = Command::Audit;
+                cfg.online = false;
+            }
             "search" => {
                 cfg.command = Command::Search;
                 cfg.online = false;
@@ -440,9 +445,9 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             unknown_cmd => {
                 let cmds = [
                     "build", "init", "doc", "bundle", "capsule", "publish", "install", "outdated",
-                    "update", "search", "yank", "registry", "keygen", "trust", "cite", "watch",
-                    "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf", "prove",
-                    "login", "logout", "help",
+                    "update", "audit", "search", "yank", "registry", "keygen", "trust", "cite",
+                    "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf",
+                    "prove", "login", "logout", "help",
                 ];
                 let mut diag = Diagnostic::error(
                     "E0010",
@@ -453,7 +458,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `audit`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
                 }
                 return Err(diag);
             }
@@ -1253,6 +1258,7 @@ COMMANDS:\n  \
   install  Install packages from Vellyum (default): `kollyx install <pkg>[@ver]`, or everything in `vellyum.toml` / `dependencies {{ }}`\n  \
   outdated List dependencies in `vellyum.toml` with newer versions, SemVer breaking changes, and yank/security status\n  \
   update   Selectively update `vellyum.lock` within SemVer constraints (`kollyx update [<pkg>...] [--dry-run]`)\n  \
+  audit    Audit `vellyum.lock` against registry index and `trusted_keys.toml` without reinstalling (`--strict`, `--format json`)\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
@@ -1378,6 +1384,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Install => "install",
             Command::Outdated => "outdated",
             Command::Update => "update",
+            Command::Audit => "audit",
             Command::Search => "search",
             Command::Yank => "yank",
             Command::Registry => "registry",
@@ -1837,7 +1844,10 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         return Ok(false);
     }
 
-    if matches!(args.command, Command::Outdated | Command::Update) {
+    if matches!(
+        args.command,
+        Command::Outdated | Command::Update | Command::Audit
+    ) {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let klx_path = locate_klx_file(args).ok();
         let project_dir = klx_path
@@ -1863,6 +1873,65 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 .and_then(|p| p.package.as_ref()?.registry.as_deref())
         });
         let chain = build_registry_chain(primary, &all_mirrors, &project_dir);
+
+        if args.command == Command::Audit {
+            let report = audit_lockfile(&chain, &project_dir, args.trust_store.as_deref())
+                .map_err(|d| (d, String::new()))?;
+            let failed = report.has_errors() || (args.strict && report.has_warnings());
+            if args.output_format == "json" {
+                let findings_json = report
+                    .findings
+                    .iter()
+                    .map(|f| {
+                        let sev = match f.severity {
+                            AuditSeverity::Error => "error",
+                            AuditSeverity::Warning => "warning",
+                        };
+                        format!(
+                            "{{\"package\":{:?},\"version\":{:?},\"severity\":{:?},\"code\":{:?},\"message\":{:?},\"link\":{}}}",
+                            f.package,
+                            f.version,
+                            sev,
+                            f.code,
+                            f.message,
+                            f.link
+                                .as_deref()
+                                .map(|l| format!("{l:?}"))
+                                .unwrap_or_else(|| "null".to_string())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                println!(
+                    "{{\"registry\":{:?},\"packages_audited\":{},\"passed\":{},\"findings\":[{}]}}",
+                    report.registry_used, report.packages_audited, !failed, findings_json
+                );
+            } else if report.findings.is_empty() {
+                println!(
+                    "✓ kollyx audit: {} package(s) in `vellyum.lock` passed against `{}`",
+                    report.packages_audited, report.registry_used
+                );
+            } else {
+                println!(
+                    "kollyx audit: {} package(s) checked against `{}`:",
+                    report.packages_audited, report.registry_used
+                );
+                for f in &report.findings {
+                    let sev = match f.severity {
+                        AuditSeverity::Error => "ERROR",
+                        AuditSeverity::Warning => "WARN ",
+                    };
+                    println!(
+                        "  [{}] [{}] {}@{}: {}",
+                        sev, f.code, f.package, f.version, f.message
+                    );
+                    if let Some(link) = &f.link {
+                        println!("         see {link}");
+                    }
+                }
+            }
+            return Ok(failed);
+        }
 
         if args.command == Command::Outdated {
             let report = check_outdated_packages(plan.as_ref(), &chain, &project_dir)
@@ -2981,6 +3050,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Install
         | Command::Outdated
         | Command::Update
+        | Command::Audit
         | Command::Search
         | Command::Yank
         | Command::Registry

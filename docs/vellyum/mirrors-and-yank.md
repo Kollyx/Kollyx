@@ -57,3 +57,5 @@ Yanked versions are displayed with `[YANKED]` in `kollyx search` and skipped dur
 | `security_status = "pending"` / `"clean"` | Normal install eligibility (unless yanked or blocked). |
 
 Security notices printed by `kollyx install` include a link to the package's security page on the registry web UI (derived from `VELLYUM_WEB_URL` or the registry URL).
+
+To check an existing `vellyum.lock` in CI without reinstalling packages, run [`kollyx audit`](/docs/cli/commands/audit.md), which validates `yank_kind`, `security_status`, `blocked_reason`, digest drift, and revoked/mismatched keys in `trusted_keys.toml`.

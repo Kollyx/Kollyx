@@ -171,6 +171,9 @@ See [Quantities and Units](docs/language/quantities-and-units.md) and [Dimension
 | `kollyx login` / `logout`      | Save or remove a registry token in the system credential store (Windows, macOS, Linux), so `publish` needs no `--token` |
 | `kollyx publish`               | Publish a `.vlypkg` package or compiled paper to Vellyum (`--private`, `--encrypt-for`, `--dry-run`)            |
 | `kollyx install [<pkg>[@ver]]` | Install from Vellyum (default), `--git`, `--external`, or `vellyum.toml` (`--locked` verifies `vellyum.lock`) |
+| `kollyx outdated`              | List `vellyum.toml` dependencies with newer versions, SemVer breaking changes, and yank/security status             |
+| `kollyx update [<pkg>...]`     | Selectively update `vellyum.lock` within SemVer constraints (`--dry-run`)                                               |
+| `kollyx audit`                 | Audit `vellyum.lock` against `index.json` and `trusted_keys.toml` in CI without reinstalling (`--strict`, `--format json`) |
 | `kollyx search [<query>]`      | Search published packages and papers in Vellyum                                                                         |
 | `kollyx yank <pkg>@<ver>`      | Retract a published version with an `SLH-DSA` signature (`--reason`, `--undo`)                                    |
 | `kollyx trust <pkg> <key>`     | Pin, list (`--list`), or remove (`--remove`) trusted PQC keys in `trusted_keys.toml`                              |

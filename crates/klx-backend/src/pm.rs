@@ -2249,6 +2249,271 @@ pub fn check_outdated_packages(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditSeverity {
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditFinding {
+    pub package: String,
+    pub version: String,
+    pub severity: AuditSeverity,
+    pub code: String,
+    pub message: String,
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuditReport {
+    pub registry_used: String,
+    pub trust_store_path: PathBuf,
+    pub packages_audited: usize,
+    pub findings: Vec<AuditFinding>,
+}
+
+impl AuditReport {
+    pub fn has_errors(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|f| f.severity == AuditSeverity::Error)
+    }
+
+    pub fn has_warnings(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|f| f.severity == AuditSeverity::Warning)
+    }
+}
+
+/// Audits `vellyum.lock` against the registry `index.json` and `trusted_keys.toml`
+/// without reinstalling packages: checks `yank_kind`, `security_status`, `blocked_reason`,
+/// BLAKE3 digest drift, and revoked/mismatched/downgraded keys in the trust store.
+pub fn audit_lockfile(
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    trust_store_path: Option<&Path>,
+) -> Result<AuditReport, Diagnostic> {
+    let lock = read_lockfile(base_dir);
+    let store_path = trust_store_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_trust_store_path(base_dir));
+    let store = load_trust_store(&store_path);
+
+    let mut fetched: Option<(Vec<KpmEntry>, &KpmRegistry)> = None;
+    let mut last_err = None;
+    for reg in registries {
+        match fetch_registry_index(reg) {
+            Ok(entries) => {
+                fetched = Some((entries, reg));
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let (entries, reg_used_ref) = match fetched {
+        Some(ok) => ok,
+        None => {
+            return Err(last_err.unwrap_or_else(|| {
+                Diagnostic::error(
+                    "E0977",
+                    "kollyx audit",
+                    Span::NONE,
+                    "no Vellyum registries available",
+                )
+            }));
+        }
+    };
+
+    let mut findings = Vec::new();
+    let mut packages_audited = 0usize;
+
+    for lp in lock.values() {
+        packages_audited += 1;
+        if !is_registry_lock(lp) {
+            continue;
+        }
+
+        let Some(entry) = entries
+            .iter()
+            .find(|e| e.name == lp.name && e.version == lp.version)
+        else {
+            findings.push(AuditFinding {
+                package: lp.name.clone(),
+                version: lp.version.clone(),
+                severity: AuditSeverity::Warning,
+                code: "INDEX-MISSING".to_string(),
+                message: format!(
+                    "`{}@{}` in `{}` was not found in `{}`",
+                    lp.name,
+                    lp.version,
+                    LOCKFILE,
+                    reg_used_ref.display()
+                ),
+                link: None,
+            });
+            continue;
+        };
+
+        let sec_link = security_page_url(reg_used_ref, entry);
+
+        if !lp.blake3.is_empty() && !entry.blake3.is_empty() && lp.blake3 != entry.blake3 {
+            findings.push(AuditFinding {
+                package: lp.name.clone(),
+                version: lp.version.clone(),
+                severity: AuditSeverity::Error,
+                code: "DIGEST-MISMATCH".to_string(),
+                message: format!(
+                    "locked BLAKE3 `{}` differs from registry digest `{}`",
+                    lp.blake3, entry.blake3
+                ),
+                link: sec_link.clone(),
+            });
+        }
+
+        if let Some(reason) = entry
+            .blocked_reason
+            .as_deref()
+            .filter(|r| !r.trim().is_empty())
+        {
+            findings.push(AuditFinding {
+                package: lp.name.clone(),
+                version: lp.version.clone(),
+                severity: AuditSeverity::Error,
+                code: "SEC-BLOCKED".to_string(),
+                message: format!("blocked by registry: {}", reason.trim()),
+                link: sec_link.clone(),
+            });
+        }
+
+        if entry.yanked {
+            let reason_suffix = entry
+                .yank_reason
+                .as_deref()
+                .filter(|r| !r.trim().is_empty())
+                .map(|r| format!(": {}", r.trim()))
+                .unwrap_or_default();
+            if entry.yank_kind.as_deref() == Some("security") {
+                findings.push(AuditFinding {
+                    package: lp.name.clone(),
+                    version: lp.version.clone(),
+                    severity: AuditSeverity::Error,
+                    code: "SEC-YANK".to_string(),
+                    message: format!("yanked for security reasons{reason_suffix}"),
+                    link: sec_link.clone(),
+                });
+            } else {
+                findings.push(AuditFinding {
+                    package: lp.name.clone(),
+                    version: lp.version.clone(),
+                    severity: AuditSeverity::Warning,
+                    code: "YANK-WITHDRAWN".to_string(),
+                    message: format!("yanked (withdrawn){reason_suffix}"),
+                    link: None,
+                });
+            }
+        }
+
+        match entry.security_status.as_deref() {
+            Some("suspicious") => findings.push(AuditFinding {
+                package: lp.name.clone(),
+                version: lp.version.clone(),
+                severity: AuditSeverity::Error,
+                code: "SEC-SUSPICIOUS".to_string(),
+                message: "registry malware scan flagged this version as suspicious".to_string(),
+                link: sec_link.clone(),
+            }),
+            Some("failed") => findings.push(AuditFinding {
+                package: lp.name.clone(),
+                version: lp.version.clone(),
+                severity: AuditSeverity::Warning,
+                code: "SEC-SCAN-FAILED".to_string(),
+                message: "registry security scan failed; package was not checked for malware"
+                    .to_string(),
+                link: sec_link.clone(),
+            }),
+            _ => {}
+        }
+
+        let entry_key_id = entry
+            .pqc_pubkey
+            .as_deref()
+            .and_then(|hex| hex_to_bytes(hex).ok())
+            .map(|bytes| bytes_to_hex(&blake3_bytes(&bytes)[..8]));
+
+        // Check revoked keys in `trusted_keys.toml` (matching subject or key_id with mode == "revoked").
+        for trusted in store.entries.values() {
+            if trusted.mode == "revoked" {
+                let matches_subject = trusted.subject == lp.name || trusted.subject == "*";
+                let matches_key = entry_key_id
+                    .as_deref()
+                    .is_some_and(|kid| !trusted.key_id.is_empty() && trusted.key_id == kid)
+                    || entry.pqc_pubkey.as_deref().is_some_and(|pk| {
+                        !trusted.pubkey_hex.is_empty() && trusted.pubkey_hex == pk
+                    });
+                if matches_subject || matches_key {
+                    findings.push(AuditFinding {
+                        package: lp.name.clone(),
+                        version: lp.version.clone(),
+                        severity: AuditSeverity::Error,
+                        code: "TRUST-REVOKED".to_string(),
+                        message: format!(
+                            "signing key `{}` is marked `revoked` in `{}`",
+                            if !trusted.key_id.is_empty() {
+                                trusted.key_id.as_str()
+                            } else {
+                                trusted.subject.as_str()
+                            },
+                            store_path.display()
+                        ),
+                        link: sec_link.clone(),
+                    });
+                }
+            }
+        }
+
+        if let Some(trusted) = store.entries.get(&lp.name)
+            && trusted.mode != "revoked"
+        {
+            match entry.pqc_pubkey.as_deref() {
+                None => findings.push(AuditFinding {
+                    package: lp.name.clone(),
+                    version: lp.version.clone(),
+                    severity: AuditSeverity::Error,
+                    code: "TRUST-DOWNGRADE".to_string(),
+                    message: format!(
+                        "registry entry is unsigned, but key `{}` is pinned in `{}`",
+                        trusted.key_id,
+                        store_path.display()
+                    ),
+                    link: sec_link.clone(),
+                }),
+                Some(pk) if pk != trusted.pubkey_hex => findings.push(AuditFinding {
+                    package: lp.name.clone(),
+                    version: lp.version.clone(),
+                    severity: AuditSeverity::Error,
+                    code: "TRUST-MISMATCH".to_string(),
+                    message: format!(
+                        "signing key mismatch against `{}` (expected key `{}`)",
+                        store_path.display(),
+                        trusted.key_id
+                    ),
+                    link: sec_link.clone(),
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    Ok(AuditReport {
+        registry_used: reg_used_ref.display(),
+        trust_store_path: store_path,
+        packages_audited,
+        findings,
+    })
+}
+
 /// Selectively updates locked dependencies in `vellyum.lock` (within their manifest SemVer
 /// requirements) and installs the updated packages into `.kollyx/packages/`.
 /// When `targets` is empty, all registry dependencies in `vellyum.toml` / `kollyx.klx` are checked.
@@ -5449,6 +5714,154 @@ mod tests {
         let lock = read_lockfile(&app_dir);
         assert_eq!(lock.get("alpha").unwrap().version, "1.2.0");
         assert_eq!(lock.get("beta").unwrap().version, "0.1.0");
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn audit_lockfile_detects_security_yank_blocked_scan_and_revoked_keys() {
+        let tmp_base = fs::canonicalize(env::temp_dir()).unwrap();
+        let tmp_root = tmp_base.join(format!("klx_audit_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("registry");
+        let app_dir = tmp_root.join("app");
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let trust_path = tmp_root.join("trusted_keys.toml");
+        let mut store = TrustStore::default();
+        store.entries.insert(
+            "revoked_pkg".to_string(),
+            TrustedKeyEntry {
+                subject: "revoked_pkg".to_string(),
+                key_id: "deadbeef12345678".to_string(),
+                pubkey_hex: "00".repeat(PK_BYTES),
+                mode: "revoked".to_string(),
+            },
+        );
+        save_trust_store(&trust_path, &store).unwrap();
+
+        let make_entry = |name: &str,
+                          ver: &str,
+                          b3: &str,
+                          yanked: bool,
+                          yank_kind: Option<&str>,
+                          sec: Option<&str>,
+                          blocked: Option<&str>| KpmEntry {
+            name: name.to_string(),
+            version: ver.to_string(),
+            kind: "package".to_string(),
+            title: name.to_string(),
+            description: String::new(),
+            authors: Vec::new(),
+            license: "MIT".to_string(),
+            homepage: None,
+            keywords: Vec::new(),
+            blake3: b3.to_string(),
+            sha256: None,
+            size_bytes: 10,
+            formal_coverage_pct: 100,
+            cas_passed: 0,
+            cas_total: 0,
+            dependencies: BTreeMap::new(),
+            slices: BTreeMap::new(),
+            yanked,
+            yank_reason: yanked.then(|| "issue".to_string()),
+            yank_pqc_sig: None,
+            yank_kind: yank_kind.map(str::to_string),
+            security_status: sec.map(str::to_string),
+            blocked_reason: blocked.map(str::to_string),
+            encrypted: false,
+            kem_alg: None,
+            kem_recipients: Vec::new(),
+            pqc_alg: None,
+            pqc_pubkey: None,
+            pqc_sig: None,
+        };
+
+        let entries = vec![
+            make_entry("clean_pkg", "1.0.0", "aa", false, None, Some("clean"), None),
+            make_entry(
+                "sec_yank",
+                "1.0.0",
+                "bb",
+                true,
+                Some("security"),
+                Some("clean"),
+                None,
+            ),
+            make_entry(
+                "withdrawn_pkg",
+                "1.0.0",
+                "cc",
+                true,
+                Some("withdrawn"),
+                Some("clean"),
+                None,
+            ),
+            make_entry(
+                "blocked_pkg",
+                "1.0.0",
+                "dd",
+                false,
+                None,
+                Some("suspicious"),
+                Some("taken down"),
+            ),
+            make_entry(
+                "revoked_pkg",
+                "1.0.0",
+                "ee",
+                false,
+                None,
+                Some("clean"),
+                None,
+            ),
+        ];
+        fs::write(
+            reg_dir.join("index.json"),
+            render_registry_index_json(&entries),
+        )
+        .unwrap();
+
+        let make_lock_rep = |name: &str, b3: &str| InstallReport {
+            name: name.to_string(),
+            version: "1.0.0".to_string(),
+            requested_req: None,
+            kind: "package".to_string(),
+            blake3: b3.to_string(),
+            pqc_verified: false,
+            pqc_key_id: None,
+            registry_used: reg_dir.display().to_string(),
+            install_dir: app_dir.clone(),
+            files_extracted: 1,
+            dependencies: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        update_kpm_lockfile(
+            &app_dir,
+            &[
+                make_lock_rep("clean_pkg", "aa"),
+                make_lock_rep("sec_yank", "bb"),
+                make_lock_rep("withdrawn_pkg", "cc"),
+                make_lock_rep("blocked_pkg", "dd"),
+                make_lock_rep("revoked_pkg", "ee"),
+            ],
+        );
+
+        let reg = KpmRegistry::LocalDir(reg_dir);
+        let report = audit_lockfile(&[reg], &app_dir, Some(&trust_path)).unwrap();
+        assert_eq!(report.packages_audited, 5);
+        assert!(report.has_errors());
+        assert!(report.has_warnings());
+        let codes: Vec<&str> = report.findings.iter().map(|f| f.code.as_str()).collect();
+        assert!(codes.contains(&"SEC-YANK"), "{codes:?}");
+        assert!(codes.contains(&"YANK-WITHDRAWN"), "{codes:?}");
+        assert!(codes.contains(&"SEC-BLOCKED"), "{codes:?}");
+        assert!(codes.contains(&"SEC-SUSPICIOUS"), "{codes:?}");
+        assert!(codes.contains(&"TRUST-REVOKED"), "{codes:?}");
+        assert!(!report.findings.iter().any(|f| f.package == "clean_pkg"));
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

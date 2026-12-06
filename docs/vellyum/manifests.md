@@ -123,3 +123,6 @@ dependencies {
 - [Packages, SemVer, and Transitive Dependencies](packages.md)
 - [Mirrors, Publishing, Syncing, and Yank Retractions](mirrors-and-yank.md)
 - [`kollyx install`](../cli/commands/install.md)
+- [`kollyx outdated`](../cli/commands/outdated.md)
+- [`kollyx update`](../cli/commands/update.md)
+- [`kollyx audit`](../cli/commands/audit.md)
