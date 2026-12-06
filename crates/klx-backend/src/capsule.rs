@@ -140,12 +140,11 @@ pub fn build_reproducibility_capsule(
                 push_unique(inp.clone(), b);
             }
         }
-        if let Some(bib) = &paper.bibliography {
-            if let Ok(safe_bib) = klx_syntax::resolve_contained_path(base_dir, bib)
-                && let Ok(b) = fs::read(&safe_bib)
-            {
-                push_unique(bib.clone(), b);
-            }
+        if let Some(bib) = &paper.bibliography
+            && let Ok(safe_bib) = klx_syntax::resolve_contained_path(base_dir, bib)
+            && let Ok(b) = fs::read(&safe_bib)
+        {
+            push_unique(bib.clone(), b);
         }
     }
     for (bib_rel, bib_content) in &resolution.generated_bib_files {
@@ -163,17 +162,19 @@ pub fn build_reproducibility_capsule(
     let mut added_pdf = false;
     let mut added_html = false;
     for art in &artifacts {
-        if (art.kind == "pdf" || art.kind == "anthology-pdf") && !added_pdf {
-            if let Ok(b) = fs::read(&art.path) {
-                push_unique("paper.pdf".to_string(), b);
-                added_pdf = true;
-            }
+        if (art.kind == "pdf" || art.kind == "anthology-pdf")
+            && !added_pdf
+            && let Ok(b) = fs::read(&art.path)
+        {
+            push_unique("paper.pdf".to_string(), b);
+            added_pdf = true;
         }
-        if art.kind == "web-paper" && !added_html {
-            if let Ok(b) = fs::read(&art.path) {
-                push_unique("paper.html".to_string(), b);
-                added_html = true;
-            }
+        if art.kind == "web-paper"
+            && !added_html
+            && let Ok(b) = fs::read(&art.path)
+        {
+            push_unique("paper.html".to_string(), b);
+            added_html = true;
         }
     }
 

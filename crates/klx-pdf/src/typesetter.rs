@@ -17,6 +17,7 @@ pub enum LayoutPreset {
 }
 
 impl LayoutPreset {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
             "arxiv" => Self::Arxiv,
@@ -351,28 +352,26 @@ fn parse_document_blocks(
             continue;
         }
 
-        if let Some(after_acl) = rest.strip_prefix("\\addcontentsline") {
-            if let Some((_, a1)) = read_braced(after_acl.trim_start()) {
-                if let Some((lvl_str, a2)) = read_braced(a1.trim_start()) {
-                    if let Some((title, a3)) = read_braced(a2.trim_start()) {
-                        let lvl = match lvl_str.trim() {
-                            "chapter" | "part" => 0,
-                            "section" => 1,
-                            "subsection" => 2,
-                            _ => 3,
-                        };
-                        toc.push(TocEntry {
-                            number: String::new(),
-                            title: clean_tex_text(&title),
-                            level: lvl,
-                            page: 1,
-                            y_pt: 750.0,
-                        });
-                        pos = body.len() - a3.len();
-                        continue;
-                    }
-                }
-            }
+        if let Some(after_acl) = rest.strip_prefix("\\addcontentsline")
+            && let Some((_, a1)) = read_braced(after_acl.trim_start())
+            && let Some((lvl_str, a2)) = read_braced(a1.trim_start())
+            && let Some((title, a3)) = read_braced(a2.trim_start())
+        {
+            let lvl = match lvl_str.trim() {
+                "chapter" | "part" => 0,
+                "section" => 1,
+                "subsection" => 2,
+                _ => 3,
+            };
+            toc.push(TocEntry {
+                number: String::new(),
+                title: clean_tex_text(&title),
+                level: lvl,
+                page: 1,
+                y_pt: 750.0,
+            });
+            pos = body.len() - a3.len();
+            continue;
         }
 
         if rest.starts_with("\\newpage") || rest.starts_with("\\clearpage") {
@@ -524,26 +523,26 @@ fn parse_document_blocks(
                 // Check if immediately followed by \label{...}
                 let mut trailing = after.trim_start();
                 let mut sec_label = None;
-                if let Some(after_lbl) = trailing.strip_prefix("\\label") {
-                    if let Some((lbl_name, after_l)) = read_braced(after_lbl.trim_start()) {
-                        let l_clean = lbl_name.trim().to_string();
-                        labels.insert(
-                            l_clean.clone(),
-                            LabelMetadata {
-                                kind_word: if level == 0 {
-                                    "Chapter".to_string()
-                                } else {
-                                    "Section".to_string()
-                                },
-                                number: number.clone().unwrap_or_else(|| "1".to_string()),
-                                name: clean_t.clone(),
-                                page: 1,
-                                y_pt: 750.0,
+                if let Some(after_lbl) = trailing.strip_prefix("\\label")
+                    && let Some((lbl_name, after_l)) = read_braced(after_lbl.trim_start())
+                {
+                    let l_clean = lbl_name.trim().to_string();
+                    labels.insert(
+                        l_clean.clone(),
+                        LabelMetadata {
+                            kind_word: if level == 0 {
+                                "Chapter".to_string()
+                            } else {
+                                "Section".to_string()
                             },
-                        );
-                        sec_label = Some(l_clean);
-                        trailing = after_l;
-                    }
+                            number: number.clone().unwrap_or_else(|| "1".to_string()),
+                            name: clean_t.clone(),
+                            page: 1,
+                            y_pt: 750.0,
+                        },
+                    );
+                    sec_label = Some(l_clean);
+                    trailing = after_l;
                 }
 
                 if let Some(num) = &number {
@@ -567,10 +566,10 @@ fn parse_document_blocks(
         }
 
         // Display math $$ ... $$ or \[ ... \]
-        if rest.starts_with("$$") {
+        if let Some(after_open) = rest.strip_prefix("$$") {
             flush_para(&mut para_buf, &mut blocks);
-            if let Some(end_idx) = rest[2..].find("$$") {
-                let formula = rest[2..2 + end_idx].trim();
+            if let Some(end_idx) = after_open.find("$$") {
+                let formula = after_open[..end_idx].trim();
                 if let Some(cd_body) = extract_inner_env(formula, "tikzcd") {
                     blocks.push(DocBlock::Figure {
                         image_path: None,
@@ -589,10 +588,10 @@ fn parse_document_blocks(
                 continue;
             }
         }
-        if rest.starts_with("\\[") {
+        if let Some(after_open) = rest.strip_prefix("\\[") {
             flush_para(&mut para_buf, &mut blocks);
-            if let Some(end_idx) = rest[2..].find("\\]") {
-                let formula = rest[2..2 + end_idx].trim();
+            if let Some(end_idx) = after_open.find("\\]") {
+                let formula = after_open[..end_idx].trim();
                 if let Some(cd_body) = extract_inner_env(formula, "tikzcd") {
                     blocks.push(DocBlock::Figure {
                         image_path: None,
@@ -629,232 +628,223 @@ fn parse_document_blocks(
         }
 
         // Environments \begin{...}
-        if let Some(after_begin) = rest.strip_prefix("\\begin") {
-            if let Some((env_name, after_env_header)) = read_braced(after_begin.trim_start()) {
-                let end_tag = format!("\\end{{{}}}", env_name);
-                let content_start_offset = body.len() - after_env_header.len();
-                if let Some(rel_end) = body[content_start_offset..].find(&end_tag) {
-                    let env_body =
-                        body[content_start_offset..content_start_offset + rel_end].trim();
-                    let next_pos = content_start_offset + rel_end + end_tag.len();
+        if let Some(after_begin) = rest.strip_prefix("\\begin")
+            && let Some((env_name, after_env_header)) = read_braced(after_begin.trim_start())
+        {
+            let end_tag = format!("\\end{{{}}}", env_name);
+            let content_start_offset = body.len() - after_env_header.len();
+            if let Some(rel_end) = body[content_start_offset..].find(&end_tag) {
+                let env_body = body[content_start_offset..content_start_offset + rel_end].trim();
+                let next_pos = content_start_offset + rel_end + end_tag.len();
 
-                    // Check built-in or user-declared \newtheorem / \declaretheorem environments
-                    let base_env = env_name.trim_end_matches('*');
-                    let builtin_thm: Option<(String, TheoremStyleKind)> = match base_env {
-                        "theorem" => Some(("Theorem".to_string(), TheoremStyleKind::Plain)),
-                        "lemma" => Some(("Lemma".to_string(), TheoremStyleKind::Plain)),
-                        "proposition" => Some(("Proposition".to_string(), TheoremStyleKind::Plain)),
-                        "corollary" => Some(("Corollary".to_string(), TheoremStyleKind::Plain)),
-                        "definition" => {
-                            Some(("Definition".to_string(), TheoremStyleKind::Definition))
-                        }
-                        "example" => Some(("Example".to_string(), TheoremStyleKind::Definition)),
-                        "remark" => Some(("Remark".to_string(), TheoremStyleKind::Remark)),
-                        "claim" => Some(("Claim".to_string(), TheoremStyleKind::Remark)),
-                        _ => pkg_ctx
-                            .custom_theorems
-                            .get(base_env)
-                            .map(|spec| (spec.display_name.clone(), spec.style)),
-                    };
+                // Check built-in or user-declared \newtheorem / \declaretheorem environments
+                let base_env = env_name.trim_end_matches('*');
+                let builtin_thm: Option<(String, TheoremStyleKind)> = match base_env {
+                    "theorem" => Some(("Theorem".to_string(), TheoremStyleKind::Plain)),
+                    "lemma" => Some(("Lemma".to_string(), TheoremStyleKind::Plain)),
+                    "proposition" => Some(("Proposition".to_string(), TheoremStyleKind::Plain)),
+                    "corollary" => Some(("Corollary".to_string(), TheoremStyleKind::Plain)),
+                    "definition" => Some(("Definition".to_string(), TheoremStyleKind::Definition)),
+                    "example" => Some(("Example".to_string(), TheoremStyleKind::Definition)),
+                    "remark" => Some(("Remark".to_string(), TheoremStyleKind::Remark)),
+                    "claim" => Some(("Claim".to_string(), TheoremStyleKind::Remark)),
+                    _ => pkg_ctx
+                        .custom_theorems
+                        .get(base_env)
+                        .map(|spec| (spec.display_name.clone(), spec.style)),
+                };
 
-                    if let Some((kind_word, style)) = builtin_thm {
+                if let Some((kind_word, style)) = builtin_thm {
+                    flush_para(&mut para_buf, &mut blocks);
+                    thm_no += 1;
+                    let num_str = format!("{}.{}", sec_no.max(1), thm_no);
+                    let (opt_title, after_title) = extract_optional_bracket(env_body);
+                    let (lbl, clean_body) = extract_and_strip_label(after_title);
+                    let title_clean = opt_title.map(|t| clean_tex_text(&t));
+                    if let Some(l) = &lbl {
+                        labels.insert(
+                            l.clone(),
+                            LabelMetadata {
+                                kind_word: kind_word.clone(),
+                                number: num_str.clone(),
+                                name: title_clean
+                                    .clone()
+                                    .unwrap_or_else(|| format!("{} {}", kind_word, num_str)),
+                                page: 1,
+                                y_pt: 750.0,
+                            },
+                        );
+                    }
+                    blocks.push(DocBlock::Theorem {
+                        kind_label: format!("{} {}", kind_word, num_str),
+                        style,
+                        title: title_clean,
+                        label: lbl,
+                        body: clean_body,
+                    });
+                    pos = next_pos;
+                    continue;
+                }
+
+                match env_name.as_str() {
+                    "abstract" => {
                         flush_para(&mut para_buf, &mut blocks);
-                        thm_no += 1;
-                        let num_str = format!("{}.{}", sec_no.max(1), thm_no);
-                        let (opt_title, after_title) = extract_optional_bracket(env_body);
-                        let (lbl, clean_body) = extract_and_strip_label(after_title);
-                        let title_clean = opt_title.map(|t| clean_tex_text(&t));
+                        blocks.push(DocBlock::Abstract(env_body.to_string()));
+                        pos = next_pos;
+                        continue;
+                    }
+                    "proof" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let (_, clean_body) = extract_and_strip_label(env_body);
+                        blocks.push(DocBlock::Proof { body: clean_body });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "tcolorbox" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let (opt_kv, clean_body) = extract_optional_bracket(env_body);
+                        let title = opt_kv.and_then(|kv| extract_kv_option(&kv, "title"));
+                        blocks.push(DocBlock::TColorBox {
+                            title,
+                            body: clean_body.to_string(),
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "multicols" | "multicols*" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        if let Some((col_str, after_cols)) = read_braced(env_body) {
+                            let n_cols = col_str.trim().parse::<usize>().unwrap_or(2).max(1);
+                            let (preface, inner_col_body) = extract_optional_bracket(after_cols);
+                            if let Some(pref) = preface {
+                                blocks.push(DocBlock::Paragraph(pref));
+                            }
+                            blocks.push(DocBlock::ColumnMode(n_cols));
+                            let sub_blocks = parse_document_blocks(
+                                inner_col_body,
+                                pkg_ctx,
+                                labels,
+                                toc,
+                                cite_map,
+                                all_bib,
+                            );
+                            blocks.extend(sub_blocks);
+                            blocks.push(DocBlock::ColumnMode(1));
+                        }
+                        pos = next_pos;
+                        continue;
+                    }
+                    "equation" | "equation*" | "align" | "align*" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let starred = env_name.ends_with('*');
+                        let (lbl, clean_eq) = extract_and_strip_label(env_body);
+                        let eq_number = if !starred {
+                            eq_no += 1;
+                            let n = format!("{}.{}", sec_no.max(1), eq_no);
+                            if let Some(l) = &lbl {
+                                labels.insert(
+                                    l.clone(),
+                                    LabelMetadata {
+                                        kind_word: "Equation".to_string(),
+                                        number: n.clone(),
+                                        name: format!("Equation ({})", n),
+                                        page: 1,
+                                        y_pt: 750.0,
+                                    },
+                                );
+                            }
+                            Some(n)
+                        } else {
+                            None
+                        };
+                        blocks.push(DocBlock::DisplayMath {
+                            formula: clean_eq,
+                            eq_number,
+                            label: lbl,
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "enumerate" | "itemize" | "description" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let ordered = env_name == "enumerate";
+                        let description = env_name == "description";
+                        let (opt_cfg, list_body) = extract_optional_bracket(env_body);
+                        let label_template = opt_cfg.and_then(|kv| extract_kv_option(&kv, "label"));
+                        let items = parse_list_items(list_body);
+                        blocks.push(DocBlock::List {
+                            ordered,
+                            description,
+                            label_template,
+                            items,
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "tabular" | "tabular*" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let (alignments, rows) =
+                            parse_tabular_body(env_body, env_name == "tabular*");
+                        blocks.push(DocBlock::Table {
+                            caption: None,
+                            label: None,
+                            alignments,
+                            rows,
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "table" | "table*" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        tab_no += 1;
+                        let (caption, lbl) = extract_caption_and_label(env_body);
+                        let num_str = format!("{}", tab_no);
+                        let full_cap = caption.map(|c| format!("Table {}: {}", num_str, c));
                         if let Some(l) = &lbl {
                             labels.insert(
                                 l.clone(),
                                 LabelMetadata {
-                                    kind_word: kind_word.clone(),
-                                    number: num_str.clone(),
-                                    name: title_clean
-                                        .clone()
-                                        .unwrap_or_else(|| format!("{} {}", kind_word, num_str)),
+                                    kind_word: "Table".to_string(),
+                                    number: num_str,
+                                    name: full_cap.clone().unwrap_or_else(|| "Table".to_string()),
                                     page: 1,
                                     y_pt: 750.0,
                                 },
                             );
                         }
-                        blocks.push(DocBlock::Theorem {
-                            kind_label: format!("{} {}", kind_word, num_str),
-                            style,
-                            title: title_clean,
+                        let inner_tab = extract_inner_env(env_body, "tabular")
+                            .or_else(|| extract_inner_env(env_body, "tabular*"))
+                            .unwrap_or(env_body);
+                        let (alignments, rows) = parse_tabular_body(inner_tab, false);
+                        blocks.push(DocBlock::Table {
+                            caption: full_cap,
                             label: lbl,
-                            body: clean_body,
+                            alignments,
+                            rows,
                         });
                         pos = next_pos;
                         continue;
                     }
-
-                    match env_name.as_str() {
-                        "abstract" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            blocks.push(DocBlock::Abstract(env_body.to_string()));
-                            pos = next_pos;
-                            continue;
+                    "figure" | "figure*" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        fig_no += 1;
+                        let (caption, lbl) = extract_caption_and_label(env_body);
+                        let num_str = format!("{}", fig_no);
+                        let full_cap = caption.map(|c| format!("Figure {}: {}", num_str, c));
+                        if let Some(l) = &lbl {
+                            labels.insert(
+                                l.clone(),
+                                LabelMetadata {
+                                    kind_word: "Figure".to_string(),
+                                    number: num_str,
+                                    name: full_cap.clone().unwrap_or_else(|| "Figure".to_string()),
+                                    page: 1,
+                                    y_pt: 750.0,
+                                },
+                            );
                         }
-                        "proof" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let (_, clean_body) = extract_and_strip_label(env_body);
-                            blocks.push(DocBlock::Proof { body: clean_body });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "tcolorbox" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let (opt_kv, clean_body) = extract_optional_bracket(env_body);
-                            let title = opt_kv.and_then(|kv| extract_kv_option(&kv, "title"));
-                            blocks.push(DocBlock::TColorBox {
-                                title,
-                                body: clean_body.to_string(),
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "multicols" | "multicols*" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            if let Some((col_str, after_cols)) = read_braced(env_body) {
-                                let n_cols = col_str.trim().parse::<usize>().unwrap_or(2).max(1);
-                                let (preface, inner_col_body) =
-                                    extract_optional_bracket(after_cols);
-                                if let Some(pref) = preface {
-                                    blocks.push(DocBlock::Paragraph(pref));
-                                }
-                                blocks.push(DocBlock::ColumnMode(n_cols));
-                                let sub_blocks = parse_document_blocks(
-                                    inner_col_body,
-                                    pkg_ctx,
-                                    labels,
-                                    toc,
-                                    cite_map,
-                                    all_bib,
-                                );
-                                blocks.extend(sub_blocks);
-                                blocks.push(DocBlock::ColumnMode(1));
-                            }
-                            pos = next_pos;
-                            continue;
-                        }
-                        "equation" | "equation*" | "align" | "align*" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let starred = env_name.ends_with('*');
-                            let (lbl, clean_eq) = extract_and_strip_label(env_body);
-                            let eq_number = if !starred {
-                                eq_no += 1;
-                                let n = format!("{}.{}", sec_no.max(1), eq_no);
-                                if let Some(l) = &lbl {
-                                    labels.insert(
-                                        l.clone(),
-                                        LabelMetadata {
-                                            kind_word: "Equation".to_string(),
-                                            number: n.clone(),
-                                            name: format!("Equation ({})", n),
-                                            page: 1,
-                                            y_pt: 750.0,
-                                        },
-                                    );
-                                }
-                                Some(n)
-                            } else {
-                                None
-                            };
-                            blocks.push(DocBlock::DisplayMath {
-                                formula: clean_eq,
-                                eq_number,
-                                label: lbl,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "enumerate" | "itemize" | "description" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let ordered = env_name == "enumerate";
-                            let description = env_name == "description";
-                            let (opt_cfg, list_body) = extract_optional_bracket(env_body);
-                            let label_template =
-                                opt_cfg.and_then(|kv| extract_kv_option(&kv, "label"));
-                            let items = parse_list_items(list_body);
-                            blocks.push(DocBlock::List {
-                                ordered,
-                                description,
-                                label_template,
-                                items,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "tabular" | "tabular*" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let (alignments, rows) =
-                                parse_tabular_body(env_body, env_name == "tabular*");
-                            blocks.push(DocBlock::Table {
-                                caption: None,
-                                label: None,
-                                alignments,
-                                rows,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "table" | "table*" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            tab_no += 1;
-                            let (caption, lbl) = extract_caption_and_label(env_body);
-                            let num_str = format!("{}", tab_no);
-                            let full_cap = caption.map(|c| format!("Table {}: {}", num_str, c));
-                            if let Some(l) = &lbl {
-                                labels.insert(
-                                    l.clone(),
-                                    LabelMetadata {
-                                        kind_word: "Table".to_string(),
-                                        number: num_str,
-                                        name: full_cap
-                                            .clone()
-                                            .unwrap_or_else(|| "Table".to_string()),
-                                        page: 1,
-                                        y_pt: 750.0,
-                                    },
-                                );
-                            }
-                            let inner_tab = extract_inner_env(env_body, "tabular")
-                                .or_else(|| extract_inner_env(env_body, "tabular*"))
-                                .unwrap_or(env_body);
-                            let (alignments, rows) = parse_tabular_body(inner_tab, false);
-                            blocks.push(DocBlock::Table {
-                                caption: full_cap,
-                                label: lbl,
-                                alignments,
-                                rows,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "figure" | "figure*" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            fig_no += 1;
-                            let (caption, lbl) = extract_caption_and_label(env_body);
-                            let num_str = format!("{}", fig_no);
-                            let full_cap = caption.map(|c| format!("Figure {}: {}", num_str, c));
-                            if let Some(l) = &lbl {
-                                labels.insert(
-                                    l.clone(),
-                                    LabelMetadata {
-                                        kind_word: "Figure".to_string(),
-                                        number: num_str,
-                                        name: full_cap
-                                            .clone()
-                                            .unwrap_or_else(|| "Figure".to_string()),
-                                        page: 1,
-                                        y_pt: 750.0,
-                                    },
-                                );
-                            }
-                            let (img_path, inner_kind) = if let Some(cd) =
-                                extract_inner_env(env_body, "tikzcd")
-                            {
+                        let (img_path, inner_kind) =
+                            if let Some(cd) = extract_inner_env(env_body, "tikzcd") {
                                 (None, FigureInner::TikzCd(cd.to_string()))
                             } else if let Some(tikz) = extract_inner_env(env_body, "tikzpicture") {
                                 if let Some(axis) = extract_inner_env(tikz, "axis") {
@@ -868,111 +858,108 @@ fn parse_document_blocks(
                                 let p = extract_includegraphics_path(env_body);
                                 (p, FigureInner::Image)
                             };
-                            blocks.push(DocBlock::Figure {
-                                image_path: img_path,
-                                caption: full_cap,
-                                label: lbl,
-                                inner_kind,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "tikzcd" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            blocks.push(DocBlock::Figure {
-                                image_path: None,
-                                caption: None,
-                                label: None,
-                                inner_kind: FigureInner::TikzCd(env_body.to_string()),
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "tikzpicture" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let inner_kind = if let Some(axis) = extract_inner_env(env_body, "axis")
-                            {
-                                FigureInner::PgfPlots(axis.to_string())
-                            } else {
-                                FigureInner::Tikz(env_body.to_string())
-                            };
-                            blocks.push(DocBlock::Figure {
-                                image_path: None,
-                                caption: None,
-                                label: None,
-                                inner_kind,
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "axis" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            blocks.push(DocBlock::Figure {
-                                image_path: None,
-                                caption: None,
-                                label: None,
-                                inner_kind: FigureInner::PgfPlots(env_body.to_string()),
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "mermaid" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            blocks.push(DocBlock::Figure {
-                                image_path: None,
-                                caption: None,
-                                label: None,
-                                inner_kind: FigureInner::Mermaid(env_body.to_string()),
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "verbatim" | "lstlisting" | "minted" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            let (opt_cfg, code_body) = extract_optional_bracket(env_body);
-                            let language =
-                                opt_cfg.and_then(|kv| extract_kv_option(&kv, "language"));
-                            blocks.push(DocBlock::CodeBlock {
-                                language,
-                                code: code_body.to_string(),
-                            });
-                            pos = next_pos;
-                            continue;
-                        }
-                        "thebibliography" => {
-                            flush_para(&mut para_buf, &mut blocks);
-                            parse_thebibliography(env_body, cite_map, all_bib);
-                            pos = next_pos;
-                            continue;
-                        }
-                        _ => {}
+                        blocks.push(DocBlock::Figure {
+                            image_path: img_path,
+                            caption: full_cap,
+                            label: lbl,
+                            inner_kind,
+                        });
+                        pos = next_pos;
+                        continue;
                     }
+                    "tikzcd" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        blocks.push(DocBlock::Figure {
+                            image_path: None,
+                            caption: None,
+                            label: None,
+                            inner_kind: FigureInner::TikzCd(env_body.to_string()),
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "tikzpicture" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let inner_kind = if let Some(axis) = extract_inner_env(env_body, "axis") {
+                            FigureInner::PgfPlots(axis.to_string())
+                        } else {
+                            FigureInner::Tikz(env_body.to_string())
+                        };
+                        blocks.push(DocBlock::Figure {
+                            image_path: None,
+                            caption: None,
+                            label: None,
+                            inner_kind,
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "axis" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        blocks.push(DocBlock::Figure {
+                            image_path: None,
+                            caption: None,
+                            label: None,
+                            inner_kind: FigureInner::PgfPlots(env_body.to_string()),
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "mermaid" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        blocks.push(DocBlock::Figure {
+                            image_path: None,
+                            caption: None,
+                            label: None,
+                            inner_kind: FigureInner::Mermaid(env_body.to_string()),
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "verbatim" | "lstlisting" | "minted" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        let (opt_cfg, code_body) = extract_optional_bracket(env_body);
+                        let language = opt_cfg.and_then(|kv| extract_kv_option(&kv, "language"));
+                        blocks.push(DocBlock::CodeBlock {
+                            language,
+                            code: code_body.to_string(),
+                        });
+                        pos = next_pos;
+                        continue;
+                    }
+                    "thebibliography" => {
+                        flush_para(&mut para_buf, &mut blocks);
+                        parse_thebibliography(env_body, cite_map, all_bib);
+                        pos = next_pos;
+                        continue;
+                    }
+                    _ => {}
                 }
             }
         }
 
-        if let Some(after_plot) = rest.strip_prefix("\\klxplot") {
-            if let Some((plot_id, after)) = read_braced(after_plot.trim_start()) {
-                flush_para(&mut para_buf, &mut blocks);
-                blocks.push(DocBlock::Figure {
-                    image_path: None,
-                    caption: None,
-                    label: None,
-                    inner_kind: FigureInner::KlxPlot(plot_id.trim().to_string()),
-                });
-                pos = body.len() - after.len();
-                continue;
-            }
+        if let Some(after_plot) = rest.strip_prefix("\\klxplot")
+            && let Some((plot_id, after)) = read_braced(after_plot.trim_start())
+        {
+            flush_para(&mut para_buf, &mut blocks);
+            blocks.push(DocBlock::Figure {
+                image_path: None,
+                caption: None,
+                label: None,
+                inner_kind: FigureInner::KlxPlot(plot_id.trim().to_string()),
+            });
+            pos = body.len() - after.len();
+            continue;
         }
 
-        if let Some(after_cite) = rest.strip_prefix("\\cite") {
-            if let Some((keys, _)) = read_braced(after_cite.trim_start()) {
-                for k in keys.split(',') {
-                    let kt = k.trim();
-                    if !kt.is_empty() && !cite_map.contains_key(kt) {
-                        let next_idx = cite_map.len() + 1;
-                        cite_map.insert(kt.to_string(), next_idx);
-                    }
+        if let Some(after_cite) = rest.strip_prefix("\\cite")
+            && let Some((keys, _)) = read_braced(after_cite.trim_start())
+        {
+            for k in keys.split(',') {
+                let kt = k.trim();
+                if !kt.is_empty() && !cite_map.contains_key(kt) {
+                    let next_idx = cite_map.len() + 1;
+                    cite_map.insert(kt.to_string(), next_idx);
                 }
             }
         }
@@ -1007,10 +994,10 @@ fn parse_tex_dimension(dim: &str, em_pt: f64) -> f64 {
 
 fn extract_kv_option(kv_str: &str, key: &str) -> Option<String> {
     for part in kv_str.split(',') {
-        if let Some((k, v)) = part.split_once('=') {
-            if k.trim() == key {
-                return Some(v.trim().trim_matches('{').trim_matches('}').to_string());
-            }
+        if let Some((k, v)) = part.split_once('=')
+            && k.trim() == key
+        {
+            return Some(v.trim().trim_matches('{').trim_matches('}').to_string());
         }
     }
     None
@@ -1018,10 +1005,8 @@ fn extract_kv_option(kv_str: &str, key: &str) -> Option<String> {
 
 fn parse_tabular_body(body: &str, is_starred: bool) -> (Vec<char>, Vec<Vec<String>>) {
     let mut cursor = body.trim_start();
-    if is_starred {
-        if let Some((_, after_w)) = read_braced(cursor) {
-            cursor = after_w.trim_start();
-        }
+    if is_starred && let Some((_, after_w)) = read_braced(cursor) {
+        cursor = after_w.trim_start();
     }
     let mut alignments = Vec::new();
     if let Some((align_spec, after_align)) = read_braced(cursor) {
@@ -1139,13 +1124,13 @@ fn match_section_heading(s: &str) -> Option<(u8, bool, usize)> {
 
 fn extract_optional_bracket(s: &str) -> (Option<String>, &str) {
     let trimmed = s.trim_start();
-    if trimmed.starts_with('[') {
-        if let Some(close) = trimmed.find(']') {
-            return (
-                Some(trimmed[1..close].trim().to_string()),
-                trimmed[close + 1..].trim_start(),
-            );
-        }
+    if trimmed.starts_with('[')
+        && let Some(close) = trimmed.find(']')
+    {
+        return (
+            Some(trimmed[1..close].trim().to_string()),
+            trimmed[close + 1..].trim_start(),
+        );
     }
     (None, trimmed)
 }
@@ -1261,6 +1246,7 @@ struct PageEngine<'a> {
 }
 
 impl<'a> PageEngine<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         cfg: &'a TypesetConfig,
         pkg_ctx: &'a PackageContext,
@@ -1717,57 +1703,57 @@ impl<'a> PageEngine<'a> {
         self.cursor_y -= 14.0;
 
         // Render Multi-Prover Formalization Coverage Progress Bar if present
-        if !self.cfg.anonymize {
-            if let Some(cov) = &self.pkg_ctx.formal_coverage {
-                let bar_box_w = self.full_content_width() - 32.0;
-                let bar_box_x = self.margin_l + 16.0;
-                let bar_box_h = 22.0;
-                let bar_box_y = self.cursor_y - bar_box_h + 6.0;
+        if !self.cfg.anonymize
+            && let Some(cov) = &self.pkg_ctx.formal_coverage
+        {
+            let bar_box_w = self.full_content_width() - 32.0;
+            let bar_box_x = self.margin_l + 16.0;
+            let bar_box_h = 22.0;
+            let bar_box_y = self.cursor_y - bar_box_h + 6.0;
 
-                let canvas = self.current_canvas();
-                canvas.set_fill_rgb(0.955, 0.972, 0.992);
-                canvas.fill_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h);
-                canvas.set_stroke_rgb(0.75, 0.82, 0.92);
-                canvas.stroke_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h, 0.5);
+            let canvas = self.current_canvas();
+            canvas.set_fill_rgb(0.955, 0.972, 0.992);
+            canvas.fill_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h);
+            canvas.set_stroke_rgb(0.75, 0.82, 0.92);
+            canvas.stroke_rect(bar_box_x, bar_box_y, bar_box_w, bar_box_h, 0.5);
 
-                // Progress bar track
-                let track_x = bar_box_x + 8.0;
-                let track_y = bar_box_y + 7.0;
-                let track_w = 88.0;
-                let track_h = 8.0;
-                canvas.set_fill_rgb(0.84, 0.88, 0.94);
-                canvas.fill_rect(track_x, track_y, track_w, track_h);
+            // Progress bar track
+            let track_x = bar_box_x + 8.0;
+            let track_y = bar_box_y + 7.0;
+            let track_w = 88.0;
+            let track_h = 8.0;
+            canvas.set_fill_rgb(0.84, 0.88, 0.94);
+            canvas.fill_rect(track_x, track_y, track_w, track_h);
 
-                // Progress fill
-                let fill_w = track_w * ((cov.pct.min(100) as f64) / 100.0);
-                if cov.pct >= 80 {
-                    canvas.set_fill_rgb(0.08, 0.58, 0.32);
-                } else {
-                    canvas.set_fill_rgb(0.18, 0.44, 0.88);
-                }
-                canvas.fill_rect(track_x, track_y, fill_w, track_h);
-
-                let label_txt = if cov.provers.is_empty() {
-                    format!("Formalization Coverage: {}% ({})", cov.pct, cov.summary)
-                } else {
-                    format!(
-                        "Formalization Coverage: {}% ({})  |  Provers: {}",
-                        cov.pct, cov.summary, cov.provers
-                    )
-                };
-                canvas.set_fill_rgb(0.10, 0.18, 0.34);
-                canvas.draw_text(
-                    track_x + track_w + 10.0,
-                    bar_box_y + 7.5,
-                    FontId::Bold,
-                    7.8,
-                    &label_txt,
-                );
-                canvas.set_fill_rgb(0.05, 0.07, 0.12);
-                canvas.set_stroke_rgb(0.05, 0.07, 0.12);
-
-                self.cursor_y -= bar_box_h + 8.0;
+            // Progress fill
+            let fill_w = track_w * ((cov.pct.min(100) as f64) / 100.0);
+            if cov.pct >= 80 {
+                canvas.set_fill_rgb(0.08, 0.58, 0.32);
+            } else {
+                canvas.set_fill_rgb(0.18, 0.44, 0.88);
             }
+            canvas.fill_rect(track_x, track_y, fill_w, track_h);
+
+            let label_txt = if cov.provers.is_empty() {
+                format!("Formalization Coverage: {}% ({})", cov.pct, cov.summary)
+            } else {
+                format!(
+                    "Formalization Coverage: {}% ({})  |  Provers: {}",
+                    cov.pct, cov.summary, cov.provers
+                )
+            };
+            canvas.set_fill_rgb(0.10, 0.18, 0.34);
+            canvas.draw_text(
+                track_x + track_w + 10.0,
+                bar_box_y + 7.5,
+                FontId::Bold,
+                7.8,
+                &label_txt,
+            );
+            canvas.set_fill_rgb(0.05, 0.07, 0.12);
+            canvas.set_stroke_rgb(0.05, 0.07, 0.12);
+
+            self.cursor_y -= bar_box_h + 8.0;
         }
 
         self.cursor_y -= 4.0;
@@ -2041,21 +2027,16 @@ impl<'a> PageEngine<'a> {
 
             mbox.render_to(self.current_canvas(), center_x, baseline_y);
 
-            if idx + 1 == rows.len() {
-                if let Some(num) = eq_number {
-                    let num_label = format!("({})", num);
-                    let n_bytes = encode_win_ansi(&num_label);
-                    let nw = str_width_pt(&n_bytes, FontId::Roman, self.base_size);
-                    let nx = col_x + cw - nw;
-                    let bs = self.base_size;
-                    self.current_canvas().draw_raw_bytes(
-                        nx,
-                        baseline_y,
-                        FontId::Roman,
-                        bs,
-                        &n_bytes,
-                    );
-                }
+            if idx + 1 == rows.len()
+                && let Some(num) = eq_number
+            {
+                let num_label = format!("({})", num);
+                let n_bytes = encode_win_ansi(&num_label);
+                let nw = str_width_pt(&n_bytes, FontId::Roman, self.base_size);
+                let nx = col_x + cw - nw;
+                let bs = self.base_size;
+                self.current_canvas()
+                    .draw_raw_bytes(nx, baseline_y, FontId::Roman, bs, &n_bytes);
             }
 
             self.cursor_y = baseline_y - mbox.descent - 10.0;
@@ -2298,17 +2279,17 @@ impl<'a> PageEngine<'a> {
                 canvas.draw_polyline(&coords, 1.0);
             }
             // Check for \node ... {label}
-            if s.contains("node") {
-                if let Some((lbl, _)) = s.find('{').and_then(|i| read_braced(&s[i..])) {
-                    let &(nx, ny) = coords.last().unwrap_or(&(ox + 40.0, oy + 40.0));
-                    canvas.draw_text(
-                        nx + 4.0,
-                        ny + 3.0,
-                        FontId::Roman,
-                        9.0,
-                        &clean_tex_text(&lbl),
-                    );
-                }
+            if s.contains("node")
+                && let Some((lbl, _)) = s.find('{').and_then(|i| read_braced(&s[i..]))
+            {
+                let &(nx, ny) = coords.last().unwrap_or(&(ox + 40.0, oy + 40.0));
+                canvas.draw_text(
+                    nx + 4.0,
+                    ny + 3.0,
+                    FontId::Roman,
+                    9.0,
+                    &clean_tex_text(&lbl),
+                );
             }
         }
         canvas.set_fill_rgb(0.05, 0.07, 0.12);
@@ -2737,15 +2718,14 @@ impl<'a> PageEngine<'a> {
                 continue;
             }
 
-            if bytes[pos] == b'$' {
-                if let Some(end_rel) = text[pos + 1..].find('$') {
-                    let math_src = &text[pos + 1..pos + 1 + end_rel];
-                    let mbox =
-                        layout_math_formula(math_src, size_pt * active_scale, MathStyle::Inline);
-                    atoms.push(InlineAtom::Math(mbox));
-                    pos += 1 + end_rel + 1;
-                    continue;
-                }
+            if bytes[pos] == b'$'
+                && let Some(end_rel) = text[pos + 1..].find('$')
+            {
+                let math_src = &text[pos + 1..pos + 1 + end_rel];
+                let mbox = layout_math_formula(math_src, size_pt * active_scale, MathStyle::Inline);
+                atoms.push(InlineAtom::Math(mbox));
+                pos += 1 + end_rel + 1;
+                continue;
             }
 
             if text[pos..].starts_with("\\\\") {
@@ -2761,14 +2741,13 @@ impl<'a> PageEngine<'a> {
                     pos += consumed;
                     continue;
                 }
-                if let Some(after_col) = rest.strip_prefix("\\color") {
-                    if !after_col.starts_with("let") {
-                        if let Some((cname, after)) = read_braced(after_col.trim_start()) {
-                            active_color = self.pkg_ctx.custom_colors.get(cname.trim()).copied();
-                            pos = text.len() - after.len();
-                            continue;
-                        }
-                    }
+                if let Some(after_col) = rest.strip_prefix("\\color")
+                    && !after_col.starts_with("let")
+                    && let Some((cname, after)) = read_braced(after_col.trim_start())
+                {
+                    active_color = self.pkg_ctx.custom_colors.get(cname.trim()).copied();
+                    pos = text.len() - after.len();
+                    continue;
                 }
                 if let Some((cmd_atoms, next_pos)) = self.try_parse_inline_command(
                     rest,
@@ -2831,8 +2810,7 @@ impl<'a> PageEngine<'a> {
                     size_pt * active_scale,
                 );
                 let auto_link = if word.starts_with("https://") || word.starts_with("http://") {
-                    let clean_uri =
-                        word.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')'));
+                    let clean_uri = word.trim_end_matches(['.', ',', ';', ')']);
                     Some(PdfLinkTarget::Uri(clean_uri.to_string()))
                 } else {
                     None
@@ -3755,10 +3733,10 @@ fn parse_pgfplots_coordinates(axis_code: &str) -> Vec<(f64, f64)> {
     while let Some(open) = cur.find('(') {
         if let Some(close) = cur[open..].find(')') {
             let pair = &cur[open + 1..open + close];
-            if let Some((xs, ys)) = pair.split_once(',') {
-                if let (Ok(xv), Ok(yv)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>()) {
-                    coords.push((xv, yv));
-                }
+            if let Some((xs, ys)) = pair.split_once(',')
+                && let (Ok(xv), Ok(yv)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>())
+            {
+                coords.push((xv, yv));
             }
             cur = &cur[open + close + 1..];
         } else {
@@ -3781,10 +3759,10 @@ fn match_fontsize_switch(rest: &str) -> Option<(f64, usize)> {
         ("\\scriptsize", 0.72),
         ("\\tiny", 0.60),
     ] {
-        if let Some(after) = rest.strip_prefix(cmd) {
-            if after.is_empty() || !after.as_bytes()[0].is_ascii_alphabetic() {
-                return Some((scale, cmd.len()));
-            }
+        if let Some(after) = rest.strip_prefix(cmd)
+            && (after.is_empty() || !after.as_bytes()[0].is_ascii_alphabetic())
+        {
+            return Some((scale, cmd.len()));
         }
     }
     None
@@ -3820,10 +3798,10 @@ fn parse_tikz_coords(stmt: &str, ox: f64, oy: f64, scale: f64) -> Vec<(f64, f64)
     while let Some(open) = cur.find('(') {
         if let Some(close) = cur[open..].find(')') {
             let pair = &cur[open + 1..open + close];
-            if let Some((xs, ys)) = pair.split_once(',') {
-                if let (Ok(xv), Ok(yv)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>()) {
-                    pts.push((ox + xv * scale, oy + yv * scale));
-                }
+            if let Some((xs, ys)) = pair.split_once(',')
+                && let (Ok(xv), Ok(yv)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>())
+            {
+                pts.push((ox + xv * scale, oy + yv * scale));
             }
             cur = &cur[open + close + 1..];
         } else {

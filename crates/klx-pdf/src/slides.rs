@@ -322,19 +322,19 @@ fn render_slide_mixed_body(
     let bytes = text.as_bytes();
 
     while pos < bytes.len() {
-        if bytes[pos] == b'$' {
-            if let Some(end_rel) = text[pos + 1..].find('$') {
-                let math_src = &text[pos + 1..pos + 1 + end_rel];
-                let mbox = layout_math_formula(math_src, font_size, MathStyle::Inline);
-                if x + mbox.width > start_x + max_w && x > start_x {
-                    x = start_x;
-                    y -= line_h;
-                }
-                mbox.render_to(canvas, x, y);
-                x += mbox.width + space_w * 0.5;
-                pos += 1 + end_rel + 1;
-                continue;
+        if bytes[pos] == b'$'
+            && let Some(end_rel) = text[pos + 1..].find('$')
+        {
+            let math_src = &text[pos + 1..pos + 1 + end_rel];
+            let mbox = layout_math_formula(math_src, font_size, MathStyle::Inline);
+            if x + mbox.width > start_x + max_w && x > start_x {
+                x = start_x;
+                y -= line_h;
             }
+            mbox.render_to(canvas, x, y);
+            x += mbox.width + space_w * 0.5;
+            pos += 1 + end_rel + 1;
+            continue;
         }
 
         if bytes[pos].is_ascii_whitespace() {

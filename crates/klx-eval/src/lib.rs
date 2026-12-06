@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err, clippy::type_complexity)]
+
 pub mod blake3;
 pub mod hir;
 pub mod quantity;
@@ -468,10 +470,10 @@ impl Evaluator {
         let mut names = std::collections::BTreeSet::new();
         for k in self.struct_defs.keys().chain(self.enum_defs.keys()) {
             names.insert(k.clone());
-            if let Some(ns) = &self.cur_module_ns {
-                if let Some(bare) = k.strip_prefix(&format!("{}.", ns)) {
-                    names.insert(bare.to_string());
-                }
+            if let Some(ns) = &self.cur_module_ns
+                && let Some(bare) = k.strip_prefix(&format!("{}.", ns))
+            {
+                names.insert(bare.to_string());
             }
         }
         names
@@ -567,26 +569,26 @@ impl Evaluator {
     }
 
     fn check_visibility(&self, key: &str, span: Span) -> Result<(), Diagnostic> {
-        if let Some((kind, origin_file, bare)) = self.private_symbols.get(key) {
-            if self.cur_file != *origin_file {
-                let kw = match *kind {
-                    "function" => "fn",
-                    "template" => "template",
-                    "macro" => "macro",
-                    "constant" => "let",
-                    other => other,
-                };
-                return Err(Diagnostic::error(
-                    "E0270",
-                    &self.cur_file,
-                    span,
-                    format!("{} `{}` is private", kind, key),
-                )
-                .with_hint(format!(
-                    "mark it with `pub {} {}` in `{}` to export it",
-                    kw, bare, origin_file
-                )));
-            }
+        if let Some((kind, origin_file, bare)) = self.private_symbols.get(key)
+            && self.cur_file != *origin_file
+        {
+            let kw = match *kind {
+                "function" => "fn",
+                "template" => "template",
+                "macro" => "macro",
+                "constant" => "let",
+                other => other,
+            };
+            return Err(Diagnostic::error(
+                "E0270",
+                &self.cur_file,
+                span,
+                format!("{} `{}` is private", kind, key),
+            )
+            .with_hint(format!(
+                "mark it with `pub {} {}` in `{}` to export it",
+                kw, bare, origin_file
+            )));
         }
         Ok(())
     }
@@ -953,7 +955,7 @@ impl Evaluator {
     fn import_kxp_module(
         &mut self,
         resolved_path: &Path,
-        canonical: &PathBuf,
+        canonical: &Path,
         imp: &klx_syntax::ImportStmt,
     ) -> Result<CachedModule, Diagnostic> {
         let (checked, session) =
@@ -971,7 +973,7 @@ impl Evaluator {
 
         self.plan
             .native_proofs
-            .entry(canonical.clone())
+            .entry(canonical.to_path_buf())
             .or_insert_with(|| checked.clone());
 
         let session = std::rc::Rc::new(session);
@@ -1138,7 +1140,7 @@ impl Evaluator {
                     let entry = self.import_kxp_module(&resolved_path, &canonical, imp)?;
                     *self
                         .module_eval_counts
-                        .entry(canonical.clone())
+                        .entry(canonical.to_path_buf())
                         .or_insert(0) += 1;
                     self.module_cache.insert(canonical, entry.clone());
                     entry
@@ -1181,7 +1183,7 @@ impl Evaluator {
 
                     *self
                         .module_eval_counts
-                        .entry(canonical.clone())
+                        .entry(canonical.to_path_buf())
                         .or_insert(0) += 1;
                     let entry = CachedModule {
                         mod_ns,
@@ -1225,11 +1227,12 @@ impl Evaluator {
                 }
                 let mut val = self.eval_expr(&v.value)?;
                 if v.is_const {
-                    if let Some(raw) = self.ctx.defines.get(&key).cloned() {
-                        if self.const_scope_start == 0 && self.call_depth == 0 {
-                            val = self.apply_define(&key, &raw, val, v.span)?;
-                            self.defines_used.insert(key.clone());
-                        }
+                    if let Some(raw) = self.ctx.defines.get(&key).cloned()
+                        && self.const_scope_start == 0
+                        && self.call_depth == 0
+                    {
+                        val = self.apply_define(&key, &raw, val, v.span)?;
+                        self.defines_used.insert(key.clone());
                     }
                     let shadowed = self.vars.get(&key).cloned();
                     self.const_stack.push((key.clone(), shadowed));
@@ -1666,10 +1669,9 @@ impl Evaluator {
                         .map(Value::as_string);
                     if let Some(sf) = &source_file
                         && prover != ProverKind::Kollyx
+                        && let Some(extracted_status) = self.inspect_proof_file_status(sf, &decl)
                     {
-                        if let Some(extracted_status) = self.inspect_proof_file_status(sf, &decl) {
-                            status = extracted_status;
-                        }
+                        status = extracted_status;
                     }
                     bindings.insert(label.clone(), decl.clone());
                     rich_bindings.insert(
@@ -1807,12 +1809,11 @@ impl Evaluator {
         let mut checks = Vec::new();
 
         // 1. If top-level properties specify a direct check (e.g. `@check_eq foo { lhs: "..."; rhs: "..."; }`)
-        if !top_props.is_empty() {
-            if let Some(chk) =
+        if !top_props.is_empty()
+            && let Some(chk) =
                 self.build_verify_check(&v.kind_keyword, &v.name, &top_props, v.span)?
-            {
-                checks.push(chk);
-            }
+        {
+            checks.push(chk);
         }
 
         // 2. Process nested verification blocks (`identity ...`, `series ...`, `matrix ...`, `units ...`, `check_eq ...`)
@@ -1884,15 +1885,11 @@ impl Evaluator {
             let mut dims = BTreeMap::new();
             if let Some(Value::Map(m)) = props.get("dims") {
                 for (mat_name, d_val) in m {
-                    if let Value::List(pair) = d_val {
-                        if pair.len() == 2 {
-                            if let (Some(r), Some(c)) = (pair[0].as_int(), pair[1].as_int()) {
-                                dims.insert(
-                                    mat_name.clone(),
-                                    (r.max(1) as usize, c.max(1) as usize),
-                                );
-                            }
-                        }
+                    if let Value::List(pair) = d_val
+                        && pair.len() == 2
+                        && let (Some(r), Some(c)) = (pair[0].as_int(), pair[1].as_int())
+                    {
+                        dims.insert(mat_name.clone(), (r.max(1) as usize, c.max(1) as usize));
                     }
                 }
             }
@@ -2078,9 +2075,10 @@ impl Evaluator {
                 ),
             )?;
             let actual_blake3 = blake3::blake3_hex(&bytes);
-            if let Some(expected) = &entry.expected_blake3 {
-                if !actual_blake3.eq_ignore_ascii_case(expected) {
-                    return Err(Diagnostic::error(
+            if let Some(expected) = &entry.expected_blake3
+                && !actual_blake3.eq_ignore_ascii_case(expected)
+            {
+                return Err(Diagnostic::error(
                         "E0502",
                         &self.cur_file,
                         entry.span,
@@ -2091,7 +2089,6 @@ impl Evaluator {
                     )
                     .with_label("data file changed silently")
                     .with_hint("restore the original data file or update `!blake3(\"...\")`"));
-                }
             }
 
             let qualified = format!("{}.{}", d.name, entry.id);
@@ -2152,22 +2149,21 @@ impl Evaluator {
                 }
             }
         }
-        if self.ctx.max_file_bytes > 0 {
-            if let Ok(meta) = fs::metadata(resolved_path) {
-                if meta.len() > self.ctx.max_file_bytes as u64 {
-                    return Err(Diagnostic::error(
-                        "E0257",
-                        &self.cur_file,
-                        span,
-                        format!(
-                            "file `{}` ({} bytes) exceeds `--max-file-bytes` limit ({} bytes)",
-                            resolved_path.display(),
-                            meta.len(),
-                            self.ctx.max_file_bytes
-                        ),
-                    ));
-                }
-            }
+        if self.ctx.max_file_bytes > 0
+            && let Ok(meta) = fs::metadata(resolved_path)
+            && meta.len() > self.ctx.max_file_bytes as u64
+        {
+            return Err(Diagnostic::error(
+                "E0257",
+                &self.cur_file,
+                span,
+                format!(
+                    "file `{}` ({} bytes) exceeds `--max-file-bytes` limit ({} bytes)",
+                    resolved_path.display(),
+                    meta.len(),
+                    self.ctx.max_file_bytes
+                ),
+            ));
         }
         Ok(())
     }
@@ -2236,18 +2232,18 @@ impl Evaluator {
             &format!("compute input `{}` could not be read", rel_path),
         )?;
         let actual_hash = blake3::blake3_hex(&bytes);
-        if let Some(exp) = expected_hash {
-            if actual_hash != exp {
-                return Err(Diagnostic::error(
-                    "E0502",
-                    &self.cur_file,
-                    span,
-                    format!(
-                        "compute input `{}` changed silently during build (expected BLAKE3 `{}`, got `{}`)",
-                        rel_path, exp, actual_hash
-                    ),
-                ));
-            }
+        if let Some(exp) = expected_hash
+            && actual_hash != exp
+        {
+            return Err(Diagnostic::error(
+                "E0502",
+                &self.cur_file,
+                span,
+                format!(
+                    "compute input `{}` changed silently during build (expected BLAKE3 `{}`, got `{}`)",
+                    rel_path, exp, actual_hash
+                ),
+            ));
         }
         Ok((rel_path, actual_hash, bytes))
     }
@@ -3976,21 +3972,21 @@ impl Evaluator {
 
         // Validate integer types on `seed` and `pick` in `exam`
         for int_key in ["seed", "pick"] {
-            if let Some(v) = props.get(int_key) {
-                if v.as_int().is_none() {
-                    let span = prop_spans.get(int_key).copied().unwrap_or(Span::NONE);
-                    return Err(Diagnostic::error(
-                        "E0213",
-                        &self.file,
-                        span,
-                        format!(
-                            "type mismatch for `{}`: expected integer, found `{}`",
-                            int_key,
-                            v.as_string()
-                        ),
-                    )
-                    .with_label("expected integer expression"));
-                }
+            if let Some(v) = props.get(int_key)
+                && v.as_int().is_none()
+            {
+                let span = prop_spans.get(int_key).copied().unwrap_or(Span::NONE);
+                return Err(Diagnostic::error(
+                    "E0213",
+                    &self.file,
+                    span,
+                    format!(
+                        "type mismatch for `{}`: expected integer, found `{}`",
+                        int_key,
+                        v.as_string()
+                    ),
+                )
+                .with_label("expected integer expression"));
             }
         }
 
@@ -4009,16 +4005,16 @@ impl Evaluator {
                             )
                             .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"));
                         }
-                    } else if let Some(lbl) = b_label {
-                        if JournalPreset::parse(lbl).is_none() {
-                            return Err(Diagnostic::error(
-                                "E0211",
-                                &self.file,
-                                *b_span,
-                                format!("invalid variant preset `{}`", lbl),
-                            )
-                            .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"));
-                        }
+                    } else if let Some(lbl) = b_label
+                        && JournalPreset::parse(lbl).is_none()
+                    {
+                        return Err(Diagnostic::error(
+                            "E0211",
+                            &self.file,
+                            *b_span,
+                            format!("invalid variant preset `{}`", lbl),
+                        )
+                        .with_hint("valid journal presets: `ams`, `arxiv`, `ieee`, `abnt`"));
                     }
                 }
                 "glossary" | "web" => {}
@@ -4349,10 +4345,9 @@ impl Evaluator {
                     Ok(v)
                 } else if parts.len() >= 2 {
                     if let Some(root_val) = self.vars.get(&self.resolve_var_key(&parts[0])).cloned()
+                        && let Some(val) = traverse_value_fields(root_val, &parts[1..])
                     {
-                        if let Some(val) = traverse_value_fields(root_val, &parts[1..]) {
-                            return Ok(val);
-                        }
+                        return Ok(val);
                     }
                     let enum_key = parts[..parts.len() - 1].join(".");
                     let resolved_enum = self.resolve_type_key(&enum_key);
@@ -4429,10 +4424,10 @@ impl Evaluator {
                 if let Some(kf) = self.kxp_fns.get(&key).cloned() {
                     return self.eval_kxp_call(&kf, args, *span);
                 }
-                if !self.fns.contains_key(&key) {
-                    if let Some(res) = self.eval_builtin(&key, args, *span) {
-                        return res;
-                    }
+                if !self.fns.contains_key(&key)
+                    && let Some(res) = self.eval_builtin(&key, args, *span)
+                {
+                    return res;
                 }
                 self.eval_fn_call(&key, args, *span)
             }
@@ -4521,12 +4516,11 @@ impl Evaluator {
             Expr::Binary { op, lhs, rhs, span } => {
                 let l = self.eval_expr(lhs)?;
                 let r = self.eval_expr(rhs)?;
-                if matches!(l, Value::Quantity(_)) || matches!(r, Value::Quantity(_)) {
-                    if let (Some(a), Some(b)) = (to_quantity(&l), to_quantity(&r)) {
-                        if let Some(v) = self.eval_quantity_op(*op, &a, &b, *span)? {
-                            return Ok(v);
-                        }
-                    }
+                if (matches!(l, Value::Quantity(_)) || matches!(r, Value::Quantity(_)))
+                    && let (Some(a), Some(b)) = (to_quantity(&l), to_quantity(&r))
+                    && let Some(v) = self.eval_quantity_op(*op, &a, &b, *span)?
+                {
+                    return Ok(v);
                 }
                 match op {
                     BinaryOp::Add => match (&l, &r) {
@@ -5054,10 +5048,10 @@ fn locked_package_version(base_dir: &Path, name: &str) -> Option<String> {
             cur_name.clear();
         } else if let Some(v) = lock_str_value(t, "name") {
             cur_name = v;
-        } else if let Some(v) = lock_str_value(t, "version") {
-            if cur_name == name {
-                return Some(v);
-            }
+        } else if let Some(v) = lock_str_value(t, "version")
+            && cur_name == name
+        {
+            return Some(v);
         }
     }
     None
@@ -5117,15 +5111,15 @@ fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
         }
     };
     if let Some(ver) = req_ver {
-        if !ver.contains("..") {
-            if let Some(found) = entry_in(&pkg_root.join(ver)) {
-                return Some(found);
-            }
-        }
-    } else if let Some(locked) = locked_package_version(base_dir, pkg_name) {
-        if let Some(found) = entry_in(&pkg_root.join(locked)) {
+        if !ver.contains("..")
+            && let Some(found) = entry_in(&pkg_root.join(ver))
+        {
             return Some(found);
         }
+    } else if let Some(locked) = locked_package_version(base_dir, pkg_name)
+        && let Some(found) = entry_in(&pkg_root.join(locked))
+    {
+        return Some(found);
     }
     let mut versions: Vec<PathBuf> = fs::read_dir(&pkg_root)
         .ok()?
@@ -5164,12 +5158,13 @@ fn parse_inline_formal_binding(
     }
 
     // Optional trailing status tag e.g. "Decl [sorry]" / "Decl [Admitted]" / "Decl [axiom]"
-    if let Some(open_b) = s.rfind('[') {
-        if s.ends_with(']') && open_b > 0 {
-            let tag = &s[open_b + 1..s.len() - 1];
-            status = FormalStatus::parse(tag);
-            s = s[..open_b].trim().to_string();
-        }
+    if let Some(open_b) = s.rfind('[')
+        && s.ends_with(']')
+        && open_b > 0
+    {
+        let tag = &s[open_b + 1..s.len() - 1];
+        status = FormalStatus::parse(tag);
+        s = s[..open_b].trim().to_string();
     }
 
     (s, status, prover)
@@ -5307,23 +5302,23 @@ fn run_compute_command(
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
-                if let Some(limit) = timeout {
-                    if started.elapsed() >= limit {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        if let Some(ref dir) = strict_dir {
-                            let _ = fs::remove_dir_all(dir);
-                        }
-                        return Err(Diagnostic::error(
-                            "E0507",
-                            file,
-                            span,
-                            format!(
-                                "`compute` command `{}` timed out after {} ms",
-                                cmd_str, ctx.compute_timeout_ms
-                            ),
-                        ));
+                if let Some(limit) = timeout
+                    && started.elapsed() >= limit
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(ref dir) = strict_dir {
+                        let _ = fs::remove_dir_all(dir);
                     }
+                    return Err(Diagnostic::error(
+                        "E0507",
+                        file,
+                        span,
+                        format!(
+                            "`compute` command `{}` timed out after {} ms",
+                            cmd_str, ctx.compute_timeout_ms
+                        ),
+                    ));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -6781,8 +6776,10 @@ let xs = 0..150000;
 let a = 1 + 2 + 3 + 4 + 5;
 "#;
         let prog_steps = parse_str(steps_src, "steps.klx").unwrap();
-        let mut ctx_steps = EvalContext::default();
-        ctx_steps.max_eval_steps = 3;
+        let ctx_steps = EvalContext {
+            max_eval_steps: 3,
+            ..EvalContext::default()
+        };
         let err_steps = Evaluator::new(ctx_steps, ".", "steps.klx")
             .eval_program(&prog_steps)
             .unwrap_err();

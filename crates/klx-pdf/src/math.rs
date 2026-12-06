@@ -306,11 +306,12 @@ impl<'a> MathParser<'a> {
 
     fn parse_script_arg(&mut self) -> Vec<MathNode> {
         self.skip_ws();
-        if self.pos < self.src.len() && self.src.as_bytes()[self.pos] == b'{' {
-            if let Some((inner, after)) = read_braced(&self.src[self.pos..]) {
-                self.pos = self.src.len() - after.len();
-                return parse_math_nodes(&inner, self.style.smaller());
-            }
+        if self.pos < self.src.len()
+            && self.src.as_bytes()[self.pos] == b'{'
+            && let Some((inner, after)) = read_braced(&self.src[self.pos..])
+        {
+            self.pos = self.src.len() - after.len();
+            return parse_math_nodes(&inner, self.style.smaller());
         }
         if let Some(single) = self.parse_atom() {
             vec![single]
@@ -719,11 +720,12 @@ impl<'a> MathParser<'a> {
 
     fn read_group_str(&mut self) -> String {
         self.skip_ws();
-        if self.pos < self.src.len() && self.src.as_bytes()[self.pos] == b'{' {
-            if let Some((inner, after)) = read_braced(&self.src[self.pos..]) {
-                self.pos = self.src.len() - after.len();
-                return inner;
-            }
+        if self.pos < self.src.len()
+            && self.src.as_bytes()[self.pos] == b'{'
+            && let Some((inner, after)) = read_braced(&self.src[self.pos..])
+        {
+            self.pos = self.src.len() - after.len();
+            return inner;
         }
         if self.pos < self.src.len() {
             let ch = self.src[self.pos..].chars().next().unwrap();
@@ -762,8 +764,7 @@ pub fn clean_tex_text(s: &str) -> String {
         .replace("\\~o", "õ")
         .replace("---", "—")
         .replace("--", "–")
-        .replace('{', "")
-        .replace('}', "")
+        .replace(['{', '}'], "")
 }
 
 /// Lays out a sequence of `MathNode`s horizontally with Knuth-style inter-atom operator spacing.
@@ -1153,6 +1154,7 @@ fn wrap_with_delimiters(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_vector_delim(
     ops: &mut Vec<MathDrawOp>,
     kind: DelimKind,

@@ -161,7 +161,7 @@ impl Elab {
                             continue;
                         }
                         if let Some(eq) = Equality::from_value(ty)
-                            && !matches!(&*self.force(&eq.left), Val::Flex(..))
+                            && !matches!(&*self.force(eq.left), Val::Flex(..))
                         {
                             rules.push(RwRule {
                                 reverse: false,
@@ -448,6 +448,7 @@ impl Elab {
         self.assign_goal(ctx, id, &proof, span)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn induction(
         &mut self,
         ctx: &mut Ctx,

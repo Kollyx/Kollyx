@@ -66,12 +66,10 @@ pub fn run_project_formatter(
                     }
                 }
             }
-            TargetIr::Exam(exam) => {
-                if exam.bank.ends_with(".tex") {
-                    let p = resolve_workspace_path(base_dir, &exam.bank);
-                    if p.exists() {
-                        format_single_file(&p, "tex", check_only, &mut visited, &mut report)?;
-                    }
+            TargetIr::Exam(exam) if exam.bank.ends_with(".tex") => {
+                let p = resolve_workspace_path(base_dir, &exam.bank);
+                if p.exists() {
+                    format_single_file(&p, "tex", check_only, &mut visited, &mut report)?;
                 }
             }
             _ => {}
@@ -451,14 +449,14 @@ fn normalize_klx_statement_line(trimmed: &str) -> String {
         return normalize_block_header(trimmed);
     }
     // Normalize `@var = expr;` spacing around top-level `=`
-    if trimmed.starts_with('@') && !trimmed.ends_with('{') {
-        if let Some(eq_idx) = trimmed.find('=') {
-            if iftrimmed_is_single_eq(trimmed, eq_idx) {
-                let lhs = trimmed[..eq_idx].trim();
-                let rhs = trimmed[eq_idx + 1..].trim();
-                return format!("{} = {}", lhs, rhs);
-            }
-        }
+    if trimmed.starts_with('@')
+        && !trimmed.ends_with('{')
+        && let Some(eq_idx) = trimmed.find('=')
+        && iftrimmed_is_single_eq(trimmed, eq_idx)
+    {
+        let lhs = trimmed[..eq_idx].trim();
+        let rhs = trimmed[eq_idx + 1..].trim();
+        return format!("{} = {}", lhs, rhs);
     }
     // Normalize `key: value;` spacing after `:` (only when `:` is outside string literals and not a provider URI)
     if let Some(colon_idx) = find_property_colon(trimmed) {
@@ -868,9 +866,10 @@ fn parse_bibtex_fields(s: &str) -> Vec<(String, String)> {
         if let Some(eq_idx) = t.find('=') {
             let key = t[..eq_idx].trim().to_ascii_lowercase();
             let raw_val = t[eq_idx + 1..].trim();
-            let val = if raw_val.starts_with('{') && raw_val.ends_with('}') && raw_val.len() >= 2 {
-                &raw_val[1..raw_val.len() - 1]
-            } else if raw_val.starts_with('"') && raw_val.ends_with('"') && raw_val.len() >= 2 {
+            let val = if ((raw_val.starts_with('{') && raw_val.ends_with('}'))
+                || (raw_val.starts_with('"') && raw_val.ends_with('"')))
+                && raw_val.len() >= 2
+            {
                 &raw_val[1..raw_val.len() - 1]
             } else {
                 raw_val

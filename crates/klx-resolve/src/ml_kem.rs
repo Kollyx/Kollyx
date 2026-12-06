@@ -470,8 +470,8 @@ fn decode_compressed(bytes: &[u8], d: usize) -> Poly {
 
 fn gen_matrix_a(rho: &[u8; 32], transpose: bool) -> [[Poly; K]; K] {
     let mut a = [[[0i32; N]; K]; K];
-    for i in 0..K {
-        for j in 0..K {
+    for (i, row) in a.iter_mut().enumerate() {
+        for (j, cell) in row.iter_mut().enumerate() {
             let mut seed = [0u8; 34];
             seed[..32].copy_from_slice(rho);
             if transpose {
@@ -481,7 +481,7 @@ fn gen_matrix_a(rho: &[u8; 32], transpose: bool) -> [[Poly; K]; K] {
                 seed[32] = j as u8;
                 seed[33] = i as u8;
             }
-            a[i][j] = sample_ntt(&seed);
+            *cell = sample_ntt(&seed);
         }
     }
     a
@@ -634,8 +634,8 @@ fn keccak_sponge(rate: usize, suffix: u8, input: &[u8], out_len: usize) -> Vec<u
 
     let mut out = Vec::with_capacity(out_len);
     while out.len() < out_len {
-        for i in 0..(rate / 8) {
-            let bytes = st[i].to_le_bytes();
+        for &word in st.iter().take(rate / 8) {
+            let bytes = word.to_le_bytes();
             let take = (out_len - out.len()).min(8);
             out.extend_from_slice(&bytes[..take]);
             if out.len() == out_len {

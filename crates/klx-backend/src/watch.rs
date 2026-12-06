@@ -137,10 +137,8 @@ pub fn compute_affected_targets(plan: &BuildPlan, changed_files: &[String]) -> V
                     affected_targets.push(anth.name.clone());
                 }
             }
-            TargetIr::Slides(sl) => {
-                if affected_papers.contains(&sl.from_target) {
-                    affected_targets.push(sl.name.clone());
-                }
+            TargetIr::Slides(sl) if affected_papers.contains(&sl.from_target) => {
+                affected_targets.push(sl.name.clone());
             }
             _ => {}
         }
@@ -197,10 +195,8 @@ pub fn collect_watched_files(klx_file: &Path, base_dir: &Path, plan: &BuildPlan)
                     push_unique(base_dir.join(inp));
                 }
             }
-            TargetIr::Exam(ex) => {
-                if !ex.bank.is_empty() {
-                    push_unique(base_dir.join(&ex.bank));
-                }
+            TargetIr::Exam(ex) if !ex.bank.is_empty() => {
+                push_unique(base_dir.join(&ex.bank));
             }
             _ => {}
         }
@@ -639,10 +635,10 @@ pub fn run_watch_loop(cfg: &WatchConfig, base_dir: &Path) -> Result<(), Diagnost
     let mut cycles_done = 0usize;
 
     loop {
-        if let Some(max_c) = cfg.max_cycles {
-            if cycles_done >= max_c {
-                break;
-            }
+        if let Some(max_c) = cfg.max_cycles
+            && cycles_done >= max_c
+        {
+            break;
         }
         thread::sleep(Duration::from_millis(cfg.poll_interval_ms));
         cycles_done += 1;
@@ -824,27 +820,27 @@ fn handle_http_connection(
         }
     };
 
-    if let Some(file_path) = target_file {
-        if let Ok(bytes) = fs::read(&file_path) {
-            let body_bytes = if is_html && !is_raw_fetch {
-                let (gen_no, ms) = {
-                    let st = server_state.lock().unwrap();
-                    (st.generation, st.last_elapsed_ms)
-                };
-                let html_str = String::from_utf8_lossy(&bytes);
-                inject_hot_reload_client(&html_str, gen_no, ms).into_bytes()
-            } else {
-                bytes
+    if let Some(file_path) = target_file
+        && let Ok(bytes) = fs::read(&file_path)
+    {
+        let body_bytes = if is_html && !is_raw_fetch {
+            let (gen_no, ms) = {
+                let st = server_state.lock().unwrap();
+                (st.generation, st.last_elapsed_ms)
             };
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n",
-                content_type,
-                body_bytes.len()
-            );
-            let _ = stream.write_all(header.as_bytes());
-            let _ = stream.write_all(&body_bytes);
-            return;
-        }
+            let html_str = String::from_utf8_lossy(&bytes);
+            inject_hot_reload_client(&html_str, gen_no, ms).into_bytes()
+        } else {
+            bytes
+        };
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n",
+            content_type,
+            body_bytes.len()
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let _ = stream.write_all(&body_bytes);
+        return;
     }
 
     let not_found = b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 23\r\n\r\nKollyx Target Not Found";

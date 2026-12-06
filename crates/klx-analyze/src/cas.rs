@@ -105,6 +105,7 @@ fn verify_single_check(
 // 1. Symbolic Algebraic Identity & Counterexample Search Engine
 // ============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn verify_identity(
     suite_name: &str,
     check_name: &str,
@@ -280,6 +281,7 @@ fn build_valuation_grid(vars: &[String], lo: i64, hi: i64) -> Vec<BTreeMap<Strin
 // 2. OEIS Sequence & Series Expansion Verifier
 // ============================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn verify_series(
     suite_name: &str,
     check_name: &str,
@@ -356,7 +358,7 @@ fn verify_series(
     let check_count = terms.min(target_seq.len());
     let mut computed_terms = Vec::with_capacity(check_count);
 
-    for idx in 0..check_count {
+    for (idx, &expected_val) in target_seq.iter().enumerate().take(check_count) {
         let n_val = offset + (idx as i64);
         let mut env = BTreeMap::new();
         env.insert(var.to_string(), n_val as f64);
@@ -378,7 +380,6 @@ fn verify_series(
             );
         };
         let rounded = val.round() as i64;
-        let expected_val = target_seq[idx];
         if (val - (expected_val as f64)).abs() > 1e-5 {
             let d = Diagnostic::error(
                 "E0421",
@@ -487,9 +488,10 @@ fn verify_matrix_dims(
 ) -> (bool, &'static str, String, Option<Diagnostic>) {
     match eval_matrix_shape(expr_raw, dims) {
         Ok((r, c)) => {
-            if let Some((er, ec)) = expect {
-                if (r, c) != (er, ec) {
-                    let d = Diagnostic::error(
+            if let Some((er, ec)) = expect
+                && (r, c) != (er, ec)
+            {
+                let d = Diagnostic::error(
                         "E0422",
                         file_name,
                         span,
@@ -499,13 +501,12 @@ fn verify_matrix_dims(
                         ),
                     )
                     .with_label(format!("inferred ({}×{}) != expected ({}×{})", r, c, er, ec));
-                    return (
-                        false,
-                        "matrix",
-                        format!("shape ({}×{}) != expected ({}×{})", r, c, er, ec),
-                        Some(d),
-                    );
-                }
+                return (
+                    false,
+                    "matrix",
+                    format!("shape ({}×{}) != expected ({}×{})", r, c, er, ec),
+                    Some(d),
+                );
             }
             (
                 true,
@@ -926,12 +927,13 @@ fn insert_implicit_mul(s: &str) -> String {
                 j += 1;
             }
             let prev = out.chars().last();
-            if let (Some(p), Some(&n)) = (prev, chars.get(j)) {
-                if operand_end(p) && operand_start(n) {
-                    out.push_str(" * ");
-                    i = j;
-                    continue;
-                }
+            if let (Some(p), Some(&n)) = (prev, chars.get(j))
+                && operand_end(p)
+                && operand_start(n)
+            {
+                out.push_str(" * ");
+                i = j;
+                continue;
             }
             out.push(' ');
             i = j;
@@ -1069,14 +1071,14 @@ fn parse_cas_expr(s: &str) -> Result<CasExpr, String> {
     }
 
     // 1. Lowest precedence: binary `+` or `-` outside parens
-    if let Some((l, op, r)) = split_last_top_level_op(t, &['+', '-']) {
-        if !l.trim().is_empty() {
-            return Ok(CasExpr::Binary {
-                op,
-                lhs: Box::new(parse_cas_expr(l)?),
-                rhs: Box::new(parse_cas_expr(r)?),
-            });
-        }
+    if let Some((l, op, r)) = split_last_top_level_op(t, &['+', '-'])
+        && !l.trim().is_empty()
+    {
+        return Ok(CasExpr::Binary {
+            op,
+            lhs: Box::new(parse_cas_expr(l)?),
+            rhs: Box::new(parse_cas_expr(r)?),
+        });
     }
 
     // 2. Unary minus
@@ -1108,33 +1110,34 @@ fn parse_cas_expr(s: &str) -> Result<CasExpr, String> {
     }
 
     // 6. Postfix factorial `n!`
-    if let Some(base) = t.strip_suffix('!') {
-        if !base.trim().is_empty() {
-            return Ok(CasExpr::Call {
-                func: "fact".to_string(),
-                args: vec![parse_cas_expr(base)?],
-            });
-        }
+    if let Some(base) = t.strip_suffix('!')
+        && !base.trim().is_empty()
+    {
+        return Ok(CasExpr::Call {
+            func: "fact".to_string(),
+            args: vec![parse_cas_expr(base)?],
+        });
     }
 
     // 7. Function call `func(arg1, arg2, ...)`
-    if let Some(open_p) = t.find('(') {
-        if t.ends_with(')') && is_outer_parens(&t[open_p..]) {
-            let fname = t[..open_p].trim();
-            if !fname.is_empty() && fname.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                let inner = &t[open_p + 1..t.len() - 1];
-                let raw_args = split_top_level_commas(inner);
-                let mut args = Vec::with_capacity(raw_args.len());
-                for a in raw_args {
-                    if !a.trim().is_empty() {
-                        args.push(parse_cas_expr(a)?);
-                    }
+    if let Some(open_p) = t.find('(')
+        && t.ends_with(')')
+        && is_outer_parens(&t[open_p..])
+    {
+        let fname = t[..open_p].trim();
+        if !fname.is_empty() && fname.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            let inner = &t[open_p + 1..t.len() - 1];
+            let raw_args = split_top_level_commas(inner);
+            let mut args = Vec::with_capacity(raw_args.len());
+            for a in raw_args {
+                if !a.trim().is_empty() {
+                    args.push(parse_cas_expr(a)?);
                 }
-                return Ok(CasExpr::Call {
-                    func: fname.to_string(),
-                    args,
-                });
             }
+            return Ok(CasExpr::Call {
+                func: fname.to_string(),
+                args,
+            });
         }
     }
 
@@ -1148,17 +1151,16 @@ fn parse_cas_expr(s: &str) -> Result<CasExpr, String> {
         .char_indices()
         .find(|(_, c)| !c.is_ascii_digit() && *c != '.')
         .map(|(idx, _)| idx);
-    if let Some(split_idx) = first_non_digit {
-        if split_idx > 0 {
-            if let Ok(coeff) = t[..split_idx].parse::<f64>() {
-                let rest = &t[split_idx..];
-                return Ok(CasExpr::Binary {
-                    op: '*',
-                    lhs: Box::new(CasExpr::Num(coeff)),
-                    rhs: Box::new(parse_cas_expr(rest)?),
-                });
-            }
-        }
+    if let Some(split_idx) = first_non_digit
+        && split_idx > 0
+        && let Ok(coeff) = t[..split_idx].parse::<f64>()
+    {
+        let rest = &t[split_idx..];
+        return Ok(CasExpr::Binary {
+            op: '*',
+            lhs: Box::new(CasExpr::Num(coeff)),
+            rhs: Box::new(parse_cas_expr(rest)?),
+        });
     }
 
     // 10. Variable identifier

@@ -326,7 +326,7 @@ pub fn apply_lint_fixes(fixes: &[TextFix], base_dir: &Path) -> Result<usize, Str
             .map_err(|e| format!("failed to read `{}`: {}", full_path.display(), e))?;
 
         // Sort descending by span start so replacements don't shift earlier byte offsets
-        file_fixes.sort_by(|a, b| b.span.start.cmp(&a.span.start));
+        file_fixes.sort_by_key(|f| std::cmp::Reverse(f.span.start));
 
         let mut last_start = usize::MAX;
         for fix in file_fixes {
@@ -1008,27 +1008,26 @@ fn lint_proof_structure(plan: &BuildPlan, index: &DocumentIndex, report: &mut Li
         if has_formal_block
             && matches!(item.kind, MathKind::Theorem | MathKind::Corollary)
             && item.formal_decl.is_none()
+            && let Some(lbl) = &item.label
         {
-            if let Some(lbl) = &item.label {
-                report.diagnostics.push(Diagnostic {
-                    severity: Severity::Note,
-                    code: "L305",
-                    message: format!(
-                        "{} `{}` is not yet bound in `@formal` Lean 4 verification block",
-                        item.kind.as_str(),
-                        lbl
-                    ),
-                    span: item.label_span,
-                    file: item.file.clone(),
-                    label: Some("no Lean 4 `@formal` binding".to_string()),
-                    hint: Some(format!(
-                        "add `\"{}\": \"LeanModule.theorem_name\";` to `@formal`",
-                        lbl
-                    )),
-                    notes: Vec::new(),
-                    source_override: src_opt,
-                });
-            }
+            report.diagnostics.push(Diagnostic {
+                severity: Severity::Note,
+                code: "L305",
+                message: format!(
+                    "{} `{}` is not yet bound in `@formal` Lean 4 verification block",
+                    item.kind.as_str(),
+                    lbl
+                ),
+                span: item.label_span,
+                file: item.file.clone(),
+                label: Some("no Lean 4 `@formal` binding".to_string()),
+                hint: Some(format!(
+                    "add `\"{}\": \"LeanModule.theorem_name\";` to `@formal`",
+                    lbl
+                )),
+                notes: Vec::new(),
+                source_override: src_opt,
+            });
         }
     }
 }

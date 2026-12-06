@@ -313,11 +313,11 @@ fn remove_dir_force(dir: &Path) {
                 let _ = fs::set_permissions(p, perm);
             }
         }
-        if p.is_dir() {
-            if let Ok(rd) = fs::read_dir(p) {
-                for e in rd.flatten() {
-                    clear_readonly(&e.path());
-                }
+        if p.is_dir()
+            && let Ok(rd) = fs::read_dir(p)
+        {
+            for e in rd.flatten() {
+                clear_readonly(&e.path());
             }
         }
     }
@@ -866,9 +866,11 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
 
     #[test]
     fn slices_round_trip_in_vellyum_toml() {
-        let mut m = DependencyManifest::default();
-        m.name = Some("stdlib".to_string());
-        m.version = Some("0.1.0".to_string());
+        let mut m = DependencyManifest {
+            name: Some("stdlib".to_string()),
+            version: Some("0.1.0".to_string()),
+            ..DependencyManifest::default()
+        };
         m.slices.insert(
             "logic".to_string(),
             vec!["eq.kxp".to_string(), "logic.kxp".to_string()],

@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 pub mod cas;
 pub mod fmt;
 pub mod linter;
@@ -98,6 +100,7 @@ fn is_suppressed_in_text(src: &str, span: Span, upper_code: &str) -> bool {
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn is_warning_suppressed(
     code: &str,
     file: &str,
@@ -119,10 +122,9 @@ pub fn is_warning_suppressed(
                 .iter()
                 .find(|(k, _)| normalize_rel_path(k) == norm_file)
                 .map(|(_, v)| v)
-        }) {
-            if is_suppressed_in_text(src, span, &upper) {
-                return true;
-            }
+        }) && is_suppressed_in_text(src, span, &upper)
+        {
+            return true;
         }
     }
     if program.allows.is_empty() {
@@ -146,48 +148,41 @@ pub fn is_warning_suppressed(
         {
             return true;
         }
-        if let Some(frag_name) = file.strip_prefix("fragment:") {
-            if let Some(frag) = plan.fragments.get(frag_name) {
-                if frag.span.start >= allow.target_span.start
-                    && frag.span.end <= allow.target_span.end
-                {
-                    return true;
-                }
-            }
+        if let Some(frag_name) = file.strip_prefix("fragment:")
+            && let Some(frag) = plan.fragments.get(frag_name)
+            && frag.span.start >= allow.target_span.start
+            && frag.span.end <= allow.target_span.end
+        {
+            return true;
         }
-        if let Some(pre_name) = file.strip_prefix("prelude:") {
-            if let Some(pre) = plan.preludes.get(pre_name) {
-                if pre.span.start >= allow.target_span.start
-                    && pre.span.end <= allow.target_span.end
-                {
-                    return true;
-                }
-            }
+        if let Some(pre_name) = file.strip_prefix("prelude:")
+            && let Some(pre) = plan.preludes.get(pre_name)
+            && pre.span.start >= allow.target_span.start
+            && pre.span.end <= allow.target_span.end
+        {
+            return true;
         }
         for stmt in &program.statements {
-            if let klx_syntax::Stmt::Target(tb) = stmt {
-                if tb.kind == klx_syntax::TargetKind::Paper
-                    && tb.span.start >= allow.target_span.start
-                    && tb.span.end <= allow.target_span.end
-                {
-                    if let Some(TargetIr::Paper(p)) = plan
-                        .targets
-                        .iter()
-                        .find(|t| matches!(t, TargetIr::Paper(p) if p.name == tb.name))
-                    {
-                        let matches_input = p
-                            .inputs
-                            .iter()
-                            .any(|inp| normalize_rel_path(inp) == norm_file)
-                            || p.variants.iter().any(|v| {
-                                v.inputs.as_ref().is_some_and(|inps| {
-                                    inps.iter().any(|inp| normalize_rel_path(inp) == norm_file)
-                                })
-                            });
-                        if matches_input {
-                            return true;
-                        }
-                    }
+            if let klx_syntax::Stmt::Target(tb) = stmt
+                && tb.kind == klx_syntax::TargetKind::Paper
+                && tb.span.start >= allow.target_span.start
+                && tb.span.end <= allow.target_span.end
+                && let Some(TargetIr::Paper(p)) = plan
+                    .targets
+                    .iter()
+                    .find(|t| matches!(t, TargetIr::Paper(p) if p.name == tb.name))
+            {
+                let matches_input = p
+                    .inputs
+                    .iter()
+                    .any(|inp| normalize_rel_path(inp) == norm_file)
+                    || p.variants.iter().any(|v| {
+                        v.inputs.as_ref().is_some_and(|inps| {
+                            inps.iter().any(|inp| normalize_rel_path(inp) == norm_file)
+                        })
+                    });
+                if matches_input {
+                    return true;
                 }
             }
         }
@@ -848,16 +843,16 @@ pub fn analyze_plan(
                 }
             }
             TargetIr::Exam(exam) => {
-                if !exam.bank.is_empty() && scanned_files.insert(exam.bank.clone()) {
-                    if let Ok(full_path) = klx_syntax::resolve_contained_path(base_dir, &exam.bank)
+                if !exam.bank.is_empty()
+                    && scanned_files.insert(exam.bank.clone())
+                    && let Ok(full_path) = klx_syntax::resolve_contained_path(base_dir, &exam.bank)
                         .or_else(|_| klx_syntax::resolve_contained_path(Path::new("."), &exam.bank))
-                        && let Ok(content) = fs::read_to_string(&full_path)
-                    {
-                        index
-                            .file_sources
-                            .insert(exam.bank.clone(), content.clone());
-                        diagnostics.extend(check_latex_syntax(&content, &exam.bank));
-                    }
+                    && let Ok(content) = fs::read_to_string(&full_path)
+                {
+                    index
+                        .file_sources
+                        .insert(exam.bank.clone(), content.clone());
+                    diagnostics.extend(check_latex_syntax(&content, &exam.bank));
                 }
             }
             TargetIr::Atlas(atlas) => {
@@ -1020,15 +1015,13 @@ pub fn analyze_plan(
         }
     }
 
-    let coverage_pct = if total_deductive == 0 {
-        if !rich_formal_bindings.is_empty() {
+    let coverage_pct = (weighted_points + (total_deductive / 2))
+        .checked_div(total_deductive)
+        .unwrap_or(if !rich_formal_bindings.is_empty() {
             100
         } else {
             0
-        }
-    } else {
-        (weighted_points + (total_deductive / 2)) / total_deductive
-    };
+        });
 
     index.formal_coverage = FormalCoverageReport {
         total_deductive_items: total_deductive,
@@ -1303,10 +1296,12 @@ fn run_static_checks(
 
     // 2. Unreferenced \eqref check (with exact equation \label span)
     for item in &index.items {
-        if item.kind == MathKind::Equation {
-            if let Some(lbl) = &item.label {
-                if !index.eq_refs.contains(lbl) && !index.general_refs.contains(lbl) {
-                    let mut diag = Diagnostic::warning(
+        if item.kind == MathKind::Equation
+            && let Some(lbl) = &item.label
+            && !index.eq_refs.contains(lbl)
+            && !index.general_refs.contains(lbl)
+        {
+            let mut diag = Diagnostic::warning(
                         "W0402",
                         &item.file,
                         item.label_span,
@@ -1317,12 +1312,10 @@ fn run_static_checks(
                     )
                     .with_label("equation is numbered and labeled but never referenced")
                     .with_hint(format!("reference it via `\\eqref{{{}}}` or use `equation*` / `\\notag`", lbl));
-                    if let Some(src) = index.file_sources.get(&item.file) {
-                        diag = diag.with_source(src.clone());
-                    }
-                    diagnostics.push(diag);
-                }
+            if let Some(src) = index.file_sources.get(&item.file) {
+                diag = diag.with_source(src.clone());
             }
+            diagnostics.push(diag);
         }
     }
 
@@ -1481,10 +1474,10 @@ fn detect_cycle(num_nodes: usize, edges: &[(ItemId, ItemId)]) -> Option<Vec<Item
                 let mut cycle = stack[pos..].to_vec();
                 cycle.push(v);
                 return Some(cycle);
-            } else if state[v] == 0 {
-                if let Some(c) = dfs(v, adj, state, stack) {
-                    return Some(c);
-                }
+            } else if state[v] == 0
+                && let Some(c) = dfs(v, adj, state, stack)
+            {
+                return Some(c);
             }
         }
         stack.pop();
@@ -1493,10 +1486,10 @@ fn detect_cycle(num_nodes: usize, edges: &[(ItemId, ItemId)]) -> Option<Vec<Item
     }
 
     for i in 0..num_nodes {
-        if state[i] == 0 {
-            if let Some(cycle) = dfs(i, &adj, &mut state, &mut stack) {
-                return Some(cycle);
-            }
+        if state[i] == 0
+            && let Some(cycle) = dfs(i, &adj, &mut state, &mut stack)
+        {
+            return Some(cycle);
         }
     }
     None
@@ -1843,8 +1836,10 @@ mod tests {
             "{json}"
         );
 
-        let mut idx = DocumentIndex::default();
-        idx.formal_coverage = rep;
+        let idx = DocumentIndex {
+            formal_coverage: rep,
+            ..DocumentIndex::default()
+        };
         let mut plan = BuildPlan::default();
         plan.dependencies.push(klx_eval::DependencySpec {
             name: "comm-alg".to_string(),

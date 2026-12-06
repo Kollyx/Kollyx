@@ -224,21 +224,20 @@ impl Diagnostic {
             out.push_str(&format!("\n{} {} │{}", p.blue, empty_gutter, p.reset));
 
             // Optional previous context line
-            if line_idx > 0 {
-                if let Some(prev_line) = lines.get(line_idx - 1) {
-                    if !prev_line.trim().is_empty() {
-                        out.push_str(&format!(
-                            "\n{}{:>width$} │{} {}{}{}",
-                            p.blue,
-                            line_no - 1,
-                            p.reset,
-                            p.dim,
-                            prev_line.trim_end_matches('\r'),
-                            p.reset,
-                            width = gutter_width
-                        ));
-                    }
-                }
+            if line_idx > 0
+                && let Some(prev_line) = lines.get(line_idx - 1)
+                && !prev_line.trim().is_empty()
+            {
+                out.push_str(&format!(
+                    "\n{}{:>width$} │{} {}{}{}",
+                    p.blue,
+                    line_no - 1,
+                    p.reset,
+                    p.dim,
+                    prev_line.trim_end_matches('\r'),
+                    p.reset,
+                    width = gutter_width
+                ));
             }
 
             // Primary offending line
@@ -274,19 +273,19 @@ impl Diagnostic {
             ));
 
             // Optional next context line
-            if let Some(next_line) = lines.get(line_idx + 1) {
-                if !next_line.trim().is_empty() {
-                    out.push_str(&format!(
-                        "\n{}{:>width$} │{} {}{}{}",
-                        p.blue,
-                        line_no + 1,
-                        p.reset,
-                        p.dim,
-                        next_line.trim_end_matches('\r'),
-                        p.reset,
-                        width = gutter_width
-                    ));
-                }
+            if let Some(next_line) = lines.get(line_idx + 1)
+                && !next_line.trim().is_empty()
+            {
+                out.push_str(&format!(
+                    "\n{}{:>width$} │{} {}{}{}",
+                    p.blue,
+                    line_no + 1,
+                    p.reset,
+                    p.dim,
+                    next_line.trim_end_matches('\r'),
+                    p.reset,
+                    width = gutter_width
+                ));
             }
 
             if self.notes.is_empty() && self.hint.is_none() {
@@ -386,10 +385,8 @@ pub fn suggest_closest<'a>(
     for cand in candidates {
         let dist = edit_distance(query, cand);
         let max_allowed = (query.len().max(cand.len()) / 2).max(2);
-        if dist <= max_allowed {
-            if best.is_none() || dist < best.unwrap().1 {
-                best = Some((cand, dist));
-            }
+        if dist <= max_allowed && best.is_none_or(|(_, best_dist)| dist < best_dist) {
+            best = Some((cand, dist));
         }
     }
     best.map(|(s, _)| s)

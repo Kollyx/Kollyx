@@ -336,10 +336,10 @@ pub fn decrypt_package_with_kem_key(
 }
 
 pub fn default_trust_store_path(base_dir: &Path) -> PathBuf {
-    if let Ok(custom) = env::var("KOLLYX_TRUST_STORE") {
-        if let Some(clean) = sanitize_env_path(std::ffi::OsStr::new(&custom)) {
-            return clean;
-        }
+    if let Ok(custom) = env::var("KOLLYX_TRUST_STORE")
+        && let Some(clean) = sanitize_env_path(std::ffi::OsStr::new(&custom))
+    {
+        return clean;
     }
     let home = env::var_os("USERPROFILE")
         .and_then(|v| sanitize_env_path(&v))
@@ -630,10 +630,10 @@ pub fn verify_kpm_entry_pqc(entry: &KpmEntry) -> Result<Option<String>, String> 
     else {
         return Ok(None);
     };
-    if let Some(alg) = entry.pqc_alg.as_deref() {
-        if alg != "SLH-DSA-SHA2-128s" {
-            return Err(format!("unsupported PQC algorithm `{}`", alg));
-        }
+    if let Some(alg) = entry.pqc_alg.as_deref()
+        && alg != "SLH-DSA-SHA2-128s"
+    {
+        return Err(format!("unsupported PQC algorithm `{}`", alg));
     }
     let pk_vec = hex_to_bytes(pk_hex).map_err(|e| format!("malformed PQC public key: {}", e))?;
     let pk: [u8; PK_BYTES] = pk_vec
@@ -679,7 +679,7 @@ pub fn build_registry_chain(
         }
     }
     if let Ok(env_mirrors) = env::var("KOLLYX_MIRRORS") {
-        for part in env_mirrors.split(|c| c == ',' || c == ';') {
+        for part in env_mirrors.split([',', ';']) {
             let t = part.trim();
             if t.starts_with("http://") || t.starts_with("https://") {
                 push_unique(KpmRegistry::parse(Some(t), base_dir));
@@ -874,10 +874,10 @@ pub fn publish_project(
             )
         };
 
-    if authors.is_empty() {
-        if let Some(paper) = first_paper {
-            authors = paper.authors.clone();
-        }
+    if authors.is_empty()
+        && let Some(paper) = first_paper
+    {
+        authors = paper.authors.clone();
     }
 
     let kind = opts.kind_override.unwrap_or(default_kind);
@@ -934,12 +934,11 @@ pub fn publish_project(
     if let Ok(entries) = fs::read_dir(&shared_dir) {
         for e in entries.flatten() {
             let p = e.path();
-            if p.extension().is_some_and(|ext| ext == "klx") {
-                if let (Some(fname), Ok(bytes)) =
+            if p.extension().is_some_and(|ext| ext == "klx")
+                && let (Some(fname), Ok(bytes)) =
                     (p.file_name().and_then(|n| n.to_str()), fs::read(&p))
-                {
-                    payload.push((format!("shared/{}", fname), bytes));
-                }
+            {
+                payload.push((format!("shared/{}", fname), bytes));
             }
         }
     }
@@ -1084,26 +1083,24 @@ pub fn publish_project(
     entry.size_bytes = pkg_bytes.len();
     if let Some(sk) = &opts.signing_key {
         sign_kpm_entry(&mut entry, sk)?;
-        if let Some(sig_hex) = &entry.pqc_sig {
-            if let Ok(sig_bytes) = hex_to_bytes(sig_hex) {
-                let signed_manifest = render_kpm_entry_json(&entry);
-                pkg_bytes = encode_vlypkg_container(
-                    signed_manifest.as_bytes(),
-                    &payload_bytes,
-                    opts.hash_alg,
-                    entry.encrypted,
-                    Some(&sig_bytes),
-                )
-                .map_err(|e| {
-                    Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string())
-                })?;
-                entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
-                if opts.hash_alg == HashAlgorithm::Sha256 {
-                    entry.sha256 = Some(sha256_hex(&sha256_bytes(&pkg_bytes)));
-                }
-                entry.size_bytes = pkg_bytes.len();
-                sign_kpm_entry(&mut entry, sk)?;
+        if let Some(sig_hex) = &entry.pqc_sig
+            && let Ok(sig_bytes) = hex_to_bytes(sig_hex)
+        {
+            let signed_manifest = render_kpm_entry_json(&entry);
+            pkg_bytes = encode_vlypkg_container(
+                signed_manifest.as_bytes(),
+                &payload_bytes,
+                opts.hash_alg,
+                entry.encrypted,
+                Some(&sig_bytes),
+            )
+            .map_err(|e| Diagnostic::error("E0970", "kollyx publish", Span::NONE, e.to_string()))?;
+            entry.blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+            if opts.hash_alg == HashAlgorithm::Sha256 {
+                entry.sha256 = Some(sha256_hex(&sha256_bytes(&pkg_bytes)));
             }
+            entry.size_bytes = pkg_bytes.len();
+            sign_kpm_entry(&mut entry, sk)?;
         }
     }
 
@@ -1351,12 +1348,12 @@ fn extract_relative_imports(src: &str) -> Vec<String> {
         if !trimmed.starts_with("import") {
             continue;
         }
-        if let Some(q1) = trimmed.find('"') {
-            if let Some(q2) = trimmed[q1 + 1..].find('"') {
-                let target = &trimmed[q1 + 1..q1 + 1 + q2];
-                if !target.starts_with("std:") {
-                    out.push(target.to_string());
-                }
+        if let Some(q1) = trimmed.find('"')
+            && let Some(q2) = trimmed[q1 + 1..].find('"')
+        {
+            let target = &trimmed[q1 + 1..q1 + 1 + q2];
+            if !target.starts_with("std:") {
+                out.push(target.to_string());
             }
         }
     }
@@ -1482,21 +1479,21 @@ pub fn install_packages_with_options(
 
     while let Some((name, req_ver, required_by)) = queue.pop_front() {
         if let Some(existing_ver) = resolved_versions.get(&name) {
-            if let Some(req) = &req_ver {
-                if !semver_matches(existing_ver, req) {
-                    return Err(Diagnostic::error(
-                        "E0979",
-                        "kollyx install",
-                        Span::NONE,
-                        format!(
-                            "version conflict for `{}`: `{}` requires `{}`, but `{}` was already resolved",
-                            name,
-                            required_by.as_deref().unwrap_or("root"),
-                            req,
-                            existing_ver
-                        ),
-                    ));
-                }
+            if let Some(req) = &req_ver
+                && !semver_matches(existing_ver, req)
+            {
+                return Err(Diagnostic::error(
+                    "E0979",
+                    "kollyx install",
+                    Span::NONE,
+                    format!(
+                        "version conflict for `{}`: `{}` requires `{}`, but `{}` was already resolved",
+                        name,
+                        required_by.as_deref().unwrap_or("root"),
+                        req,
+                        existing_ver
+                    ),
+                ));
             }
             continue;
         }
@@ -1757,11 +1754,11 @@ pub fn install_packages_with_options(
 
             // Collect transitive dependencies from `kpm.json` / `index.json` (or fallback to `kollyx.klx` inside archive)
             let mut deps_map = matched.dependencies.clone();
-            if deps_map.is_empty() {
-                if let Some((_, klx_bytes)) = extracted.iter().find(|(p, _)| p == "kollyx.klx") {
-                    let klx_src = String::from_utf8_lossy(klx_bytes);
-                    deps_map = parse_klx_dependencies_fallback(&klx_src);
-                }
+            if deps_map.is_empty()
+                && let Some((_, klx_bytes)) = extracted.iter().find(|(p, _)| p == "kollyx.klx")
+            {
+                let klx_src = String::from_utf8_lossy(klx_bytes);
+                deps_map = parse_klx_dependencies_fallback(&klx_src);
             }
 
             let mut dep_labels = Vec::new();
@@ -2239,10 +2236,10 @@ pub fn check_outdated_packages(
             latest_yanked: latest.is_some_and(|e| e.yanked),
             latest_yank_kind: latest.and_then(|e| e.yank_kind.clone()),
             latest_security_status: latest.and_then(|e| e.security_status.clone()),
-            latest_blocked_reason: latest.and_then(|e| entry_block_reason(e)),
+            latest_blocked_reason: latest.and_then(entry_block_reason),
             current_yanked: current_entry.is_some_and(|e| e.yanked),
             current_security_status: current_entry.and_then(|e| e.security_status.clone()),
-            current_blocked_reason: current_entry.and_then(|e| entry_block_reason(e)),
+            current_blocked_reason: current_entry.and_then(entry_block_reason),
         });
     }
 
@@ -2654,13 +2651,13 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
             .join(&entry.name)
             .join(&entry.version)
             .join(format!("{}-{}.vlypkg", entry.name, entry.version));
-        if local_pkg.exists() {
-            if let Ok(existing_bytes) = fs::read(&local_pkg) {
-                let existing_blake3 = blake3_hex(&blake3_bytes(&existing_bytes));
-                if !entry.blake3.is_empty() && existing_blake3 == entry.blake3 {
-                    skipped_count += 1;
-                    continue;
-                }
+        if local_pkg.exists()
+            && let Ok(existing_bytes) = fs::read(&local_pkg)
+        {
+            let existing_blake3 = blake3_hex(&blake3_bytes(&existing_bytes));
+            if !entry.blake3.is_empty() && existing_blake3 == entry.blake3 {
+                skipped_count += 1;
+                continue;
             }
         }
 
@@ -3024,20 +3021,20 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     }
 
     if let Some(rest) = path.as_str().strip_prefix("/api/packages/") {
-        if let Some((name, file)) = rest.split_once('/') {
-            if let Some(ver_file) = file.strip_suffix(".vlypkg") {
-                let ver = ver_file
-                    .strip_prefix(&format!("{}-", name))
-                    .unwrap_or(ver_file);
-                let pkg_path = reg_dir
-                    .join("packages")
-                    .join(name)
-                    .join(ver)
-                    .join(format!("{}-{}.vlypkg", name, ver));
-                if let Ok(bytes) = fs::read(&pkg_path) {
-                    write_http_response(&mut stream, "200 OK", "application/gzip", &bytes);
-                    return;
-                }
+        if let Some((name, file)) = rest.split_once('/')
+            && let Some(ver_file) = file.strip_suffix(".vlypkg")
+        {
+            let ver = ver_file
+                .strip_prefix(&format!("{}-", name))
+                .unwrap_or(ver_file);
+            let pkg_path = reg_dir
+                .join("packages")
+                .join(name)
+                .join(ver)
+                .join(format!("{}-{}.vlypkg", name, ver));
+            if let Ok(bytes) = fs::read(&pkg_path) {
+                write_http_response(&mut stream, "200 OK", "application/gzip", &bytes);
+                return;
             }
         }
         write_http_response(

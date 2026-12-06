@@ -106,9 +106,8 @@ pub fn build_omr_answer_sheet_page(
         canvas.set_fill_rgb(0.08, 0.12, 0.20);
         canvas.draw_text(82.0, row_y, FontId::Bold, 11.0, &format!("Q{:02}", q_idx));
 
-        for c_idx in 0..num_choices {
+        for (c_idx, &letter) in letters.iter().take(num_choices).enumerate() {
             let bx = 175.0 + (c_idx as f64) * 54.0;
-            let letter = letters[c_idx];
             draw_omr_bubble(&mut canvas, bx, row_y + 4.0, 8.5, letter);
         }
 

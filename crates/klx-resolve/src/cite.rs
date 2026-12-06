@@ -99,23 +99,21 @@ pub fn parse_cite_identifier(raw: &str) -> Result<(CiteScheme, String), String> 
 }
 
 fn is_likely_arxiv_id(s: &str) -> bool {
-    if let Some((left, right)) = s.split_once('.') {
-        if left.len() == 4
-            && left.chars().all(|c| c.is_ascii_digit())
-            && !right.is_empty()
-            && right.chars().all(|c| c.is_ascii_alphanumeric())
-        {
-            return true;
-        }
+    if let Some((left, right)) = s.split_once('.')
+        && left.len() == 4
+        && left.chars().all(|c| c.is_ascii_digit())
+        && !right.is_empty()
+        && right.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return true;
     }
-    if let Some((cat, num)) = s.split_once('/') {
-        if !cat.is_empty()
-            && cat.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-            && num.len() >= 7
-            && num.chars().take(7).all(|c| c.is_ascii_digit())
-        {
-            return true;
-        }
+    if let Some((cat, num)) = s.split_once('/')
+        && !cat.is_empty()
+        && cat.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        && num.len() >= 7
+        && num.chars().take(7).all(|c| c.is_ascii_digit())
+    {
+        return true;
     }
     false
 }
@@ -455,12 +453,11 @@ pub fn load_cached_cite_blake3(base_dir: &Path, scheme: &str, reference: &str) -
     let prefix = format!("{}:{}=", scheme, reference);
     let entries = fs::read_dir(cache_dir).ok()?;
     for e in entries.flatten() {
-        if let Ok(content) = fs::read_to_string(e.path()) {
-            if let Some(hash) = content.trim().strip_prefix(&prefix) {
-                if hash.len() == 64 {
-                    return Some(hash.to_string());
-                }
-            }
+        if let Ok(content) = fs::read_to_string(e.path())
+            && let Some(hash) = content.trim().strip_prefix(&prefix)
+            && hash.len() == 64
+        {
+            return Some(hash.to_string());
         }
     }
     None
@@ -569,12 +566,12 @@ fn extract_crossref_authors(body: &str) -> Vec<String> {
 
 fn extract_crossref_year(body: &str) -> Option<String> {
     for key in ["published-print", "published-online", "issued", "created"] {
-        if let Some(pos) = body.find(&format!("\"{}\"", key)) {
-            if let Some(dp) = body[pos..].find("\"date-parts\"") {
-                let slice = &body[pos + dp..];
-                if let Some(y) = find_4_digit_year(slice) {
-                    return Some(y);
-                }
+        if let Some(pos) = body.find(&format!("\"{}\"", key))
+            && let Some(dp) = body[pos..].find("\"date-parts\"")
+        {
+            let slice = &body[pos + dp..];
+            if let Some(y) = find_4_digit_year(slice) {
+                return Some(y);
             }
         }
     }
@@ -600,10 +597,10 @@ fn extract_named_objects(body: &str, key: &str) -> Vec<String> {
             break;
         };
         let obj = &arr[o_start..o_start + o_end_rel + 1];
-        if let Some(name) = extract_json_simple_str(obj, "name") {
-            if !name.trim().is_empty() {
-                out.push(name.trim().to_string());
-            }
+        if let Some(name) = extract_json_simple_str(obj, "name")
+            && !name.trim().is_empty()
+        {
+            out.push(name.trim().to_string());
         }
         cursor = o_start + o_end_rel + 1;
     }

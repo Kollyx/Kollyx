@@ -50,10 +50,10 @@ pub fn parse_and_layout_tikzcd(src: &str, base_size_pt: f64) -> CdDiagram {
 
     // Strip optional `[row sep=..., column sep=...]` at start of tikzcd
     let mut body = src.trim();
-    if body.starts_with('[') {
-        if let Some(close) = body.find(']') {
-            body = body[close + 1..].trim();
-        }
+    if body.starts_with('[')
+        && let Some(close) = body.find(']')
+    {
+        body = body[close + 1..].trim();
     }
 
     for (r_idx, row_str) in body.split("\\\\").enumerate() {
@@ -78,14 +78,14 @@ pub fn parse_and_layout_tikzcd(src: &str, base_size_pt: f64) -> CdDiagram {
 
     for (r_idx, r_cells) in raw_rows.iter().enumerate() {
         let mut row_boxes = Vec::with_capacity(num_cols);
-        for c_idx in 0..num_cols {
+        for (c_idx, col_w) in col_widths.iter_mut().enumerate().take(num_cols) {
             let cell_tex = r_cells.get(c_idx).map(String::as_str).unwrap_or("");
             let mbox = if cell_tex.trim().is_empty() {
                 MathBox::default()
             } else {
                 layout_math_formula(cell_tex, base_size_pt + 0.5, MathStyle::Display)
             };
-            col_widths[c_idx] = col_widths[c_idx].max(mbox.width + 8.0);
+            *col_w = col_w.max(mbox.width + 8.0);
             row_heights[r_idx] = row_heights[r_idx].max(mbox.height() + 8.0);
             row_boxes.push(mbox);
         }
@@ -347,48 +347,46 @@ fn draw_cd_morphism(
     }
 
     // Draw morphism label if present
-    if let Some(lbl_tex) = &arr.label {
-        if !lbl_tex.is_empty() {
-            let lbl_box = layout_math_formula(lbl_tex, base_size_pt * 0.84, MathStyle::Script);
-            let mid_x = (sx + ex) * 0.5;
-            let mid_y = (sy + ey) * 0.5;
+    if let Some(lbl_tex) = &arr.label
+        && !lbl_tex.is_empty()
+    {
+        let lbl_box = layout_math_formula(lbl_tex, base_size_pt * 0.84, MathStyle::Script);
+        let mid_x = (sx + ex) * 0.5;
+        let mid_y = (sy + ey) * 0.5;
 
-            let (lx, ly) = match arr.side {
-                CdLabelSide::Description => (
-                    mid_x - lbl_box.width * 0.5,
-                    mid_y - (lbl_box.ascent - lbl_box.descent) * 0.35,
-                ),
-                CdLabelSide::LeftOrAbove => {
-                    let offset =
-                        6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
-                    (
-                        mid_x + nx * offset - lbl_box.width * 0.5,
-                        mid_y + ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
-                    )
-                }
-                CdLabelSide::RightOrBelow => {
-                    let offset =
-                        6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
-                    (
-                        mid_x - nx * offset - lbl_box.width * 0.5,
-                        mid_y - ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
-                    )
-                }
-            };
-
-            if arr.side == CdLabelSide::Description {
-                canvas.set_fill_rgb(0.985, 0.99, 1.0);
-                canvas.fill_rect(
-                    lx - 2.0,
-                    ly - lbl_box.descent - 1.0,
-                    lbl_box.width + 4.0,
-                    lbl_box.height() + 2.0,
-                );
-                canvas.set_fill_rgb(0.05, 0.07, 0.12);
+        let (lx, ly) = match arr.side {
+            CdLabelSide::Description => (
+                mid_x - lbl_box.width * 0.5,
+                mid_y - (lbl_box.ascent - lbl_box.descent) * 0.35,
+            ),
+            CdLabelSide::LeftOrAbove => {
+                let offset = 6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
+                (
+                    mid_x + nx * offset - lbl_box.width * 0.5,
+                    mid_y + ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
+                )
             }
+            CdLabelSide::RightOrBelow => {
+                let offset = 6.5 + (lbl_box.width * nx.abs() + lbl_box.height() * ny.abs()) * 0.38;
+                (
+                    mid_x - nx * offset - lbl_box.width * 0.5,
+                    mid_y - ny * offset - (lbl_box.ascent - lbl_box.descent) * 0.35,
+                )
+            }
+        };
 
-            lbl_box.render_to(canvas, lx, ly);
+        if arr.side == CdLabelSide::Description {
+            canvas.set_fill_rgb(0.985, 0.99, 1.0);
+            canvas.fill_rect(
+                lx - 2.0,
+                ly - lbl_box.descent - 1.0,
+                lbl_box.width + 4.0,
+                lbl_box.height() + 2.0,
+            );
+            canvas.set_fill_rgb(0.05, 0.07, 0.12);
         }
+
+        lbl_box.render_to(canvas, lx, ly);
     }
 }
 
@@ -424,21 +422,21 @@ fn extract_cell_arrows(cell: &str, row: usize, col: usize, arrows: &mut Vec<CdAr
             // Standard \arrow[...] or \ar[...]
             let mut matched_arrow = false;
             for cmd in ["\\arrow", "\\ar"] {
-                if let Some(after_cmd) = rest.strip_prefix(cmd) {
-                    if after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic() {
-                        let trimmed = after_cmd.trim_start();
-                        if trimmed.starts_with('[') {
-                            if let Some(close) = find_matching_bracket(trimmed) {
-                                let opts = &trimmed[1..close];
-                                if let Some(arr) = parse_arrow_options(opts, row, col) {
-                                    arrows.push(arr);
-                                }
-                                let after_bracket = &trimmed[close + 1..];
-                                pos = cell.len() - after_bracket.len();
-                                matched_arrow = true;
-                                break;
-                            }
+                if let Some(after_cmd) = rest.strip_prefix(cmd)
+                    && (after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic())
+                {
+                    let trimmed = after_cmd.trim_start();
+                    if trimmed.starts_with('[')
+                        && let Some(close) = find_matching_bracket(trimmed)
+                    {
+                        let opts = &trimmed[1..close];
+                        if let Some(arr) = parse_arrow_options(opts, row, col) {
+                            arrows.push(arr);
                         }
+                        let after_bracket = &trimmed[close + 1..];
+                        pos = cell.len() - after_bracket.len();
+                        matched_arrow = true;
+                        break;
                     }
                 }
             }
@@ -458,32 +456,32 @@ fn extract_cell_arrows(cell: &str, row: usize, col: usize, arrows: &mut Vec<CdAr
                 ("\\lar", "l"),
                 ("\\uar", "u"),
             ] {
-                if let Some(after_s) = rest.strip_prefix(short_cmd) {
-                    if after_s.is_empty() || !after_s.as_bytes()[0].is_ascii_alphabetic() {
-                        let mut cur = after_s.trim_start();
-                        let mut lbl = None;
-                        if cur.starts_with('{') {
-                            if let Some((arg, after_b)) = crate::macro_expand::read_braced(cur) {
-                                lbl = Some(arg);
-                                cur = after_b;
-                            }
-                        }
-                        if let Some((tr, tc)) = resolve_direction(row, col, dir) {
-                            arrows.push(CdArrow {
-                                from_row: row,
-                                from_col: col,
-                                to_row: tr,
-                                to_col: tc,
-                                label: lbl,
-                                side: CdLabelSide::LeftOrAbove,
-                                style: CdArrowStyle::Solid,
-                                shift_offset: 0.0,
-                            });
-                        }
-                        pos = cell.len() - cur.len();
-                        matched_shorthand = true;
-                        break;
+                if let Some(after_s) = rest.strip_prefix(short_cmd)
+                    && (after_s.is_empty() || !after_s.as_bytes()[0].is_ascii_alphabetic())
+                {
+                    let mut cur = after_s.trim_start();
+                    let mut lbl = None;
+                    if cur.starts_with('{')
+                        && let Some((arg, after_b)) = crate::macro_expand::read_braced(cur)
+                    {
+                        lbl = Some(arg);
+                        cur = after_b;
                     }
+                    if let Some((tr, tc)) = resolve_direction(row, col, dir) {
+                        arrows.push(CdArrow {
+                            from_row: row,
+                            from_col: col,
+                            to_row: tr,
+                            to_col: tc,
+                            label: lbl,
+                            side: CdLabelSide::LeftOrAbove,
+                            style: CdArrowStyle::Solid,
+                            shift_offset: 0.0,
+                        });
+                    }
+                    pos = cell.len() - cur.len();
+                    matched_shorthand = true;
+                    break;
                 }
             }
             if matched_shorthand {
@@ -535,18 +533,18 @@ fn parse_arrow_options(opts: &str, row: usize, col: usize) -> Option<CdArrow> {
         }
 
         // Quoted label: `"f"`, `"f"'`, `"\pi" description`
-        if p.starts_with('"') {
-            if let Some(end_q) = p[1..].find('"') {
-                let lbl_text = p[1..1 + end_q].to_string();
-                let suffix = p[1 + end_q + 1..].trim();
-                if suffix.starts_with('\'') || suffix.contains("swap") {
-                    side = CdLabelSide::RightOrBelow;
-                } else if suffix.contains("description") {
-                    side = CdLabelSide::Description;
-                }
-                label = Some(lbl_text);
-                continue;
+        if p.starts_with('"')
+            && let Some(end_q) = p[1..].find('"')
+        {
+            let lbl_text = p[1..1 + end_q].to_string();
+            let suffix = p[1 + end_q + 1..].trim();
+            if suffix.starts_with('\'') || suffix.contains("swap") {
+                side = CdLabelSide::RightOrBelow;
+            } else if suffix.contains("description") {
+                side = CdLabelSide::Description;
             }
+            label = Some(lbl_text);
+            continue;
         }
 
         match p {

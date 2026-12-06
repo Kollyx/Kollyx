@@ -102,53 +102,53 @@ pub fn render_mixed_tex_to_html(raw_tex: &str, preludes_tex: &str) -> String {
         let rest = &text[pos..];
 
         // \begin{tikzcd} ... \end{tikzcd}
-        if let Some(after_b) = rest.strip_prefix("\\begin{tikzcd}") {
-            if let Some(end_rel) = after_b.find("\\end{tikzcd}") {
-                let cd_code = &after_b[..end_rel];
-                out.push_str(&render_tikzcd_to_svg(cd_code, ""));
-                pos += "\\begin{tikzcd}".len() + end_rel + "\\end{tikzcd}".len();
-                continue;
-            }
+        if let Some(after_b) = rest.strip_prefix("\\begin{tikzcd}")
+            && let Some(end_rel) = after_b.find("\\end{tikzcd}")
+        {
+            let cd_code = &after_b[..end_rel];
+            out.push_str(&render_tikzcd_to_svg(cd_code, ""));
+            pos += "\\begin{tikzcd}".len() + end_rel + "\\end{tikzcd}".len();
+            continue;
         }
 
         // Display math \[ ... \] or $$ ... $$
-        if let Some(after_d) = rest.strip_prefix("\\[") {
-            if let Some(end_rel) = after_d.find("\\]") {
-                let math_src = &after_d[..end_rel];
-                let nodes = parse_math_nodes(math_src.trim(), MathStyle::Display);
-                out.push_str(&format!(
-                    "<div class=\"klx-math-display\">{}</div>",
-                    render_nodes_to_html(&nodes, MathStyle::Display)
-                ));
-                pos += 2 + end_rel + 2;
-                continue;
-            }
+        if let Some(after_d) = rest.strip_prefix("\\[")
+            && let Some(end_rel) = after_d.find("\\]")
+        {
+            let math_src = &after_d[..end_rel];
+            let nodes = parse_math_nodes(math_src.trim(), MathStyle::Display);
+            out.push_str(&format!(
+                "<div class=\"klx-math-display\">{}</div>",
+                render_nodes_to_html(&nodes, MathStyle::Display)
+            ));
+            pos += 2 + end_rel + 2;
+            continue;
         }
-        if let Some(after_d) = rest.strip_prefix("$$") {
-            if let Some(end_rel) = after_d.find("$$") {
-                let math_src = &after_d[..end_rel];
-                let nodes = parse_math_nodes(math_src.trim(), MathStyle::Display);
-                out.push_str(&format!(
-                    "<div class=\"klx-math-display\">{}</div>",
-                    render_nodes_to_html(&nodes, MathStyle::Display)
-                ));
-                pos += 2 + end_rel + 2;
-                continue;
-            }
+        if let Some(after_d) = rest.strip_prefix("$$")
+            && let Some(end_rel) = after_d.find("$$")
+        {
+            let math_src = &after_d[..end_rel];
+            let nodes = parse_math_nodes(math_src.trim(), MathStyle::Display);
+            out.push_str(&format!(
+                "<div class=\"klx-math-display\">{}</div>",
+                render_nodes_to_html(&nodes, MathStyle::Display)
+            ));
+            pos += 2 + end_rel + 2;
+            continue;
         }
 
         // Inline math $ ... $
-        if bytes[pos] == b'$' {
-            if let Some(end_rel) = rest[1..].find('$') {
-                let math_src = &rest[1..1 + end_rel];
-                let nodes = parse_math_nodes(math_src.trim(), MathStyle::Inline);
-                out.push_str(&format!(
-                    "<span class=\"klx-math-inline\">{}</span>",
-                    render_nodes_to_html(&nodes, MathStyle::Inline)
-                ));
-                pos += 1 + end_rel + 1;
-                continue;
-            }
+        if bytes[pos] == b'$'
+            && let Some(end_rel) = rest[1..].find('$')
+        {
+            let math_src = &rest[1..1 + end_rel];
+            let nodes = parse_math_nodes(math_src.trim(), MathStyle::Inline);
+            out.push_str(&format!(
+                "<span class=\"klx-math-inline\">{}</span>",
+                render_nodes_to_html(&nodes, MathStyle::Inline)
+            ));
+            pos += 1 + end_rel + 1;
+            continue;
         }
 
         if bytes[pos] == b'~' {
@@ -158,12 +158,12 @@ pub fn render_mixed_tex_to_html(raw_tex: &str, preludes_tex: &str) -> String {
         }
 
         // Inline LaTeX commands in prose (\textbf, \emph, \ref, \eqref, \cite, \url)
-        if bytes[pos] == b'\\' {
-            if let Some((html_frag, consumed)) = try_render_prose_command(rest) {
-                out.push_str(&html_frag);
-                pos += consumed;
-                continue;
-            }
+        if bytes[pos] == b'\\'
+            && let Some((html_frag, consumed)) = try_render_prose_command(rest)
+        {
+            out.push_str(&html_frag);
+            pos += consumed;
+            continue;
         }
 
         let ch = rest.chars().next().unwrap();
@@ -201,10 +201,10 @@ pub fn render_tikzcd_to_svg(raw_cd: &str, preludes_tex: &str) -> String {
     // Re-extract raw cell object TeX strings so we can render them with `render_math_to_html` inside `<foreignObject>`
     let mut raw_cells: Vec<Vec<String>> = Vec::new();
     let mut body = expanded.trim();
-    if body.starts_with('[') {
-        if let Some(c) = body.find(']') {
-            body = body[c + 1..].trim();
-        }
+    if body.starts_with('[')
+        && let Some(c) = body.find(']')
+    {
+        body = body[c + 1..].trim();
     }
     for row_str in body.split("\\\\") {
         let rt = row_str.trim();
@@ -354,12 +354,12 @@ fn strip_arrows_from_cell(cell: &str, _dummy: &mut Vec<()>) -> String {
             for cmd in ["\\arrow", "\\ar"] {
                 if let Some(after) = rest.strip_prefix(cmd) {
                     let t = after.trim_start();
-                    if t.starts_with('[') {
-                        if let Some(close) = t.find(']') {
-                            pos = cell.len() - t[close + 1..].len();
-                            skipped = true;
-                            break;
-                        }
+                    if t.starts_with('[')
+                        && let Some(close) = t.find(']')
+                    {
+                        pos = cell.len() - t[close + 1..].len();
+                        skipped = true;
+                        break;
                     }
                 }
             }
@@ -843,29 +843,21 @@ fn try_render_prose_command(rest: &str) -> Option<(String, usize)> {
     }
 }
 
-fn infer_cref_word(label: &str, capitalize: bool) -> &'static str {
+fn infer_cref_word(label: &str, _capitalize: bool) -> &'static str {
     if label.starts_with("thm:") {
-        if capitalize { "Theorem" } else { "Theorem" }
+        "Theorem"
     } else if label.starts_with("lem:") {
-        if capitalize { "Lemma" } else { "Lemma" }
+        "Lemma"
     } else if label.starts_with("def:") {
-        if capitalize {
-            "Definition"
-        } else {
-            "Definition"
-        }
+        "Definition"
     } else if label.starts_with("cor:") {
-        if capitalize { "Corollary" } else { "Corollary" }
+        "Corollary"
     } else if label.starts_with("prop:") {
-        if capitalize {
-            "Proposition"
-        } else {
-            "Proposition"
-        }
+        "Proposition"
     } else if label.starts_with("eq:") {
-        if capitalize { "Equation" } else { "Equation" }
+        "Equation"
     } else {
-        if capitalize { "Section" } else { "Section" }
+        "Section"
     }
 }
 

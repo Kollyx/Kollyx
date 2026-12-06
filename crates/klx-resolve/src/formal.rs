@@ -113,12 +113,9 @@ fn find_lean_project_dir(fspec: &FormalSpec, base_dir: &Path) -> Option<PathBuf>
         base_dir.join("formal"),
         base_dir.join("lean"),
     ];
-    for c in candidates {
-        if c.join("lakefile.lean").exists() || c.join("lakefile.toml").exists() {
-            return Some(c);
-        }
-    }
-    None
+    candidates
+        .into_iter()
+        .find(|c| c.join("lakefile.lean").exists() || c.join("lakefile.toml").exists())
 }
 
 fn find_coq_project_dir(fspec: &FormalSpec, base_dir: &Path) -> Option<PathBuf> {
@@ -128,12 +125,9 @@ fn find_coq_project_dir(fspec: &FormalSpec, base_dir: &Path) -> Option<PathBuf> 
         base_dir.join("formal"),
         base_dir.join("coq"),
     ];
-    for c in candidates {
-        if c.join("_CoqProject").exists() || !collect_files_with_ext(&c, "v").is_empty() {
-            return Some(c);
-        }
-    }
-    None
+    candidates
+        .into_iter()
+        .find(|c| c.join("_CoqProject").exists() || !collect_files_with_ext(c, "v").is_empty())
 }
 
 fn verify_lean4_set(

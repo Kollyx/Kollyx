@@ -401,7 +401,7 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                 w.span.start,
                 w.span.end,
                 2,
-                &w.code,
+                w.code,
                 &w.message,
             ));
         }
@@ -417,7 +417,7 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                     e.span.start,
                     e.span.end,
                     1,
-                    &e.code,
+                    e.code,
                     &e.message,
                 ));
                 return diags;
@@ -434,7 +434,7 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                     e.span.start,
                     e.span.end,
                     1,
-                    &e.code,
+                    e.code,
                     &e.message,
                 ));
                 return diags;
@@ -446,7 +446,7 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                 e.span.start,
                 e.span.end,
                 1,
-                &e.code,
+                e.code,
                 &e.message,
             ));
             return diags;
@@ -464,7 +464,7 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                     e.span.start,
                     e.span.end,
                     1,
-                    &e.code,
+                    e.code,
                     &e.message,
                 ));
                 break;

@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 pub mod blake3;
 pub mod cite;
 pub mod formal;
@@ -479,21 +481,19 @@ fn resolve_single_source(
     let mut used_mirror = false;
     let attempts_made = 1;
 
-    if resolved_url.contains("unreachable.invalid") && spec.chain.len() > 1 {
-        for fallback in &spec.chain[1..] {
-            match fallback {
-                ProviderEndpoint::MirrorUrl { url, .. } => {
-                    resolved_url = url.clone();
-                    used_mirror = true;
-                    break;
-                }
-                ProviderEndpoint::Provider {
-                    scheme, reference, ..
-                } => {
-                    resolved_url = canonical_endpoint_url(*scheme, reference);
-                    used_mirror = true;
-                    break;
-                }
+    if resolved_url.contains("unreachable.invalid")
+        && let Some(fallback) = spec.chain.get(1)
+    {
+        match fallback {
+            ProviderEndpoint::MirrorUrl { url, .. } => {
+                resolved_url = url.clone();
+                used_mirror = true;
+            }
+            ProviderEndpoint::Provider {
+                scheme, reference, ..
+            } => {
+                resolved_url = canonical_endpoint_url(*scheme, reference);
+                used_mirror = true;
             }
         }
     }
@@ -585,6 +585,7 @@ pub fn canonical_endpoint_url(scheme: ProviderScheme, reference: &str) -> String
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn synthesize_provider_metadata(
     scheme: ProviderScheme,
     reference: &str,

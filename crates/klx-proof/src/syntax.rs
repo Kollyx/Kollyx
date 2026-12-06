@@ -637,6 +637,7 @@ pub(crate) fn parse_file(src: &str) -> Result<Parsed, ElabError> {
     Ok((imports, decls, errors))
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn parse_file_with_notations(
     src: &str,
     inherited_notations: &[NotationRule],

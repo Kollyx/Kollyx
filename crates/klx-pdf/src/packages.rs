@@ -86,38 +86,36 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
         let uncommented = trimmed.trim_start_matches('%').trim();
 
         if let Some(rest) = uncommented.strip_prefix("\\klxformalcoverage") {
-            if let Some((pct_s, r1)) = read_braced(rest.trim_start()) {
-                if let Some((summary, r2)) = read_braced(r1.trim_start()) {
-                    let provers = read_braced(r2.trim_start())
-                        .map(|(p, _)| p)
-                        .unwrap_or_default();
-                    let pct = pct_s.trim().parse::<usize>().unwrap_or(100);
-                    ctx.formal_coverage = Some(FormalCoverageSpec {
-                        pct,
-                        summary,
-                        provers,
-                    });
-                }
+            if let Some((pct_s, r1)) = read_braced(rest.trim_start())
+                && let Some((summary, r2)) = read_braced(r1.trim_start())
+            {
+                let provers = read_braced(r2.trim_start())
+                    .map(|(p, _)| p)
+                    .unwrap_or_default();
+                let pct = pct_s.trim().parse::<usize>().unwrap_or(100);
+                ctx.formal_coverage = Some(FormalCoverageSpec {
+                    pct,
+                    summary,
+                    provers,
+                });
             }
             continue;
         }
 
         if let Some(rest) = uncommented.strip_prefix("\\klxformalbadge") {
-            if let Some((lbl, r1)) = read_braced(rest.trim_start()) {
-                if let Some((prover, r2)) = read_braced(r1.trim_start()) {
-                    if let Some((status, r3)) = read_braced(r2.trim_start()) {
-                        if let Some((decl, _)) = read_braced(r3.trim_start()) {
-                            ctx.formal_badges.insert(
-                                lbl.trim().to_string(),
-                                FormalBadgeSpec {
-                                    prover: prover.trim().to_string(),
-                                    status: status.trim().to_string(),
-                                    decl: decl.trim().to_string(),
-                                },
-                            );
-                        }
-                    }
-                }
+            if let Some((lbl, r1)) = read_braced(rest.trim_start())
+                && let Some((prover, r2)) = read_braced(r1.trim_start())
+                && let Some((status, r3)) = read_braced(r2.trim_start())
+                && let Some((decl, _)) = read_braced(r3.trim_start())
+            {
+                ctx.formal_badges.insert(
+                    lbl.trim().to_string(),
+                    FormalBadgeSpec {
+                        prover: prover.trim().to_string(),
+                        status: status.trim().to_string(),
+                        decl: decl.trim().to_string(),
+                    },
+                );
             }
             continue;
         }
@@ -160,28 +158,28 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
             let mut style = active_thm_style;
             let mut disp_name: Option<String> = None;
             let mut shared = None;
-            if cur.starts_with('[') {
-                if let Some(c) = cur.find(']') {
-                    let opts = &cur[1..c];
-                    for part in opts.split(',') {
-                        if let Some((k, v)) = part.split_once('=') {
-                            let val = v.trim().trim_matches('{').trim_matches('}');
-                            match k.trim() {
-                                "style" => {
-                                    style = match val {
-                                        "definition" => TheoremStyleKind::Definition,
-                                        "remark" => TheoremStyleKind::Remark,
-                                        _ => TheoremStyleKind::Plain,
-                                    };
-                                }
-                                "name" | "title" => disp_name = Some(val.to_string()),
-                                "sibling" | "numberlike" => shared = Some(val.to_string()),
-                                _ => {}
+            if cur.starts_with('[')
+                && let Some(c) = cur.find(']')
+            {
+                let opts = &cur[1..c];
+                for part in opts.split(',') {
+                    if let Some((k, v)) = part.split_once('=') {
+                        let val = v.trim().trim_matches('{').trim_matches('}');
+                        match k.trim() {
+                            "style" => {
+                                style = match val {
+                                    "definition" => TheoremStyleKind::Definition,
+                                    "remark" => TheoremStyleKind::Remark,
+                                    _ => TheoremStyleKind::Plain,
+                                };
                             }
+                            "name" | "title" => disp_name = Some(val.to_string()),
+                            "sibling" | "numberlike" => shared = Some(val.to_string()),
+                            _ => {}
                         }
                     }
-                    cur = cur[c + 1..].trim_start();
                 }
+                cur = cur[c + 1..].trim_start();
             }
             if let Some((env_name, _)) = read_braced(cur) {
                 let ename = env_name.trim().to_string();
@@ -210,11 +208,11 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
             if let Some((env_name, after_env)) = read_braced(rest) {
                 let mut after = after_env.trim_start();
                 let mut shared = None;
-                if after.starts_with('[') {
-                    if let Some(close) = after.find(']') {
-                        shared = Some(after[1..close].trim().to_string());
-                        after = after[close + 1..].trim_start();
-                    }
+                if after.starts_with('[')
+                    && let Some(close) = after.find(']')
+                {
+                    shared = Some(after[1..close].trim().to_string());
+                    after = after[close + 1..].trim_start();
                 }
                 if let Some((display_name, _)) = read_braced(after) {
                     ctx.custom_theorems.insert(
@@ -232,26 +230,23 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
 
         // \definecolor{name}{model}{spec}
         if let Some(rest) = trimmed.strip_prefix("\\definecolor") {
-            if let Some((name, after1)) = read_braced(rest.trim_start()) {
-                if let Some((model, after2)) = read_braced(after1.trim_start()) {
-                    if let Some((spec, _)) = read_braced(after2.trim_start()) {
-                        if let Some(rgb) = parse_color_spec(model.trim(), spec.trim()) {
-                            ctx.custom_colors.insert(name.trim().to_string(), rgb);
-                        }
-                    }
-                }
+            if let Some((name, after1)) = read_braced(rest.trim_start())
+                && let Some((model, after2)) = read_braced(after1.trim_start())
+                && let Some((spec, _)) = read_braced(after2.trim_start())
+                && let Some(rgb) = parse_color_spec(model.trim(), spec.trim())
+            {
+                ctx.custom_colors.insert(name.trim().to_string(), rgb);
             }
             continue;
         }
 
         // \colorlet{name}{existing}
         if let Some(rest) = trimmed.strip_prefix("\\colorlet") {
-            if let Some((name, after1)) = read_braced(rest.trim_start()) {
-                if let Some((base, _)) = read_braced(after1.trim_start()) {
-                    if let Some(&rgb) = ctx.custom_colors.get(base.trim()) {
-                        ctx.custom_colors.insert(name.trim().to_string(), rgb);
-                    }
-                }
+            if let Some((name, after1)) = read_braced(rest.trim_start())
+                && let Some((base, _)) = read_braced(after1.trim_start())
+                && let Some(&rgb) = ctx.custom_colors.get(base.trim())
+            {
+                ctx.custom_colors.insert(name.trim().to_string(), rgb);
             }
             continue;
         }
@@ -264,52 +259,51 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
         // Acronym definitions:
         // \newacronym{id}{SHORT}{Long}
         if let Some(rest) = trimmed.strip_prefix("\\newacronym") {
-            if let Some((id, a1)) = read_braced(rest.trim_start()) {
-                if let Some((short, a2)) = read_braced(a1.trim_start()) {
-                    if let Some((long, _)) = read_braced(a2.trim_start()) {
-                        ctx.acronyms.insert(
-                            id.trim().to_string(),
-                            AcronymDef {
-                                id: id.trim().to_string(),
-                                short: short.trim().to_string(),
-                                long: long.trim().to_string(),
-                                symbol: None,
-                            },
-                        );
-                    }
-                }
+            if let Some((id, a1)) = read_braced(rest.trim_start())
+                && let Some((short, a2)) = read_braced(a1.trim_start())
+                && let Some((long, _)) = read_braced(a2.trim_start())
+            {
+                ctx.acronyms.insert(
+                    id.trim().to_string(),
+                    AcronymDef {
+                        id: id.trim().to_string(),
+                        short: short.trim().to_string(),
+                        long: long.trim().to_string(),
+                        symbol: None,
+                    },
+                );
             }
             continue;
         }
 
         // \newglossaryentry{id}{name={...}, symbol={...}, description={...}}
         if let Some(rest) = trimmed.strip_prefix("\\newglossaryentry") {
-            if let Some((id, a1)) = read_braced(rest.trim_start()) {
-                if let Some((kv_body, _)) = read_braced(a1.trim_start()) {
-                    let mut short = id.trim().to_string();
-                    let mut long = id.trim().to_string();
-                    let mut sym = None;
-                    for part in kv_body.split(',') {
-                        if let Some((k, v)) = part.split_once('=') {
-                            let val = v.trim().trim_matches('{').trim_matches('}').trim();
-                            match k.trim() {
-                                "name" | "short" => short = val.to_string(),
-                                "description" | "long" => long = val.to_string(),
-                                "symbol" => sym = Some(val.to_string()),
-                                _ => {}
-                            }
+            if let Some((id, a1)) = read_braced(rest.trim_start())
+                && let Some((kv_body, _)) = read_braced(a1.trim_start())
+            {
+                let mut short = id.trim().to_string();
+                let mut long = id.trim().to_string();
+                let mut sym = None;
+                for part in kv_body.split(',') {
+                    if let Some((k, v)) = part.split_once('=') {
+                        let val = v.trim().trim_matches('{').trim_matches('}').trim();
+                        match k.trim() {
+                            "name" | "short" => short = val.to_string(),
+                            "description" | "long" => long = val.to_string(),
+                            "symbol" => sym = Some(val.to_string()),
+                            _ => {}
                         }
                     }
-                    ctx.acronyms.insert(
-                        id.trim().to_string(),
-                        AcronymDef {
-                            id: id.trim().to_string(),
-                            short,
-                            long,
-                            symbol: sym,
-                        },
-                    );
                 }
+                ctx.acronyms.insert(
+                    id.trim().to_string(),
+                    AcronymDef {
+                        id: id.trim().to_string(),
+                        short,
+                        long,
+                        symbol: sym,
+                    },
+                );
             }
             continue;
         }
@@ -319,11 +313,11 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
             if let Some((id, a1)) = read_braced(rest.trim_start()) {
                 let mut after = a1.trim_start();
                 let mut short = id.trim().to_string();
-                if after.starts_with('[') {
-                    if let Some(c) = after.find(']') {
-                        short = after[1..c].trim().to_string();
-                        after = after[c + 1..].trim_start();
-                    }
+                if after.starts_with('[')
+                    && let Some(c) = after.find(']')
+                {
+                    short = after[1..c].trim().to_string();
+                    after = after[c + 1..].trim_start();
                 }
                 if let Some((long, _)) = read_braced(after) {
                     ctx.acronyms.insert(
@@ -342,30 +336,30 @@ pub fn preprocess_packages(source: &str, ctx: &mut PackageContext) -> String {
 
         // \DeclareAcronym{id}{short=..., long=...}
         if let Some(rest) = trimmed.strip_prefix("\\DeclareAcronym") {
-            if let Some((id, a1)) = read_braced(rest.trim_start()) {
-                if let Some((kv_body, _)) = read_braced(a1.trim_start()) {
-                    let mut short = id.trim().to_string();
-                    let mut long = id.trim().to_string();
-                    for part in kv_body.split(',') {
-                        if let Some((k, v)) = part.split_once('=') {
-                            let val = v.trim().trim_matches('{').trim_matches('}').trim();
-                            match k.trim() {
-                                "short" => short = val.to_string(),
-                                "long" => long = val.to_string(),
-                                _ => {}
-                            }
+            if let Some((id, a1)) = read_braced(rest.trim_start())
+                && let Some((kv_body, _)) = read_braced(a1.trim_start())
+            {
+                let mut short = id.trim().to_string();
+                let mut long = id.trim().to_string();
+                for part in kv_body.split(',') {
+                    if let Some((k, v)) = part.split_once('=') {
+                        let val = v.trim().trim_matches('{').trim_matches('}').trim();
+                        match k.trim() {
+                            "short" => short = val.to_string(),
+                            "long" => long = val.to_string(),
+                            _ => {}
                         }
                     }
-                    ctx.acronyms.insert(
-                        id.trim().to_string(),
-                        AcronymDef {
-                            id: id.trim().to_string(),
-                            short,
-                            long,
-                            symbol: None,
-                        },
-                    );
                 }
+                ctx.acronyms.insert(
+                    id.trim().to_string(),
+                    AcronymDef {
+                        id: id.trim().to_string(),
+                        short,
+                        long,
+                        symbol: None,
+                    },
+                );
             }
             continue;
         }
@@ -423,19 +417,19 @@ fn try_parse_fancyhdr(trimmed: &str, ctx: &mut PackageContext) -> bool {
         ("\\cfoot", "cfoot"),
         ("\\rfoot", "rfoot"),
     ] {
-        if let Some(rest) = trimmed.strip_prefix(cmd) {
-            if let Some((val, _)) = read_braced(rest.trim_start()) {
-                match slot {
-                    "lhead" => ctx.lhead = Some(val),
-                    "chead" => ctx.chead = Some(val),
-                    "rhead" => ctx.rhead = Some(val),
-                    "lfoot" => ctx.lfoot = Some(val),
-                    "cfoot" => ctx.cfoot = Some(val),
-                    "rfoot" => ctx.rfoot = Some(val),
-                    _ => {}
-                }
-                return true;
+        if let Some(rest) = trimmed.strip_prefix(cmd)
+            && let Some((val, _)) = read_braced(rest.trim_start())
+        {
+            match slot {
+                "lhead" => ctx.lhead = Some(val),
+                "chead" => ctx.chead = Some(val),
+                "rhead" => ctx.rhead = Some(val),
+                "lfoot" => ctx.lfoot = Some(val),
+                "cfoot" => ctx.cfoot = Some(val),
+                "rfoot" => ctx.rfoot = Some(val),
+                _ => {}
             }
+            return true;
         }
     }
     false
@@ -548,11 +542,7 @@ fn expand_acronyms_and_bundled_commands(text: &str, ctx: &mut PackageContext) ->
                     out.push_str(&format!("\\item[{}] {}\n", def.short, def.long));
                 }
                 out.push_str("\\end{description}\n");
-                pos += if rest.starts_with("\\printacronyms") {
-                    14
-                } else {
-                    14
-                };
+                pos += 14;
                 continue;
             }
 
@@ -563,34 +553,33 @@ fn expand_acronyms_and_bundled_commands(text: &str, ctx: &mut PackageContext) ->
                 ("\\ac", "auto"),
                 ("\\gls", "auto"),
             ] {
-                if let Some(after_cmd) = rest.strip_prefix(cmd) {
-                    if after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic() {
-                        if let Some((id_raw, after_arg)) = read_braced(after_cmd.trim_start()) {
-                            let id = id_raw.trim();
-                            let replacement = if let Some(def) = ctx.acronyms.get(id) {
-                                match mode {
-                                    "short" => def.short.clone(),
-                                    "long" => def.long.clone(),
-                                    "full" => format!("{} ({})", def.long, def.short),
-                                    _ => {
-                                        if ctx.used_acronyms.insert(id.to_string()) {
-                                            format!("{} ({})", def.long, def.short)
-                                        } else {
-                                            def.short.clone()
-                                        }
-                                    }
+                if let Some(after_cmd) = rest.strip_prefix(cmd)
+                    && (after_cmd.is_empty() || !after_cmd.as_bytes()[0].is_ascii_alphabetic())
+                    && let Some((id_raw, after_arg)) = read_braced(after_cmd.trim_start())
+                {
+                    let id = id_raw.trim();
+                    let replacement = if let Some(def) = ctx.acronyms.get(id) {
+                        match mode {
+                            "short" => def.short.clone(),
+                            "long" => def.long.clone(),
+                            "full" => format!("{} ({})", def.long, def.short),
+                            _ => {
+                                if ctx.used_acronyms.insert(id.to_string()) {
+                                    format!("{} ({})", def.long, def.short)
+                                } else {
+                                    def.short.clone()
                                 }
-                            } else {
-                                id.to_uppercase()
-                            };
-                            out.push_str(&replacement);
-                            pos = text.len() - after_arg.len();
-                            break;
+                            }
                         }
-                    }
+                    } else {
+                        id.to_uppercase()
+                    };
+                    out.push_str(&replacement);
+                    pos = text.len() - after_arg.len();
+                    break;
                 }
             }
-            if pos < bytes.len() && out.len() > 0 && text.len() - pos != rest.len() {
+            if pos < bytes.len() && !out.is_empty() && text.len() - pos != rest.len() {
                 continue;
             }
         }
@@ -647,11 +636,11 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
             };
             let mut order = None;
             let trimmed = cursor.trim_start();
-            if trimmed.starts_with('[') {
-                if let Some(c) = trimmed.find(']') {
-                    order = Some(trimmed[1..c].trim().to_string());
-                    cursor = &trimmed[c + 1..];
-                }
+            if trimmed.starts_with('[')
+                && let Some(c) = trimmed.find(']')
+            {
+                order = Some(trimmed[1..c].trim().to_string());
+                cursor = &trimmed[c + 1..];
             }
             let (arg1, after1) = read_braced(cursor.trim_start())?;
             if let Some((arg2, after2)) = read_braced(after1.trim_start()) {
@@ -663,39 +652,39 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
                     ),
                     None => format!("\\frac{{{} {}}}{{{} {}}}", sym, arg1, sym, arg2),
                 };
-                return Some((exp, consumed));
+                Some((exp, consumed))
             } else {
                 let consumed = rest.len() - after1.len();
                 let exp = match order {
                     Some(n) => format!("\\frac{{{}^{{{}}}}}{{{} {}^{{{}}}}}", sym, n, sym, arg1, n),
                     None => format!("\\frac{{{}}}{{{} {}}}", sym, sym, arg1),
                 };
-                return Some((exp, consumed));
+                Some((exp, consumed))
             }
         }
         "bra" => {
             let (a, after) = read_braced(cursor.trim_start())?;
-            return Some((format!("\\langle {} |", a), rest.len() - after.len()));
+            Some((format!("\\langle {} |", a), rest.len() - after.len()))
         }
         "ket" => {
             let (a, after) = read_braced(cursor.trim_start())?;
-            return Some((format!("| {} \\rangle", a), rest.len() - after.len()));
+            Some((format!("| {} \\rangle", a), rest.len() - after.len()))
         }
         "braket" | "ip" => {
             let (a, after1) = read_braced(cursor.trim_start())?;
             let (b, after2) = read_braced(after1.trim_start())?;
-            return Some((
+            Some((
                 format!("\\langle {} \\mid {} \\rangle", a, b),
                 rest.len() - after2.len(),
-            ));
+            ))
         }
         "dyad" => {
             let (a, after1) = read_braced(cursor.trim_start())?;
             let (b, after2) = read_braced(after1.trim_start())?;
-            return Some((
+            Some((
                 format!("| {} \\rangle\\langle {} |", a, b),
                 rest.len() - after2.len(),
-            ));
+            ))
         }
         "ev" => {
             let (a, after1) = read_braced(cursor.trim_start())?;
@@ -705,35 +694,35 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
                     rest.len() - after2.len(),
                 ));
             }
-            return Some((
+            Some((
                 format!("\\langle {} \\rangle", a),
                 rest.len() - after1.len(),
-            ));
+            ))
         }
         "mel" => {
             let (n, a1) = read_braced(cursor.trim_start())?;
             let (op, a2) = read_braced(a1.trim_start())?;
             let (m, a3) = read_braced(a2.trim_start())?;
-            return Some((
+            Some((
                 format!("\\langle {} \\mid {} \\mid {} \\rangle", n, op, m),
                 rest.len() - a3.len(),
-            ));
+            ))
         }
         "comm" => {
             let (a, a1) = read_braced(cursor.trim_start())?;
             let (b, a2) = read_braced(a1.trim_start())?;
-            return Some((
+            Some((
                 format!("\\left[ {}, {} \\right]", a, b),
                 rest.len() - a2.len(),
-            ));
+            ))
         }
         "acomm" | "pb" => {
             let (a, a1) = read_braced(cursor.trim_start())?;
             let (b, a2) = read_braced(a1.trim_start())?;
-            return Some((
+            Some((
                 format!("\\left\\{{ {}, {} \\right\\}}", a, b),
                 rest.len() - a2.len(),
-            ));
+            ))
         }
 
         // --- siunitx package ---
@@ -745,28 +734,28 @@ fn try_expand_scientific_macro(rest: &str) -> Option<(String, usize)> {
                 format_si_number(&val),
                 format_si_unit(&unit)
             );
-            return Some((formatted, rest.len() - a2.len()));
+            Some((formatted, rest.len() - a2.len()))
         }
         "si" | "unit" => {
             let (unit, a1) = read_braced(cursor.trim_start())?;
-            return Some((
+            Some((
                 format!("\\mathrm{{{}}}", format_si_unit(&unit)),
                 rest.len() - a1.len(),
-            ));
+            ))
         }
         "num" => {
             let (val, a1) = read_braced(cursor.trim_start())?;
-            return Some((format_si_number(&val), rest.len() - a1.len()));
+            Some((format_si_number(&val), rest.len() - a1.len()))
         }
         "ang" => {
             let (val, a1) = read_braced(cursor.trim_start())?;
-            return Some((format!("{}^{{\\circ}}", val), rest.len() - a1.len()));
+            Some((format!("{}^{{\\circ}}", val), rest.len() - a1.len()))
         }
 
         // --- mhchem package ---
         "ce" | "pu" => {
             let (formula, a1) = read_braced(cursor.trim_start())?;
-            return Some((format_mhchem(&formula), rest.len() - a1.len()));
+            Some((format_mhchem(&formula), rest.len() - a1.len()))
         }
 
         _ => None,

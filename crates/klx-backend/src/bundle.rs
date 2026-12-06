@@ -95,10 +95,11 @@ pub fn bundle_project(
         let TargetIr::Paper(paper) = target else {
             continue;
         };
-        if let Some(filter) = &opts.target_filter {
-            if &paper.name != filter && !paper.variants.iter().any(|v| &v.name == filter) {
-                continue;
-            }
+        if let Some(filter) = &opts.target_filter
+            && &paper.name != filter
+            && !paper.variants.iter().any(|v| &v.name == filter)
+        {
+            continue;
         }
         let report = bundle_single_paper(paper, plan, index, resolution, base_dir, opts)?;
         reports.push(report);
@@ -334,32 +335,31 @@ fn load_and_flatten_input(
 
     for line in normalized.lines() {
         let trimmed = line.trim();
-        if !trimmed.starts_with('%') {
-            if let Some(sub_path) = extract_input_or_include_target(trimmed) {
-                // Check for forbidden absolute paths in \input / \include
-                if sub_path.starts_with('/') || sub_path.contains(':') || sub_path.starts_with('\\')
-                {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            "E0703",
-                            rel_path,
-                            Span::NONE,
-                            format!(
-                                "ArXiv bundle forbids absolute file path `{}` in `\\input`/`\\include`",
-                                sub_path
-                            ),
-                        )
-                        .with_hint("use a relative workspace path such as `src/section.tex`"),
-                    );
-                    continue;
-                }
-                let (sub_content, sub_cnt) =
-                    load_and_flatten_input(&sub_path, base_dir, diagnostics, depth + 1)?;
-                count += sub_cnt;
-                out.push_str(&sub_content);
-                out.push('\n');
+        if !trimmed.starts_with('%')
+            && let Some(sub_path) = extract_input_or_include_target(trimmed)
+        {
+            // Check for forbidden absolute paths in \input / \include
+            if sub_path.starts_with('/') || sub_path.contains(':') || sub_path.starts_with('\\') {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E0703",
+                        rel_path,
+                        Span::NONE,
+                        format!(
+                            "ArXiv bundle forbids absolute file path `{}` in `\\input`/`\\include`",
+                            sub_path
+                        ),
+                    )
+                    .with_hint("use a relative workspace path such as `src/section.tex`"),
+                );
                 continue;
             }
+            let (sub_content, sub_cnt) =
+                load_and_flatten_input(&sub_path, base_dir, diagnostics, depth + 1)?;
+            count += sub_cnt;
+            out.push_str(&sub_content);
+            out.push('\n');
+            continue;
         }
         out.push_str(line);
         out.push('\n');
@@ -370,12 +370,12 @@ fn load_and_flatten_input(
 
 fn extract_input_or_include_target(trimmed_line: &str) -> Option<String> {
     for cmd in ["\\input{", "\\include{"] {
-        if let Some(rest) = trimmed_line.strip_prefix(cmd) {
-            if let Some(end) = rest.find('}') {
-                let path = rest[..end].trim();
-                if !path.is_empty() && !path.starts_with('|') {
-                    return Some(path.to_string());
-                }
+        if let Some(rest) = trimmed_line.strip_prefix(cmd)
+            && let Some(end) = rest.find('}')
+        {
+            let path = rest[..end].trim();
+            if !path.is_empty() && !path.starts_with('|') {
+                return Some(path.to_string());
             }
         }
     }
@@ -395,13 +395,14 @@ pub fn audit_arxiv_compliance(tex: &str, file_label: &str, diagnostics: &mut Vec
         // 1. Check `\usepackage{...}` or `\usepackage[...]{...}` against forbidden packages
         if let Some(pos) = code_part.find("\\usepackage") {
             let after = &code_part[pos + "\\usepackage".len()..];
-            if let Some(brace_open) = after.find('{') {
-                if let Some(brace_close) = after[brace_open + 1..].find('}') {
-                    let pkg_list = &after[brace_open + 1..brace_open + 1 + brace_close];
-                    for pkg in pkg_list.split(',').map(str::trim) {
-                        for &(forbidden, reason) in ARXIV_FORBIDDEN_PACKAGES {
-                            if pkg == forbidden {
-                                diagnostics.push(
+            if let Some(brace_open) = after.find('{')
+                && let Some(brace_close) = after[brace_open + 1..].find('}')
+            {
+                let pkg_list = &after[brace_open + 1..brace_open + 1 + brace_close];
+                for pkg in pkg_list.split(',').map(str::trim) {
+                    for &(forbidden, reason) in ARXIV_FORBIDDEN_PACKAGES {
+                        if pkg == forbidden {
+                            diagnostics.push(
                                     Diagnostic::error(
                                         "E0701",
                                         file_label,
@@ -415,7 +416,6 @@ pub fn audit_arxiv_compliance(tex: &str, file_label: &str, diagnostics: &mut Vec
                                     )
                                     .with_hint(format!("remove `\\usepackage{{{}}}` before submitting to ArXiv", forbidden)),
                                 );
-                            }
                         }
                     }
                 }
@@ -445,15 +445,16 @@ pub fn audit_arxiv_compliance(tex: &str, file_label: &str, diagnostics: &mut Vec
         // 3. Check `\includegraphics` for absolute or parent-traversal (`..`) paths
         if let Some(pos) = code_part.find("\\includegraphics") {
             let after = &code_part[pos + "\\includegraphics".len()..];
-            if let Some(brace_open) = after.find('{') {
-                if let Some(brace_close) = after[brace_open + 1..].find('}') {
-                    let img_path = after[brace_open + 1..brace_open + 1 + brace_close].trim();
-                    if img_path.starts_with('/')
-                        || img_path.contains(':')
-                        || img_path.starts_with("..")
-                        || img_path.starts_with('\\')
-                    {
-                        diagnostics.push(
+            if let Some(brace_open) = after.find('{')
+                && let Some(brace_close) = after[brace_open + 1..].find('}')
+            {
+                let img_path = after[brace_open + 1..brace_open + 1 + brace_close].trim();
+                if img_path.starts_with('/')
+                    || img_path.contains(':')
+                    || img_path.starts_with("..")
+                    || img_path.starts_with('\\')
+                {
+                    diagnostics.push(
                             Diagnostic::error(
                                 "E0703",
                                 file_label,
@@ -466,7 +467,6 @@ pub fn audit_arxiv_compliance(tex: &str, file_label: &str, diagnostics: &mut Vec
                             )
                             .with_hint("bundle all figures inside the submission root using relative paths"),
                         );
-                    }
                 }
             }
         }
@@ -596,15 +596,11 @@ fn find_line_comment_start(line: &str) -> Option<usize> {
 
 fn find_double_slash_comment(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
-    for i in 0..bytes.len().saturating_sub(1) {
-        if bytes[i] == b'/'
+    (0..bytes.len().saturating_sub(1)).find(|&i| {
+        bytes[i] == b'/'
             && bytes[i + 1] == b'/'
             && (i == 0 || (bytes[i - 1] != b':' && bytes[i - 1] != b'\\'))
-        {
-            return Some(i);
-        }
-    }
-    None
+    })
 }
 
 fn is_private_todo_comment(comment: &str) -> bool {
@@ -630,7 +626,7 @@ fn find_unescaped_percent(line: &str) -> Option<usize> {
                 bs += 1;
                 j -= 1;
             }
-            if bs % 2 == 0 {
+            if bs.is_multiple_of(2) {
                 return Some(i);
             }
         }

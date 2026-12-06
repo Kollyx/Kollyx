@@ -70,8 +70,8 @@ impl NatOp {
             NatOp::Pow => NatResult::Nat(m.checked_pow(u32::try_from(n).ok()?)?),
             NatOp::Leb => NatResult::Bool(m <= n),
             NatOp::Eqb | NatOp::Beq => NatResult::Bool(m == n),
-            NatOp::Div => NatResult::Nat(if n == 0 { 0 } else { m / n }),
-            NatOp::Mod => NatResult::Nat(if n == 0 { m } else { m % n }),
+            NatOp::Div => NatResult::Nat(m.checked_div(n).unwrap_or(0)),
+            NatOp::Mod => NatResult::Nat(m.checked_rem(n).unwrap_or(m)),
         })
     }
 }

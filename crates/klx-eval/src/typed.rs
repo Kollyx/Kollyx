@@ -201,21 +201,20 @@ pub fn resolve_params_with_types(
             Some(te) => resolve_type_with_defs(te, file, false, known_types)?,
             None => (ParamType::Any, false),
         };
-        if let Some(def) = &p.default {
-            if let Some(lit) = literal_value(def) {
-                if let Err(reason) = check_value(&ty, lit) {
-                    return Err(Diagnostic::error(
-                        "E0220",
-                        file,
-                        def.span(),
-                        format!(
-                            "default value of parameter `{}` does not match its type `{}`",
-                            p.name, ty
-                        ),
-                    )
-                    .with_label(reason));
-                }
-            }
+        if let Some(def) = &p.default
+            && let Some(lit) = literal_value(def)
+            && let Err(reason) = check_value(&ty, lit)
+        {
+            return Err(Diagnostic::error(
+                "E0220",
+                file,
+                def.span(),
+                format!(
+                    "default value of parameter `{}` does not match its type `{}`",
+                    p.name, ty
+                ),
+            )
+            .with_label(reason));
         }
         out.push(ResolvedParam {
             name: p.name.clone(),
@@ -398,32 +397,32 @@ pub fn check_tex_balance(tex: &str) -> Result<(), String> {
                 let rest = tex.get(i..).unwrap_or("");
                 let mut matched = false;
                 for (kw, open) in [("\\begin{", true), ("\\end{", false)] {
-                    if let Some(after) = rest.strip_prefix(kw) {
-                        if let Some(close) = after.find('}') {
-                            let env = after[..close].trim().to_string();
-                            if open {
-                                envs.push(env);
-                            } else {
-                                match envs.pop() {
-                                    Some(top) if top == env => {}
-                                    Some(top) => {
-                                        return Err(format!(
-                                            "`\\end{{{}}}` closes `\\begin{{{}}}`",
-                                            env, top
-                                        ));
-                                    }
-                                    None => {
-                                        return Err(format!(
-                                            "`\\end{{{}}}` without matching `\\begin`",
-                                            env
-                                        ));
-                                    }
+                    if let Some(after) = rest.strip_prefix(kw)
+                        && let Some(close) = after.find('}')
+                    {
+                        let env = after[..close].trim().to_string();
+                        if open {
+                            envs.push(env);
+                        } else {
+                            match envs.pop() {
+                                Some(top) if top == env => {}
+                                Some(top) => {
+                                    return Err(format!(
+                                        "`\\end{{{}}}` closes `\\begin{{{}}}`",
+                                        env, top
+                                    ));
+                                }
+                                None => {
+                                    return Err(format!(
+                                        "`\\end{{{}}}` without matching `\\begin`",
+                                        env
+                                    ));
                                 }
                             }
-                            i += kw.len() + close + 1;
-                            matched = true;
-                            break;
                         }
+                        i += kw.len() + close + 1;
+                        matched = true;
+                        break;
                     }
                 }
                 if !matched {
@@ -1105,36 +1104,36 @@ impl StaticChecker<'_> {
         for a in args {
             self.expr(a)?;
         }
-        if name.len() == 2 {
-            if let Some(variants) = self.enums.get(&name[0]) {
-                let vname = &name[1];
-                let Some(vfields) = variants.get(vname) else {
-                    return Err(Diagnostic::error(
-                        "E0235",
+        if name.len() == 2
+            && let Some(variants) = self.enums.get(&name[0])
+        {
+            let vname = &name[1];
+            let Some(vfields) = variants.get(vname) else {
+                return Err(Diagnostic::error(
+                    "E0235",
+                    self.file,
+                    span,
+                    format!("enum `{}` has no variant `{}`", name[0], vname),
+                ));
+            };
+            let callee = format!("{}.{}", name[0], vname);
+            let slots = match_args("enum variant", &callee, vfields, args, span, self.file)?;
+            for (p, slot) in vfields.iter().zip(slots) {
+                let Some(e) = slot else { continue };
+                if let Some(v) = self.static_expr_value(e)
+                    && let Err(reason) = check_value(&p.ty, v)
+                {
+                    return Err(type_error(
+                        "enum variant",
+                        &callee,
+                        p,
+                        e.span(),
                         self.file,
-                        span,
-                        format!("enum `{}` has no variant `{}`", name[0], vname),
+                        reason,
                     ));
-                };
-                let callee = format!("{}.{}", name[0], vname);
-                let slots = match_args("enum variant", &callee, vfields, args, span, self.file)?;
-                for (p, slot) in vfields.iter().zip(slots) {
-                    let Some(e) = slot else { continue };
-                    if let Some(v) = self.static_expr_value(e) {
-                        if let Err(reason) = check_value(&p.ty, v) {
-                            return Err(type_error(
-                                "enum variant",
-                                &callee,
-                                p,
-                                e.span(),
-                                self.file,
-                                reason,
-                            ));
-                        }
-                    }
                 }
-                return Ok(());
             }
+            return Ok(());
         }
         let key = name.join(".");
         let Some((kind, params)) = self.sigs.get(&key) else {
@@ -1143,10 +1142,10 @@ impl StaticChecker<'_> {
         let slots = match_args(kind, &key, params, args, span, self.file)?;
         for (p, slot) in params.iter().zip(slots) {
             let Some(e) = slot else { continue };
-            if let Some(v) = self.static_expr_value(e) {
-                if let Err(reason) = check_value(&p.ty, v) {
-                    return Err(type_error(kind, &key, p, e.span(), self.file, reason));
-                }
+            if let Some(v) = self.static_expr_value(e)
+                && let Err(reason) = check_value(&p.ty, v)
+            {
+                return Err(type_error(kind, &key, p, e.span(), self.file, reason));
             }
         }
         Ok(())
@@ -1176,10 +1175,10 @@ impl StaticChecker<'_> {
         let slots = match_args("struct", &key, params, &as_args, span, self.file)?;
         for (p, slot) in params.iter().zip(slots) {
             let Some(e) = slot else { continue };
-            if let Some(v) = self.static_expr_value(e) {
-                if let Err(reason) = check_value(&p.ty, v) {
-                    return Err(type_error("struct", &key, p, e.span(), self.file, reason));
-                }
+            if let Some(v) = self.static_expr_value(e)
+                && let Err(reason) = check_value(&p.ty, v)
+            {
+                return Err(type_error("struct", &key, p, e.span(), self.file, reason));
             }
         }
         Ok(())

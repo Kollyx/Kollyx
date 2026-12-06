@@ -168,22 +168,21 @@ fn try_parse_includeonly(line: &str) -> Option<BTreeSet<String>> {
 }
 
 fn try_parse_boolean_decl(line: &str, booleans: &mut BTreeMap<String, bool>) -> bool {
-    if let Some(rest) = line.strip_prefix("\\newboolean") {
-        if let Some((name, _)) = read_braced(rest.trim_start()) {
-            booleans.insert(name.trim().to_string(), false);
-            return true;
-        }
+    if let Some(rest) = line.strip_prefix("\\newboolean")
+        && let Some((name, _)) = read_braced(rest.trim_start())
+    {
+        booleans.insert(name.trim().to_string(), false);
+        return true;
     }
-    if let Some(rest) = line.strip_prefix("\\setboolean") {
-        if let Some((name, after1)) = read_braced(rest.trim_start()) {
-            if let Some((val, _)) = read_braced(after1.trim_start()) {
-                booleans.insert(
-                    name.trim().to_string(),
-                    val.trim().eq_ignore_ascii_case("true"),
-                );
-                return true;
-            }
-        }
+    if let Some(rest) = line.strip_prefix("\\setboolean")
+        && let Some((name, after1)) = read_braced(rest.trim_start())
+        && let Some((val, _)) = read_braced(after1.trim_start())
+    {
+        booleans.insert(
+            name.trim().to_string(),
+            val.trim().eq_ignore_ascii_case("true"),
+        );
+        return true;
     }
     false
 }
@@ -202,54 +201,52 @@ fn evaluate_conditionals_and_includes(
             let rest = &text[pos..];
 
             // \include{chapter_name} filtered by \includeonly
-            if let Some(after_inc) = rest.strip_prefix("\\include") {
-                if !after_inc.starts_with("only") && !after_inc.starts_with("graphics") {
-                    if let Some((target, after)) = read_braced(after_inc.trim_start()) {
-                        let t_name = target.trim();
-                        if let Some(allowed) = include_only {
-                            if !allowed.contains(t_name) {
-                                pos = text.len() - after.len();
-                                continue;
-                            }
-                        }
-                    }
+            if let Some(after_inc) = rest.strip_prefix("\\include")
+                && !after_inc.starts_with("only")
+                && !after_inc.starts_with("graphics")
+                && let Some((target, after)) = read_braced(after_inc.trim_start())
+            {
+                let t_name = target.trim();
+                if let Some(allowed) = include_only
+                    && !allowed.contains(t_name)
+                {
+                    pos = text.len() - after.len();
+                    continue;
                 }
             }
 
             // \ifthenelse{cond}{then}{else}
-            if let Some(after_ite) = rest.strip_prefix("\\ifthenelse") {
-                if let Some((cond_str, a1)) = read_braced(after_ite.trim_start()) {
-                    if let Some((then_branch, a2)) = read_braced(a1.trim_start()) {
-                        if let Some((else_branch, a3)) = read_braced(a2.trim_start()) {
-                            let cond_val = eval_ifthen_condition(cond_str.trim(), booleans);
-                            out.push_str(if cond_val { &then_branch } else { &else_branch });
-                            pos = text.len() - a3.len();
-                            continue;
-                        }
-                    }
-                }
+            if let Some(after_ite) = rest.strip_prefix("\\ifthenelse")
+                && let Some((cond_str, a1)) = read_braced(after_ite.trim_start())
+                && let Some((then_branch, a2)) = read_braced(a1.trim_start())
+                && let Some((else_branch, a3)) = read_braced(a2.trim_start())
+            {
+                let cond_val = eval_ifthen_condition(cond_str.trim(), booleans);
+                out.push_str(if cond_val { &then_branch } else { &else_branch });
+                pos = text.len() - a3.len();
+                continue;
             }
 
             // \iftrue ... \else ... \fi and \iffalse ... \else ... \fi
             for (prefix, take_first) in [("\\iftrue", true), ("\\iffalse", false)] {
-                if let Some(after_if) = rest.strip_prefix(prefix) {
-                    if let Some(fi_rel) = after_if.find("\\fi") {
-                        let block = &after_if[..fi_rel];
-                        let chosen = if let Some(else_rel) = block.find("\\else") {
-                            if take_first {
-                                &block[..else_rel]
-                            } else {
-                                &block[else_rel + 5..]
-                            }
-                        } else if take_first {
-                            block
+                if let Some(after_if) = rest.strip_prefix(prefix)
+                    && let Some(fi_rel) = after_if.find("\\fi")
+                {
+                    let block = &after_if[..fi_rel];
+                    let chosen = if let Some(else_rel) = block.find("\\else") {
+                        if take_first {
+                            &block[..else_rel]
                         } else {
-                            ""
-                        };
-                        out.push_str(chosen.trim());
-                        pos += prefix.len() + fi_rel + 3;
-                        break;
-                    }
+                            &block[else_rel + 5..]
+                        }
+                    } else if take_first {
+                        block
+                    } else {
+                        ""
+                    };
+                    out.push_str(chosen.trim());
+                    pos += prefix.len() + fi_rel + 3;
+                    break;
                 }
             }
             if pos < bytes.len() && text.len() - pos != rest.len() {
@@ -266,17 +263,16 @@ fn evaluate_conditionals_and_includes(
 }
 
 fn eval_ifthen_condition(cond: &str, booleans: &BTreeMap<String, bool>) -> bool {
-    if let Some(after_b) = cond.strip_prefix("\\boolean") {
-        if let Some((bname, _)) = read_braced(after_b.trim_start()) {
-            return booleans.get(bname.trim()).copied().unwrap_or(false);
-        }
+    if let Some(after_b) = cond.strip_prefix("\\boolean")
+        && let Some((bname, _)) = read_braced(after_b.trim_start())
+    {
+        return booleans.get(bname.trim()).copied().unwrap_or(false);
     }
-    if let Some(after_eq) = cond.strip_prefix("\\equal") {
-        if let Some((lhs, a1)) = read_braced(after_eq.trim_start()) {
-            if let Some((rhs, _)) = read_braced(a1.trim_start()) {
-                return lhs.trim() == rhs.trim();
-            }
-        }
+    if let Some(after_eq) = cond.strip_prefix("\\equal")
+        && let Some((lhs, a1)) = read_braced(after_eq.trim_start())
+        && let Some((rhs, _)) = read_braced(a1.trim_start())
+    {
+        return lhs.trim() == rhs.trim();
     }
     cond.contains("true")
 }
@@ -295,19 +291,19 @@ fn try_parse_newcommand(line: &str) -> Option<MacroDef> {
     let mut cursor = after_name.trim_start();
 
     let mut arity = 0usize;
-    if cursor.starts_with('[') {
-        if let Some(close) = cursor.find(']') {
-            arity = cursor[1..close].trim().parse().unwrap_or(0);
-            cursor = cursor[close + 1..].trim_start();
-        }
+    if cursor.starts_with('[')
+        && let Some(close) = cursor.find(']')
+    {
+        arity = cursor[1..close].trim().parse().unwrap_or(0);
+        cursor = cursor[close + 1..].trim_start();
     }
 
     let mut default_first: Option<String> = None;
-    if cursor.starts_with('[') {
-        if let Some(close) = cursor.find(']') {
-            default_first = Some(cursor[1..close].to_string());
-            cursor = cursor[close + 1..].trim_start();
-        }
+    if cursor.starts_with('[')
+        && let Some(close) = cursor.find(']')
+    {
+        default_first = Some(cursor[1..close].to_string());
+        cursor = cursor[close + 1..].trim_start();
     }
 
     let (body, _) = read_braced(cursor)?;
@@ -503,22 +499,21 @@ fn evaluate_xparse_conditionals(body: &str, args: &[Option<String>]) -> String {
     for cmd in ["\\IfBooleanTF", "\\IfValueTF"] {
         while let Some(pos) = out.find(cmd) {
             let after = &out[pos + cmd.len()..];
-            if let Some((arg_ref, a1)) = read_braced(after.trim_start()) {
-                if let Some((t_branch, a2)) = read_braced(a1.trim_start()) {
-                    if let Some((f_branch, a3)) = read_braced(a2.trim_start()) {
-                        let idx = arg_ref
-                            .trim()
-                            .trim_start_matches('#')
-                            .parse::<usize>()
-                            .unwrap_or(1)
-                            .saturating_sub(1);
-                        let is_present = args.get(idx).and_then(|o| o.as_ref()).is_some();
-                        let replacement = if is_present { t_branch } else { f_branch };
-                        let end_pos = out.len() - a3.len();
-                        out.replace_range(pos..end_pos, &replacement);
-                        continue;
-                    }
-                }
+            if let Some((arg_ref, a1)) = read_braced(after.trim_start())
+                && let Some((t_branch, a2)) = read_braced(a1.trim_start())
+                && let Some((f_branch, a3)) = read_braced(a2.trim_start())
+            {
+                let idx = arg_ref
+                    .trim()
+                    .trim_start_matches('#')
+                    .parse::<usize>()
+                    .unwrap_or(1)
+                    .saturating_sub(1);
+                let is_present = args.get(idx).and_then(|o| o.as_ref()).is_some();
+                let replacement = if is_present { t_branch } else { f_branch };
+                let end_pos = out.len() - a3.len();
+                out.replace_range(pos..end_pos, &replacement);
+                continue;
             }
             break;
         }

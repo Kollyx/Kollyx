@@ -1173,20 +1173,20 @@ impl Elab {
                 collect_body_proof_warnings(inner_body, &d.name, d.span, &mut self.warnings);
                 let pending_derives = core::mem::take(&mut self.pending_derives);
                 for (d_name, d_span, cont_id, cont_depth) in pending_derives {
-                    if !d_name.is_empty() && !d_name.starts_with('_') {
-                        if let Some(sol) = self.metas.get(cont_id).and_then(|m| m.solution.clone())
-                        {
-                            let cont_tm = self.quote(cont_depth, &sol);
-                            if !tm_uses_var(&cont_tm, 0) {
-                                self.warnings.push(crate::ProofWarning {
-                                    code: "PW003",
-                                    span: d_span,
-                                    message: format!(
-                                        "dead proof step: `derive {d_name}` in `{}` is never used",
-                                        d.name
-                                    ),
-                                });
-                            }
+                    if !d_name.is_empty()
+                        && !d_name.starts_with('_')
+                        && let Some(sol) = self.metas.get(cont_id).and_then(|m| m.solution.clone())
+                    {
+                        let cont_tm = self.quote(cont_depth, &sol);
+                        if !tm_uses_var(&cont_tm, 0) {
+                            self.warnings.push(crate::ProofWarning {
+                                code: "PW003",
+                                span: d_span,
+                                message: format!(
+                                    "dead proof step: `derive {d_name}` in `{}` is never used",
+                                    d.name
+                                ),
+                            });
                         }
                     }
                 }
@@ -1612,10 +1612,11 @@ impl Elab {
             if self.sigs.contains_key(&all_name) {
                 continue;
             }
-            if let Some(g_view) = self.kernel.inductive_view(&g_name) {
-                if g_view.num_params == 1 && g_view.num_indices == 0 {
-                    self.declare_all_predicate(&g_name, &g_view, span, declared)?;
-                }
+            if let Some(g_view) = self.kernel.inductive_view(&g_name)
+                && g_view.num_params == 1
+                && g_view.num_indices == 0
+            {
+                self.declare_all_predicate(&g_name, &g_view, span, declared)?;
             }
         }
         Ok(())
@@ -1959,13 +1960,12 @@ fn collect_nested_containers(
             collect_nested_containers(body, fam_names, out);
         }
         Expr::App(head, args, _) => {
-            if let Expr::Var(g, _) = &**head {
-                if !fam_names.contains(g.as_str())
-                    && args.iter().any(|a| expr_mentions_any(a, fam_names))
-                    && !out.contains(g)
-                {
-                    out.push(g.clone());
-                }
+            if let Expr::Var(g, _) = &**head
+                && !fam_names.contains(g.as_str())
+                && args.iter().any(|a| expr_mentions_any(a, fam_names))
+                && !out.contains(g)
+            {
+                out.push(g.clone());
             }
             collect_nested_containers(head, fam_names, out);
             for a in args {

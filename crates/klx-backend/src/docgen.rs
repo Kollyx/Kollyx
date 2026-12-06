@@ -30,11 +30,7 @@ const KIND_SECTIONS: &[(&str, &str)] = &[
 pub fn render_project_docs_markdown(plan: &BuildPlan, project_name: &str) -> String {
     let total = plan.item_docs.len();
     let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
-    let pct = if total == 0 {
-        100
-    } else {
-        documented * 100 / total
-    };
+    let pct = (documented * 100).checked_div(total).unwrap_or(100);
 
     let mut out = format!("# {} — Kollyx API Documentation\n\n", project_name);
     if let Some(module_doc) = &plan.module_doc {
@@ -1089,81 +1085,83 @@ fn render_inline_markdown(input: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         // Inline code: `...`
-        if bytes[i] == b'`' {
-            if let Some(end_rel) = input[i + 1..].find('`') {
-                let code = &input[i + 1..i + 1 + end_rel];
-                out.push_str("<code>");
-                out.push_str(&escape_html_atlas(code));
-                out.push_str("</code>");
+        if bytes[i] == b'`'
+            && let Some(end_rel) = input[i + 1..].find('`')
+        {
+            let code = &input[i + 1..i + 1 + end_rel];
+            out.push_str("<code>");
+            out.push_str(&escape_html_atlas(code));
+            out.push_str("</code>");
+            i += 1 + end_rel + 1;
+            continue;
+        }
+        // Inline math: $...$ (not $$)
+        if bytes[i] == b'$'
+            && !input[i..].starts_with("$$")
+            && let Some(end_rel) = input[i + 1..].find('$')
+        {
+            let math = &input[i + 1..i + 1 + end_rel];
+            if !math.is_empty() && !math.contains('\n') {
+                out.push('$');
+                out.push_str(&escape_html_atlas(math));
+                out.push('$');
                 i += 1 + end_rel + 1;
                 continue;
             }
         }
-        // Inline math: $...$ (not $$)
-        if bytes[i] == b'$' && !input[i..].starts_with("$$") {
-            if let Some(end_rel) = input[i + 1..].find('$') {
-                let math = &input[i + 1..i + 1 + end_rel];
-                if !math.is_empty() && !math.contains('\n') {
-                    out.push('$');
-                    out.push_str(&escape_html_atlas(math));
-                    out.push('$');
-                    i += 1 + end_rel + 1;
-                    continue;
-                }
-            }
-        }
         // Inline math: \(...\)
-        if input[i..].starts_with("\\(") {
-            if let Some(end_rel) = input[i + 2..].find("\\)") {
-                let math = &input[i + 2..i + 2 + end_rel];
-                out.push_str("\\(");
-                out.push_str(&escape_html_atlas(math));
-                out.push_str("\\)");
-                i += 2 + end_rel + 2;
-                continue;
-            }
+        if input[i..].starts_with("\\(")
+            && let Some(end_rel) = input[i + 2..].find("\\)")
+        {
+            let math = &input[i + 2..i + 2 + end_rel];
+            out.push_str("\\(");
+            out.push_str(&escape_html_atlas(math));
+            out.push_str("\\)");
+            i += 2 + end_rel + 2;
+            continue;
         }
         // Markdown link: [label](url)
-        if bytes[i] == b'[' {
-            if let Some(close_br) = input[i + 1..].find(']') {
-                let after_br = i + 1 + close_br + 1;
-                if input[after_br..].starts_with('(') {
-                    if let Some(close_par) = input[after_br + 1..].find(')') {
-                        let label = &input[i + 1..i + 1 + close_br];
-                        let url = &input[after_br + 1..after_br + 1 + close_par];
-                        out.push_str("<a href=\"");
-                        out.push_str(&escape_html_atlas(url.trim()));
-                        out.push_str("\">");
-                        out.push_str(&render_inline_markdown(label));
-                        out.push_str("</a>");
-                        i = after_br + 1 + close_par + 1;
-                        continue;
-                    }
-                }
+        if bytes[i] == b'['
+            && let Some(close_br) = input[i + 1..].find(']')
+        {
+            let after_br = i + 1 + close_br + 1;
+            if input[after_br..].starts_with('(')
+                && let Some(close_par) = input[after_br + 1..].find(')')
+            {
+                let label = &input[i + 1..i + 1 + close_br];
+                let url = &input[after_br + 1..after_br + 1 + close_par];
+                out.push_str("<a href=\"");
+                out.push_str(&escape_html_atlas(url.trim()));
+                out.push_str("\">");
+                out.push_str(&render_inline_markdown(label));
+                out.push_str("</a>");
+                i = after_br + 1 + close_par + 1;
+                continue;
             }
         }
         // Bold: **...**
-        if input[i..].starts_with("**") {
-            if let Some(end_rel) = input[i + 2..].find("**") {
-                let inner = &input[i + 2..i + 2 + end_rel];
-                out.push_str("<strong>");
-                out.push_str(&render_inline_markdown(inner));
-                out.push_str("</strong>");
-                i += 2 + end_rel + 2;
-                continue;
-            }
+        if input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 2..].find("**")
+        {
+            let inner = &input[i + 2..i + 2 + end_rel];
+            out.push_str("<strong>");
+            out.push_str(&render_inline_markdown(inner));
+            out.push_str("</strong>");
+            i += 2 + end_rel + 2;
+            continue;
         }
         // Italic: *...*
-        if bytes[i] == b'*' && !input[i..].starts_with("**") {
-            if let Some(end_rel) = input[i + 1..].find('*') {
-                let inner = &input[i + 1..i + 1 + end_rel];
-                if !inner.is_empty() {
-                    out.push_str("<em>");
-                    out.push_str(&render_inline_markdown(inner));
-                    out.push_str("</em>");
-                    i += 1 + end_rel + 1;
-                    continue;
-                }
+        if bytes[i] == b'*'
+            && !input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 1..].find('*')
+        {
+            let inner = &input[i + 1..i + 1 + end_rel];
+            if !inner.is_empty() {
+                out.push_str("<em>");
+                out.push_str(&render_inline_markdown(inner));
+                out.push_str("</em>");
+                i += 1 + end_rel + 1;
+                continue;
             }
         }
         let ch = input[i..].chars().next().unwrap();
@@ -1561,80 +1559,82 @@ fn render_inline_markdown_to_latex(input: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         // Inline code: `...`
-        if bytes[i] == b'`' {
-            if let Some(end_rel) = input[i + 1..].find('`') {
-                let code = &input[i + 1..i + 1 + end_rel];
-                out.push_str("\\texttt{");
-                out.push_str(&escape_tex_atlas(code));
-                out.push('}');
+        if bytes[i] == b'`'
+            && let Some(end_rel) = input[i + 1..].find('`')
+        {
+            let code = &input[i + 1..i + 1 + end_rel];
+            out.push_str("\\texttt{");
+            out.push_str(&escape_tex_atlas(code));
+            out.push('}');
+            i += 1 + end_rel + 1;
+            continue;
+        }
+        // Inline math: $...$ (preserved unescaped for klx-pdf math engine)
+        if bytes[i] == b'$'
+            && !input[i..].starts_with("$$")
+            && let Some(end_rel) = input[i + 1..].find('$')
+        {
+            let math = &input[i + 1..i + 1 + end_rel];
+            if !math.is_empty() && !math.contains('\n') {
+                out.push('$');
+                out.push_str(math);
+                out.push('$');
                 i += 1 + end_rel + 1;
                 continue;
             }
         }
-        // Inline math: $...$ (preserved unescaped for klx-pdf math engine)
-        if bytes[i] == b'$' && !input[i..].starts_with("$$") {
-            if let Some(end_rel) = input[i + 1..].find('$') {
-                let math = &input[i + 1..i + 1 + end_rel];
-                if !math.is_empty() && !math.contains('\n') {
-                    out.push('$');
-                    out.push_str(math);
-                    out.push('$');
-                    i += 1 + end_rel + 1;
-                    continue;
-                }
-            }
-        }
         // Inline math: \(...\)
-        if input[i..].starts_with("\\(") {
-            if let Some(end_rel) = input[i + 2..].find("\\)") {
-                let math = &input[i + 2..i + 2 + end_rel];
-                out.push('$');
-                out.push_str(math);
-                out.push('$');
-                i += 2 + end_rel + 2;
-                continue;
-            }
+        if input[i..].starts_with("\\(")
+            && let Some(end_rel) = input[i + 2..].find("\\)")
+        {
+            let math = &input[i + 2..i + 2 + end_rel];
+            out.push('$');
+            out.push_str(math);
+            out.push('$');
+            i += 2 + end_rel + 2;
+            continue;
         }
         // Markdown link: [label](url)
-        if bytes[i] == b'[' {
-            if let Some(close_br) = input[i + 1..].find(']') {
-                let after_br = i + 1 + close_br + 1;
-                if input[after_br..].starts_with('(') {
-                    if let Some(close_par) = input[after_br + 1..].find(')') {
-                        let label = &input[i + 1..i + 1 + close_br];
-                        let url = &input[after_br + 1..after_br + 1 + close_par];
-                        out.push_str(&render_inline_markdown_to_latex(label));
-                        out.push_str(" (\\texttt{");
-                        out.push_str(&escape_tex_atlas(url.trim()));
-                        out.push_str("})");
-                        i = after_br + 1 + close_par + 1;
-                        continue;
-                    }
-                }
+        if bytes[i] == b'['
+            && let Some(close_br) = input[i + 1..].find(']')
+        {
+            let after_br = i + 1 + close_br + 1;
+            if input[after_br..].starts_with('(')
+                && let Some(close_par) = input[after_br + 1..].find(')')
+            {
+                let label = &input[i + 1..i + 1 + close_br];
+                let url = &input[after_br + 1..after_br + 1 + close_par];
+                out.push_str(&render_inline_markdown_to_latex(label));
+                out.push_str(" (\\texttt{");
+                out.push_str(&escape_tex_atlas(url.trim()));
+                out.push_str("})");
+                i = after_br + 1 + close_par + 1;
+                continue;
             }
         }
         // Bold: **...**
-        if input[i..].starts_with("**") {
-            if let Some(end_rel) = input[i + 2..].find("**") {
-                let inner = &input[i + 2..i + 2 + end_rel];
-                out.push_str("\\textbf{");
-                out.push_str(&render_inline_markdown_to_latex(inner));
-                out.push('}');
-                i += 2 + end_rel + 2;
-                continue;
-            }
+        if input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 2..].find("**")
+        {
+            let inner = &input[i + 2..i + 2 + end_rel];
+            out.push_str("\\textbf{");
+            out.push_str(&render_inline_markdown_to_latex(inner));
+            out.push('}');
+            i += 2 + end_rel + 2;
+            continue;
         }
         // Italic: *...*
-        if bytes[i] == b'*' && !input[i..].starts_with("**") {
-            if let Some(end_rel) = input[i + 1..].find('*') {
-                let inner = &input[i + 1..i + 1 + end_rel];
-                if !inner.is_empty() {
-                    out.push_str("\\textit{");
-                    out.push_str(&render_inline_markdown_to_latex(inner));
-                    out.push('}');
-                    i += 1 + end_rel + 1;
-                    continue;
-                }
+        if bytes[i] == b'*'
+            && !input[i..].starts_with("**")
+            && let Some(end_rel) = input[i + 1..].find('*')
+        {
+            let inner = &input[i + 1..i + 1 + end_rel];
+            if !inner.is_empty() {
+                out.push_str("\\textit{");
+                out.push_str(&render_inline_markdown_to_latex(inner));
+                out.push('}');
+                i += 1 + end_rel + 1;
+                continue;
             }
         }
         let ch = input[i..].chars().next().unwrap();

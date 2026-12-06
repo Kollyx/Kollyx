@@ -104,7 +104,7 @@ fn words_from_le_bytes(block: &[u8]) -> [u32; 16] {
     let len = block.len().min(BLOCK_LEN);
     padded[..len].copy_from_slice(&block[..len]);
     let mut words = [0u32; 16];
-    for (i, chunk) in padded.chunks_exact(4).enumerate() {
+    for (i, chunk) in padded.as_chunks::<4>().0.iter().enumerate() {
         words[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
     words

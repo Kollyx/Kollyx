@@ -235,20 +235,18 @@ fn check_balanced_braces(
         }
         if bytes[i] == b'{' {
             stack.push(i);
-        } else if bytes[i] == b'}' {
-            if stack.pop().is_none() {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "E0410",
-                        file_name,
-                        Span::new(i, i + 1),
-                        "unexpected closing brace `}` with no matching opening `{`",
-                    )
-                    .with_label("unmatched closing `}`")
-                    .with_hint("remove this extra `}` or escape it as `\\}`")
-                    .with_source(original.to_string()),
-                );
-            }
+        } else if bytes[i] == b'}' && stack.pop().is_none() {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E0410",
+                    file_name,
+                    Span::new(i, i + 1),
+                    "unexpected closing brace `}` with no matching opening `{`",
+                )
+                .with_label("unmatched closing `}`")
+                .with_hint("remove this extra `}` or escape it as `\\}`")
+                .with_source(original.to_string()),
+            );
         }
         i += 1;
     }
@@ -380,61 +378,59 @@ fn check_math_delimiters(
     let mut open_display_bracket: Option<usize> = None;
 
     while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            if i + 1 < bytes.len() {
-                match bytes[i + 1] {
-                    b'(' => {
-                        if open_inline_paren.is_none() {
-                            open_inline_paren = Some(i);
-                        }
-                        i += 2;
-                        continue;
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'(' => {
+                    if open_inline_paren.is_none() {
+                        open_inline_paren = Some(i);
                     }
-                    b')' => {
-                        if open_inline_paren.take().is_none() {
-                            diagnostics.push(
-                                Diagnostic::error(
-                                    "E0412",
-                                    file_name,
-                                    Span::new(i, i + 2),
-                                    "unmatched closing inline math delimiter `\\)`",
-                                )
-                                .with_label("no matching `\\(` before this")
-                                .with_source(original.to_string()),
-                            );
-                        }
-                        i += 2;
-                        continue;
+                    i += 2;
+                    continue;
+                }
+                b')' => {
+                    if open_inline_paren.take().is_none() {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E0412",
+                                file_name,
+                                Span::new(i, i + 2),
+                                "unmatched closing inline math delimiter `\\)`",
+                            )
+                            .with_label("no matching `\\(` before this")
+                            .with_source(original.to_string()),
+                        );
                     }
-                    b'[' => {
-                        // Make sure this is `\[` display math, not `\item[...]` or `\\[4pt]`
-                        let is_linebreak_arg = i > 0 && bytes[i - 1] == b'\\';
-                        if !is_linebreak_arg && open_display_bracket.is_none() {
-                            open_display_bracket = Some(i);
-                        }
-                        i += 2;
-                        continue;
+                    i += 2;
+                    continue;
+                }
+                b'[' => {
+                    // Make sure this is `\[` display math, not `\item[...]` or `\\[4pt]`
+                    let is_linebreak_arg = i > 0 && bytes[i - 1] == b'\\';
+                    if !is_linebreak_arg && open_display_bracket.is_none() {
+                        open_display_bracket = Some(i);
                     }
-                    b']' => {
-                        if open_display_bracket.take().is_none() {
-                            diagnostics.push(
-                                Diagnostic::error(
-                                    "E0412",
-                                    file_name,
-                                    Span::new(i, i + 2),
-                                    "unmatched closing display math delimiter `\\]`",
-                                )
-                                .with_label("no matching `\\[` before this")
-                                .with_source(original.to_string()),
-                            );
-                        }
-                        i += 2;
-                        continue;
+                    i += 2;
+                    continue;
+                }
+                b']' => {
+                    if open_display_bracket.take().is_none() {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E0412",
+                                file_name,
+                                Span::new(i, i + 2),
+                                "unmatched closing display math delimiter `\\]`",
+                            )
+                            .with_label("no matching `\\[` before this")
+                            .with_source(original.to_string()),
+                        );
                     }
-                    _ => {
-                        i += 2;
-                        continue;
-                    }
+                    i += 2;
+                    continue;
+                }
+                _ => {
+                    i += 2;
+                    continue;
                 }
             }
         }
@@ -627,10 +623,10 @@ fn check_macro_arities(
                         .trim_start_matches('*')
                         .trim_start();
                     // Skip optional [opt]
-                    if cur.starts_with('[') {
-                        if let Some(c) = cur.find(']') {
-                            cur = cur[c + 1..].trim_start();
-                        }
+                    if cur.starts_with('[')
+                        && let Some(c) = cur.find(']')
+                    {
+                        cur = cur[c + 1..].trim_start();
                     }
                     let Some(after_arg1) = consume_balanced_braces(cur) else {
                         diagnostics.push(
@@ -648,10 +644,10 @@ fn check_macro_arities(
                     };
                     let mut cur2 = after_arg1.trim_start();
                     // \newcommand{\foo}[1]{...} can have [arity] between arg1 and arg2
-                    if cur2.starts_with('[') {
-                        if let Some(c) = cur2.find(']') {
-                            cur2 = cur2[c + 1..].trim_start();
-                        }
+                    if cur2.starts_with('[')
+                        && let Some(c) = cur2.find(']')
+                    {
+                        cur2 = cur2[c + 1..].trim_start();
                     }
                     if consume_balanced_braces(cur2).is_none() {
                         diagnostics.push(

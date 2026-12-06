@@ -652,12 +652,12 @@ impl<'a> Lexer<'a> {
         let mut unit = &rest[..end];
         loop {
             let trimmed = unit.trim_end_matches(['/', '*', '·', '^', '-']);
-            if depth > 0 {
-                if let Some(open) = trimmed.rfind('(') {
-                    unit = &trimmed[..open];
-                    depth -= 1;
-                    continue;
-                }
+            if depth > 0
+                && let Some(open) = trimmed.rfind('(')
+            {
+                unit = &trimmed[..open];
+                depth -= 1;
+                continue;
             }
             unit = trimmed;
             break;

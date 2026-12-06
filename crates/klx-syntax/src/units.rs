@@ -145,15 +145,14 @@ fn lookup_atom(atom: &str) -> Option<Unit> {
         });
     }
     for (p, factor) in PREFIXES {
-        if let Some(base) = atom.strip_prefix(p) {
-            if let Some((_, dim, scale, prefixable)) = UNITS.iter().find(|(n, ..)| *n == base) {
-                if *prefixable {
-                    return Some(Unit {
-                        dim: *dim,
-                        scale: scale * factor,
-                    });
-                }
-            }
+        if let Some(base) = atom.strip_prefix(p)
+            && let Some((_, dim, scale, prefixable)) = UNITS.iter().find(|(n, ..)| *n == base)
+            && *prefixable
+        {
+            return Some(Unit {
+                dim: *dim,
+                scale: scale * factor,
+            });
         }
     }
     None
@@ -377,15 +376,15 @@ pub fn normalize_siunitx(raw: &str) -> String {
         None
     };
     if let Some(pos) = s.find("\\SI{").or_else(|| s.find("\\qty{")) {
-        if let Some((_, after_num)) = braced(&s, pos) {
-            if let Some((unit, _)) = braced(&s, after_num) {
-                s = unit;
-            }
-        }
-    } else if let Some(pos) = s.find("\\si{").or_else(|| s.find("\\unit{")) {
-        if let Some((unit, _)) = braced(&s, pos) {
+        if let Some((_, after_num)) = braced(&s, pos)
+            && let Some((unit, _)) = braced(&s, after_num)
+        {
             s = unit;
         }
+    } else if let Some(pos) = s.find("\\si{").or_else(|| s.find("\\unit{"))
+        && let Some((unit, _)) = braced(&s, pos)
+    {
+        s = unit;
     }
     if !s.contains('\\') {
         return s;

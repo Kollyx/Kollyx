@@ -115,12 +115,11 @@ pub fn discover_test_files(
             let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
             children.sort();
             for child in children.into_iter().rev() {
-                if child.is_dir() {
-                    if let Some(name) = child.file_name().and_then(|n| n.to_str()) {
-                        if should_skip_dir(name) {
-                            continue;
-                        }
-                    }
+                if child.is_dir()
+                    && let Some(name) = child.file_name().and_then(|n| n.to_str())
+                    && should_skip_dir(name)
+                {
+                    continue;
                 }
                 stack.push(child);
             }
@@ -138,15 +137,15 @@ fn parse_expect_error(src: &str) -> Option<Option<String>> {
             .strip_prefix("//")
             .or_else(|| trimmed.strip_prefix("/*"))
             .map(str::trim);
-        if let Some(comment) = rest {
-            if let Some(after) = comment.strip_prefix("@expect-error") {
-                let code = after.trim().trim_end_matches("*/").trim();
-                return Some(if code.is_empty() {
-                    None
-                } else {
-                    Some(code.to_string())
-                });
-            }
+        if let Some(comment) = rest
+            && let Some(after) = comment.strip_prefix("@expect-error")
+        {
+            let code = after.trim().trim_end_matches("*/").trim();
+            return Some(if code.is_empty() {
+                None
+            } else {
+                Some(code.to_string())
+            });
         }
     }
     None

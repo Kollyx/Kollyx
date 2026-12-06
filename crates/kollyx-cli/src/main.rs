@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 mod login;
 mod lsp;
 mod unit_tests;
@@ -1346,16 +1348,16 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
     }
 
     // If default `kollyx.klx` was requested, search ancestor directories automatically
-    if !args.explicit_file {
-        if let Ok(cwd) = env::current_dir() {
-            let mut ancestor = cwd.as_path();
-            while let Some(parent) = ancestor.parent() {
-                let candidate = parent.join("kollyx.klx");
-                if candidate.exists() {
-                    return Ok(candidate);
-                }
-                ancestor = parent;
+    if !args.explicit_file
+        && let Ok(cwd) = env::current_dir()
+    {
+        let mut ancestor = cwd.as_path();
+        while let Some(parent) = ancestor.parent() {
+            let candidate = parent.join("kollyx.klx");
+            if candidate.exists() {
+                return Ok(candidate);
             }
+            ancestor = parent;
         }
     }
 
@@ -1426,15 +1428,15 @@ fn find_nearby_klx_files() -> Vec<String> {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "klx") {
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        let rel = if dir == "." {
-                            name.to_string()
-                        } else {
-                            format!("{}/{}", dir, name)
-                        };
-                        found.push(rel);
-                    }
+                if path.extension().is_some_and(|ext| ext == "klx")
+                    && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                {
+                    let rel = if dir == "." {
+                        name.to_string()
+                    } else {
+                        format!("{}/{}", dir, name)
+                    };
+                    found.push(rel);
                 }
             }
         }
@@ -1870,8 +1872,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 return Ok(false);
             }
             println!(
-                "Vellyum dependencies against `{}`:\n\n  {:<22} {:<12} {:<12} {:<12} {:<14} {}",
-                report.registry_used, "PACKAGE", "CURRENT", "WANTED", "LATEST", "REQ", "STATUS"
+                "Vellyum dependencies against `{}`:\n\n  {:<22} {:<12} {:<12} {:<12} {:<14} STATUS",
+                report.registry_used, "PACKAGE", "CURRENT", "WANTED", "LATEST", "REQ"
             );
             println!("  {}", "─".repeat(88));
             for p in &report.packages {
@@ -2082,12 +2084,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             }
         }
 
-        if !args.no_save && !manifest_only_install {
-            if let Some((name, source)) = save_entry {
-                match add_dependency_to_manifest(&project_dir, &name, source) {
-                    Ok(p) => println!("✓ Recorded `{}` in {}", name, p.display()),
-                    Err(d) => eprintln!("{}", d.render("")),
-                }
+        if !args.no_save
+            && !manifest_only_install
+            && let Some((name, source)) = save_entry
+        {
+            match add_dependency_to_manifest(&project_dir, &name, source) {
+                Ok(p) => println!("✓ Recorded `{}` in {}", name, p.display()),
+                Err(d) => eprintln!("{}", d.render("")),
             }
         }
         for r in reports {
@@ -2551,8 +2554,8 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         let (probe_results, url_diags) = check_urls_online(&probe_targets);
 
         println!(
-            "  {:<10} {:<30} {:<10} {:<9} {:<8} {}",
-            "STATUS", "ORIGIN", "HTTP", "LATENCY", "TRIES", "ENDPOINT"
+            "  {:<10} {:<30} {:<10} {:<9} {:<8} ENDPOINT",
+            "STATUS", "ORIGIN", "HTTP", "LATENCY", "TRIES"
         );
         println!("  {}", "─".repeat(98));
         for r in &probe_results {
@@ -3104,7 +3107,7 @@ fn run_data_lock(
                         if let Some(q2) = rest.find('"') {
                             let abs_start = entry.span.start + pos + "!blake3(".len() + q1 + 1;
                             let abs_end = abs_start + q2;
-                            if &dsl_source[abs_start..abs_end] != actual {
+                            if dsl_source[abs_start..abs_end] != actual {
                                 edits.push((
                                     abs_start,
                                     abs_end,
@@ -3134,7 +3137,7 @@ fn run_data_lock(
         return Ok(None);
     }
 
-    edits.sort_by(|a, b| b.0.cmp(&a.0));
+    edits.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut updated = dsl_source.to_string();
     for (start, end, rep, qualified, rel_path) in &edits {
         updated.replace_range(*start..*end, rep);
@@ -3517,15 +3520,15 @@ fn collect_klx_sources_recursive(root: &Path, dir: &Path, out: &mut Vec<(String,
                 continue;
             }
             collect_klx_sources_recursive(root, &path, out);
-        } else if path.extension().is_some_and(|ext| ext == "klx") {
-            if let Ok(bytes) = fs::read(&path) {
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, bytes));
-            }
+        } else if path.extension().is_some_and(|ext| ext == "klx")
+            && let Ok(bytes) = fs::read(&path)
+        {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, bytes));
         }
     }
 }
@@ -3549,34 +3552,34 @@ fn run_doc_command(
 
     let mut klx_sources = Vec::new();
     collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
-    if klx_sources.is_empty() {
-        if let Ok(bytes) = fs::read(file_str) {
-            let rel = Path::new(file_str)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("kollyx.klx")
-                .to_string();
-            klx_sources.push((rel, bytes));
-        }
+    if klx_sources.is_empty()
+        && let Ok(bytes) = fs::read(file_str)
+    {
+        let rel = Path::new(file_str)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("kollyx.klx")
+            .to_string();
+        klx_sources.push((rel, bytes));
     }
 
-    if let Some(out) = &args.output {
-        if out.extension().is_some_and(|ext| ext == "md") {
-            let md = render_project_docs_markdown(plan, project);
-            if let Some(parent) = out.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            fs::write(out, md.as_bytes())
-                .map_err(|e| (Diagnostic::file_error("E0960", out, &e), String::new()))?;
-            let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
-            println!(
-                "✓ kollyx doc: wrote {} ({}/{} items documented)",
-                out.display(),
-                documented,
-                plan.item_docs.len()
-            );
-            return Ok(run_and_print_doctests(args, base_dir, &klx_sources));
+    if let Some(out) = &args.output
+        && out.extension().is_some_and(|ext| ext == "md")
+    {
+        let md = render_project_docs_markdown(plan, project);
+        if let Some(parent) = out.parent() {
+            let _ = fs::create_dir_all(parent);
         }
+        fs::write(out, md.as_bytes())
+            .map_err(|e| (Diagnostic::file_error("E0960", out, &e), String::new()))?;
+        let documented = plan.item_docs.iter().filter(|d| d.doc.is_some()).count();
+        println!(
+            "✓ kollyx doc: wrote {} ({}/{} items documented)",
+            out.display(),
+            documented,
+            plan.item_docs.len()
+        );
+        return Ok(run_and_print_doctests(args, base_dir, &klx_sources));
     }
 
     let docs = generate_package_docs_markdown(plan, project, &klx_sources);
@@ -3725,15 +3728,15 @@ fn run_test_command(
     // 2. Doctests
     let mut klx_sources = Vec::new();
     collect_klx_sources_recursive(base_dir, base_dir, &mut klx_sources);
-    if klx_sources.is_empty() {
-        if let Ok(bytes) = fs::read(file_str) {
-            let rel = Path::new(file_str)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("kollyx.klx")
-                .to_string();
-            klx_sources.push((rel, bytes));
-        }
+    if klx_sources.is_empty()
+        && let Ok(bytes) = fs::read(file_str)
+    {
+        let rel = Path::new(file_str)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("kollyx.klx")
+            .to_string();
+        klx_sources.push((rel, bytes));
     }
     let doctest_failed = if args.no_test {
         println!("  [doctests] SKIP (--no-test)");
@@ -3925,8 +3928,8 @@ fn print_lint_rules_table() {
         LINT_RULES.len()
     );
     println!(
-        "  {:<6} {:<28} {:<20} {:<9} {:<6} {}",
-        "CODE", "NAME", "CATEGORY", "LEVEL", "FIX", "SUMMARY"
+        "  {:<6} {:<28} {:<20} {:<9} {:<6} SUMMARY",
+        "CODE", "NAME", "CATEGORY", "LEVEL", "FIX"
     );
     println!("  {}", "─".repeat(108));
     for r in LINT_RULES {
@@ -4104,10 +4107,10 @@ fn run_standalone_pdf(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
         .clone()
         .unwrap_or_else(|| args.file.with_extension("pdf"));
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(parent);
-        }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
     }
     fs::write(&out_path, &pdf_bytes).map_err(|e| {
         (

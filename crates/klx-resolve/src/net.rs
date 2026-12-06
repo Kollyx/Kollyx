@@ -246,7 +246,7 @@ fn probe_single_url(target: UrlProbeTarget) -> UrlProbeResult {
                     error_detail: None,
                 };
             }
-            Ok((code, _)) if matches!(code, 403 | 405 | 406) => {
+            Ok((403 | 405 | 406, _)) => {
                 // Retry once with GET Range 0-0 for servers that reject HEAD requests
                 if let Ok((get_code, get_eff)) = run_curl_probe(&target.url, false) {
                     last_code = get_code;

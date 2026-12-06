@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 pub mod bundle;
 pub mod capsule;
 pub mod credentials;
@@ -97,12 +99,11 @@ pub fn compile_all_targets(
     let mut answer_key_base_path: Option<String> = None;
 
     for target in &plan.targets {
-        if let Some(filter) = target_filter {
-            if target.name() != filter
-                && !matches!(target, TargetIr::Paper(p) if p.variants.iter().any(|v| v.name == filter))
-            {
-                continue;
-            }
+        if let Some(filter) = target_filter
+            && target.name() != filter
+            && !matches!(target, TargetIr::Paper(p) if p.variants.iter().any(|v| v.name == filter))
+        {
+            continue;
         }
 
         match target {
@@ -195,17 +196,17 @@ fn compile_paper(
     artifacts: &mut Vec<EmittedArtifact>,
 ) -> Result<(), Diagnostic> {
     // 1. Symbol glossary generation if enabled
-    if let Some(glossary_cfg) = &paper.glossary {
-        if glossary_cfg.extract_symbols {
-            let glossary_tex = render_glossary_tex(index);
-            let glossary_path = base_dir.join(&glossary_cfg.output);
-            write_file_checked(&glossary_path, glossary_tex.as_bytes())?;
-            artifacts.push(EmittedArtifact {
-                target_name: paper.name.clone(),
-                kind: "glossary-tex",
-                path: glossary_path,
-            });
-        }
+    if let Some(glossary_cfg) = &paper.glossary
+        && glossary_cfg.extract_symbols
+    {
+        let glossary_tex = render_glossary_tex(index);
+        let glossary_path = base_dir.join(&glossary_cfg.output);
+        write_file_checked(&glossary_path, glossary_tex.as_bytes())?;
+        artifacts.push(EmittedArtifact {
+            target_name: paper.name.clone(),
+            kind: "glossary-tex",
+            path: glossary_path,
+        });
     }
 
     // 2. Resolve variants and compile per-variant preludes, inputs, and metadata
@@ -865,13 +866,13 @@ An idempotent $e \in \mathbb{Z}$ satisfies $e^2 = e$, hence $e \in \{0, 1\}$.
             }
             exam_body.push_str("  \\end{itemize}\n");
         }
-        if exam.include_solutions {
-            if let Some(sol) = &q.solution {
-                exam_body.push_str(&format!(
-                    "  \\par\\noindent\\textbf{{Solution (Answer: {}):}} \\emph{{{}}}\n",
-                    correct_letter, sol
-                ));
-            }
+        if exam.include_solutions
+            && let Some(sol) = &q.solution
+        {
+            exam_body.push_str(&format!(
+                "  \\par\\noindent\\textbf{{Solution (Answer: {}):}} \\emph{{{}}}\n",
+                correct_letter, sol
+            ));
         }
 
         key_items.push(ExamQuestionAnswer {
@@ -1736,6 +1737,7 @@ fn expand_klx_plots_in_html(html: &str, plan: &BuildPlan, dark_mode: bool) -> St
 }
 
 /// Invokes Kollyx's native LaTeX and 2D mathematical formula typesetting engine (`klx-pdf`).
+#[allow(clippy::too_many_arguments)]
 fn synthesize_pdf_binary(
     title: &str,
     authors: &[String],
