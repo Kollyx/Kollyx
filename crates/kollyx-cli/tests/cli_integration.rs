@@ -1594,6 +1594,88 @@ fn docs_internal_links_resolve_with_exact_case() {
 }
 
 #[test]
+fn docs_klx_and_kxs_blocks_parse_cleanly() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut md_files = Vec::new();
+    fn collect_md(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                collect_md(&entry, out);
+            } else if entry.extension().is_some_and(|e| e == "md") {
+                out.push(entry);
+            }
+        }
+    }
+    collect_md(&repo_root.join("docs"), &mut md_files);
+
+    let mut klx_checked = 0usize;
+    let mut kxs_checked = 0usize;
+    let mut failures = Vec::new();
+
+    for file in md_files {
+        let raw = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        let lines: Vec<&str> = raw.lines().collect();
+        let mut i = 0usize;
+        while i < lines.len() {
+            let trimmed = lines[i].trim();
+            let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+            if ticks >= 3 {
+                let lang = trimmed[ticks..].split_whitespace().next().unwrap_or("");
+                i += 1;
+                let mut body = Vec::new();
+                while i < lines.len() {
+                    let close = lines[i].trim();
+                    let ct = close.bytes().take_while(|&b| b == b'`').count();
+                    if ct >= ticks && close[ct..].trim().is_empty() {
+                        break;
+                    }
+                    body.push(lines[i]);
+                    i += 1;
+                }
+                let code = body.join("\n");
+                if matches!(lang, "klx" | "kollyx") {
+                    // Skip illustrative fragments with ellipsis/placeholder syntax.
+                    if !code.contains("...")
+                        && !code.contains("<name>")
+                        && !code.contains("<target_name>")
+                    {
+                        if let Err(err) = klx_syntax::parse_str(&code, file.display().to_string()) {
+                            failures.push(format!(
+                                "{}: `klx` parse error: {}",
+                                file.display(),
+                                err.message
+                            ));
+                        } else {
+                            klx_checked += 1;
+                        }
+                    }
+                } else if lang == "kxs" {
+                    if let Err(err) = klx_pdf::StyleSheet::parse(&code) {
+                        failures.push(format!("{}: `kxs` parse error: {err}", file.display()));
+                    } else {
+                        kxs_checked += 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    assert!(klx_checked >= 20, "only {klx_checked} klx blocks checked");
+    assert!(kxs_checked >= 1, "only {kxs_checked} kxs blocks checked");
+    assert!(
+        failures.is_empty(),
+        "Documentation `.klx`/`.kxs` parse failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
 fn cli_prove_handles_repeated_relative_imports_and_reports_cycles() {
     let tmp = fresh_tmp("klx_cli_proof_imports");
     fs::create_dir_all(tmp.join("nested")).unwrap();

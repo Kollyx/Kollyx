@@ -28,7 +28,7 @@ slides talk {
 
 Stylesheets use standard CSS rule syntax (`selector { property: value; }`) with `/* ... */` and `// ...` comments, comma-separated selector lists, and the `:dark` pseudo-class:
 
-```css
+```kxs
 /* themes/clean.kxs */
 page {
     background: #ffffff;

@@ -17,7 +17,7 @@ use crate::{
 
 const MAGIC: &[u8; 4] = b"KLXP";
 /// Bumped whenever the layout below changes.
-const FORMAT: usize = 1;
+const FORMAT: usize = 2;
 
 fn level(out: &mut Writer, l: &Lv) -> Result<(), SnapshotError> {
     match l {
@@ -240,6 +240,11 @@ impl Elab {
             out.str(name);
             out.nat_op(*op);
         }
+        out.usize(self.private_decls.len());
+        for (sym, origin) in &self.private_decls {
+            out.str(sym);
+            out.str(origin);
+        }
         Ok(())
     }
 
@@ -318,6 +323,13 @@ impl Elab {
             nat_ops.insert(name, input.nat_op()?);
         }
         elab.nat_ops = nat_ops;
+        let mut private_decls = BTreeMap::new();
+        for _ in 0..input.usize()? {
+            let sym = input.string()?;
+            let origin = input.string()?;
+            private_decls.insert(sym, origin);
+        }
+        elab.private_decls = private_decls;
         Ok(elab)
     }
 }

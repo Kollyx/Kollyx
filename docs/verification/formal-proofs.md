@@ -29,7 +29,7 @@ Set `repo` to a local `.kxp` entry file. A binding can choose a different projec
     repo: "./formal";
     rev: "main";
     bindings: {
-        "thm:affinoid_spectral": "Adic.affinoid_spectral",
+        "thm:affinoid_spectral": "Adic.affinoid_spectral";
     };
 }
 ```

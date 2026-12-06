@@ -30,7 +30,8 @@ A fenced TeX block is a value rather than a separate target:
 let introduction = ```tex
 \section{Introduction}
 This text is inserted as TeX.
-```;
+```
+;
 ````
 
 TeX values are useful with templates and `\klxuse{...}` fragments. A parameter declared `tex` is
@@ -103,7 +104,7 @@ for example, `outputs` expects a list of output names. See the documentation for
 
 Declare typed records and algebraic variants at top level (with optional `pub` visibility):
 
-```klx
+````klx
 struct Author {
     name: string;
     orcid: string;
@@ -119,7 +120,7 @@ enum Track {
 template author_card(a: Author, track: Track) ```tex
 \author{{{a.name}} ({{a.orcid}}) [{{track}}]}
 ```
-```
+````
 
 Fields, defaults, and variant payloads are validated at compile time (even inside `if false { ... }`
 branches) before any template expands. Access fields with `a.name` or `{{a.name}}`.

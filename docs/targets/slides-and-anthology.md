@@ -4,12 +4,12 @@
 
 Defines reusable LaTeX macros and packages (which can also be imported from Vellyum packages):
 
-```klx
-prelude my_macros {
-    \newcommand{\Adic}{\operatorname{Spa}}
-    \newcommand{\Oplus}{\mathcal{O}^{+}}
-}
+````klx
+prelude my_macros ```tex
+\newcommand{\Adic}{\operatorname{Spa}}
+\newcommand{\Oplus}{\mathcal{O}^{+}}
 ```
+````
 
 ## Slides (`slides`)
 

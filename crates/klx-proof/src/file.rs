@@ -366,16 +366,18 @@ fn check_file_on_this_thread(
 ) -> Result<(CheckedFile, Session), FileError> {
     let order = modules_in_check_order(path)?;
     // Standard modules checked before any local one: their result depends
-    // only on their sources, so a snapshot of it can be reused.
-    let prefix: Vec<&'static str> = order
+    // only on their sources, so a snapshot of it can be reused across projects.
+    let std_prefix_len = order
         .iter()
-        .map_while(|(id, _)| match id {
-            ModuleId::Standard(name) => Some(*name),
-            ModuleId::Local(_) => None,
-        })
-        .collect();
-    let cache = (options.use_cache && !prefix.is_empty())
-        .then(|| cache::StdCache::new(&prefix))
+        .take_while(|(id, _)| matches!(id, ModuleId::Standard(_)))
+        .count();
+    let deps_prefix_len = order.len().saturating_sub(1);
+
+    let std_cache = (options.use_cache && std_prefix_len > 0)
+        .then(|| cache::SnapshotCache::for_modules("std", &order[..std_prefix_len]))
+        .flatten();
+    let deps_cache = (options.use_cache && deps_prefix_len > std_prefix_len)
+        .then(|| cache::SnapshotCache::for_modules("deps", &order[..deps_prefix_len]))
         .flatten();
 
     let mut result = CheckedFile {
@@ -385,18 +387,24 @@ fn check_file_on_this_thread(
         snapshot: None,
     };
     let mut session = Session::new();
-    let mut restored = false;
-    if let Some((cached, declarations)) = cache.as_ref().and_then(cache::StdCache::load) {
+    let mut restored_len = 0usize;
+    if let Some((cached, declarations)) = deps_cache.as_ref().and_then(cache::SnapshotCache::load) {
         session = cached;
         result.declarations = declarations;
-        restored = true;
+        restored_len = deps_prefix_len;
+    } else if let Some((cached, declarations)) =
+        std_cache.as_ref().and_then(cache::SnapshotCache::load)
+    {
+        session = cached;
+        result.declarations = declarations;
+        restored_len = std_prefix_len;
     }
     session.set_stack_budget(stack_budget);
     let mut errors = Vec::new();
 
     let total_modules = order.len();
     for (position, (mod_id, mut module)) in order.into_iter().enumerate() {
-        if restored && position < prefix.len() {
+        if position < restored_len {
             result.sources.push(module.source);
             continue;
         }
@@ -437,9 +445,15 @@ fn check_file_on_this_thread(
         errors.extend(module_errors.into_iter().map(|e| module.located(e)));
         result.declarations.extend(declarations);
         result.sources.push(module.source);
-        if position + 1 == prefix.len()
+        if position + 1 == std_prefix_len
             && errors.is_empty()
-            && let Some(cache) = &cache
+            && let Some(cache) = &std_cache
+        {
+            cache.store(&session, &result.declarations);
+        }
+        if position + 1 == deps_prefix_len
+            && errors.is_empty()
+            && let Some(cache) = &deps_cache
         {
             cache.store(&session, &result.declarations);
         }
@@ -497,7 +511,7 @@ pub fn proof_cache_dir() -> Option<PathBuf> {
     Some(base.join("proofs"))
 }
 
-/// Snapshots of checked standard library modules.
+/// Snapshots of checked standard library and local dependency modules.
 ///
 /// A snapshot is keyed by the module sources, in check order, and by the size
 /// and modification time of the running executable, so a different
@@ -507,9 +521,9 @@ mod cache {
     use super::*;
 
     /// Bumped whenever what a snapshot holds changes meaning.
-    const VERSION: &str = "kollyx-proof-cache-1";
+    const VERSION: &str = "kollyx-proof-cache-2";
 
-    pub(super) struct StdCache {
+    pub(super) struct SnapshotCache {
         file: PathBuf,
     }
 
@@ -540,18 +554,25 @@ mod cache {
         Some(bytes)
     }
 
-    impl StdCache {
-        pub(super) fn new(modules: &[&'static str]) -> Option<Self> {
+    impl SnapshotCache {
+        pub(super) fn for_modules(kind: &str, modules: &[(ModuleId, Module)]) -> Option<Self> {
             let executable = executable_fingerprint()?;
-            let mut parts: Vec<&[u8]> = vec![VERSION.as_bytes(), &executable];
-            for name in modules {
-                let (_, text) = stdlib::source(name)?;
-                parts.push(name.as_bytes());
-                parts.push(text.as_bytes());
+            let mut parts: Vec<&[u8]> = vec![VERSION.as_bytes(), kind.as_bytes(), &executable];
+            for (id, module) in modules {
+                match id {
+                    ModuleId::Standard(name) => {
+                        parts.push(b"std");
+                        parts.push(name.as_bytes());
+                    }
+                    ModuleId::Local(_) => {
+                        parts.push(b"local");
+                    }
+                }
+                parts.push(module.source.text.as_bytes());
             }
             let key = format!("{:016x}{:016x}", fnv(1, &parts), fnv(2, &parts));
             Some(Self {
-                file: proof_cache_dir()?.join(format!("std-{key}.snapshot")),
+                file: proof_cache_dir()?.join(format!("{kind}-{key}.snapshot")),
             })
         }
 
@@ -601,5 +622,51 @@ mod cache {
                 let _ = fs::remove_file(&temporary);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persistent_snapshot_cache_reuses_std_and_local_dependency_snapshots() {
+        let tmp = std::env::temp_dir().join(format!("klx_proof_cache_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let cache_dir = tmp.join("cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+
+        let helper = tmp.join("helper.kxp");
+        fs::write(
+            &helper,
+            "import \"std:nat\";\nimport \"std:eq\";\ndefine secret_zero: Nat => Nat.zero;\npub define pub_zero: Nat => secret_zero;\n",
+        )
+        .unwrap();
+        let main = tmp.join("main.kxp");
+        fs::write(
+            &main,
+            "import \"./helper.kxp\";\nclaim ok: pub_zero = Nat.zero => Eq.refl(Nat.zero);\n",
+        )
+        .unwrap();
+
+        let opts = ProveOptions { use_cache: true };
+        let order = modules_in_check_order(&main).unwrap();
+        let deps_cache = cache::SnapshotCache::for_modules("deps", &order[..order.len() - 1]);
+        assert!(deps_cache.is_some());
+
+        let checked = check_file_with(&main, ProveOptions { use_cache: true }).unwrap();
+        assert!(checked.declarations.iter().any(|d| d.name == "ok"));
+
+        // Re-running with edited root must preserve `private_decls` encapsulation from cached helper.
+        fs::write(
+            &main,
+            "import \"./helper.kxp\";\nclaim bad: secret_zero = Nat.zero => Eq.refl(Nat.zero);\n",
+        )
+        .unwrap();
+        let err = check_file_with(&main, opts).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("private"), "{msg}");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -40,8 +40,10 @@ atlas custom_docs {
 Atlas supports multi-mode switching in `index.html`:
 
 ```klx
-modes: ["light", "dark"];
-default_mode: "light";
+atlas my_docs {
+    modes: ["light", "dark"];
+    default_mode: "light";
+}
 ```
 
 - **Initial state:** `<html lang="en" data-theme="light" data-atlas-theme="default">`
