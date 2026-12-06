@@ -740,6 +740,29 @@ pub struct KpmEntry {
     pub pqc_sig: Option<String>,
 }
 
+/// Source location referenced by a registry [`SecurityAdvisory`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityAdvisoryLocation {
+    pub path: String,
+    pub version: String,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+/// Vulnerability advisory entry returned by `/v1/packages/<name>/advisories`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityAdvisory {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub cve_ids: Vec<String>,
+    pub severity: String,
+    pub affected_versions: Option<String>,
+    pub patched_version: Option<String>,
+    pub locations: Vec<SecurityAdvisoryLocation>,
+    pub is_private: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct YankOptions {
     pub registry: KpmRegistry,
@@ -1641,6 +1664,18 @@ pub fn install_packages_with_options(
             };
             let warnings = install_warnings(reg, entries, &candidates, &matched, lock_pin);
 
+            if let Some((reason, link)) = check_advisory_block(reg, &matched) {
+                security_blocks.push((matched.clone(), reason.clone(), link));
+                failover_errors.push(format!(
+                    "{}: {}@{} blocked by security advisory ({})",
+                    reg.display(),
+                    matched.name,
+                    matched.version,
+                    reason
+                ));
+                continue;
+            }
+
             let pkg_bytes = match fetch_package_bytes(reg, &matched.name, &matched.version) {
                 Ok(b) => b,
                 Err(e) => {
@@ -1997,6 +2032,92 @@ pub fn security_page_url(reg: &KpmRegistry, e: &KpmEntry) -> Option<String> {
         "{}/package/{}/verification/security?version={}",
         web, e.name, e.version
     ))
+}
+
+fn is_safe_url_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '@' | '/'))
+}
+
+/// Registry API endpoint that lists security advisories for `name`.
+pub fn advisories_endpoint_url(base_url: &str, name: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    let api_root = trimmed.strip_suffix("/packages").unwrap_or(trimmed);
+    format!("{}/v1/packages/{}/advisories", api_root, name)
+}
+
+/// Web or API link to the specific vulnerability advisory when available.
+pub fn advisory_page_url(
+    reg: &KpmRegistry,
+    e: &KpmEntry,
+    adv: &SecurityAdvisory,
+) -> Option<String> {
+    if let Some(web) = registry_web_url(reg)
+        && is_safe_url_segment(&e.name)
+    {
+        if is_safe_url_segment(&adv.id) {
+            return Some(format!("{}/package/{}/advisories/{}", web, e.name, adv.id));
+        }
+        return security_page_url(reg, e);
+    }
+    match reg {
+        KpmRegistry::RemoteHttp(base_url) => Some(advisories_endpoint_url(base_url, &e.name)),
+        KpmRegistry::LocalDir(_) => None,
+    }
+}
+
+fn advisory_affects_version(adv: &SecurityAdvisory, version: &str) -> bool {
+    if adv.is_private {
+        return false;
+    }
+    if adv
+        .affected_versions
+        .as_deref()
+        .is_some_and(|req| !req.trim().is_empty() && semver_matches(version, req))
+    {
+        return true;
+    }
+    adv.locations.iter().any(|loc| loc.version == version)
+}
+
+fn format_advisory_block_reason(adv: &SecurityAdvisory) -> String {
+    let mut parts = Vec::new();
+    let sev = adv.severity.trim();
+    let title = adv.title.trim();
+    match (sev.is_empty(), title.is_empty()) {
+        (false, false) => parts.push(format!("[{}] {}", sev, title)),
+        (false, true) => parts.push(format!("[{}] security advisory", sev)),
+        (true, false) => parts.push(title.to_string()),
+        (true, true) => parts.push("security advisory".to_string()),
+    }
+    if !adv.cve_ids.is_empty() {
+        parts.push(format!("CVEs: {}", adv.cve_ids.join(", ")));
+    }
+    if let Some(patched) = adv
+        .patched_version
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+    {
+        parts.push(format!("patched in {}", patched.trim()));
+    }
+    parts.join(" — ")
+}
+
+fn check_advisory_block(reg: &KpmRegistry, e: &KpmEntry) -> Option<(String, Option<String>)> {
+    let advisories = fetch_package_advisories(reg, &e.name);
+    let matched: Vec<SecurityAdvisory> = advisories
+        .into_iter()
+        .filter(|adv| advisory_affects_version(adv, &e.version))
+        .collect();
+    let first = matched.first()?;
+    let reason = matched
+        .iter()
+        .map(format_advisory_block_reason)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let link = advisory_page_url(reg, e, first);
+    Some((reason, link))
 }
 
 /// The newest installable version of `name` newer than `than`, as a replacement suggestion.
@@ -3852,6 +3973,30 @@ fn fetch_registry_index(registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnos
     }
 }
 
+fn fetch_package_advisories(registry: &KpmRegistry, name: &str) -> Vec<SecurityAdvisory> {
+    match registry {
+        KpmRegistry::LocalDir(dir) => {
+            let candidates = [
+                pkg_rel_path(&dir.join("v1").join("packages"), name).join("advisories.json"),
+                pkg_rel_path(&dir.join("packages"), name).join("advisories.json"),
+            ];
+            for path in candidates {
+                if let Ok(raw) = fs::read_to_string(&path) {
+                    return parse_advisories_json(&raw);
+                }
+            }
+            Vec::new()
+        }
+        KpmRegistry::RemoteHttp(base_url) => {
+            let url = advisories_endpoint_url(base_url, name);
+            match http_get_bytes(&url) {
+                Ok(body) => parse_advisories_json(&String::from_utf8_lossy(&body)),
+                Err(_) => Vec::new(),
+            }
+        }
+    }
+}
+
 fn fetch_package_bytes(
     registry: &KpmRegistry,
     name: &str,
@@ -4244,16 +4389,28 @@ fn load_local_registry_index(path: &Path) -> Vec<KpmEntry> {
     parse_registry_index_json(&raw)
 }
 
-fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
+fn split_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
-    let Some(arr_pos) = raw.find("\"packages\"") else {
+    let pat = format!("\"{}\"", key);
+    let Some(arr_pos) = raw.find(&pat) else {
         return out;
     };
     let Some(open_b) = raw[arr_pos..].find('[') else {
         return out;
     };
     let mut cursor = arr_pos + open_b + 1;
-    while let Some(obj_rel) = raw[cursor..].find('{') {
+    while cursor < raw.len() {
+        let rest = &raw[cursor..];
+        let trimmed = rest.trim_start();
+        if trimmed.starts_with(']') {
+            break;
+        }
+        let Some(obj_rel) = rest.find('{') else {
+            break;
+        };
+        if rest[..obj_rel].contains(']') {
+            break;
+        }
         let obj_start = cursor + obj_rel;
         let mut depth = 0usize;
         let mut obj_end = None;
@@ -4285,12 +4442,46 @@ fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
         let Some(end) = obj_end else {
             break;
         };
-        if let Some(entry) = parse_single_entry_json(&raw[obj_start..end]) {
-            out.push(entry);
-        }
+        out.push(&raw[obj_start..end]);
         cursor = end;
     }
     out
+}
+
+fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
+    split_json_array_objects(raw, "packages")
+        .into_iter()
+        .filter_map(parse_single_entry_json)
+        .collect()
+}
+
+/// Parses a registry `/v1/packages/<name>/advisories` JSON payload.
+pub fn parse_advisories_json(raw: &str) -> Vec<SecurityAdvisory> {
+    split_json_array_objects(raw, "advisories")
+        .into_iter()
+        .map(|obj| {
+            let locations = split_json_array_objects(obj, "locations")
+                .into_iter()
+                .map(|loc| SecurityAdvisoryLocation {
+                    path: extract_json_str(loc, "path").unwrap_or_default(),
+                    version: extract_json_str(loc, "version").unwrap_or_default(),
+                    line: extract_json_usize(loc, "line"),
+                    column: extract_json_usize(loc, "column"),
+                })
+                .collect();
+            SecurityAdvisory {
+                id: extract_json_str(obj, "id").unwrap_or_default(),
+                kind: extract_json_str(obj, "kind").unwrap_or_else(|| "vulnerability".to_string()),
+                title: extract_json_str(obj, "title").unwrap_or_default(),
+                cve_ids: extract_json_str_array(obj, "cve_ids"),
+                severity: extract_json_str(obj, "severity").unwrap_or_default(),
+                affected_versions: extract_json_str(obj, "affected_versions"),
+                patched_version: extract_json_str(obj, "patched_version"),
+                locations,
+                is_private: extract_json_bool(obj, "is_private").unwrap_or(false),
+            }
+        })
+        .collect()
 }
 
 fn compute_standalone_slices(payload: &[(String, Vec<u8>)]) -> BTreeMap<String, Vec<String>> {
@@ -4510,6 +4701,20 @@ fn extract_json_usize(obj: &str, key: &str) -> Option<usize> {
         .take_while(|c| c.is_ascii_digit())
         .collect();
     digits.parse().ok()
+}
+
+fn extract_json_bool(obj: &str, key: &str) -> Option<bool> {
+    let pat = format!("\"{}\"", key);
+    let pos = obj.find(&pat)? + pat.len();
+    let colon = obj[pos..].find(':')? + pos + 1;
+    let rest = obj[colon..].trim_start();
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
@@ -6356,6 +6561,147 @@ mod tests {
         assert!(!notes.contains("Initial release."), "{notes}");
         // Must not extract/install into `.kollyx/packages/`
         assert!(!app_dir.join(".kollyx").join("packages").exists());
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn advisories_endpoint_blocks_vulnerable_latest_and_pinned_versions_before_download() {
+        assert_eq!(
+            advisories_endpoint_url("https://api.vellyum.com/packages", "@acme/algebra"),
+            "https://api.vellyum.com/v1/packages/@acme/algebra/advisories"
+        );
+        assert_eq!(
+            advisories_endpoint_url("https://api.vellyum.com", "@acme/algebra"),
+            "https://api.vellyum.com/v1/packages/@acme/algebra/advisories"
+        );
+
+        let raw_advisories = r#"{
+  "advisories": [
+    {
+      "id": "5badc4d9-0785-4143-ab41-28e49e961755",
+      "kind": "vulnerability",
+      "title": "Unsound ring simplification",
+      "cve_ids": ["CVE-2026-1234", "CVE-2026-5678"],
+      "severity": "critical",
+      "locations": [
+        { "line": 19, "path": "algebra.kxp", "column": 1, "version": "0.1.4" }
+      ],
+      "created_at": "2026-12-06T13:39:30.455973+00:00",
+      "created_by": "kremilly",
+      "is_private": false,
+      "patched_version": "0.1.5",
+      "affected_versions": "<= 0.1.4"
+    }
+  ]
+}"#;
+        let parsed = parse_advisories_json(raw_advisories);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "5badc4d9-0785-4143-ab41-28e49e961755");
+        assert_eq!(parsed[0].cve_ids, vec!["CVE-2026-1234", "CVE-2026-5678"]);
+        assert_eq!(parsed[0].locations.len(), 1);
+        assert_eq!(parsed[0].locations[0].path, "algebra.kxp");
+        assert_eq!(parsed[0].locations[0].line, Some(19));
+
+        let tmp_root =
+            std::env::temp_dir().join(format!("klx_advisories_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("reg");
+        let app_dir = tmp_root.join("app");
+        fs::create_dir_all(&app_dir).unwrap();
+
+        // Write index.json with 0.1.4 and NO `.vlypkg` archive file so any attempt
+        // to download it would fail with E0973 instead of E0986.
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::write(
+            reg_dir.join("index.json"),
+            r#"{"packages":[{"name":"@acme/algebra","version":"0.1.4","kind":"package","blake3":"aa"}]}"#,
+        )
+        .unwrap();
+        let reg = KpmRegistry::LocalDir(reg_dir.clone());
+
+        let adv_path = pkg_rel_path(&reg_dir.join("v1").join("packages"), "@acme/algebra")
+            .join("advisories.json");
+        fs::create_dir_all(adv_path.parent().unwrap()).unwrap();
+        fs::write(&adv_path, raw_advisories).unwrap();
+
+        // 1) Installing without a version (resolves latest = 0.1.4) must block before download.
+        let err_latest = install_packages_with_options(
+            Some("@acme/algebra"),
+            None,
+            std::slice::from_ref(&reg),
+            &app_dir,
+            &InstallOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err_latest.code, "E0986");
+        assert!(
+            err_latest.message.contains("Unsound ring simplification"),
+            "{err_latest:?}"
+        );
+        assert!(
+            err_latest.message.contains("CVE-2026-1234"),
+            "{err_latest:?}"
+        );
+        assert!(
+            err_latest.message.contains("CVE-2026-5678"),
+            "{err_latest:?}"
+        );
+
+        // 2) Installing with explicit `:0.1.4` must also block before download.
+        let err_pinned = install_packages_with_options(
+            Some("@acme/algebra:0.1.4"),
+            None,
+            std::slice::from_ref(&reg),
+            &app_dir,
+            &InstallOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err_pinned.code, "E0986");
+        assert!(
+            err_pinned.message.contains("CVE-2026-1234"),
+            "{err_pinned:?}"
+        );
+
+        // 3) Check advisory web link generation for RemoteHttp.
+        let remote_reg = KpmRegistry::RemoteHttp("https://api.vellyum.com/packages".to_string());
+        let dummy_entry = KpmEntry {
+            name: "@acme/algebra".to_string(),
+            version: "0.1.4".to_string(),
+            kind: "package".to_string(),
+            title: String::new(),
+            description: String::new(),
+            authors: vec![],
+            license: "MIT".to_string(),
+            homepage: None,
+            keywords: vec![],
+            blake3: String::new(),
+            sha256: None,
+            size_bytes: 0,
+            formal_coverage_pct: 100,
+            cas_passed: 0,
+            cas_total: 0,
+            dependencies: BTreeMap::new(),
+            slices: BTreeMap::new(),
+            yanked: false,
+            yank_reason: None,
+            yank_pqc_sig: None,
+            yank_kind: None,
+            security_status: None,
+            blocked_reason: None,
+            encrypted: false,
+            kem_alg: None,
+            kem_recipients: vec![],
+            pqc_alg: None,
+            pqc_pubkey: None,
+            pqc_sig: None,
+        };
+        assert_eq!(
+            advisory_page_url(&remote_reg, &dummy_entry, &parsed[0]).as_deref(),
+            Some(
+                "https://vellyum.com/package/@acme/algebra/advisories/5badc4d9-0785-4143-ab41-28e49e961755"
+            )
+        );
 
         let _ = fs::remove_dir_all(&tmp_root);
     }
