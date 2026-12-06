@@ -24,6 +24,7 @@ changelog = "CHANGELOG.md"
 
 [dependencies]
 core-math = "^0.2.0"
+"@scope/package" = "^1.0.0"
 pinned-lib = { version = ">=1.0.0, <2.0.0" }
 linear-algebra = { git = "https://github.com/acme/linear-algebra", rev = "v0.5.0" }
 extra = { external = "https://example.com/extra-1.0.0.vlypkg" }

@@ -28,6 +28,7 @@ version = "0.1.0"
 
 [dependencies]
 core-math = "^0.2.0"                                                  # Vellyum
+"@scope/package" = "^1.0.0"                                           # Vellyum (scoped)
 linear-algebra = { git = "https://github.com/acme/linear-algebra", rev = "v0.5.0" }
 extra = { external = "https://example.com/extra-1.0.0.vlypkg" }
 pinned = { version = ">=1.0.0, <2.0.0" }                              # Vellyum

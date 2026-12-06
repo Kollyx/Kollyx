@@ -909,4 +909,17 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
         assert!(reserialized.contains("changelog = \"CHANGELOG.md\""));
         assert_eq!(DependencyManifest::parse(&reserialized).unwrap(), parsed);
     }
+
+    #[test]
+    fn scoped_dependency_round_trips_in_vellyum_toml() {
+        let raw = "[dependencies]\n\"@scope/package\" = \"1.0.0\"\n";
+        let parsed = DependencyManifest::parse(raw).unwrap();
+        assert_eq!(
+            parsed.dependencies.get("@scope/package"),
+            Some(&DependencySource::Registry("1.0.0".to_string()))
+        );
+        let toml = parsed.to_toml();
+        assert!(toml.contains("\"@scope/package\" = \"1.0.0\""), "{toml}");
+        assert_eq!(DependencyManifest::parse(&toml).unwrap(), parsed);
+    }
 }
