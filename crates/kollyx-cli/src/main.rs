@@ -21,12 +21,13 @@ use klx_backend::{
     build_reproducibility_capsule, bundle_project, check_outdated_packages, compile_all_targets,
     default_local_registry, default_pqc_key_dir, default_trust_store_path,
     generate_and_save_ml_kem_keypair, generate_and_save_pqc_keypair,
-    generate_package_docs_markdown, install_external_package, install_git_package,
-    install_manifest_dependencies, install_packages_with_options, load_ml_kem_public_key,
-    load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store, parse_journal_checked,
-    parse_template_checked, pin_trusted_key, publish_project, remove_trusted_key,
-    render_project_docs_markdown, run_doctests, run_watch_loop, scaffold_project,
-    search_registry_with_mirrors, serve_kpm_registry, sync_registry, update_packages, yank_package,
+    generate_package_docs_markdown, inspect_package_info, install_external_package,
+    install_git_package, install_manifest_dependencies, install_packages_with_options,
+    load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store,
+    parse_journal_checked, parse_template_checked, pin_trusted_key, publish_project,
+    remove_trusted_key, render_project_docs_markdown, run_doctests, run_watch_loop,
+    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
+    update_packages, yank_package,
 };
 use klx_eval::{
     ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile,
@@ -50,6 +51,7 @@ enum Command {
     Outdated,
     Update,
     Audit,
+    Info,
     Search,
     Yank,
     Registry,
@@ -291,6 +293,17 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.command = Command::Audit;
                 cfg.online = false;
             }
+            "info" => {
+                cfg.command = Command::Info;
+                cfg.online = false;
+                if let Some(spec) = args.next() {
+                    if spec.starts_with('-') {
+                        apply_flag(&mut cfg, &spec, &mut args)?;
+                    } else {
+                        cfg.pkg_spec = Some(spec);
+                    }
+                }
+            }
             "search" => {
                 cfg.command = Command::Search;
                 cfg.online = false;
@@ -445,9 +458,9 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             unknown_cmd => {
                 let cmds = [
                     "build", "init", "doc", "bundle", "capsule", "publish", "install", "outdated",
-                    "update", "audit", "search", "yank", "registry", "keygen", "trust", "cite",
-                    "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock", "pdf",
-                    "prove", "login", "logout", "help",
+                    "update", "audit", "info", "search", "yank", "registry", "keygen", "trust",
+                    "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock",
+                    "pdf", "prove", "login", "logout", "help",
                 ];
                 let mut diag = Diagnostic::error(
                     "E0010",
@@ -458,7 +471,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `audit`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `audit`, `info`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
                 }
                 return Err(diag);
             }
@@ -1136,7 +1149,7 @@ fn apply_flag(
                 cfg.update_targets.push(other.to_string());
             } else if matches!(
                 cfg.command,
-                Command::Install | Command::Search | Command::Registry
+                Command::Install | Command::Info | Command::Search | Command::Registry
             ) {
                 if other == "serve" {
                     cfg.serve = true;
@@ -1259,6 +1272,7 @@ COMMANDS:\n  \
   outdated List dependencies in `vellyum.toml` with newer versions, SemVer breaking changes, and yank/security status\n  \
   update   Selectively update `vellyum.lock` within SemVer constraints (`kollyx update [<pkg>...] [--dry-run]`)\n  \
   audit    Audit `vellyum.lock` against registry index and `trusted_keys.toml` without reinstalling (`--strict`, `--format json`)\n  \
+  info     Inspect a package (`<pkg>[@ver]`) before installing: README, slices, formal/CAS coverage, dependencies, and signatures\n  \
   search   Search published packages and papers in Vellyum\n  \
   registry Start the self-hosted Vellyum HTTP package & paper registry (`kollyx registry serve --port 4100`)\n  \
   fmt      Canonically format .klx DSL specs, align .tex environments (align/tabular), and sort .bib files\n  \
@@ -1385,6 +1399,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Outdated => "outdated",
             Command::Update => "update",
             Command::Audit => "audit",
+            Command::Info => "info",
             Command::Search => "search",
             Command::Yank => "yank",
             Command::Registry => "registry",
@@ -1846,7 +1861,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
 
     if matches!(
         args.command,
-        Command::Outdated | Command::Update | Command::Audit
+        Command::Outdated | Command::Update | Command::Audit | Command::Info
     ) {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let klx_path = locate_klx_file(args).ok();
@@ -1873,6 +1888,185 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 .and_then(|p| p.package.as_ref()?.registry.as_deref())
         });
         let chain = build_registry_chain(primary, &all_mirrors, &project_dir);
+
+        if args.command == Command::Info {
+            let Some(spec) = args.pkg_spec.as_deref() else {
+                return Err((
+                    Diagnostic::error(
+                        "E0975",
+                        "kollyx info",
+                        Span::NONE,
+                        "missing package name after `kollyx info`",
+                    )
+                    .with_hint("example: `kollyx info core-math` or `kollyx info core-math@0.2.0`"),
+                    String::new(),
+                ));
+            };
+            let kem_dk = if let Some(kp) = &args.kem_key {
+                Some(load_ml_kem_secret_key(kp).map_err(|d| (d, String::new()))?)
+            } else {
+                None
+            };
+            let rep = inspect_package_info(spec, &chain, &project_dir, kem_dk.as_ref())
+                .map_err(|d| (d, String::new()))?;
+            let e = &rep.entry;
+            if args.output_format == "json" {
+                let slices_json = rep
+                    .slices
+                    .iter()
+                    .map(|(k, v)| {
+                        let files = v
+                            .iter()
+                            .map(|f| format!("{f:?}"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        format!("{k:?}:[{files}]")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let deps_json = e
+                    .dependencies
+                    .iter()
+                    .map(|(k, v)| format!("{k:?}:{v:?}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                println!(
+                    "{{\"name\":{:?},\"version\":{:?},\"kind\":{:?},\"registry\":{:?},\"formal_coverage_pct\":{},\"cas_passed\":{},\"cas_total\":{},\"pqc_signature_valid\":{},\"pqc_key_id\":{},\"encrypted\":{},\"yanked\":{},\"security_status\":{},\"dependencies\":{{{deps_json}}},\"slices\":{{{slices_json}}},\"readme_path\":{},\"readme\":{}}}",
+                    e.name,
+                    e.version,
+                    e.kind,
+                    rep.registry_used,
+                    e.formal_coverage_pct,
+                    e.cas_passed,
+                    e.cas_total,
+                    rep.pqc_signature_valid
+                        .map(|b| b.to_string())
+                        .unwrap_or_else(|| "null".to_string()),
+                    rep.pqc_key_id
+                        .as_deref()
+                        .map(|k| format!("{k:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                    e.encrypted,
+                    e.yanked,
+                    e.security_status
+                        .as_deref()
+                        .map(|s| format!("{s:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                    rep.readme_path
+                        .as_deref()
+                        .map(|p| format!("{p:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                    rep.readme_content
+                        .as_deref()
+                        .map(|r| format!("{r:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                );
+                return Ok(false);
+            }
+
+            println!("[{}] {}@{}", e.kind, e.name, e.version);
+            if !e.title.is_empty() && e.title != e.name {
+                println!("  Title:        {}", e.title);
+            }
+            if !e.description.is_empty() {
+                println!("  Description:  {}", e.description);
+            }
+            if !e.authors.is_empty() {
+                println!("  Authors:      {}", e.authors.join(", "));
+            }
+            if !e.license.is_empty() {
+                println!("  License:      {}", e.license);
+            }
+            if let Some(home) = &e.homepage {
+                println!("  Homepage:     {}", home);
+            }
+            if !e.keywords.is_empty() {
+                println!("  Keywords:     {}", e.keywords.join(", "));
+            }
+            println!("  Registry:     {}", rep.registry_used);
+            println!(
+                "  Size / Hash:  {} bytes | blake3:{}",
+                e.size_bytes, e.blake3
+            );
+            if let Some(sha) = &e.sha256 {
+                println!("  SHA-256:      {}", sha);
+            }
+            println!(
+                "  Verification: Formal Coverage {}% | CAS {}/{}",
+                e.formal_coverage_pct, e.cas_passed, e.cas_total
+            );
+            let sig_str = match (rep.pqc_signature_valid, rep.pqc_key_id.as_deref()) {
+                (Some(true), Some(kid)) => format!(
+                    "{} valid (key {})",
+                    e.pqc_alg.as_deref().unwrap_or("SLH-DSA"),
+                    kid
+                ),
+                (Some(false), Some(kid)) => format!(
+                    "{} INVALID (key {})",
+                    e.pqc_alg.as_deref().unwrap_or("SLH-DSA"),
+                    kid
+                ),
+                _ => "unsigned".to_string(),
+            };
+            println!("  Signature:    {sig_str}");
+            if e.encrypted {
+                println!(
+                    "  Encryption:   {} ({} recipient(s))",
+                    e.kem_alg.as_deref().unwrap_or("ML-KEM-768"),
+                    e.kem_recipients.len()
+                );
+            }
+            if e.yanked {
+                println!(
+                    "  Yanked:       {} ({})",
+                    e.yank_kind.as_deref().unwrap_or("withdrawn"),
+                    e.yank_reason.as_deref().unwrap_or("no reason provided")
+                );
+            }
+            if let Some(sec) = &e.security_status {
+                println!("  Security:     {sec}");
+            }
+            if let Some(blocked) = &e.blocked_reason {
+                println!("  Blocked:      {blocked}");
+            }
+            if let Some(link) = &rep.security_link {
+                println!("  Security URL: {link}");
+            }
+            if e.dependencies.is_empty() {
+                println!("  Dependencies: (none)");
+            } else {
+                println!("  Dependencies:");
+                for (dep, req) in &e.dependencies {
+                    println!("    • {dep}: {req}");
+                }
+            }
+            if rep.slices.is_empty() {
+                println!("  Slices:       (none)");
+            } else {
+                println!("  Slices:");
+                for (slice, files) in &rep.slices {
+                    println!(
+                        "    • {slice} ({} file(s)): {}",
+                        files.len(),
+                        files.join(", ")
+                    );
+                }
+            }
+            if let Some(readme) = &rep.readme_content {
+                println!(
+                    "\n── README ({}) ─────────────────────────────────────────────\n{}",
+                    rep.readme_path.as_deref().unwrap_or("README.md"),
+                    readme.trim_end()
+                );
+            } else if e.encrypted {
+                println!(
+                    "\n  README:       (encrypted — pass `--kem-key <ml-kem-768.key>` to read)"
+                );
+            } else {
+                println!("\n  README:       (not packaged)");
+            }
+            return Ok(false);
+        }
 
         if args.command == Command::Audit {
             let report = audit_lockfile(&chain, &project_dir, args.trust_store.as_deref())
@@ -3051,6 +3245,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Outdated
         | Command::Update
         | Command::Audit
+        | Command::Info
         | Command::Search
         | Command::Yank
         | Command::Registry

@@ -2287,6 +2287,168 @@ impl AuditReport {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PackageInfoReport {
+    pub entry: KpmEntry,
+    pub registry_used: String,
+    pub pqc_key_id: Option<String>,
+    pub pqc_signature_valid: Option<bool>,
+    pub slices: BTreeMap<String, Vec<String>>,
+    pub readme_path: Option<String>,
+    pub readme_content: Option<String>,
+    pub security_link: Option<String>,
+}
+
+/// Inspects a package (`<name>` or `<name>@<ver>`) from the Vellyum registry chain without
+/// installing it, returning metadata, formal/CAS coverage, dependencies, `[slices]`,
+/// PQC signature status, and the packaged README (`package.readme` / `README.md`).
+pub fn inspect_package_info(
+    spec: &str,
+    registries: &[KpmRegistry],
+    base_dir: &Path,
+    kem_secret_key: Option<&[u8; DK_BYTES]>,
+) -> Result<PackageInfoReport, Diagnostic> {
+    let clean = spec.trim();
+    let (raw_name, raw_req) = match clean.split_once('@') {
+        Some((n, r)) => (n.trim(), r.trim()),
+        None => (clean, "*"),
+    };
+    let name = raw_name.split('#').next().unwrap_or(raw_name).trim();
+    if name.is_empty() {
+        return Err(
+            Diagnostic::error("E0975", "kollyx info", Span::NONE, "missing package name")
+                .with_hint("example: `kollyx info core-math` or `kollyx info core-math@0.2.0`"),
+        );
+    }
+
+    let mut failover_errors = Vec::new();
+    for reg in registries {
+        let entries = match fetch_registry_index(reg) {
+            Ok(e) => e,
+            Err(e) => {
+                failover_errors.push(format!("{}: {}", reg.display(), e.message));
+                continue;
+            }
+        };
+
+        let matching: Vec<&KpmEntry> = entries
+            .iter()
+            .filter(|e| e.name == name && semver_matches(&e.version, raw_req))
+            .collect();
+        if matching.is_empty() {
+            failover_errors.push(format!(
+                "{}: no version of `{name}` matches `{raw_req}`",
+                reg.display()
+            ));
+            continue;
+        }
+
+        let matched = matching
+            .iter()
+            .copied()
+            .filter(|e| is_installable(e))
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+            .or_else(|| {
+                matching
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+            })
+            .unwrap()
+            .clone();
+
+        let (pqc_signature_valid, pqc_key_id) = match verify_kpm_entry_pqc(&matched) {
+            Ok(Some(kid)) => (Some(true), Some(kid)),
+            Ok(None) => (None, None),
+            Err(_) => {
+                let kid = matched
+                    .pqc_pubkey
+                    .as_deref()
+                    .and_then(|h| hex_to_bytes(h).ok())
+                    .map(|b| bytes_to_hex(&blake3_bytes(&b)[..8]));
+                (Some(false), kid)
+            }
+        };
+
+        let mut slices = matched.slices.clone();
+        let mut readme_path = None;
+        let mut readme_content = None;
+
+        if let Ok(pkg_bytes) = fetch_package_bytes(reg, &matched.name, &matched.version)
+            && let Ok((unwrapped, _)) = unwrap_vlypkg_payload(&pkg_bytes)
+        {
+            let plain_opt = if matched.encrypted {
+                if let Some(dk) = kem_secret_key {
+                    decrypt_package_with_kem_key(&unwrapped, &matched.kem_recipients, dk).ok()
+                } else {
+                    let default_kem = default_pqc_key_dir(base_dir).join("ml-kem-768.key");
+                    if default_kem.exists() {
+                        load_ml_kem_secret_key(&default_kem).ok().and_then(|dk| {
+                            decrypt_package_with_kem_key(&unwrapped, &matched.kem_recipients, &dk)
+                                .ok()
+                        })
+                    } else {
+                        None
+                    }
+                }
+            } else {
+                Some(unwrapped)
+            };
+
+            if let Some(plain_gz) = plain_opt
+                && let Ok(tar_bytes) = decompress_gzip(&plain_gz)
+            {
+                let files = extract_ustar_archive(&tar_bytes);
+                let mut configured_readme: Option<String> = None;
+                if let Some((_, toml_bytes)) = files.iter().find(|(p, _)| p == "vellyum.toml")
+                    && let Ok(toml_str) = std::str::from_utf8(toml_bytes)
+                    && let Ok(manifest) = crate::depman::DependencyManifest::parse(toml_str)
+                {
+                    configured_readme = manifest
+                        .readme
+                        .map(|r| r.replace('\\', "/").trim_start_matches("./").to_string());
+                    if slices.is_empty() && !manifest.slices.is_empty() {
+                        slices = manifest.slices;
+                    }
+                }
+
+                let target_readme = configured_readme.as_deref();
+                let found = target_readme
+                    .and_then(|tr| files.iter().find(|(p, _)| p == tr))
+                    .or_else(|| {
+                        files
+                            .iter()
+                            .find(|(p, _)| p.eq_ignore_ascii_case("README.md"))
+                    });
+                if let Some((path, bytes)) = found {
+                    readme_path = Some(path.clone());
+                    readme_content = Some(String::from_utf8_lossy(bytes).to_string());
+                }
+            }
+        }
+
+        let security_link = security_page_url(reg, &matched);
+        return Ok(PackageInfoReport {
+            entry: matched,
+            registry_used: reg.display(),
+            pqc_key_id,
+            pqc_signature_valid,
+            slices,
+            readme_path,
+            readme_content,
+            security_link,
+        });
+    }
+
+    Err(Diagnostic::error(
+        "E0975",
+        "kollyx info",
+        Span::NONE,
+        format!("could not inspect package `{spec}`"),
+    )
+    .with_note(failover_errors.join("; ")))
+}
+
 /// Audits `vellyum.lock` against the registry `index.json` and `trusted_keys.toml`
 /// without reinstalling packages: checks `yank_kind`, `security_status`, `blocked_reason`,
 /// BLAKE3 digest drift, and revoked/mismatched/downgraded keys in the trust store.
@@ -5862,6 +6024,115 @@ mod tests {
         assert!(codes.contains(&"SEC-SUSPICIOUS"), "{codes:?}");
         assert!(codes.contains(&"TRUST-REVOKED"), "{codes:?}");
         assert!(!report.findings.iter().any(|f| f.package == "clean_pkg"));
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn inspect_package_info_reads_packaged_readme_slices_coverage_and_signature() {
+        let tmp_base = fs::canonicalize(env::temp_dir()).unwrap();
+        let tmp_root = tmp_base.join(format!("klx_info_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("registry");
+        let app_dir = tmp_root.join("app");
+        let keys_dir = tmp_root.join("keys");
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let (kp, _, _) = generate_and_save_pqc_keypair(&keys_dir).unwrap();
+        let sk = kp.secret_key;
+
+        let toml_bytes = b"[package]\nname = \"ring-kit\"\nversion = \"0.3.0\"\nreadme = \"docs/GUIDE.md\"\n\n[slices]\nalgebra = [\"ring.kxp\"]\n";
+        let readme_bytes = b"# Ring Kit\n\nVerified ring tactics.\n";
+        let klx_bytes = b"package ring-kit { version: \"0.3.0\"; }\n";
+        let tar = build_ustar_archive(&[
+            ("kollyx.klx", klx_bytes),
+            ("vellyum.toml", toml_bytes),
+            ("docs/GUIDE.md", readme_bytes),
+            ("ring.kxp", b"define id(x: Nat): Nat => x;"),
+        ]);
+        let gz = compress_gzip(&tar);
+        let vly = encode_vlypkg_container(
+            br#"{"name":"ring-kit","version":"0.3.0"}"#,
+            &gz,
+            HashAlgorithm::Blake3,
+            false,
+            None,
+        )
+        .unwrap();
+        let b3 = blake3_hex(&blake3_bytes(&vly));
+        let art_dir = reg_dir.join("packages").join("ring-kit").join("0.3.0");
+        fs::create_dir_all(&art_dir).unwrap();
+        fs::write(art_dir.join("ring-kit-0.3.0.vlypkg"), &vly).unwrap();
+
+        let mut deps = BTreeMap::new();
+        deps.insert("core-math".to_string(), "^0.2.0".to_string());
+        let mut slices = BTreeMap::new();
+        slices.insert("algebra".to_string(), vec!["ring.kxp".to_string()]);
+
+        let mut entry = KpmEntry {
+            name: "ring-kit".to_string(),
+            version: "0.3.0".to_string(),
+            kind: "package".to_string(),
+            title: "Ring Kit".to_string(),
+            description: "Ring lemmas".to_string(),
+            authors: vec!["E. Noether".to_string()],
+            license: "MIT".to_string(),
+            homepage: None,
+            keywords: vec!["algebra".to_string()],
+            blake3: b3,
+            sha256: None,
+            size_bytes: vly.len(),
+            formal_coverage_pct: 92,
+            cas_passed: 4,
+            cas_total: 5,
+            dependencies: deps,
+            slices,
+            yanked: false,
+            yank_reason: None,
+            yank_pqc_sig: None,
+            yank_kind: None,
+            security_status: Some("clean".to_string()),
+            blocked_reason: None,
+            encrypted: false,
+            kem_alg: None,
+            kem_recipients: Vec::new(),
+            pqc_alg: None,
+            pqc_pubkey: None,
+            pqc_sig: None,
+        };
+        sign_kpm_entry(&mut entry, &sk).unwrap();
+        fs::write(
+            reg_dir.join("index.json"),
+            render_registry_index_json(&[entry]),
+        )
+        .unwrap();
+
+        let reg = KpmRegistry::LocalDir(reg_dir);
+        let rep = inspect_package_info("ring-kit@0.3.0", &[reg], &app_dir, None).unwrap();
+        assert_eq!(rep.entry.name, "ring-kit");
+        assert_eq!(rep.entry.formal_coverage_pct, 92);
+        assert_eq!(rep.entry.cas_passed, 4);
+        assert_eq!(rep.entry.cas_total, 5);
+        assert_eq!(rep.pqc_signature_valid, Some(true));
+        assert!(rep.pqc_key_id.is_some());
+        assert_eq!(
+            rep.entry.dependencies.get("core-math").map(String::as_str),
+            Some("^0.2.0")
+        );
+        assert_eq!(
+            rep.slices.get("algebra").map(Vec::as_slice),
+            Some(&["ring.kxp".to_string()][..])
+        );
+        assert_eq!(rep.readme_path.as_deref(), Some("docs/GUIDE.md"));
+        assert!(
+            rep.readme_content
+                .as_deref()
+                .unwrap()
+                .contains("Verified ring tactics.")
+        );
+        // Must not extract/install into `.kollyx/packages/`
+        assert!(!app_dir.join(".kollyx").join("packages").exists());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

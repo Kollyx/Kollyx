@@ -55,6 +55,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`outdated`](outdated.md) | | List dependencies with newer versions, SemVer breaking changes, and yank/security status. |
 | [`update`](update.md) | | Selectively update `vellyum.lock` within SemVer constraints. |
 | [`audit`](audit.md) | | Audit `vellyum.lock` against `index.json` and `trusted_keys.toml` without reinstalling. |
+| [`info`](info.md) | | Inspect a package's README, slices, formal/CAS coverage, dependencies, and signatures before installing. |
 | [`search`](search.md) | | Search a registry. |
 | [`yank`](yank.md) | | Retract a published version, or restore it. |
 | [`trust`](trust.md) | | Manage the trust store of package signing keys. |

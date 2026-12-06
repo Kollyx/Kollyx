@@ -38,3 +38,4 @@ When running `kollyx install` (or its alias `kollyx add`):
 - On `kollyx publish`, Kollyx bundles the README specified by `package.readme` in [`vellyum.toml`](manifests.md) (failing with `E0992` if missing or invalid) alongside `README.md`, `LICENSE`, and standalone `[slices]` (`kollyx install <pkg> --only <slice>` or `kollyx install <pkg>#<slice>`).
 - For private distribution, `kollyx publish --private` / `--encrypt-for <ml-kem.pub>` encrypts the `.vlypkg` payload with `ML-KEM-768`; consumers decrypt it with `kollyx install --kem-key <ml-kem.key>`.
 - The resolved dependency graph and BLAKE3 digests are recorded in `vellyum.lock` (use `kollyx install --locked` in CI to enforce exact lockfile pins, or `--no-save` to skip updating `vellyum.toml`).
+- To inspect a package's README, `[slices]`, formal/CAS coverage, dependencies, and signatures before installing, run [`kollyx info <pkg>[@ver]`](/docs/cli/commands/info.md).

@@ -126,3 +126,4 @@ dependencies {
 - [`kollyx outdated`](../cli/commands/outdated.md)
 - [`kollyx update`](../cli/commands/update.md)
 - [`kollyx audit`](../cli/commands/audit.md)
+- [`kollyx info`](../cli/commands/info.md)

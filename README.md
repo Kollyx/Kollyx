@@ -174,6 +174,7 @@ See [Quantities and Units](docs/language/quantities-and-units.md) and [Dimension
 | `kollyx outdated`              | List `vellyum.toml` dependencies with newer versions, SemVer breaking changes, and yank/security status             |
 | `kollyx update [<pkg>...]`     | Selectively update `vellyum.lock` within SemVer constraints (`--dry-run`)                                               |
 | `kollyx audit`                 | Audit `vellyum.lock` against `index.json` and `trusted_keys.toml` in CI without reinstalling (`--strict`, `--format json`) |
+| `kollyx info <pkg>[@ver]`      | Inspect a package's README, slices, formal/CAS coverage, dependencies, and signatures before installing                 |
 | `kollyx search [<query>]`      | Search published packages and papers in Vellyum                                                                         |
 | `kollyx yank <pkg>@<ver>`      | Retract a published version with an `SLH-DSA` signature (`--reason`, `--undo`)                                    |
 | `kollyx trust <pkg> <key>`     | Pin, list (`--list`), or remove (`--remove`) trusted PQC keys in `trusted_keys.toml`                              |
