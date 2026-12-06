@@ -1466,14 +1466,10 @@ fn resolve_installed_pkg_dir(
     pkg_name: &str,
     req_ver: Option<&str>,
 ) -> Option<PathBuf> {
-    if pkg_name.is_empty()
-        || pkg_name.contains("..")
-        || pkg_name.contains('/')
-        || pkg_name.contains('\\')
-    {
+    if !crate::pm::is_valid_pkg_name(pkg_name) {
         return None;
     }
-    let pkg_root = base_dir.join(".kollyx").join("packages").join(pkg_name);
+    let pkg_root = crate::pm::pkg_rel_path(&base_dir.join(".kollyx").join("packages"), pkg_name);
     if !pkg_root.is_dir() {
         return None;
     }
@@ -1573,14 +1569,29 @@ fn resolve_pkg_theme_css(
         .strip_prefix("pkg:")
         .or_else(|| spec.trim().strip_prefix("kpm:"))
         .unwrap_or(spec.trim());
-    let (head, subpath) = match trimmed.split_once('/') {
-        Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
-        None => (trimmed, None),
+    let (head, subpath) = if trimmed.starts_with('@') {
+        if let Some(after_at) = trimmed.get(1..)
+            && let Some(scope_slash) = after_at.find('/')
+        {
+            let pkg_start = 1 + scope_slash + 1;
+            match trimmed[pkg_start..].find('/') {
+                Some(rel_slash) => (
+                    &trimmed[..pkg_start + rel_slash],
+                    Some(trimmed[pkg_start + rel_slash + 1..].trim_matches('/'))
+                        .filter(|s| !s.is_empty()),
+                ),
+                None => (trimmed, None),
+            }
+        } else {
+            (trimmed, None)
+        }
+    } else {
+        match trimmed.split_once('/') {
+            Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
+            None => (trimmed, None),
+        }
     };
-    let (pkg_name, req_ver) = match head.split_once('@') {
-        Some((n, v)) => (n.trim(), Some(v.trim())),
-        None => (head.trim(), None),
-    };
+    let (pkg_name, req_ver) = crate::pm::split_pkg_name_and_req(head);
     let Some(pkg_dir) = resolve_installed_pkg_dir(base_dir, pkg_name, req_ver) else {
         return Ok(Err(format!(
             "warning[W0322]: atlas `{}` could not find installed theme package `{}` (run `kollyx install {}`)",
@@ -3107,14 +3118,15 @@ atlas rich_atlas {
             .unwrap()
         };
 
-        // 1. Publish CSS theme package `nome-tema@1.0.0` signed with SLH-DSA
-        let theme_klx = "package nome-tema {\n    version: \"1.0.0\";\n    description: \"Atlas CSS theme\";\n    license: \"MIT\";\n}\n";
+        // 1. Publish scoped CSS theme package `@acme/nome-tema@1.0.0` signed with SLH-DSA
+        let theme_klx = "package @acme/nome-tema {\n    version: \"1.0.0\";\n    description: \"Atlas CSS theme\";\n    license: \"MIT\";\n}\n";
         fs::write(
             theme_src_dir.join("styles/atlas-theme.css"),
             ":root { --accent: #ec4899; }\n",
         )
         .unwrap();
         let pub_rep = publish_pkg(&theme_src_dir, theme_klx);
+        assert_eq!(pub_rep.entry.name, "@acme/nome-tema");
         assert!(pub_rep.entry.pqc_sig.is_some());
 
         // 2. Publish KXS-only theme package `kxs-tema@1.0.0`
@@ -3134,13 +3146,18 @@ atlas rich_atlas {
         };
         let reg = [crate::pm::KpmRegistry::LocalDir(reg_dir)];
         crate::pm::install_packages_with_options(
-            Some("nome-tema@1.0.0"),
+            Some("@acme/nome-tema@1.0.0"),
             None,
             &reg,
             &consumer_dir,
             &install_opts,
         )
         .unwrap();
+        assert!(
+            consumer_dir
+                .join(".kollyx/packages/@acme/nome-tema/1.0.0/styles/atlas-theme.css")
+                .is_file()
+        );
         crate::pm::install_packages_with_options(
             Some("kxs-tema@1.0.0"),
             None,
@@ -3157,7 +3174,7 @@ fn hello(x: int) { return x; }
 
 atlas css_docs {
     title: "CSS Pkg Docs";
-    theme: "pkg:nome-tema@1.0.0";
+    theme: "pkg:@acme/nome-tema@1.0.0";
     outputs: [web-paper];
     out_dir: "dist/css_docs/";
 }
@@ -3178,7 +3195,7 @@ atlas kxs_docs {
         crate::compile_all_targets(&plan, &index, &res, &consumer_dir, None).unwrap();
 
         let css_html = fs::read_to_string(consumer_dir.join("dist/css_docs/index.html")).unwrap();
-        assert!(css_html.contains("data-atlas-theme=\"pkg:nome-tema@1.0.0\""));
+        assert!(css_html.contains("data-atlas-theme=\"pkg:@acme/nome-tema@1.0.0\""));
         assert!(css_html.contains("--accent: #ec4899;"));
 
         let kxs_html = fs::read_to_string(consumer_dir.join("dist/kxs_docs/index.html")).unwrap();

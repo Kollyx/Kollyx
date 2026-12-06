@@ -64,9 +64,10 @@ the alias.
 | --- | --- |
 | `"./shared/macros.klx"` | File relative to the importing module |
 | `"core-math"` | `kollyx.klx` of the installed package |
+| `"@scope/package"` | `kollyx.klx` of a scoped package installed in `.kollyx/packages/@scope/package/` |
 | `"core-math/vectors"` | `vectors.klx`, `vectors/mod.klx` or `vectors/kollyx.klx` inside the package |
 | `"core-math@0.2.1/vectors"` | Same, pinned to an installed version |
-| `"pkg:core-math"` | Explicit package form (equivalent to the bare name) |
+| `"pkg:core-math"` / `"pkg:@scope/package@1.0.0"` | Explicit package form (equivalent to the bare name) |
 
 Without `@version`, the version pinned in `vellyum.lock` is used, otherwise the highest installed.
 Relative imports inside a module resolve against **that module's directory**, and circular imports

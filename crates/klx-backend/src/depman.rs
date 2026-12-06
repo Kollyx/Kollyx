@@ -216,19 +216,24 @@ impl DependencyManifest {
         }
         out.push_str("[dependencies]\n");
         for (name, src) in &self.dependencies {
+            let key_str = if name.contains(['@', '/']) {
+                format!("\"{}\"", name)
+            } else {
+                name.clone()
+            };
             match src {
                 DependencySource::Registry(req) => {
-                    out.push_str(&format!("{} = \"{}\"\n", name, req));
+                    out.push_str(&format!("{} = \"{}\"\n", key_str, req));
                 }
                 DependencySource::Git { url, rev } => match rev {
                     Some(r) => out.push_str(&format!(
                         "{} = {{ git = \"{}\", rev = \"{}\" }}\n",
-                        name, url, r
+                        key_str, url, r
                     )),
-                    None => out.push_str(&format!("{} = {{ git = \"{}\" }}\n", name, url)),
+                    None => out.push_str(&format!("{} = {{ git = \"{}\" }}\n", key_str, url)),
                 },
                 DependencySource::External(url) => {
-                    out.push_str(&format!("{} = {{ external = \"{}\" }}\n", name, url));
+                    out.push_str(&format!("{} = {{ external = \"{}\" }}\n", key_str, url));
                 }
             }
         }
@@ -701,7 +706,7 @@ pub fn install_manifest_dependencies(
         match source {
             DependencySource::Registry(req) => {
                 let spec = pin_spec(&lock, name, req, opts.locked)?;
-                if let Some((_, pinned_req)) = spec.split_once('@') {
+                if let (_, Some(pinned_req)) = crate::pm::split_pkg_name_and_req(&spec) {
                     *req = pinned_req.to_string();
                 }
             }
@@ -784,15 +789,15 @@ fn install_manifest_dependencies_unchecked(
             }
         }
         for dep_spec in transitive {
-            let dep_name = dep_spec.split('@').next().unwrap_or("").to_string();
+            let (dep_name_only, dep_req_opt) = crate::pm::split_pkg_name_and_req(&dep_spec);
+            let dep_name = dep_name_only.to_string();
             if dep_name.is_empty()
                 || done.contains(&dep_name)
                 || manifest.dependencies.contains_key(&dep_name)
             {
                 continue;
             }
-            let (dep_name_only, dep_req) =
-                dep_spec.split_once('@').unwrap_or((dep_spec.as_str(), "*"));
+            let dep_req = dep_req_opt.unwrap_or("*");
             let dep_install_spec = pin_spec(lock, dep_name_only, dep_req, opts.locked)?;
             let rs = install_packages_with_options(
                 Some(&dep_install_spec),

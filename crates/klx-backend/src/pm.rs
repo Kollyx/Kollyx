@@ -1165,7 +1165,7 @@ pub fn publish_project(
 
     let dist_pkg_dir = base_dir.join("dist").join("kpm");
     let _ = fs::create_dir_all(&dist_pkg_dir);
-    let local_pkg_path = dist_pkg_dir.join(format!("{}-{}.vlypkg", entry.name, entry.version));
+    let local_pkg_path = dist_pkg_dir.join(pkg_flat_archive_filename(&entry.name, &entry.version));
     fs::write(&local_pkg_path, &pkg_bytes)
         .map_err(|e| Diagnostic::file_error("E0970", &local_pkg_path, &e))?;
 
@@ -1211,13 +1211,10 @@ fn store_package_in_local_registry(
     pkg_bytes: &[u8],
     payload: &[(String, Vec<u8>)],
 ) -> Result<(), Diagnostic> {
-    let ver_dir = reg_dir
-        .join("packages")
-        .join(&entry.name)
-        .join(&entry.version);
+    let ver_dir = pkg_rel_path(&reg_dir.join("packages"), &entry.name).join(&entry.version);
     fs::create_dir_all(&ver_dir).map_err(|e| Diagnostic::file_error("E0971", &ver_dir, &e))?;
 
-    let archive_dest = ver_dir.join(format!("{}-{}.vlypkg", entry.name, entry.version));
+    let archive_dest = ver_dir.join(pkg_archive_filename(&entry.name, &entry.version));
     fs::write(&archive_dest, pkg_bytes)
         .map_err(|e| Diagnostic::file_error("E0971", &archive_dest, &e))?;
 
@@ -1472,10 +1469,8 @@ pub fn install_packages_with_options(
     let mut queue: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
     let mut spec_only: Vec<String> = Vec::new();
     if let Some(s) = spec {
-        let (n_and_slice, v) = match s.split_once('@') {
-            Some((a, b)) => (a.trim(), Some(b.trim().to_string())),
-            None => (s.trim(), None),
-        };
+        let (n_and_slice, v) = split_pkg_name_and_req(s);
+        let v = v.map(str::to_string);
         let n = match n_and_slice.split_once('#') {
             Some((pkg_name, slice)) => {
                 for part in slice.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -1735,7 +1730,7 @@ pub fn install_packages_with_options(
             let cache_dir = base_dir.join(".kollyx").join("cache");
             if fs::create_dir_all(&cache_dir).is_ok() {
                 let _ = fs::write(
-                    cache_dir.join(format!("{}-{}.vlypkg", matched.name, matched.version)),
+                    cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version)),
                     &pkg_bytes,
                 );
             }
@@ -1749,13 +1744,10 @@ pub fn install_packages_with_options(
             };
             let extracted = extract_ustar_archive(&tar_bytes);
 
-            let install_dir = base_dir
-                .join(".kollyx")
-                .join("packages")
-                .join(&matched.name)
-                .join(&matched.version);
-            if matched.name.contains("..")
-                || matched.name.contains(['/', '\\'])
+            let install_dir =
+                pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
+                    .join(&matched.version);
+            if !is_valid_pkg_name(&matched.name)
                 || matched.version.contains("..")
                 || matched.version.contains(['/', '\\'])
             {
@@ -2371,9 +2363,9 @@ pub fn inspect_package_info(
     kem_secret_key: Option<&[u8; DK_BYTES]>,
 ) -> Result<PackageInfoReport, Diagnostic> {
     let clean = spec.trim();
-    let (raw_name, raw_req) = match clean.split_once('@') {
-        Some((n, r)) => (n.trim(), r.trim()),
-        None => (clean, "*"),
+    let (raw_name, raw_req) = match split_pkg_name_and_req(clean) {
+        (n, Some(r)) => (n, r),
+        (n, None) => (n, "*"),
     };
     let name = raw_name.split('#').next().unwrap_or(raw_name).trim();
     if name.is_empty() {
@@ -2833,7 +2825,7 @@ pub fn update_packages(
         deps.keys().cloned().collect()
     } else {
         for t in targets {
-            let clean = t.split('@').next().unwrap_or(t.as_str()).trim();
+            let (clean, _) = split_pkg_name_and_req(t);
             if !deps.contains_key(clean) && !non_registry.iter().any(|n| n == clean) {
                 return Err(Diagnostic::error(
                     "E0975",
@@ -2849,7 +2841,7 @@ pub fn update_packages(
         }
         targets
             .iter()
-            .map(|t| t.split('@').next().unwrap_or(t.as_str()).trim().to_string())
+            .map(|t| split_pkg_name_and_req(t).0.to_string())
             .collect()
     };
 
@@ -2946,7 +2938,7 @@ pub fn yank_package(
     _base_dir: &Path,
     opts: &YankOptions,
 ) -> Result<YankReport, Diagnostic> {
-    let Some((raw_name, raw_ver)) = spec.split_once('@') else {
+    let (raw_name, Some(raw_ver)) = split_pkg_name_and_req(spec) else {
         return Err(Diagnostic::error(
             "E0982",
             "kollyx yank",
@@ -3219,11 +3211,9 @@ pub fn sync_registry(from: &KpmRegistry, dest_dir: &Path) -> Result<SyncReport, 
     let mut synced_items = Vec::new();
 
     for entry in &upstream_entries {
-        let local_pkg = dest_dir
-            .join("packages")
-            .join(&entry.name)
+        let local_pkg = pkg_rel_path(&dest_dir.join("packages"), &entry.name)
             .join(&entry.version)
-            .join(format!("{}-{}.vlypkg", entry.name, entry.version));
+            .join(pkg_archive_filename(&entry.name, &entry.version));
         if local_pkg.exists()
             && let Ok(existing_bytes) = fs::read(&local_pkg)
         {
@@ -3594,17 +3584,18 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     }
 
     if let Some(rest) = path.as_str().strip_prefix("/api/packages/") {
-        if let Some((name, file)) = rest.split_once('/')
+        if let Some((name, file)) = rest.rsplit_once('/')
+            && is_valid_pkg_name(name)
             && let Some(ver_file) = file.strip_suffix(".vlypkg")
         {
+            let leaf = name.rsplit('/').next().unwrap_or(name);
             let ver = ver_file
-                .strip_prefix(&format!("{}-", name))
+                .strip_prefix(&format!("{leaf}-"))
+                .or_else(|| ver_file.strip_prefix(&format!("{name}-")))
                 .unwrap_or(ver_file);
-            let pkg_path = reg_dir
-                .join("packages")
-                .join(name)
+            let pkg_path = pkg_rel_path(&reg_dir.join("packages"), name)
                 .join(ver)
-                .join(format!("{}-{}.vlypkg", name, ver));
+                .join(pkg_archive_filename(name, ver));
             if let Ok(bytes) = fs::read(&pkg_path) {
                 write_http_response(&mut stream, "200 OK", "application/gzip", &bytes);
                 return;
@@ -3868,16 +3859,16 @@ fn fetch_package_bytes(
 ) -> Result<Vec<u8>, Diagnostic> {
     match registry {
         KpmRegistry::LocalDir(dir) => {
-            let p = dir
-                .join("packages")
-                .join(name)
+            let p = pkg_rel_path(&dir.join("packages"), name)
                 .join(version)
-                .join(format!("{}-{}.vlypkg", name, version));
+                .join(pkg_archive_filename(name, version));
             fs::read(&p).map_err(|e| Diagnostic::file_error("E0973", &p, &e))
         }
         KpmRegistry::RemoteHttp(base_url) => http_get_bytes(&format!(
-            "{}/api/packages/{}/{}-{}.vlypkg",
-            base_url, name, name, version
+            "{}/api/packages/{}/{}",
+            base_url,
+            name,
+            pkg_archive_filename(name, version)
         )),
     }
 }
@@ -5092,7 +5083,58 @@ pub(crate) fn is_dangerous_package_file(rel_path: &str) -> bool {
     BLOCKED_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
-fn sanitize_pkg_name(s: &str) -> String {
+pub fn split_pkg_name_and_req(spec: &str) -> (&str, Option<&str>) {
+    let s = spec.trim();
+    if let Some(after_at) = s.strip_prefix('@') {
+        if let Some(slash) = after_at.find('/')
+            && let Some(ver_rel) = after_at[slash + 1..].find('@')
+        {
+            let idx = 1 + slash + 1 + ver_rel;
+            return (s[..idx].trim(), Some(s[idx + 1..].trim()));
+        }
+        return (s, None);
+    }
+    match s.split_once('@') {
+        Some((n, r)) => (n.trim(), Some(r.trim())),
+        None => (s, None),
+    }
+}
+
+pub(crate) fn is_valid_pkg_name(name: &str) -> bool {
+    if name.is_empty() || name.contains("..") || name.contains(['\\', ':']) {
+        return false;
+    }
+    if let Some(rest) = name.strip_prefix('@') {
+        let Some((scope, pkg)) = rest.split_once('/') else {
+            return false;
+        };
+        return !scope.is_empty()
+            && !pkg.is_empty()
+            && !scope.contains(['/', '@'])
+            && !pkg.contains(['/', '@']);
+    }
+    !name.contains(['/', '@'])
+}
+
+pub(crate) fn pkg_rel_path(base: &Path, name: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for seg in name.split('/').filter(|s| !s.is_empty()) {
+        out.push(seg);
+    }
+    out
+}
+
+fn pkg_archive_filename(name: &str, version: &str) -> String {
+    let leaf = name.rsplit('/').next().unwrap_or(name);
+    format!("{leaf}-{version}.vlypkg")
+}
+
+fn pkg_flat_archive_filename(name: &str, version: &str) -> String {
+    let flat = name.replace('/', "__");
+    format!("{flat}-{version}.vlypkg")
+}
+
+fn sanitize_pkg_segment(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -5102,6 +5144,19 @@ fn sanitize_pkg_name(s: &str) -> String {
             }
         })
         .collect()
+}
+
+fn sanitize_pkg_name(s: &str) -> String {
+    if let Some(rest) = s.trim().strip_prefix('@')
+        && let Some((scope, pkg)) = rest.split_once('/')
+    {
+        return format!(
+            "@{}/{}",
+            sanitize_pkg_segment(scope),
+            sanitize_pkg_segment(pkg)
+        );
+    }
+    sanitize_pkg_segment(s)
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {

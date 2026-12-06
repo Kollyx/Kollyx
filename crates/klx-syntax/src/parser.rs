@@ -504,10 +504,21 @@ impl Parser {
 
     fn parse_package(&mut self) -> Result<PackageDecl, Diagnostic> {
         let start = self.advance().span;
-        let name = if let TokenKind::Ident(_) = self.current().kind {
-            self.expect_ident("expected package name after `package`")?
-        } else {
-            "default".to_string()
+        let name = match self.current().kind.clone() {
+            TokenKind::Ident(_) => self.expect_ident("expected package name after `package`")?,
+            TokenKind::StringLit(_) => {
+                self.expect_string("expected package name string after `package`")?
+            }
+            TokenKind::AtIdent(scope) => {
+                self.advance();
+                self.expect(
+                    &TokenKind::Slash,
+                    "expected `/` after `@scope` in package name",
+                )?;
+                let pkg = self.expect_ident("expected package name after `@scope/`")?;
+                format!("@{scope}/{pkg}")
+            }
+            _ => "default".to_string(),
         };
         self.expect(&TokenKind::LBrace, "expected `{` to open `package` block")?;
         let mut properties = Vec::new();

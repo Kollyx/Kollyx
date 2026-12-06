@@ -44,7 +44,7 @@ pub use pm::{
     load_ml_kem_secret_key, load_pqc_public_key, load_pqc_secret_key, load_trust_store,
     pin_trusted_key, publish_project, read_lockfile, remove_trusted_key, save_trust_store,
     search_registry, search_registry_with_mirrors, serve_kpm_registry, sign_kpm_entry,
-    sync_registry, update_packages, verify_kpm_entry_pqc, yank_package,
+    split_pkg_name_and_req, sync_registry, update_packages, verify_kpm_entry_pqc, yank_package,
 };
 pub use vlypkg::{
     DecodedVlyPkg, HEADER_LEN, MAGIC_BYTES, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, PackageHeader,

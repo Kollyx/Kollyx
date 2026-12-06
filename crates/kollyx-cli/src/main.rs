@@ -26,8 +26,8 @@ use klx_backend::{
     load_ml_kem_public_key, load_ml_kem_secret_key, load_pqc_secret_key, load_trust_store,
     parse_journal_checked, parse_template_checked, pin_trusted_key, publish_project,
     remove_trusted_key, render_project_docs_markdown, run_doctests, run_watch_loop,
-    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, sync_registry,
-    update_packages, yank_package,
+    scaffold_project, search_registry_with_mirrors, serve_kpm_registry, split_pkg_name_and_req,
+    sync_registry, update_packages, yank_package,
 };
 use klx_eval::{
     ComputeIsolation, EvalContext, Evaluator, FileAccessPolicy, PackageKind, SecurityProfile,
@@ -2290,7 +2290,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         let name_hint = args
             .pkg_spec
             .as_deref()
-            .map(|s| s.split('@').next().unwrap_or(s).to_string());
+            .map(|s| split_pkg_name_and_req(s).0.to_string());
 
         let mut reports: Vec<klx_backend::InstallReport>;
         let mut save_entry: Option<(String, DependencySource)> = None;
@@ -2353,10 +2353,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
             )
             .map_err(|d| (d, String::new()))?;
             if let Some(spec) = args.pkg_spec.as_deref() {
-                let (n, req) = match spec.split_once('@') {
-                    Some((a, b)) => (a.trim().to_string(), Some(b.trim().to_string())),
-                    None => (spec.trim().to_string(), None),
-                };
+                let (n, req) = split_pkg_name_and_req(spec);
+                let n = n.to_string();
+                let req = req.map(str::to_string);
                 let resolved = reports
                     .iter()
                     .find(|r| r.name == n)
@@ -3781,7 +3780,8 @@ fn run_init_command(args: &CliArgs) -> Result<bool, (Diagnostic, String)> {
 fn transitive_manifest(labels: &[String]) -> DependencyManifest {
     let mut m = DependencyManifest::default();
     for label in labels {
-        let (n, req) = label.split_once('@').unwrap_or((label.as_str(), "*"));
+        let (n, req_opt) = split_pkg_name_and_req(label);
+        let req = req_opt.unwrap_or("*");
         if !n.is_empty() {
             m.dependencies
                 .insert(n.to_string(), DependencySource::Registry(req.to_string()));

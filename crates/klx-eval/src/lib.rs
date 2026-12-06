@@ -5080,13 +5080,36 @@ fn version_sort_key(v: &str) -> Vec<u64> {
 /// installed. Module choice: none → `kollyx.klx`; `sub` → `sub.klx`, `sub/mod.klx` or `sub/kollyx.klx`.
 fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
     let spec = spec.trim();
-    let (head, sub) = match spec.split_once('/') {
-        Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
-        None => (spec, None),
+    let (head, sub) = if let Some(after_at) = spec.strip_prefix('@') {
+        let scope_slash = after_at.find('/')?;
+        let pkg_start = 1 + scope_slash + 1;
+        match spec[pkg_start..].find('/') {
+            Some(rel_slash) => (
+                &spec[..pkg_start + rel_slash],
+                Some(spec[pkg_start + rel_slash + 1..].trim_matches('/')).filter(|s| !s.is_empty()),
+            ),
+            None => (spec, None),
+        }
+    } else {
+        match spec.split_once('/') {
+            Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
+            None => (spec, None),
+        }
     };
-    let (pkg_name, req_ver) = match head.split_once('@') {
-        Some((n, v)) => (n.trim(), Some(v.trim())),
-        None => (head.trim(), None),
+    let (pkg_name, req_ver) = if let Some(after_at) = head.strip_prefix('@') {
+        if let Some(slash_pos) = after_at.find('/')
+            && let Some(ver_rel) = after_at[slash_pos + 1..].find('@')
+        {
+            let split_idx = 1 + slash_pos + 1 + ver_rel;
+            (head[..split_idx].trim(), Some(head[split_idx + 1..].trim()))
+        } else {
+            (head.trim(), None)
+        }
+    } else {
+        match head.split_once('@') {
+            Some((n, v)) => (n.trim(), Some(v.trim())),
+            None => (head.trim(), None),
+        }
     };
     if pkg_name.is_empty() || pkg_name.contains("..") {
         return None;
@@ -5094,7 +5117,10 @@ fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
     if sub.is_some_and(|s| s.contains("..") || s.contains('\\') || s.contains(':')) {
         return None;
     }
-    let pkg_root = base_dir.join(".kollyx").join("packages").join(pkg_name);
+    let mut pkg_root = base_dir.join(".kollyx").join("packages");
+    for seg in pkg_name.split('/') {
+        pkg_root.push(seg);
+    }
     if !pkg_root.exists() {
         return None;
     }
