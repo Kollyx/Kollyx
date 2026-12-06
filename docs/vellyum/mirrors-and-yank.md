@@ -15,7 +15,7 @@ kollyx publish --dry-run
 
 Encrypted packages wrap the `.vlypkg` payload in an `ML-KEM-768` envelope with one key slot per recipient; consumers decrypt with `kollyx install --kem-key <path>` (or the default `~/.kollyx/keys/ml-kem-768.key`).
 
-`kollyx publish` also bundles `vellyum.toml`, the README configured by `package.readme` (or `README.md` at the package root, failing with `E0992` if a configured path is missing or escapes the project), `LICENSE`, auto-generated `docs/*.md`, standalone `[slices]`, and pre-checked `.kxp` snapshots.
+`kollyx publish` also bundles `vellyum.toml`, the README and CHANGELOG configured by `package.readme` / `package.changelog` (or `README.md` / `CHANGELOG.md` at the package root, failing with `E0992` if a configured path is missing or escapes the project), `LICENSE`, auto-generated `docs/*.md`, standalone `[slices]`, and pre-checked `.kxp` snapshots.
 
 HTTP registries that require authentication take a bearer token. Save it once with `kollyx login`, which stores it in the system credential store (Windows Credential Manager, macOS Keychain, or the Linux Secret Service); `publish` and `yank` then send it to that registry automatically. In CI, set `KOLLYX_TOKEN` instead. See [`kollyx login`](/docs/cli/commands/login.md).
 

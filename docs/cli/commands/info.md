@@ -1,6 +1,6 @@
 # `kollyx info`
 
-Inspects a package or paper from a Vellyum registry before installing it, displaying its metadata, formal/CAS coverage, dependencies, standalone `[slices]`, `SLH-DSA` signature status, `ML-KEM-768` encryption info, security/yank status, and packaged README (`package.readme` or `README.md`).
+Inspects a package or paper from a Vellyum registry before installing it, displaying its metadata, formal/CAS coverage, dependencies, standalone `[slices]`, `SLH-DSA` signature status, `ML-KEM-768` encryption info, security/yank status, and packaged README / CHANGELOG (`package.readme` / `package.changelog` or `README.md` / `CHANGELOG.md`).
 
 ## Usage
 

@@ -12,6 +12,7 @@ kollyx update [<pkg>...] [--dry-run] [--registry <url|dir>] [--mirror <url|dir>]
 - With no `<pkg>` arguments, updates every registry dependency declared in `vellyum.toml` or `kollyx.klx`.
 - With one or more `<pkg>` arguments (e.g. `kollyx update core-math`), updates only the named package(s) in `vellyum.lock` and leaves all other locked entries untouched.
 - With `--dry-run`, prints the planned version transitions without modifying `vellyum.lock` or `.kollyx/packages/`.
+- When a package bundles `package.changelog` (or `CHANGELOG.md`), `kollyx update` displays the release notes section for the newly selected version.
 - Refuses to run with `--locked` (`E0994`).
 
 ## Examples

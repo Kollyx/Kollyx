@@ -1931,7 +1931,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     .collect::<Vec<_>>()
                     .join(",");
                 println!(
-                    "{{\"name\":{:?},\"version\":{:?},\"kind\":{:?},\"registry\":{:?},\"formal_coverage_pct\":{},\"cas_passed\":{},\"cas_total\":{},\"pqc_signature_valid\":{},\"pqc_key_id\":{},\"encrypted\":{},\"yanked\":{},\"security_status\":{},\"dependencies\":{{{deps_json}}},\"slices\":{{{slices_json}}},\"readme_path\":{},\"readme\":{}}}",
+                    "{{\"name\":{:?},\"version\":{:?},\"kind\":{:?},\"registry\":{:?},\"formal_coverage_pct\":{},\"cas_passed\":{},\"cas_total\":{},\"pqc_signature_valid\":{},\"pqc_key_id\":{},\"encrypted\":{},\"yanked\":{},\"security_status\":{},\"dependencies\":{{{deps_json}}},\"slices\":{{{slices_json}}},\"readme_path\":{},\"readme\":{},\"changelog_path\":{},\"changelog\":{}}}",
                     e.name,
                     e.version,
                     e.kind,
@@ -1959,6 +1959,14 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     rep.readme_content
                         .as_deref()
                         .map(|r| format!("{r:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                    rep.changelog_path
+                        .as_deref()
+                        .map(|p| format!("{p:?}"))
+                        .unwrap_or_else(|| "null".to_string()),
+                    rep.changelog_content
+                        .as_deref()
+                        .map(|c| format!("{c:?}"))
                         .unwrap_or_else(|| "null".to_string()),
                 );
                 return Ok(false);
@@ -2064,6 +2072,13 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 );
             } else {
                 println!("\n  README:       (not packaged)");
+            }
+            if let Some(changelog) = &rep.changelog_content {
+                println!(
+                    "\n── CHANGELOG ({}) ──────────────────────────────────────────\n{}",
+                    rep.changelog_path.as_deref().unwrap_or("CHANGELOG.md"),
+                    changelog.trim_end()
+                );
             }
             return Ok(false);
         }
@@ -2223,6 +2238,12 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                     );
                 }
                 print_install_warnings(&c.warnings);
+                if let Some(notes) = &c.changelog_notes {
+                    println!("  Release notes ({}@{}):", c.name, c.to_version);
+                    for line in notes.lines() {
+                        println!("    {line}");
+                    }
+                }
             }
         }
         for skipped in &report.skipped_non_registry {

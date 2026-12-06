@@ -891,7 +891,7 @@ pub fn publish_project(
     if let Ok(klx_bytes) = fs::read(klx_file) {
         payload.push(("kollyx.klx".to_string(), klx_bytes));
     }
-    for extra in ["README.md", "LICENSE"] {
+    for extra in ["README.md", "CHANGELOG.md", "LICENSE"] {
         let p = base_dir.join(extra);
         if let Ok(b) = fs::read(&p) {
             payload.push((extra.to_string(), b));
@@ -901,30 +901,43 @@ pub fn publish_project(
         if let Ok(raw_toml) = fs::read(base_dir.join(crate::depman::MANIFEST_FILE)) {
             payload.push((crate::depman::MANIFEST_FILE.to_string(), raw_toml));
         }
-        if let Some(readme_rel) = &toml_manifest.readme {
-            let readme_path =
-                klx_syntax::resolve_contained_path(base_dir, readme_rel).map_err(|e| {
+        for (field_name, rel_opt, fallback_name) in [
+            (
+                "package.readme",
+                toml_manifest.readme.as_deref(),
+                "README.md",
+            ),
+            (
+                "package.changelog",
+                toml_manifest.changelog.as_deref(),
+                "CHANGELOG.md",
+            ),
+        ] {
+            if let Some(doc_rel) = rel_opt {
+                let doc_path =
+                    klx_syntax::resolve_contained_path(base_dir, doc_rel).map_err(|e| {
+                        Diagnostic::error(
+                            "E0992",
+                            "vellyum.toml",
+                            Span::NONE,
+                            format!("invalid `{}` path `{}`: {}", field_name, doc_rel, e),
+                        )
+                    })?;
+                let doc_bytes = fs::read(&doc_path).map_err(|e| {
                     Diagnostic::error(
                         "E0992",
                         "vellyum.toml",
                         Span::NONE,
-                        format!("invalid `package.readme` path `{}`: {}", readme_rel, e),
+                        format!("could not read `{}` `{}`: {}", field_name, doc_rel, e),
                     )
                 })?;
-            let readme_bytes = fs::read(&readme_path).map_err(|e| {
-                Diagnostic::error(
-                    "E0992",
-                    "vellyum.toml",
-                    Span::NONE,
-                    format!("could not read `package.readme` `{}`: {}", readme_rel, e),
-                )
-            })?;
-            let norm = readme_rel.replace('\\', "/");
-            if !payload.iter().any(|(p, _)| p == &norm) {
-                payload.push((norm, readme_bytes.clone()));
-            }
-            if !payload.iter().any(|(p, _)| p == "README.md") {
-                payload.push(("README.md".to_string(), readme_bytes));
+                let norm = doc_rel.replace('\\', "/");
+                if !payload.iter().any(|(p, _)| p == &norm) {
+                    payload.push((norm, doc_bytes.clone()));
+                }
+                if !payload.iter().any(|(p, _)| p == fallback_name) {
+                    payload.push((fallback_name.to_string(), doc_bytes));
+                }
             }
         }
     }
@@ -2120,6 +2133,7 @@ pub struct UpdateChange {
     pub from_version: Option<String>,
     pub to_version: String,
     pub registry_used: String,
+    pub changelog_notes: Option<String>,
     pub warnings: Vec<InstallWarning>,
 }
 
@@ -2296,6 +2310,8 @@ pub struct PackageInfoReport {
     pub slices: BTreeMap<String, Vec<String>>,
     pub readme_path: Option<String>,
     pub readme_content: Option<String>,
+    pub changelog_path: Option<String>,
+    pub changelog_content: Option<String>,
     pub security_link: Option<String>,
 }
 
@@ -2373,6 +2389,8 @@ pub fn inspect_package_info(
         let mut slices = matched.slices.clone();
         let mut readme_path = None;
         let mut readme_content = None;
+        let mut changelog_path = None;
+        let mut changelog_content = None;
 
         if let Ok(pkg_bytes) = fetch_package_bytes(reg, &matched.name, &matched.version)
             && let Ok((unwrapped, _)) = unwrap_vlypkg_payload(&pkg_bytes)
@@ -2400,6 +2418,7 @@ pub fn inspect_package_info(
             {
                 let files = extract_ustar_archive(&tar_bytes);
                 let mut configured_readme: Option<String> = None;
+                let mut configured_changelog: Option<String> = None;
                 if let Some((_, toml_bytes)) = files.iter().find(|(p, _)| p == "vellyum.toml")
                     && let Ok(toml_str) = std::str::from_utf8(toml_bytes)
                     && let Ok(manifest) = crate::depman::DependencyManifest::parse(toml_str)
@@ -2407,22 +2426,28 @@ pub fn inspect_package_info(
                     configured_readme = manifest
                         .readme
                         .map(|r| r.replace('\\', "/").trim_start_matches("./").to_string());
+                    configured_changelog = manifest
+                        .changelog
+                        .map(|c| c.replace('\\', "/").trim_start_matches("./").to_string());
                     if slices.is_empty() && !manifest.slices.is_empty() {
                         slices = manifest.slices;
                     }
                 }
 
-                let target_readme = configured_readme.as_deref();
-                let found = target_readme
-                    .and_then(|tr| files.iter().find(|(p, _)| p == tr))
-                    .or_else(|| {
-                        files
-                            .iter()
-                            .find(|(p, _)| p.eq_ignore_ascii_case("README.md"))
-                    });
-                if let Some((path, bytes)) = found {
+                let find_doc = |configured: Option<&str>, fallback: &str| {
+                    configured
+                        .and_then(|tr| files.iter().find(|(p, _)| p == tr))
+                        .or_else(|| files.iter().find(|(p, _)| p.eq_ignore_ascii_case(fallback)))
+                };
+                if let Some((path, bytes)) = find_doc(configured_readme.as_deref(), "README.md") {
                     readme_path = Some(path.clone());
                     readme_content = Some(String::from_utf8_lossy(bytes).to_string());
+                }
+                if let Some((path, bytes)) =
+                    find_doc(configured_changelog.as_deref(), "CHANGELOG.md")
+                {
+                    changelog_path = Some(path.clone());
+                    changelog_content = Some(String::from_utf8_lossy(bytes).to_string());
                 }
             }
         }
@@ -2436,6 +2461,8 @@ pub fn inspect_package_info(
             slices,
             readme_path,
             readme_content,
+            changelog_path,
+            changelog_content,
             security_link,
         });
     }
@@ -2676,6 +2703,61 @@ pub fn audit_lockfile(
     })
 }
 
+/// Extracts release notes for `version` from a Markdown changelog, falling back to the
+/// leading summary lines if no matching heading is found.
+fn extract_release_notes(changelog: &str, version: &str) -> String {
+    let ver_clean = version.trim().trim_start_matches('v');
+    let lines: Vec<&str> = changelog.lines().collect();
+    let mut start_idx = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') && trimmed.contains(ver_clean) {
+            start_idx = Some(idx);
+            break;
+        }
+    }
+    if let Some(start) = start_idx {
+        let heading_level = lines[start]
+            .trim()
+            .bytes()
+            .take_while(|&b| b == b'#')
+            .count();
+        let mut end = lines.len();
+        for (idx, line) in lines.iter().enumerate().skip(start + 1) {
+            let t = line.trim();
+            let lvl = t.bytes().take_while(|&b| b == b'#').count();
+            if lvl > 0 && lvl <= heading_level && t.len() > lvl {
+                end = idx;
+                break;
+            }
+        }
+        return lines[start..end].join("\n").trim().to_string();
+    }
+    lines
+        .into_iter()
+        .take(15)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn read_installed_changelog(install_dir: &Path, version: &str) -> Option<String> {
+    let configured = crate::depman::DependencyManifest::load(install_dir)
+        .ok()
+        .flatten()
+        .and_then(|m| m.changelog);
+    let candidate = configured
+        .and_then(|rel| klx_syntax::resolve_contained_path(install_dir, &rel).ok())
+        .or_else(|| {
+            let p = install_dir.join("CHANGELOG.md");
+            p.exists().then_some(p)
+        })?;
+    let raw = fs::read_to_string(candidate).ok()?;
+    let notes = extract_release_notes(&raw, version);
+    (!notes.is_empty()).then_some(notes)
+}
+
 /// Selectively updates locked dependencies in `vellyum.lock` (within their manifest SemVer
 /// requirements) and installs the updated packages into `.kollyx/packages/`.
 /// When `targets` is empty, all registry dependencies in `vellyum.toml` / `kollyx.klx` are checked.
@@ -2753,15 +2835,31 @@ pub fn update_packages(
     if dry_run {
         let changes = planned
             .into_iter()
-            .map(|(name, from_version, to_version)| UpdateChange {
-                name,
-                from_version,
-                to_version,
-                registry_used: registries
-                    .first()
-                    .map(KpmRegistry::display)
-                    .unwrap_or_default(),
-                warnings: Vec::new(),
+            .map(|(name, from_version, to_version)| {
+                let info = inspect_package_info(
+                    &format!("{name}@={to_version}"),
+                    registries,
+                    base_dir,
+                    opts.kem_secret_key.as_ref(),
+                )
+                .ok();
+                let changelog_notes = info
+                    .as_ref()
+                    .and_then(|r| r.changelog_content.as_deref())
+                    .map(|c| extract_release_notes(c, &to_version));
+                UpdateChange {
+                    name,
+                    from_version,
+                    to_version: to_version.clone(),
+                    registry_used: info.map(|r| r.registry_used).unwrap_or_else(|| {
+                        registries
+                            .first()
+                            .map(KpmRegistry::display)
+                            .unwrap_or_default()
+                    }),
+                    changelog_notes,
+                    warnings: Vec::new(),
+                }
             })
             .collect();
         return Ok(UpdateReport {
@@ -2776,11 +2874,13 @@ pub fn update_packages(
         let spec = format!("{name}@={to_version}");
         let reports = install_packages_with_options(Some(&spec), None, registries, base_dir, opts)?;
         if let Some(rep) = reports.into_iter().find(|r| r.name == name) {
+            let changelog_notes = read_installed_changelog(&rep.install_dir, &rep.version);
             changes.push(UpdateChange {
                 name,
                 from_version,
                 to_version: rep.version,
                 registry_used: rep.registry_used,
+                changelog_notes,
                 warnings: rep.warnings,
             });
         }
@@ -4182,6 +4282,7 @@ fn compute_standalone_slices(payload: &[(String, Vec<u8>)]) -> BTreeMap<String, 
                         "kpm.json" | "vellyum.toml" | "kollyx.klx" | "snapshots/index.tsv"
                     ) && !lower.starts_with("license")
                         && !lower.starts_with("readme")
+                        && !lower.starts_with("changelog")
                 })
                 .collect();
             if !files.is_empty() {
@@ -6042,13 +6143,16 @@ mod tests {
         let (kp, _, _) = generate_and_save_pqc_keypair(&keys_dir).unwrap();
         let sk = kp.secret_key;
 
-        let toml_bytes = b"[package]\nname = \"ring-kit\"\nversion = \"0.3.0\"\nreadme = \"docs/GUIDE.md\"\n\n[slices]\nalgebra = [\"ring.kxp\"]\n";
+        let toml_bytes = b"[package]\nname = \"ring-kit\"\nversion = \"0.3.0\"\nreadme = \"docs/GUIDE.md\"\nchangelog = \"docs/CHANGES.md\"\n\n[slices]\nalgebra = [\"ring.kxp\"]\n";
         let readme_bytes = b"# Ring Kit\n\nVerified ring tactics.\n";
+        let changelog_bytes =
+            b"# Changelog\n\n## [0.3.0]\n- Added commutative ring tactic.\n\n## [0.2.0]\n- Initial release.\n";
         let klx_bytes = b"package ring-kit { version: \"0.3.0\"; }\n";
         let tar = build_ustar_archive(&[
             ("kollyx.klx", klx_bytes),
             ("vellyum.toml", toml_bytes),
             ("docs/GUIDE.md", readme_bytes),
+            ("docs/CHANGES.md", changelog_bytes),
             ("ring.kxp", b"define id(x: Nat): Nat => x;"),
         ]);
         let gz = compress_gzip(&tar);
@@ -6131,6 +6235,11 @@ mod tests {
                 .unwrap()
                 .contains("Verified ring tactics.")
         );
+        assert_eq!(rep.changelog_path.as_deref(), Some("docs/CHANGES.md"));
+        let cl = rep.changelog_content.as_deref().unwrap();
+        let notes = extract_release_notes(cl, "0.3.0");
+        assert!(notes.contains("Added commutative ring tactic."), "{notes}");
+        assert!(!notes.contains("Initial release."), "{notes}");
         // Must not extract/install into `.kollyx/packages/`
         assert!(!app_dir.join(".kollyx").join("packages").exists());
 

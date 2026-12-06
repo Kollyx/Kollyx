@@ -55,6 +55,7 @@ pub struct DependencyManifest {
     pub name: Option<String>,
     pub version: Option<String>,
     pub readme: Option<String>,
+    pub changelog: Option<String>,
     pub dependencies: BTreeMap<String, DependencySource>,
     pub slices: BTreeMap<String, Vec<String>>,
 }
@@ -138,6 +139,7 @@ impl DependencyManifest {
                     "name" => manifest.name = Some(unquote(value)),
                     "version" => manifest.version = Some(unquote(value)),
                     "readme" => manifest.readme = Some(unquote(value)),
+                    "changelog" => manifest.changelog = Some(unquote(value)),
                     _ => {}
                 },
                 "dependencies" => {
@@ -192,7 +194,11 @@ impl DependencyManifest {
 
     pub fn to_toml(&self) -> String {
         let mut out = String::new();
-        if self.name.is_some() || self.version.is_some() || self.readme.is_some() {
+        if self.name.is_some()
+            || self.version.is_some()
+            || self.readme.is_some()
+            || self.changelog.is_some()
+        {
             out.push_str("[package]\n");
             if let Some(n) = &self.name {
                 out.push_str(&format!("name = \"{}\"\n", n));
@@ -202,6 +208,9 @@ impl DependencyManifest {
             }
             if let Some(r) = &self.readme {
                 out.push_str(&format!("readme = \"{}\"\n", r));
+            }
+            if let Some(c) = &self.changelog {
+                out.push_str(&format!("changelog = \"{}\"\n", c));
             }
             out.push('\n');
         }
@@ -885,12 +894,14 @@ pinned = { version = ">=1.0.0, <2.0.0" } # comment
     }
 
     #[test]
-    fn package_readme_round_trips_in_vellyum_toml() {
-        let raw = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nreadme = \"docs/README.md\"\n\n[dependencies]\n";
+    fn package_readme_and_changelog_round_trip_in_vellyum_toml() {
+        let raw = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nreadme = \"docs/README.md\"\nchangelog = \"CHANGELOG.md\"\n\n[dependencies]\n";
         let parsed = DependencyManifest::parse(raw).unwrap();
         assert_eq!(parsed.readme.as_deref(), Some("docs/README.md"));
+        assert_eq!(parsed.changelog.as_deref(), Some("CHANGELOG.md"));
         let reserialized = parsed.to_toml();
         assert!(reserialized.contains("readme = \"docs/README.md\""));
+        assert!(reserialized.contains("changelog = \"CHANGELOG.md\""));
         assert_eq!(DependencyManifest::parse(&reserialized).unwrap(), parsed);
     }
 }

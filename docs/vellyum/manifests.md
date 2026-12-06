@@ -20,6 +20,7 @@ Kollyx separates **TOML dependency management** from **language-level package me
 name = "my-project"
 version = "0.1.0"
 readme = "README.md"
+changelog = "CHANGELOG.md"
 
 [dependencies]
 core-math = "^0.2.0"
@@ -42,6 +43,7 @@ Optional metadata header written when present:
 | `name` | String | Package name. |
 | `version` | String | Package SemVer version string. |
 | `readme` | String | Relative path to a README file (e.g. `"README.md"` or `"docs/README.md"`) bundled into `.vlypkg` on `kollyx publish`. Missing or invalid paths fail packaging with `E0992`. |
+| `changelog` | String | Relative path to a CHANGELOG / release notes file (e.g. `"CHANGELOG.md"` or `"docs/CHANGES.md"`) bundled into `.vlypkg` on `kollyx publish` and displayed by `kollyx info` and `kollyx update`. Missing or invalid paths fail packaging with `E0992`. |
 
 #### `[dependencies]`
 
