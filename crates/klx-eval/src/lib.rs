@@ -5033,7 +5033,10 @@ fn is_bare_package_specifier(spec: &str) -> bool {
         && !spec.starts_with('.')
         && !spec.starts_with('/')
         && !spec.contains('\\')
-        && !spec.contains(':')
+        && !spec.contains("://")
+        && !spec.starts_with("std:")
+        && !spec.starts_with("pkg:")
+        && !spec.starts_with("kpm:")
         && !spec.ends_with(".klx")
         && !spec.ends_with(".tex")
 }
@@ -5097,17 +5100,32 @@ fn resolve_installed_pkg_entry(base_dir: &Path, spec: &str) -> Option<PathBuf> {
         }
     };
     let (pkg_name, req_ver) = if let Some(after_at) = head.strip_prefix('@') {
-        if let Some(slash_pos) = after_at.find('/')
-            && let Some(ver_rel) = after_at[slash_pos + 1..].find('@')
-        {
-            let split_idx = 1 + slash_pos + 1 + ver_rel;
-            (head[..split_idx].trim(), Some(head[split_idx + 1..].trim()))
+        if let Some(slash_pos) = after_at.find('/') {
+            let after_slash = &after_at[slash_pos + 1..];
+            let sep_rel = match (after_slash.find(':'), after_slash.find('@')) {
+                (Some(c), Some(a)) => Some(c.min(a)),
+                (Some(c), None) => Some(c),
+                (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            if let Some(ver_rel) = sep_rel {
+                let split_idx = 1 + slash_pos + 1 + ver_rel;
+                (head[..split_idx].trim(), Some(head[split_idx + 1..].trim()))
+            } else {
+                (head.trim(), None)
+            }
         } else {
             (head.trim(), None)
         }
     } else {
-        match head.split_once('@') {
-            Some((n, v)) => (n.trim(), Some(v.trim())),
+        let sep = match (head.find(':'), head.find('@')) {
+            (Some(c), Some(a)) => Some(c.min(a)),
+            (Some(c), None) => Some(c),
+            (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
+        match sep {
+            Some(idx) => (head[..idx].trim(), Some(head[idx + 1..].trim())),
             None => (head.trim(), None),
         }
     };

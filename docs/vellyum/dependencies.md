@@ -7,8 +7,8 @@ Any other source must be requested explicitly with a flag.
 
 | Command | Source |
 | --- | --- |
-| `kollyx install core-math` | Vellyum (default), latest version |
-| `kollyx install core-math@^0.2.0` | Vellyum, SemVer requirement |
+| `kollyx install core-math` / `@scope/package` | Vellyum (default), latest version |
+| `kollyx install @scope/package:1.0.0` / `core-math@^0.2.0` | Vellyum, SemVer requirement (`:<ver>` or `@<ver>`) |
 | `kollyx install --git <url> [--rev <ref>] [name]` | Git repository (branch, tag or commit via `--rev`) |
 | `kollyx install --external <url\|path> [name]` | `.vlypkg` package from a URL or local path |
 | `kollyx install` | Everything declared in `vellyum.toml` and in the `dependencies { }` block |

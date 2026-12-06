@@ -3146,7 +3146,7 @@ atlas rich_atlas {
         };
         let reg = [crate::pm::KpmRegistry::LocalDir(reg_dir)];
         crate::pm::install_packages_with_options(
-            Some("@acme/nome-tema@1.0.0"),
+            Some("@acme/nome-tema:1.0.0"),
             None,
             &reg,
             &consumer_dir,
@@ -3174,7 +3174,7 @@ fn hello(x: int) { return x; }
 
 atlas css_docs {
     title: "CSS Pkg Docs";
-    theme: "pkg:@acme/nome-tema@1.0.0";
+    theme: "pkg:@acme/nome-tema:1.0.0";
     outputs: [web-paper];
     out_dir: "dist/css_docs/";
 }
@@ -3195,7 +3195,7 @@ atlas kxs_docs {
         crate::compile_all_targets(&plan, &index, &res, &consumer_dir, None).unwrap();
 
         let css_html = fs::read_to_string(consumer_dir.join("dist/css_docs/index.html")).unwrap();
-        assert!(css_html.contains("data-atlas-theme=\"pkg:@acme/nome-tema@1.0.0\""));
+        assert!(css_html.contains("data-atlas-theme=\"pkg:@acme/nome-tema:1.0.0\""));
         assert!(css_html.contains("--accent: #ec4899;"));
 
         let kxs_html = fs::read_to_string(consumer_dir.join("dist/kxs_docs/index.html")).unwrap();

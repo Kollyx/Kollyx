@@ -5,7 +5,7 @@ Installs packages into the project: from a Vellyum registry (the default), from 
 ## Usage
 
 ```bash
-kollyx install <name>[#<slice>][@<semver>] [--only <slice>]... [--registry <url|dir>] [--mirror <url|dir>]...
+kollyx install <name>[#<slice>][:<semver>|@<semver>] [--only <slice>]... [--registry <url|dir>] [--mirror <url|dir>]...
 kollyx install --git <url> [--rev <ref>] [<name>]
 kollyx install --external <url|path> [<name>]
 kollyx install
@@ -19,7 +19,7 @@ Common options: `[--only <slice>] [--no-save] [--require-pqc] [--kem-key <ml-kem
 | --- | --- |
 | `kollyx install core-math` | The newest version of `core-math` from the registry chain. |
 | `kollyx install core-math --only logic` | Partial/sparse install: extracts only `logic` (and its local `import` dependencies and `.snapshot`), omitting unrelated modules. Also accepts `core-math#logic`. |
-| `kollyx install core-math@^0.2.0` | The newest version that matches the SemVer requirement: `^1.2`, `~1.2.3`, `>=1.0`, `<=`, `>`, `<`, `=1.2.3`, a bare `1.2` (any `1.2.x`), `*`, or several clauses separated by commas, such as `>=1.0, <2.0`. |
+| `kollyx install core-math@^0.2.0` / `@scope/pkg:1.0.0` | The newest version that matches the SemVer requirement (`:<semver>` or `@<semver>`): `^1.2`, `~1.2.3`, `>=1.0`, `<=`, `>`, `<`, `=1.2.3`, a bare `1.2` (any `1.2.x`), `*`, or several clauses separated by commas, such as `>=1.0, <2.0`. |
 | `kollyx install --git <url> [--rev <ref>]` | The package in a Git repository, at a branch, tag, or commit. |
 | `kollyx install --external <url\|path>` | A `.vlypkg` file from an `http(s)://` URL or a local path. Any other format is rejected. |
 | `kollyx install` | Everything declared in the `dependencies { }` block of `kollyx.klx` and in `vellyum.toml`. |

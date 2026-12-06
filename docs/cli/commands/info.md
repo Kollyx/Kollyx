@@ -5,7 +5,7 @@ Inspects a package or paper from a Vellyum registry before installing it, displa
 ## Usage
 
 ```bash
-kollyx info <pkg>[@<semver>] [--registry <url|dir>] [--mirror <url|dir>]...
+kollyx info <pkg>[:<semver>|@<semver>] [--registry <url|dir>] [--mirror <url|dir>]...
             [--kem-key <ml-kem.key>] [--format json] [--file <kollyx.klx>]
 ```
 

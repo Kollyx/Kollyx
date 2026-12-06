@@ -5086,16 +5086,29 @@ pub(crate) fn is_dangerous_package_file(rel_path: &str) -> bool {
 pub fn split_pkg_name_and_req(spec: &str) -> (&str, Option<&str>) {
     let s = spec.trim();
     if let Some(after_at) = s.strip_prefix('@') {
-        if let Some(slash) = after_at.find('/')
-            && let Some(ver_rel) = after_at[slash + 1..].find('@')
-        {
-            let idx = 1 + slash + 1 + ver_rel;
-            return (s[..idx].trim(), Some(s[idx + 1..].trim()));
+        if let Some(slash) = after_at.find('/') {
+            let after_slash = &after_at[slash + 1..];
+            let sep_rel = match (after_slash.find(':'), after_slash.find('@')) {
+                (Some(c), Some(a)) => Some(c.min(a)),
+                (Some(c), None) => Some(c),
+                (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            if let Some(ver_rel) = sep_rel {
+                let idx = 1 + slash + 1 + ver_rel;
+                return (s[..idx].trim(), Some(s[idx + 1..].trim()));
+            }
         }
         return (s, None);
     }
-    match s.split_once('@') {
-        Some((n, r)) => (n.trim(), Some(r.trim())),
+    let sep = match (s.find(':'), s.find('@')) {
+        (Some(c), Some(a)) => Some(c.min(a)),
+        (Some(c), None) => Some(c),
+        (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+    match sep {
+        Some(idx) => (s[..idx].trim(), Some(s[idx + 1..].trim())),
         None => (s, None),
     }
 }
