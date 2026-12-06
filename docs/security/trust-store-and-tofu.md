@@ -16,7 +16,7 @@ Each entry (`TrustedKeyEntry`) stores:
 - `subject`: the package name (e.g., `core-math`)
 - `key_id`: the 16-hex-char BLAKE3 fingerprint prefix (`blake3(pubkey)[..8]`)
 - `pubkey_hex`: the full hex-encoded `SLH-DSA-SHA2-128s` public key
-- `mode`: `"pinned"` (added explicitly via `kollyx trust`) or `"tofu"` (recorded automatically on first signed install)
+- `mode`: `"pinned"` (added explicitly via `kollyx trust`), `"tofu"` (recorded automatically on first signed install), or `"revoked"` (marks a compromised or retired key so [`kollyx audit`](../cli/commands/audit.md) fails with `TRUST-REVOKED`).
 
 ---
 
@@ -63,4 +63,4 @@ kollyx trust core-math --remove
 kollyx install --trust-store ./ci-trust.toml --require-pqc --no-tofu
 ```
 
-See also: [`kollyx trust`](../cli/commands/trust.md), [`kollyx keygen`](../cli/commands/keygen.md), and [Security Overview](index.md).
+See also: [`kollyx trust`](../cli/commands/trust.md), [`kollyx audit`](../cli/commands/audit.md), [`kollyx keygen`](../cli/commands/keygen.md), and [Security Overview](index.md).

@@ -52,6 +52,13 @@ kollyx install --safe --locked --trust-store ./ci-trust.toml
 kollyx build --safe --locked
 ```
 
+### Auditing `vellyum.lock` in CI (`kollyx audit`)
+Verify locked dependencies against `index.json` and `trusted_keys.toml` (checking `yank_kind`, `security_status`, `blocked_reason`, digest drift, and revoked/mismatched keys) without reinstalling:
+
+```bash
+kollyx audit --strict --format json
+```
+
 ### Installing External `.vlypkg` Files
 `kollyx install --external <URL|PATH>` enforces the same `.vlypkg` container verification, Zip-Slip containment, Gzip-bomb limit, and executable blocking as registry installs. Combine it with `--locked` or `--safe` when handling external packages.
 
@@ -59,6 +66,7 @@ kollyx build --safe --locked
 
 ## See Also
 
+- [`kollyx audit`](../cli/commands/audit.md)
 - [Trust Store & TOFU](trust-store-and-tofu.md)
 - [Execution Sandboxing & Resource Limits](execution-sandboxing.md)
 - [Global Options](../cli/commands/global-options.md)
