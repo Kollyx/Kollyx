@@ -1456,25 +1456,252 @@ fn resolve_atlas_style_path(
     }
 }
 
-/// Returns `W0322` warning messages for any local `atlas.styles` entries that cannot be read.
+fn is_pkg_theme_spec(s: &str) -> bool {
+    let t = s.trim();
+    t.starts_with("pkg:") || t.starts_with("kpm:")
+}
+
+fn resolve_installed_pkg_dir(
+    base_dir: &Path,
+    pkg_name: &str,
+    req_ver: Option<&str>,
+) -> Option<PathBuf> {
+    if pkg_name.is_empty()
+        || pkg_name.contains("..")
+        || pkg_name.contains('/')
+        || pkg_name.contains('\\')
+    {
+        return None;
+    }
+    let pkg_root = base_dir.join(".kollyx").join("packages").join(pkg_name);
+    if !pkg_root.is_dir() {
+        return None;
+    }
+    let lock = crate::pm::read_lockfile(base_dir);
+    let mut candidates: Vec<(String, PathBuf)> = fs::read_dir(&pkg_root)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            p.is_dir()
+                .then(|| (e.file_name().to_string_lossy().to_string(), p))
+        })
+        .collect();
+    candidates.sort_by(|a, b| crate::pm::cmp_semver_str(&a.0, &b.0));
+
+    if let Some(req) = req_ver {
+        return candidates
+            .into_iter()
+            .rev()
+            .find(|(ver, _)| crate::pm::semver_matches(ver, req))
+            .map(|(_, p)| p);
+    }
+    if let Some(locked) = lock.get(pkg_name) {
+        let locked_dir = pkg_root.join(&locked.version);
+        if locked_dir.is_dir() {
+            return Some(locked_dir);
+        }
+    }
+    candidates.into_iter().last().map(|(_, p)| p)
+}
+
+fn rgb_to_hex(rgb: (f64, f64, f64)) -> String {
+    let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        to_u8(rgb.0),
+        to_u8(rgb.1),
+        to_u8(rgb.2)
+    )
+}
+
+fn kxs_to_atlas_css(src: &str) -> Result<String, String> {
+    let sheet = klx_pdf::StyleSheet::parse(src)?;
+    let mut out = String::new();
+    for (selector, dark) in [(":root", false), (":root[data-theme=\"dark\"]", true)] {
+        let ov = sheet.resolved_pdf_theme(dark);
+        let mut props = Vec::new();
+        if let Some(c) = ov.page_bg {
+            props.push(format!("  --bg: {};", rgb_to_hex(c)));
+        }
+        if let Some(c) = ov.page_fg {
+            props.push(format!("  --fg: {};", rgb_to_hex(c)));
+        }
+        if let Some(c) = ov.accent {
+            props.push(format!("  --accent: {};", rgb_to_hex(c)));
+        }
+        if let Some(c) = ov.theorem_bg {
+            props.push(format!("  --surface: {};", rgb_to_hex(c)));
+        }
+        if let Some(c) = ov.theorem_border {
+            props.push(format!("  --border: {};", rgb_to_hex(c)));
+        }
+        if !props.is_empty() {
+            out.push_str(selector);
+            out.push_str(" {\n");
+            for p in props {
+                out.push_str(&p);
+                out.push('\n');
+            }
+            out.push_str("}\n");
+        }
+    }
+    Ok(out)
+}
+
+fn read_theme_stylesheet_file(path: &Path) -> Result<String, String> {
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("could not read `{}`: {e}", path.display()))?;
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("kxs"))
+    {
+        kxs_to_atlas_css(&content)
+    } else {
+        Ok(content)
+    }
+}
+
+fn resolve_pkg_theme_css(
+    atlas: &AtlasTarget,
+    base_dir: &Path,
+    spec: &str,
+) -> Result<Result<String, String>, Diagnostic> {
+    let trimmed = spec
+        .trim()
+        .strip_prefix("pkg:")
+        .or_else(|| spec.trim().strip_prefix("kpm:"))
+        .unwrap_or(spec.trim());
+    let (head, subpath) = match trimmed.split_once('/') {
+        Some((h, s)) => (h, Some(s.trim_matches('/')).filter(|s| !s.is_empty())),
+        None => (trimmed, None),
+    };
+    let (pkg_name, req_ver) = match head.split_once('@') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (head.trim(), None),
+    };
+    let Some(pkg_dir) = resolve_installed_pkg_dir(base_dir, pkg_name, req_ver) else {
+        return Ok(Err(format!(
+            "warning[W0322]: atlas `{}` could not find installed theme package `{}` (run `kollyx install {}`)",
+            atlas.name, spec, pkg_name
+        )));
+    };
+
+    if let Some(sub) = subpath {
+        let resolved = klx_syntax::resolve_contained_path(&pkg_dir, sub).map_err(|e| {
+            Diagnostic::error(
+                "E0322",
+                "atlas",
+                Span::NONE,
+                format!(
+                    "atlas `{}` invalid package theme path `{}`: {}",
+                    atlas.name, spec, e
+                ),
+            )
+        })?;
+        return match read_theme_stylesheet_file(&resolved) {
+            Ok(css) => Ok(Ok(format!("/* {spec} */\n{css}\n"))),
+            Err(e) => Ok(Err(format!(
+                "warning[W0322]: atlas `{}` could not load theme `{}`: {}",
+                atlas.name, spec, e
+            ))),
+        };
+    }
+
+    let preferred = [
+        "atlas-theme.css",
+        "theme.css",
+        "style.css",
+        "styles/atlas-theme.css",
+        "styles/theme.css",
+        "themes/atlas-theme.css",
+        "themes/theme.css",
+        "theme.kxs",
+        "styles/theme.kxs",
+        "themes/theme.kxs",
+    ];
+    for rel in preferred {
+        let cand = pkg_dir.join(rel);
+        if cand.is_file()
+            && let Ok(css) = read_theme_stylesheet_file(&cand)
+        {
+            return Ok(Ok(format!("/* {spec} ({rel}) */\n{css}\n")));
+        }
+    }
+
+    let mut discovered = Vec::new();
+    for dir in [
+        pkg_dir.clone(),
+        pkg_dir.join("styles"),
+        pkg_dir.join("themes"),
+    ] {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file()
+                    && p.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case("css") || ext.eq_ignore_ascii_case("kxs")
+                        })
+                {
+                    discovered.push(p);
+                }
+            }
+        }
+    }
+    discovered.sort();
+    if discovered.is_empty() {
+        return Ok(Err(format!(
+            "warning[W0322]: atlas `{}` theme package `{}` contains no `.css` or `.kxs` files",
+            atlas.name, spec
+        )));
+    }
+    let mut combined = String::new();
+    for p in discovered {
+        match read_theme_stylesheet_file(&p) {
+            Ok(css) => {
+                combined.push_str(&format!("/* {} */\n{}\n", spec, css));
+            }
+            Err(e) => {
+                return Ok(Err(format!(
+                    "warning[W0322]: atlas `{}` failed to load theme `{}`: {}",
+                    atlas.name, spec, e
+                )));
+            }
+        }
+    }
+    Ok(Ok(combined))
+}
+
+/// Returns `W0322` warning messages for any local or `pkg:` `atlas` theme/styles entries that cannot be read.
 pub fn collect_missing_atlas_styles(
     atlas: &AtlasTarget,
     base_dir: &Path,
 ) -> Result<Vec<String>, Diagnostic> {
     let mut warnings = Vec::new();
+    if is_pkg_theme_spec(&atlas.theme)
+        && let Err(w) = resolve_pkg_theme_css(atlas, base_dir, &atlas.theme)?
+    {
+        warnings.push(w);
+    }
     for rel in &atlas.styles {
         if is_remote_style_url(rel) {
             continue;
         }
+        if is_pkg_theme_spec(rel) {
+            if let Err(w) = resolve_pkg_theme_css(atlas, base_dir, rel)? {
+                warnings.push(w);
+            }
+            continue;
+        }
         match resolve_atlas_style_path(atlas, base_dir, rel)? {
             Ok(path) => {
-                if let Err(e) = fs::read_to_string(&path) {
+                if let Err(e) = read_theme_stylesheet_file(&path) {
                     warnings.push(format!(
-                        "warning[W0322]: atlas `{}` could not read style `{}` ({}): {}",
-                        atlas.name,
-                        rel,
-                        path.display(),
-                        e
+                        "warning[W0322]: atlas `{}` could not read style `{}`: {}",
+                        atlas.name, rel, e
                     ));
                 }
             }
@@ -1495,6 +1722,12 @@ fn load_atlas_custom_styles(
 ) -> Result<LoadedAtlasStyles, Diagnostic> {
     let mut inline_css = String::new();
     let mut remote_links_html = String::new();
+    if is_pkg_theme_spec(&atlas.theme) {
+        match resolve_pkg_theme_css(atlas, base_dir, &atlas.theme)? {
+            Ok(css) => inline_css.push_str(&css),
+            Err(w) => inline_css.push_str(&format!("/* {w} */\n")),
+        }
+    }
     for rel in &atlas.styles {
         if is_remote_style_url(rel) {
             remote_links_html.push_str(&format!(
@@ -1503,8 +1736,15 @@ fn load_atlas_custom_styles(
             ));
             continue;
         }
+        if is_pkg_theme_spec(rel) {
+            match resolve_pkg_theme_css(atlas, base_dir, rel)? {
+                Ok(css) => inline_css.push_str(&css),
+                Err(w) => inline_css.push_str(&format!("/* {w} */\n")),
+            }
+            continue;
+        }
         match resolve_atlas_style_path(atlas, base_dir, rel)? {
-            Ok(path) => match fs::read_to_string(&path) {
+            Ok(path) => match read_theme_stylesheet_file(&path) {
                 Ok(content) => inline_css.push_str(&format!("/* {} */\n{}\n", rel, content)),
                 Err(e) => inline_css.push_str(&format!(
                     "/* warning[W0322]: missing style `{}` ({}) */\n",
@@ -2820,5 +3060,132 @@ atlas rich_atlas {
         assert!(html.contains(r#"<span class="tok-num">#6366f1</span>"#));
         assert!(html.contains(r#"class="language-css""#));
         assert!(html.contains(r#"<span class="tok-prop">--accent</span>"#));
+    }
+
+    #[test]
+    fn publishes_and_consumes_atlas_css_and_kxs_theme_packages_via_vellyum() {
+        let base = std::env::temp_dir().join(format!("klx_atlas_pkg_theme_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let reg_dir = base.join("registry");
+        let theme_src_dir = base.join("theme_pkg");
+        let kxs_src_dir = base.join("kxs_pkg");
+        let keys_dir = base.join("keys");
+        let consumer_dir = base.join("consumer");
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::create_dir_all(theme_src_dir.join("styles")).unwrap();
+        fs::create_dir_all(&kxs_src_dir).unwrap();
+        fs::create_dir_all(&consumer_dir).unwrap();
+
+        let (kp, _, _) = crate::pm::generate_and_save_pqc_keypair(&keys_dir).unwrap();
+
+        let publish_pkg = |dir: &Path, klx_src: &str| {
+            let klx_file = dir.join("kollyx.klx");
+            fs::write(&klx_file, klx_src).unwrap();
+            let prog = parse_str(klx_src, "kollyx.klx").unwrap();
+            let plan = Evaluator::new(EvalContext::default(), dir, "kollyx.klx")
+                .eval_program(&prog)
+                .unwrap();
+            let res = klx_resolve::resolve_plan(&plan, klx_src, "kollyx.klx", dir, true).unwrap();
+            let (idx, _) = klx_analyze::analyze_plan(&plan, dir).unwrap();
+            crate::pm::publish_project(
+                &klx_file,
+                &plan,
+                &idx,
+                &res,
+                dir,
+                &crate::pm::PublishOptions {
+                    registry: crate::pm::KpmRegistry::LocalDir(reg_dir.clone()),
+                    mirrors: Vec::new(),
+                    kind_override: None,
+                    hash_alg: klx_resolve::HashAlgorithm::Blake3,
+                    token: None,
+                    signing_key: Some(kp.secret_key),
+                    encrypt_for: Vec::new(),
+                    dry_run: false,
+                },
+            )
+            .unwrap()
+        };
+
+        // 1. Publish CSS theme package `nome-tema@1.0.0` signed with SLH-DSA
+        let theme_klx = "package nome-tema {\n    version: \"1.0.0\";\n    description: \"Atlas CSS theme\";\n    license: \"MIT\";\n}\n";
+        fs::write(
+            theme_src_dir.join("styles/atlas-theme.css"),
+            ":root { --accent: #ec4899; }\n",
+        )
+        .unwrap();
+        let pub_rep = publish_pkg(&theme_src_dir, theme_klx);
+        assert!(pub_rep.entry.pqc_sig.is_some());
+
+        // 2. Publish KXS-only theme package `kxs-tema@1.0.0`
+        let kxs_klx = "package kxs-tema {\n    version: \"1.0.0\";\n    description: \"Atlas KXS theme\";\n    license: \"MIT\";\n}\n";
+        fs::write(
+            kxs_src_dir.join("theme.kxs"),
+            "page { background: #fffbeb; color: #1f2937; accent-color: #d97706; }\n:dark page { background: #1c1917; color: #fafaf9; }\n",
+        )
+        .unwrap();
+        publish_pkg(&kxs_src_dir, kxs_klx);
+
+        // 3. Install both theme packages into consumer project
+        let install_opts = crate::pm::InstallOptions {
+            trust_store_path: Some(base.join("trusted_keys.toml")),
+            require_pqc: true,
+            ..crate::pm::InstallOptions::default()
+        };
+        let reg = [crate::pm::KpmRegistry::LocalDir(reg_dir)];
+        crate::pm::install_packages_with_options(
+            Some("nome-tema@1.0.0"),
+            None,
+            &reg,
+            &consumer_dir,
+            &install_opts,
+        )
+        .unwrap();
+        crate::pm::install_packages_with_options(
+            Some("kxs-tema@1.0.0"),
+            None,
+            &reg,
+            &consumer_dir,
+            &install_opts,
+        )
+        .unwrap();
+
+        // 4. Build Atlas targets using `theme: "pkg:nome-tema@1.0.0"` and `theme: "pkg:kxs-tema@1.0.0"`
+        let consumer_klx = r#"
+/// Demo fn.
+fn hello(x: int) { return x; }
+
+atlas css_docs {
+    title: "CSS Pkg Docs";
+    theme: "pkg:nome-tema@1.0.0";
+    outputs: [web-paper];
+    out_dir: "dist/css_docs/";
+}
+
+atlas kxs_docs {
+    title: "KXS Pkg Docs";
+    theme: "pkg:kxs-tema@1.0.0";
+    outputs: [web-paper];
+    out_dir: "dist/kxs_docs/";
+}
+"#;
+        let program = parse_str(consumer_klx, "kollyx.klx").unwrap();
+        let ev = Evaluator::new(EvalContext::default(), &consumer_dir, "kollyx.klx");
+        let plan = ev.eval_program(&program).unwrap();
+        let res = klx_resolve::resolve_plan(&plan, consumer_klx, "kollyx.klx", &consumer_dir, true)
+            .unwrap();
+        let (index, _) = klx_analyze::analyze_plan(&plan, &consumer_dir).unwrap();
+        crate::compile_all_targets(&plan, &index, &res, &consumer_dir, None).unwrap();
+
+        let css_html = fs::read_to_string(consumer_dir.join("dist/css_docs/index.html")).unwrap();
+        assert!(css_html.contains("data-atlas-theme=\"pkg:nome-tema@1.0.0\""));
+        assert!(css_html.contains("--accent: #ec4899;"));
+
+        let kxs_html = fs::read_to_string(consumer_dir.join("dist/kxs_docs/index.html")).unwrap();
+        assert!(kxs_html.contains("data-atlas-theme=\"pkg:kxs-tema@1.0.0\""));
+        assert!(kxs_html.contains("--bg: #fffbeb;"));
+        assert!(kxs_html.contains("--accent: #d97706;"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

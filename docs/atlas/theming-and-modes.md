@@ -33,6 +33,23 @@ atlas custom_docs {
 - **Order of Injection:** Files in `styles` are concatenated in the exact order listed (with `/* <path> */` comments) inside `<style>` after `:root` defaults, allowing targeted overrides or full restyling.
 - The `<html>` root also receives `data-atlas-theme="<theme>"` for CSS attribute selectors.
 
+### Vellyum Theme Packages (`theme: "pkg:<name>@<version>"`)
+
+You can also publish `.css` or `.kxs` theme files as a Vellyum package (`kollyx publish`, signed with `SLH-DSA` and verified by BLAKE3) and consume them directly in `atlas`:
+
+```klx
+atlas pkg_styled_docs {
+    title: "Themed Docs";
+    theme: "pkg:nome-tema@1.0.0";
+    outputs: [web-paper];
+    out_dir: "docs/atlas/";
+}
+```
+
+- Install the theme package first with `kollyx install nome-tema@1.0.0` (extracted into `.kollyx/packages/`).
+- Unlike `theme: "custom"`, `theme: "pkg:..."` does not require `styles: [...]` (though extra `styles` can still be layered on top, including `"pkg:other-theme/extra.css"`).
+- Atlas loads `atlas-theme.css`, `theme.css`, `style.css`, `.css` files in `styles/` / `themes/`, or `.kxs` stylesheets (automatically converted to `:root` / `:root[data-theme="dark"]` CSS variables). Missing packages emit `W0322`.
+
 ---
 
 ## Color Modes (`modes` & `default_mode`)

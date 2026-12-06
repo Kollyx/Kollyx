@@ -956,6 +956,52 @@ pub fn publish_project(
         }
     }
 
+    // Include `.css` and `.kxs` theme stylesheets from root, `styles/`, `themes/`, and `atlas.styles`.
+    for (dir, prefix) in [
+        (base_dir.to_path_buf(), String::new()),
+        (base_dir.join("styles"), "styles/".to_string()),
+        (base_dir.join("themes"), "themes/".to_string()),
+    ] {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                let is_theme = p
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("css") || ext.eq_ignore_ascii_case("kxs")
+                    });
+                if is_theme
+                    && p.is_file()
+                    && let (Some(fname), Ok(bytes)) =
+                        (p.file_name().and_then(|n| n.to_str()), fs::read(&p))
+                {
+                    let rel = format!("{prefix}{fname}");
+                    if !payload.iter().any(|(existing, _)| existing == &rel) {
+                        payload.push((rel, bytes));
+                    }
+                }
+            }
+        }
+    }
+    for target in &plan.targets {
+        if let klx_eval::TargetIr::Atlas(atlas) = target {
+            for rel in &atlas.styles {
+                if !rel.starts_with("http://")
+                    && !rel.starts_with("https://")
+                    && !rel.starts_with("pkg:")
+                    && let Ok(p) = klx_syntax::resolve_contained_path(base_dir, rel)
+                    && let Ok(bytes) = fs::read(&p)
+                {
+                    let norm = rel.replace('\\', "/").trim_start_matches("./").to_string();
+                    if !payload.iter().any(|(existing, _)| existing == &norm) {
+                        payload.push((norm, bytes));
+                    }
+                }
+            }
+        }
+    }
+
     // Include paper inputs if any exist in the package
     if let Some(paper) = first_paper {
         for inp in &paper.inputs {
@@ -4571,7 +4617,7 @@ fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64, usize)> {
     Some((major, minor, patch, parts.len()))
 }
 
-fn cmp_semver_str(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn cmp_semver_str(a: &str, b: &str) -> std::cmp::Ordering {
     match (parse_semver_tuple(a), parse_semver_tuple(b)) {
         (Some((amaj, amin, ap, _)), Some((bmaj, bmin, bp, _))) => {
             (amaj, amin, ap).cmp(&(bmaj, bmin, bp))
