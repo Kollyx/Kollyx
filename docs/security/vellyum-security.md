@@ -45,19 +45,22 @@ See [Credentials, Privacy & Reproducibility](credentials-privacy-reproducibility
 
 ---
 
-## 5. Security Yanks, Malware Scans & Registry Blocks
+## 5. What Happens When Installing an Infected or Vulnerable Package
 
-Every version in `index.json` can carry signed retraction and registry scan metadata:
+Whether a package is requested directly on the CLI (`kollyx install @scope/package` or `kollyx install @scope/package:0.1.4`) or resolved from a manifest (`vellyum.toml` / `kollyx.klx` and `vellyum.lock`), Vellyum runs the following checks **before** extracting or even downloading the `.vlypkg`:
 
-- **`yank_kind`**:
-  - `"withdrawn"` (default): skipped during fresh SemVer resolution, but still installable when pinned via exact version (`=x.y.z` with a known checksum) or `vellyum.lock` (with a warning and suggested replacement).
-  - `"security"`: **never installs**, even when pinned in `vellyum.lock` or requested as an exact version; fails with a `SECURITY` notice.
-- **`security_status`**:
-  - `"suspicious"`: **never installs**; the registry malware scan flagged the release.
-  - `"failed"`: installs with a `SECURITY` warning stating the scan failed and the package was not checked for malware.
-  - `"pending"` / `"clean"`: eligible for normal installation (unless yanked or blocked).
-- **`blocked_reason`**: explicit registry takedown/block reason that prevents installation.
-- **Security Notices (`VELLYUM_WEB_URL`)**: when a version is blocked, `kollyx install` prints a link to the package's security page on the registry web UI (derived from `VELLYUM_WEB_URL` or the registry URL).
+1. **Index & Lockfile Gate (`index.json`)**:
+   - Every candidate version is checked for `yank_kind`, `security_status`, and `blocked_reason`.
+   - Versions marked `yank_kind = "security"`, `security_status = "suspicious"`, or carrying a `blocked_reason` are **never installable**—even when pinned in `vellyum.lock` or requested as `=x.y.z`.
+   - Versions with `yank_kind = "withdrawn"` are skipped during fresh SemVer resolution, and only install when explicitly pinned with a matching checksum (printing a warning and suggested replacement).
+2. **Pre-Download Advisory Check (`/v1/packages/:scope/:package/advisories`)**:
+   - Before fetching any `.vlypkg` archive, Kollyx queries the registry's Security Advisories endpoint for the resolved package and version.
+   - If the resolved version matches a published advisory's `affected_versions` SemVer range or appears in `locations`, the download is **aborted immediately** (nothing is downloaded or cached).
+3. **Terminal Block Notice (`E0986`)**:
+   - When blocked at step 1 or 2, `kollyx install` exits with `E0986` (`<pkg>@<ver> is blocked for security reasons: ...`), printing the advisory severity/title or block reason, associated `cve_ids` (when present), the patched version (if available), and a link to the package's security/advisory page (using `VELLYUM_WEB_URL` or derived from the registry URL).
+4. **Scan Warnings & Archive Verification (Remaining Releases)**:
+   - If a version is not blocked but has `security_status = "failed"`, `kollyx install` prints a `SECURITY` warning stating the registry malware scan failed, along with the security page link.
+   - Downloaded `.vlypkg` bytes still pass `BLAKE3` / `SHA-256` verification, `SLH-DSA-SHA2-128s` trust-store enforcement, `256 MiB` decompression limits, Zip-Slip path containment, and executable blocking (`E0979`).
 
 See [Mirrors, Publishing, Syncing, and Yank Retractions](../vellyum/mirrors-and-yank.md) and [Security Advisories, Yanks, Scans & Lockfile Auditing](../vellyum/advisories.md).
 
