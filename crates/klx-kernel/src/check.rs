@@ -197,31 +197,7 @@ impl<'a> Checker<'a> {
                 )))
             }
             Some(&Term::App { function, argument }) => {
-                let function_ty = self.infer(function)?;
-                let function_ty = match function_ty.as_ref() {
-                    ValueKind::Pi(_, _) => function_ty,
-                    _ => self.whnf(function, &function_ty)?,
-                };
-                let ValueKind::Pi(domain, codomain) = function_ty.as_ref() else {
-                    let found = self.describe(&function_ty);
-                    return Err(self.error(function, ErrorKind::ExpectedFunction { found }));
-                };
-                self.check(argument, domain)?;
-                let cod_body = codomain.body();
-                if let Some(Term::Var(idx)) = self.kernel.term(cod_body)
-                    && *idx > 0
-                {
-                    return Ok(codomain.env_var(*idx - 1).clone());
-                }
-                if self.kernel.is_closed(cod_body) && codomain.has_no_universes() {
-                    return self.eval(cod_body);
-                }
-                // The result type is instantiated with a deferred argument: it is
-                // evaluated only if the type actually mentions it, at most once.
-                // Evaluating it eagerly re-evaluated the whole argument at every
-                // level of nested applications, making them quadratic.
-                let argument_value = lazy(argument, &self.env);
-                self.apply(argument, codomain, argument_value)
+                self.infer_app_chain(term, function, argument)
             }
             Some(&Term::Let { ty, value, body }) => {
                 self.with_let(ty, value, |checker| checker.infer(body))
@@ -236,6 +212,101 @@ impl<'a> Checker<'a> {
                 })))
             }
         }
+    }
+
+    fn infer_app_chain(
+        &mut self,
+        root: TermId,
+        first_fn: TermId,
+        first_arg: TermId,
+    ) -> Result<Value, Error> {
+        let mut pending: Vec<(TermId, TermId, Value, Value)> = Vec::new();
+        let mut last_fn: Option<(TermId, Value, Value)> = None;
+        let mut cur_term = root;
+        let mut cur_fn = first_fn;
+        let mut cur_arg = first_arg;
+
+        let mut cur_ty = loop {
+            if !pending.is_empty() {
+                let eff_depth = self.kernel.depth.get() + pending.len();
+                if eff_depth >= self.kernel.max_depth {
+                    return Err(self.too_deep(cur_term));
+                }
+                if (pending.len() & 15) == 0 {
+                    let used = crate::stack_position().abs_diff(self.kernel.stack_base.get());
+                    if used + pending.len() * 256 > self.kernel.stack_budget {
+                        return Err(self.too_deep(cur_term));
+                    }
+                }
+            }
+
+            let (domain, non_dep_ty) = if let Some((ref cached_fn, ref dom, ref res)) = last_fn
+                && *cached_fn == cur_fn
+            {
+                (dom.clone(), Some(res.clone()))
+            } else {
+                let function_ty = self.infer(cur_fn)?;
+                let function_ty = match function_ty.as_ref() {
+                    ValueKind::Pi(_, _) => function_ty,
+                    _ => self.whnf(cur_fn, &function_ty)?,
+                };
+                let ValueKind::Pi(domain, codomain) = function_ty.as_ref() else {
+                    let found = self.describe(&function_ty);
+                    return Err(self.error(cur_fn, ErrorKind::ExpectedFunction { found }));
+                };
+                let cod_body = codomain.body();
+                let non_dep = if let Some(Term::Var(idx)) = self.kernel.term(cod_body)
+                    && *idx > 0
+                {
+                    Some(codomain.env_var(*idx - 1).clone())
+                } else if self.kernel.is_closed(cod_body) && codomain.has_no_universes() {
+                    Some(self.eval(cod_body)?)
+                } else {
+                    None
+                };
+                if let Some(ref res) = non_dep {
+                    last_fn = Some((cur_fn, domain.clone(), res.clone()));
+                    (domain.clone(), Some(res.clone()))
+                } else {
+                    self.check(cur_arg, domain)?;
+                    let argument_value = lazy(cur_arg, &self.env);
+                    break self.apply(cur_arg, codomain, argument_value)?;
+                }
+            };
+
+            let result_ty = non_dep_ty.unwrap();
+            pending.push((cur_term, cur_arg, domain, result_ty));
+
+            let arg_cached = self.kernel.is_closed(cur_arg)
+                && matches!(self.closed_types.get(cur_arg.index), Some(Some(_)));
+            if !arg_cached
+                && let Some(&Term::App { function, argument }) = self.kernel.term(cur_arg)
+            {
+                cur_term = cur_arg;
+                cur_fn = function;
+                cur_arg = argument;
+                continue;
+            }
+            break self.infer(cur_arg)?;
+        };
+
+        if let Some((last_node, _, _, _)) = pending.first()
+            && self.kernel.is_closed(*last_node)
+            && self.closed_types.len() <= last_node.index
+        {
+            self.closed_types.resize(last_node.index + 1, None);
+        }
+        while let Some((app_node, arg_node, expected_domain, node_ty)) = pending.pop() {
+            self.require_equal(arg_node, &cur_ty, &expected_domain)?;
+            if self.kernel.is_closed(app_node) {
+                if self.closed_types.len() <= app_node.index {
+                    self.closed_types.resize(app_node.index + 1, None);
+                }
+                self.closed_types[app_node.index] = Some(node_ty.clone());
+            }
+            cur_ty = node_ty;
+        }
+        Ok(cur_ty)
     }
 
     fn infer_const(&self, term: TermId, name: &str, levels: &[Level]) -> Result<Value, Error> {
