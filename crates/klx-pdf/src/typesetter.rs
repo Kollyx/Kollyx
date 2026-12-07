@@ -88,6 +88,7 @@ enum DocBlock {
     Section {
         number: Option<String>,
         title: String,
+        raw_title: String,
         level: u8, // 0=chapter, 1=section, 2=subsection, 3=subsubsection, 4=paragraph
         label: Option<String>,
     },
@@ -558,6 +559,7 @@ fn parse_document_blocks(
                 blocks.push(DocBlock::Section {
                     number,
                     title: clean_t,
+                    raw_title: title,
                     level,
                     label: sec_label,
                 });
@@ -1552,6 +1554,7 @@ impl<'a> PageEngine<'a> {
                 DocBlock::Section {
                     number,
                     title,
+                    raw_title,
                     level,
                     label,
                 } => {
@@ -1584,27 +1587,31 @@ impl<'a> PageEngine<'a> {
                         Some(n) => format!("{}.  {}", n, title),
                         None => title.clone(),
                     };
+                    let raw_heading = match number {
+                        Some(n) if *level == 0 => format!("{} — {}", n, raw_title),
+                        Some(n) => format!("{}. {}", n, raw_title),
+                        None => raw_title.clone(),
+                    };
                     if *level <= 1 {
                         self.current_section = full_heading.clone();
                     }
                     let x = self.active_col_x();
-                    let y = self.cursor_y;
                     let cw = self.active_col_width();
-                    self.current_canvas().draw_text(
-                        x,
-                        y,
-                        FontId::Bold,
-                        heading_size,
-                        &full_heading,
-                    );
+                    let atoms =
+                        self.tokenize_inline_atoms(&raw_heading, FontId::Bold, heading_size);
+                    let lines = self.break_atoms_into_lines(&atoms, cw);
+                    let saved_base = self.base_size;
+                    self.base_size = heading_size;
+                    self.render_broken_lines(&lines, x, cw);
+                    self.base_size = saved_base;
                     if *level <= 1 {
-                        let line_y = y - 4.5;
+                        let line_y = self.cursor_y + heading_size * 0.55;
                         self.current_canvas().set_stroke_rgb(0.82, 0.85, 0.90);
                         self.current_canvas()
                             .draw_line(x, line_y, x + cw, line_y, 0.5);
                         self.current_canvas().set_stroke_rgb(0.05, 0.07, 0.12);
                     }
-                    self.cursor_y -= heading_size * 1.45;
+                    self.cursor_y -= heading_size * 0.35;
                 }
                 DocBlock::Theorem {
                     kind_label,

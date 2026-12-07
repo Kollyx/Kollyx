@@ -180,4 +180,31 @@ theorem etale_descent : IsExact CechComplex := by
         assert!(dark_text.contains("0.067 0.082 0.118 rg"));
         assert!(dark_text.contains("0.900 0.930 0.950 rg"));
     }
+
+    #[test]
+    fn renders_inline_formatting_and_math_in_section_headings() {
+        let tex = r#"
+\begin{document}
+\tableofcontents
+\section{Constants (\texttt{let}) and $x^2$}
+Body text.
+\end{document}
+"#;
+        let cfg = TypesetConfig {
+            preset: LayoutPreset::Ams,
+            title: "Section Heading Test".to_string(),
+            authors: vec!["Tester".to_string()],
+            anonymize: false,
+            dark_mode: false,
+            bib_entries: Vec::new(),
+            style: None,
+            plots: std::collections::BTreeMap::new(),
+        };
+        let pdf_bytes = render_latex_to_pdf(tex, &cfg);
+        let pdf_text = String::from_utf8_lossy(&pdf_bytes);
+        // Mono font (/F5) is emitted for \texttt{let} inside the section heading.
+        assert!(pdf_text.contains("/F5"), "{pdf_text}");
+        assert!(pdf_text.contains("(let)"), "{pdf_text}");
+        assert!(!pdf_text.contains("textttlet"), "{pdf_text}");
+    }
 }
