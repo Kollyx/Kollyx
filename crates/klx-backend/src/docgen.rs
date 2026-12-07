@@ -1080,6 +1080,310 @@ fn strip_html_tags_simple(s: &str) -> String {
     out
 }
 
+fn is_allowed_html_tag(tag_lower: &str) -> bool {
+    matches!(
+        tag_lower,
+        "a" | "abbr"
+            | "b"
+            | "blockquote"
+            | "br"
+            | "caption"
+            | "code"
+            | "col"
+            | "colgroup"
+            | "dd"
+            | "del"
+            | "details"
+            | "div"
+            | "dl"
+            | "dt"
+            | "em"
+            | "figcaption"
+            | "figure"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "hr"
+            | "i"
+            | "img"
+            | "ins"
+            | "kbd"
+            | "li"
+            | "mark"
+            | "ol"
+            | "p"
+            | "pre"
+            | "q"
+            | "s"
+            | "samp"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "summary"
+            | "sup"
+            | "table"
+            | "tbody"
+            | "td"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "tr"
+            | "u"
+            | "ul"
+            | "var"
+            | "wbr"
+    )
+}
+
+fn is_allowed_block_html_tag(tag_lower: &str) -> bool {
+    matches!(
+        tag_lower,
+        "blockquote"
+            | "details"
+            | "div"
+            | "dl"
+            | "figure"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "hr"
+            | "ol"
+            | "p"
+            | "pre"
+            | "summary"
+            | "table"
+            | "ul"
+    )
+}
+
+fn is_safe_html_url(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('/')
+        || lower.starts_with("./")
+        || lower.starts_with("../")
+        || lower.starts_with('#')
+    {
+        return true;
+    }
+    !lower.contains(':')
+}
+
+fn is_allowed_html_attr(attr_lower: &str) -> bool {
+    attr_lower.starts_with("data-")
+        || matches!(
+            attr_lower,
+            "href"
+                | "src"
+                | "alt"
+                | "title"
+                | "class"
+                | "id"
+                | "width"
+                | "height"
+                | "align"
+                | "colspan"
+                | "rowspan"
+                | "open"
+                | "target"
+                | "rel"
+                | "role"
+                | "aria-label"
+        )
+}
+
+fn sanitize_html_attrs(raw_attrs: &str) -> String {
+    let bytes = raw_attrs.as_bytes();
+    let mut i = 0;
+    let mut out = String::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+        {
+            i += 1;
+        }
+        if i == name_start {
+            i += 1;
+            continue;
+        }
+        let attr_name = raw_attrs[name_start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut val: Option<String> = None;
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let v_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                val = Some(raw_attrs[v_start..i].to_string());
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let v_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                val = Some(raw_attrs[v_start..i].to_string());
+            }
+        }
+        if !is_allowed_html_attr(&attr_name) {
+            continue;
+        }
+        if matches!(attr_name.as_str(), "href" | "src") {
+            let Some(ref v) = val else {
+                continue;
+            };
+            if !is_safe_html_url(v) {
+                continue;
+            }
+        }
+        out.push(' ');
+        out.push_str(&attr_name);
+        if let Some(v) = val {
+            out.push_str("=\"");
+            out.push_str(&escape_html_atlas(&v));
+            out.push('"');
+        }
+    }
+    out
+}
+
+/// Parses an HTML tag starting at `input[0] == '<'`, returning `(sanitized_tag, consumed_bytes)`
+/// if the tag is in the safe allowlist.
+fn parse_safe_html_tag(input: &str) -> Option<(String, usize)> {
+    if !input.starts_with('<') {
+        return None;
+    }
+    if input.starts_with("<!--")
+        && let Some(end_rel) = input[4..].find("-->")
+    {
+        return Some((String::new(), 4 + end_rel + 3));
+    }
+    let bytes = input.as_bytes();
+    let mut i = 1usize;
+    let is_closing = if i < bytes.len() && bytes[i] == b'/' {
+        i += 1;
+        true
+    } else {
+        false
+    };
+    let name_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let tag_lower = input[name_start..i].to_ascii_lowercase();
+    if !is_allowed_html_tag(&tag_lower) {
+        return None;
+    }
+
+    // Find closing '>' outside quotes
+    let attr_start = i;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            break;
+        }
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'>' {
+        return None;
+    }
+    let tag_end = i + 1;
+    let raw_inside = input[attr_start..i].trim();
+    if is_closing {
+        if !raw_inside.is_empty() {
+            return None;
+        }
+        return Some((format!("</{}>", tag_lower), tag_end));
+    }
+    let (attrs_part, self_closing) = if let Some(stripped) = raw_inside.strip_suffix('/') {
+        (stripped.trim(), true)
+    } else {
+        (raw_inside, false)
+    };
+    let safe_attrs = sanitize_html_attrs(attrs_part);
+    let rendered = if self_closing {
+        format!("<{}{} />", tag_lower, safe_attrs)
+    } else {
+        format!("<{}{}>", tag_lower, safe_attrs)
+    };
+    Some((rendered, tag_end))
+}
+
+fn starts_with_safe_block_html(trimmed: &str) -> bool {
+    if trimmed.starts_with("<!--") {
+        return trimmed.contains("-->");
+    }
+    let Some((_, consumed)) = parse_safe_html_tag(trimmed) else {
+        return false;
+    };
+    let tag_head = trimmed[1..]
+        .trim_start_matches('/')
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    is_allowed_block_html_tag(&tag_head) && trimmed[consumed..].trim().is_empty()
+}
+
+fn parse_github_callout(first_line: &str) -> Option<(&'static str, &'static str, &str)> {
+    let trimmed = first_line.trim();
+    const KINDS: &[(&str, &str, &str)] = &[
+        ("[!NOTE]", "note", "Note"),
+        ("[!TIP]", "tip", "Tip"),
+        ("[!IMPORTANT]", "important", "Important"),
+        ("[!WARNING]", "warning", "Warning"),
+        ("[!CAUTION]", "caution", "Caution"),
+    ];
+    for &(marker, kind, label) in KINDS {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                return Some((kind, label, rest.trim()));
+            }
+        }
+    }
+    None
+}
+
 fn render_inline_markdown(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
@@ -1164,6 +1468,14 @@ fn render_inline_markdown(input: &str) -> String {
                 i += 1 + end_rel + 1;
                 continue;
             }
+        }
+        // Safe inline HTML tag or comment
+        if bytes[i] == b'<'
+            && let Some((sanitized, consumed)) = parse_safe_html_tag(&input[i..])
+        {
+            out.push_str(&sanitized);
+            i += consumed;
+            continue;
         }
         let ch = input[i..].chars().next().unwrap();
         match ch {
@@ -1276,7 +1588,7 @@ pub fn render_markdown_to_html(md: &str) -> String {
             }
         }
 
-        // Blockquote
+        // Blockquote / GitHub Callouts ([!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION])
         if trimmed.starts_with("> ") || trimmed == ">" {
             let mut quote_lines = Vec::new();
             while i < lines.len() {
@@ -1291,9 +1603,32 @@ pub fn render_markdown_to_html(md: &str) -> String {
                     break;
                 }
             }
-            out.push_str("<blockquote>");
-            out.push_str(&render_markdown_to_html(&quote_lines.join("\n")));
-            out.push_str("</blockquote>\n");
+            if let Some(first) = quote_lines.first().copied()
+                && let Some((kind, label, trailing)) = parse_github_callout(first)
+            {
+                let mut body_lines: Vec<&str> = Vec::new();
+                if !trailing.is_empty() {
+                    body_lines.push(trailing);
+                }
+                body_lines.extend_from_slice(&quote_lines[1..]);
+                out.push_str(&format!(
+                    "<div class=\"atlas-callout atlas-callout-{kind}\" role=\"note\"><div class=\"atlas-callout-title\">{label}</div><div class=\"atlas-callout-body\">"
+                ));
+                out.push_str(&render_markdown_to_html(&body_lines.join("\n")));
+                out.push_str("</div></div>\n");
+            } else {
+                out.push_str("<blockquote>");
+                out.push_str(&render_markdown_to_html(&quote_lines.join("\n")));
+                out.push_str("</blockquote>\n");
+            }
+            continue;
+        }
+
+        // Standalone safe block HTML tag (e.g. <details>, <summary>, <div>, <hr>, </details>)
+        if starts_with_safe_block_html(trimmed) {
+            out.push_str(&render_inline_markdown(trimmed));
+            out.push('\n');
+            i += 1;
             continue;
         }
 
@@ -1382,6 +1717,7 @@ pub fn render_markdown_to_html(md: &str) -> String {
                 || t.starts_with("- ")
                 || t.starts_with("* ")
                 || is_ol(t).is_some()
+                || starts_with_safe_block_html(t)
             {
                 break;
             }
@@ -2059,6 +2395,7 @@ pub fn render_markdown_to_latex(md: &str) -> String {
                 || t.starts_with("- ")
                 || t.starts_with("* ")
                 || is_ol(t).is_some()
+                || starts_with_safe_block_html(t)
             {
                 break;
             }
@@ -2540,6 +2877,20 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 .tok-cmt {{ color: var(--tok-cmt); font-style: italic; }}
 .tok-prop {{ color: var(--tok-prop); }}
 .atlas-doc blockquote {{ border-left: 3px solid var(--accent); margin: 0.85rem 0; padding: 0.25rem 1rem; color: var(--muted); }}
+.atlas-callout {{ border-left: 4px solid var(--accent); border-radius: 6px; margin: 1rem 0; padding: 0.75rem 1rem; background: rgba(127, 127, 127, 0.08); }}
+.atlas-callout-title {{ font-weight: 700; font-size: 0.85rem; letter-spacing: 0.02em; text-transform: uppercase; margin-bottom: 0.35rem; }}
+.atlas-callout-body > :first-child {{ margin-top: 0; }}
+.atlas-callout-body > :last-child {{ margin-bottom: 0; }}
+.atlas-callout-note {{ border-left-color: #0969da; background: rgba(9, 105, 218, 0.08); }}
+.atlas-callout-note .atlas-callout-title {{ color: #0969da; }}
+.atlas-callout-tip {{ border-left-color: #1a7f37; background: rgba(26, 127, 55, 0.08); }}
+.atlas-callout-tip .atlas-callout-title {{ color: #1a7f37; }}
+.atlas-callout-important {{ border-left-color: #8250df; background: rgba(130, 80, 223, 0.08); }}
+.atlas-callout-important .atlas-callout-title {{ color: #8250df; }}
+.atlas-callout-warning {{ border-left-color: #9a6700; background: rgba(154, 103, 0, 0.10); }}
+.atlas-callout-warning .atlas-callout-title {{ color: #9a6700; }}
+.atlas-callout-caution {{ border-left-color: #cf222e; background: rgba(207, 34, 46, 0.09); }}
+.atlas-callout-caution .atlas-callout-title {{ color: #cf222e; }}
 .atlas-doc table {{ border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; width: max-content; min-width: 100%; margin: 1rem 0; }}
 .atlas-doc th, .atlas-doc td {{ border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }}
 .atlas-math {{ overflow-x: auto; padding: 0.4rem 0; }}
@@ -3217,5 +3568,63 @@ atlas kxs_docs {
         assert!(kxs_html.contains("--accent: #d97706;"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn atlas_renders_safe_html_tags_and_github_callouts() {
+        let md = r#"
+> [!NOTE]
+> Useful info with **bold** and <kbd>Ctrl+S</kbd>.
+
+> [!TIP]
+> Helpful advice.
+
+> [!IMPORTANT]
+> Key details.
+
+> [!WARNING]
+> Be careful.
+
+> [!CAUTION]
+> Danger ahead.
+
+> Regular quote.
+
+<details>
+<summary>More details</summary>
+
+Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)">safe link</a>.
+
+</details>
+
+<script>alert(1)</script> and <a href="javascript:alert(1)">bad</a>
+"#;
+        let html = render_markdown_to_html(md);
+        for kind in ["note", "tip", "important", "warning", "caution"] {
+            assert!(
+                html.contains(&format!("class=\"atlas-callout atlas-callout-{kind}\"")),
+                "{html}"
+            );
+        }
+        assert!(
+            html.contains("<blockquote><p>Regular quote.</p></blockquote>"),
+            "{html}"
+        );
+        assert!(html.contains("<kbd>Ctrl+S</kbd>"), "{html}");
+        assert!(html.contains("<details>"), "{html}");
+        assert!(html.contains("<summary>More details</summary>"), "{html}");
+        assert!(html.contains("</details>"), "{html}");
+        assert!(html.contains("<strong>HTML</strong>"), "{html}");
+        assert!(
+            html.contains("<a href=\"https://example.com\">safe link</a>"),
+            "{html}"
+        );
+        assert!(!html.contains("onclick="), "{html}");
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{html}"
+        );
+        assert!(!html.contains("javascript:alert(1)"), "{html}");
     }
 }
