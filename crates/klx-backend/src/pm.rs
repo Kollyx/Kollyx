@@ -1562,333 +1562,132 @@ pub fn install_packages_with_options(
             map
         })
         .collect();
-    let mut advisory_cache: HashMap<(usize, String), Vec<SecurityAdvisory>> = HashMap::new();
-
-    if queue.len() > 1 {
-        let mut jobs: Vec<(usize, String, &KpmRegistry)> = Vec::new();
-        for (reg_idx, (reg, _)) in available_indices.iter().enumerate() {
-            if matches!(reg, KpmRegistry::RemoteHttp(_)) {
-                for (pkg_name, _, _) in &queue {
-                    if indexed_entries[reg_idx].contains_key(pkg_name.as_str()) {
-                        jobs.push((reg_idx, pkg_name.clone(), reg));
-                    }
-                }
-            }
-        }
-        if !jobs.is_empty() {
-            let fetched: Vec<(usize, String, Vec<SecurityAdvisory>)> =
-                std::thread::scope(|scope| {
-                    let handles: Vec<_> = jobs
-                        .into_iter()
-                        .map(|(reg_idx, pkg_name, reg)| {
-                            scope.spawn(move || {
-                                let advs = fetch_package_advisories(reg, &pkg_name);
-                                (reg_idx, pkg_name, advs)
-                            })
-                        })
-                        .collect();
-                    handles.into_iter().filter_map(|h| h.join().ok()).collect()
-                });
-            for (reg_idx, pkg_name, advs) in fetched {
-                advisory_cache.insert((reg_idx, pkg_name), advs);
-            }
-        }
-    }
 
     let mut reports = Vec::new();
     let mut resolved_versions: BTreeMap<String, String> = BTreeMap::new();
 
-    while let Some((name, req_ver, required_by)) = queue.pop_front() {
-        if let Some(existing_ver) = resolved_versions.get(&name) {
-            if let Some(req) = &req_ver
-                && !semver_matches(existing_ver, req)
-            {
-                return Err(Diagnostic::error(
-                    "E0979",
-                    "kollyx install",
-                    Span::NONE,
-                    format!(
-                        "version conflict for `{}`: `{}` requires `{}`, but `{}` was already resolved",
-                        name,
-                        required_by.as_deref().unwrap_or("root"),
-                        req,
-                        existing_ver
-                    ),
-                ));
-            }
-            continue;
-        }
+    while !queue.is_empty() {
+        let mut wave: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+        let mut wave_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut deferred: VecDeque<(String, Option<String>, Option<String>)> = VecDeque::new();
 
-        let mut installed_this: Option<InstallReport> = None;
-        let mut failover_errors = Vec::new();
-        let mut security_blocks: Vec<(KpmEntry, String, Option<String>)> = Vec::new();
-        let exact_pin = req_ver.as_deref().and_then(exact_pinned_version);
-        let lock_pin = lock
-            .get(&name)
-            .filter(|lp| is_registry_lock(lp))
-            .filter(|lp| {
-                req_ver
-                    .as_deref()
-                    .is_none_or(|req| semver_matches(&lp.version, req))
-            });
-
-        for (reg_idx, (reg, entries)) in available_indices.iter().enumerate() {
-            let Some(name_entries) = indexed_entries[reg_idx].get(name.as_str()) else {
-                continue;
-            };
-            let candidates: Vec<KpmEntry> = name_entries
-                .iter()
-                .copied()
-                .filter(|e| {
-                    req_ver
-                        .as_deref()
-                        .is_none_or(|req| semver_matches(&e.version, req))
-                })
-                .cloned()
-                .collect();
-            if candidates.is_empty() {
-                continue;
-            }
-            // A version pinned in the lockfile that is now blocked for security fails the
-            // install outright, even when another version would satisfy the requirement.
-            if let Some(lp) = lock_pin
-                && let Some(locked_entry) = candidates.iter().find(|e| e.version == lp.version)
-                && let Some(reason) = entry_block_reason(locked_entry)
-            {
-                security_blocks.push((
-                    locked_entry.clone(),
-                    reason,
-                    security_page_url(reg, locked_entry),
-                ));
-                failover_errors.push(format!(
-                    "{}: {}@{} pinned in {} is blocked for security reasons",
-                    reg.display(),
-                    locked_entry.name,
-                    locked_entry.version,
-                    LOCKFILE
-                ));
-                continue;
-            }
-            let best = candidates
-                .iter()
-                .filter(|e| is_installable(e))
-                .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
-                .cloned();
-            let pinned_withdrawn = || {
-                candidates
-                    .iter()
-                    .filter(|e| e.yanked && entry_block_reason(e).is_none())
-                    .filter(|e| withdrawn_pin_allows(e, exact_pin, lock_pin))
-                    .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
-                    .cloned()
-            };
-            let Some(matched) = best.or_else(pinned_withdrawn) else {
-                for e in &candidates {
-                    if let Some(reason) = entry_block_reason(e) {
-                        security_blocks.push((e.clone(), reason, security_page_url(reg, e)));
-                    }
-                }
-                let yanked_reasons: Vec<String> = candidates
-                    .iter()
-                    .map(|e| {
-                        format!(
-                            "{}@{} ({}: {})",
-                            e.name,
-                            e.version,
-                            if entry_block_reason(e).is_some() {
-                                "blocked for security"
-                            } else {
-                                "yanked"
-                            },
-                            entry_block_reason(e)
-                                .or_else(|| e.yank_reason.clone())
-                                .unwrap_or_else(|| "no reason provided".to_string())
-                        )
-                    })
-                    .collect();
-                failover_errors.push(format!("{}: {}", reg.display(), yanked_reasons.join(", ")));
-                continue;
-            };
-            let warnings = install_warnings(reg, entries, &candidates, &matched, lock_pin);
-
-            let advisories = advisory_cache
-                .entry((reg_idx, matched.name.clone()))
-                .or_insert_with(|| fetch_package_advisories(reg, &matched.name));
-            if let Some((reason, link)) = check_advisory_block_in(reg, &matched, advisories) {
-                security_blocks.push((matched.clone(), reason.clone(), link));
-                failover_errors.push(format!(
-                    "{}: {}@{} blocked by security advisory ({})",
-                    reg.display(),
-                    matched.name,
-                    matched.version,
-                    reason
-                ));
-                continue;
-            }
-
-            let cache_dir = base_dir.join(".kollyx").join("cache");
-            let cached_path =
-                cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version));
-            let mut cached_hit = false;
-            let pkg_bytes = if !matched.blake3.is_empty()
-                && let Ok(bytes) = fs::read(&cached_path)
-                && blake3_hex(&blake3_bytes(&bytes)) == matched.blake3
-                && matched
-                    .sha256
-                    .as_deref()
-                    .is_none_or(|exp| exp.is_empty() || sha256_hex(&sha256_bytes(&bytes)) == exp)
-            {
-                cached_hit = true;
-                bytes
-            } else {
-                match fetch_package_bytes(reg, &matched.name, &matched.version) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        failover_errors.push(format!("{}: {}", reg.display(), e.message));
-                        continue;
-                    }
-                }
-            };
-
-            let actual_blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
-            if !matched.blake3.is_empty() && actual_blake3 != matched.blake3 {
-                failover_errors.push(format!(
-                    "{}: BLAKE3 mismatch (expected {}, got {})",
-                    reg.display(),
-                    matched.blake3,
-                    actual_blake3
-                ));
-                continue;
-            }
-            if let Some(expected_sha) = &matched.sha256 {
-                let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
-                if !expected_sha.is_empty() && actual_sha != *expected_sha {
-                    failover_errors.push(format!(
-                        "{}: SHA-256 mismatch (expected {}, got {})",
-                        reg.display(),
-                        expected_sha,
-                        actual_sha
-                    ));
-                    continue;
-                }
-            }
-
-            let (pqc_verified, pqc_key_id) = match enforce_trust_store(
-                &mut trust_store,
-                &store_path,
-                &matched,
-                opts.require_pqc,
-                opts.tofu,
-            ) {
-                Ok(pair) => pair,
-                Err(reason) => {
-                    failover_errors.push(format!("{}: {}", reg.display(), reason));
-                    continue;
-                }
-            };
-
-            let unwrapped_bytes = match unwrap_vlypkg_payload(&pkg_bytes) {
-                Ok((p, _)) => p,
-                Err(e) => {
-                    failover_errors.push(format!(
-                        "{}: invalid `.vlypkg` container ({})",
-                        reg.display(),
-                        e
-                    ));
-                    continue;
-                }
-            };
-
-            let plain_pkg_bytes = if matched.encrypted {
-                let dk_owned;
-                let dk_ref = if let Some(dk) = kem_secret_key {
-                    dk
-                } else {
-                    let default_kem = default_pqc_key_dir(base_dir).join("ml-kem-768.key");
-                    if !default_kem.exists() {
-                        return Err(Diagnostic::error(
-                            "E0984",
-                            "kollyx install",
-                            Span::NONE,
-                            format!(
-                                "package `{}@{}` is encrypted with ML-KEM-768, but no local key was found at `{}`",
-                                matched.name,
-                                matched.version,
-                                default_kem.display()
-                            ),
-                        )
-                        .with_hint("pass `--kem-key <path/to/ml-kem-768.key>`"));
-                    }
-                    dk_owned = load_ml_kem_secret_key(&default_kem)?;
-                    &dk_owned
-                };
-                decrypt_package_with_kem_key(&unwrapped_bytes, &matched.kem_recipients, dk_ref)?
-            } else {
-                unwrapped_bytes
-            };
-
-            // Cache downloaded `.vlypkg` container inside `<project>/.kollyx/cache/`
-            if !cached_hit && fs::create_dir_all(&cache_dir).is_ok() {
-                let _ = fs::write(&cached_path, &pkg_bytes);
-            }
-
-            let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
-                Ok(t) => t,
-                Err(e) => {
-                    failover_errors.push(format!("{}: corrupt `.vlypkg` ({})", reg.display(), e));
-                    continue;
-                }
-            };
-            let extracted = extract_ustar_archive(&tar_bytes);
-
-            let install_dir =
-                pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
-                    .join(&matched.version);
-            if !is_valid_pkg_name(&matched.name)
-                || matched.version.contains("..")
-                || matched.version.contains(['/', '\\'])
-            {
-                return Err(Diagnostic::error(
-                    "E0971",
-                    "kollyx install",
-                    Span::NONE,
-                    format!(
-                        "unsafe package identity `{}@{}`",
-                        matched.name, matched.version
-                    ),
-                ));
-            }
-            fs::create_dir_all(&install_dir)
-                .map_err(|e| Diagnostic::file_error("E0971", &install_dir, &e))?;
-
-            let mut effective_only = opts.only.clone();
-            if required_by.is_none() {
-                for s in &spec_only {
-                    if !effective_only.contains(s) {
-                        effective_only.push(s.clone());
-                    }
-                }
-            }
-            let to_extract: Vec<&(String, Vec<u8>)> = if effective_only.is_empty() {
-                extracted.iter().collect()
-            } else {
-                select_sparse_files(&extracted, &effective_only, &matched.name)?
-            };
-
-            let mut files_extracted = 0usize;
-            for (rel_path, content) in to_extract {
-                if is_dangerous_package_file(rel_path) {
+        while let Some((name, req_ver, required_by)) = queue.pop_front() {
+            if let Some(existing_ver) = resolved_versions.get(&name) {
+                if let Some(req) = &req_ver
+                    && !semver_matches(existing_ver, req)
+                {
                     return Err(Diagnostic::error(
                         "E0979",
                         "kollyx install",
                         Span::NONE,
                         format!(
-                            "blocked potentially dangerous executable/script `{}` inside `.vlypkg` `{}`",
-                            rel_path, matched.name
+                            "version conflict for `{}`: `{}` requires `{}`, but `{}` was already resolved",
+                            name,
+                            required_by.as_deref().unwrap_or("root"),
+                            req,
+                            existing_ver
                         ),
                     ));
                 }
-                let Ok(out_p) = klx_syntax::resolve_contained_write_path(&install_dir, rel_path)
+                continue;
+            }
+            if !wave_names.insert(name.clone()) {
+                deferred.push_back((name, req_ver, required_by));
+                continue;
+            }
+            wave.push((name, req_ver, required_by));
+        }
+        queue = deferred;
+        if wave.is_empty() {
+            continue;
+        }
+
+        let wave_results: Vec<Result<PreparedPackage, Diagnostic>> = if wave.len() == 1 {
+            let (name, req_ver, required_by) = wave.into_iter().next().unwrap();
+            vec![prepare_package_install(
+                &name,
+                req_ver,
+                required_by,
+                &available_indices,
+                &indexed_entries,
+                &lock,
+                base_dir,
+                kem_secret_key,
+                &spec_only,
+                opts,
+            )]
+        } else {
+            let worker_count = wave.len().min(MAX_INSTALL_WORKERS);
+            let work_queue =
+                std::sync::Mutex::new(wave.into_iter().enumerate().collect::<VecDeque<_>>());
+            let results = std::sync::Mutex::new(Vec::new());
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            let next = {
+                                let mut q = work_queue.lock().unwrap();
+                                q.pop_front()
+                            };
+                            let Some((idx, (name, req_ver, required_by))) = next else {
+                                break;
+                            };
+                            let res = prepare_package_install(
+                                &name,
+                                req_ver,
+                                required_by,
+                                &available_indices,
+                                &indexed_entries,
+                                &lock,
+                                base_dir,
+                                kem_secret_key,
+                                &spec_only,
+                                opts,
+                            );
+                            results.lock().unwrap().push((idx, res));
+                        }
+                    });
+                }
+            });
+            let mut collected = results.into_inner().unwrap();
+            collected.sort_by_key(|(idx, _)| *idx);
+            collected.into_iter().map(|(_, r)| r).collect()
+        };
+
+        for res in wave_results {
+            let prep = res?;
+            let reg = &available_indices[prep.reg_idx].0;
+            let (pqc_verified, pqc_key_id) = enforce_trust_store(
+                &mut trust_store,
+                &store_path,
+                &prep.matched,
+                opts.require_pqc,
+                opts.tofu,
+            )
+            .map_err(|reason| {
+                Diagnostic::error(
+                    "E0973",
+                    "kollyx install",
+                    Span::NONE,
+                    format!("{}: {}", reg.display(), reason),
+                )
+            })?;
+
+            let cache_dir = base_dir.join(".kollyx").join("cache");
+            if !prep.cached_hit && fs::create_dir_all(&cache_dir).is_ok() {
+                let cached_path = cache_dir.join(pkg_flat_archive_filename(
+                    &prep.matched.name,
+                    &prep.matched.version,
+                ));
+                let _ = fs::write(&cached_path, &prep.pkg_bytes);
+            }
+
+            fs::create_dir_all(&prep.install_dir)
+                .map_err(|e| Diagnostic::file_error("E0971", &prep.install_dir, &e))?;
+            let mut files_extracted = 0usize;
+            for (rel_path, content) in &prep.files_to_write {
+                let Ok(out_p) =
+                    klx_syntax::resolve_contained_write_path(&prep.install_dir, rel_path)
                 else {
                     continue;
                 };
@@ -1900,18 +1699,9 @@ pub fn install_packages_with_options(
                 }
             }
 
-            // Collect transitive dependencies from `kpm.json` / `index.json` (or fallback to `kollyx.klx` inside archive)
-            let mut deps_map = matched.dependencies.clone();
-            if deps_map.is_empty()
-                && let Some((_, klx_bytes)) = extracted.iter().find(|(p, _)| p == "kollyx.klx")
-            {
-                let klx_src = String::from_utf8_lossy(klx_bytes);
-                deps_map = parse_klx_dependencies_fallback(&klx_src);
-            }
-
             let mut dep_labels = Vec::new();
-            let parent_label = format!("{}@{}", matched.name, matched.version);
-            for (dep_name, dep_req) in deps_map {
+            let parent_label = format!("{}@{}", prep.matched.name, prep.matched.version);
+            for (dep_name, dep_req) in prep.deps_map {
                 dep_labels.push(format!("{}@{}", dep_name, dep_req));
                 let opt_req = if dep_req.trim() == "*" || dep_req.trim().is_empty() {
                     None
@@ -1921,72 +1711,365 @@ pub fn install_packages_with_options(
                 queue.push_back((dep_name, opt_req, Some(parent_label.clone())));
             }
 
-            resolved_versions.insert(matched.name.clone(), matched.version.clone());
-            installed_this = Some(InstallReport {
-                name: matched.name,
-                version: matched.version,
-                requested_req: req_ver.clone(),
-                kind: matched.kind,
-                blake3: actual_blake3,
+            resolved_versions.insert(prep.matched.name.clone(), prep.matched.version.clone());
+            reports.push(InstallReport {
+                name: prep.matched.name,
+                version: prep.matched.version,
+                requested_req: prep.req_ver,
+                kind: prep.matched.kind,
+                blake3: prep.actual_blake3,
                 pqc_verified,
                 pqc_key_id,
                 registry_used: reg.display(),
-                install_dir,
+                install_dir: prep.install_dir,
                 files_extracted,
                 dependencies: dep_labels,
-                warnings,
+                warnings: prep.warnings,
             });
-            break;
-        }
-
-        match installed_this {
-            Some(rep) => reports.push(rep),
-            None if !security_blocks.is_empty() => {
-                let (entry, reason, link) = &security_blocks[0];
-                let mut diag = Diagnostic::error(
-                    "E0986",
-                    "kollyx install",
-                    Span::NONE,
-                    format!(
-                        "`{}@{}` is blocked for security reasons: {}",
-                        entry.name, entry.version, reason
-                    ),
-                )
-                .with_hint(format!(
-                    "a security block applies even when the version is pinned in `{}`; pin another version of `{}`",
-                    LOCKFILE, entry.name
-                ));
-                if let Some(link) = link {
-                    diag = diag.with_note(format!("details: {}", link));
-                }
-                return Err(diag);
-            }
-            None => {
-                let mut diag = Diagnostic::error(
-                    "E0973",
-                    "kollyx install",
-                    Span::NONE,
-                    format!(
-                        "package `{}`{} could not be installed from any registry/mirror",
-                        name,
-                        req_ver
-                            .as_ref()
-                            .map(|v| format!("@{}", v))
-                            .unwrap_or_default()
-                    ),
-                )
-                .with_hint("run `kollyx search` or pass `--mirror <url|local>`");
-                if !failover_errors.is_empty() {
-                    diag =
-                        diag.with_note(format!("mirror errors: {}", failover_errors.join(" | ")));
-                }
-                return Err(diag);
-            }
         }
     }
 
     update_kpm_lockfile(base_dir, &reports);
     Ok(reports)
+}
+
+const MAX_INSTALL_WORKERS: usize = 6;
+
+struct PreparedPackage {
+    reg_idx: usize,
+    matched: KpmEntry,
+    actual_blake3: String,
+    pkg_bytes: Vec<u8>,
+    cached_hit: bool,
+    warnings: Vec<InstallWarning>,
+    files_to_write: Vec<(String, Vec<u8>)>,
+    deps_map: BTreeMap<String, String>,
+    install_dir: PathBuf,
+    req_ver: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_package_install(
+    name: &str,
+    req_ver: Option<String>,
+    required_by: Option<String>,
+    available_indices: &[(&KpmRegistry, Vec<KpmEntry>)],
+    indexed_entries: &[HashMap<&str, Vec<&KpmEntry>>],
+    lock: &BTreeMap<String, LockedPackage>,
+    base_dir: &Path,
+    kem_secret_key: Option<&[u8; DK_BYTES]>,
+    spec_only: &[String],
+    opts: &InstallOptions,
+) -> Result<PreparedPackage, Diagnostic> {
+    let mut failover_errors = Vec::new();
+    let mut security_blocks: Vec<(KpmEntry, String, Option<String>)> = Vec::new();
+    let exact_pin = req_ver.as_deref().and_then(exact_pinned_version);
+    let lock_pin = lock
+        .get(name)
+        .filter(|lp| is_registry_lock(lp))
+        .filter(|lp| {
+            req_ver
+                .as_deref()
+                .is_none_or(|req| semver_matches(&lp.version, req))
+        });
+
+    for (reg_idx, (reg, entries)) in available_indices.iter().enumerate() {
+        let Some(name_entries) = indexed_entries[reg_idx].get(name) else {
+            continue;
+        };
+        let candidates: Vec<KpmEntry> = name_entries
+            .iter()
+            .copied()
+            .filter(|e| {
+                req_ver
+                    .as_deref()
+                    .is_none_or(|req| semver_matches(&e.version, req))
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        // A version pinned in the lockfile that is now blocked for security fails the
+        // install outright, even when another version would satisfy the requirement.
+        if let Some(lp) = lock_pin
+            && let Some(locked_entry) = candidates.iter().find(|e| e.version == lp.version)
+            && let Some(reason) = entry_block_reason(locked_entry)
+        {
+            security_blocks.push((
+                locked_entry.clone(),
+                reason,
+                security_page_url(reg, locked_entry),
+            ));
+            failover_errors.push(format!(
+                "{}: {}@{} pinned in {} is blocked for security reasons",
+                reg.display(),
+                locked_entry.name,
+                locked_entry.version,
+                LOCKFILE
+            ));
+            continue;
+        }
+        let best = candidates
+            .iter()
+            .filter(|e| is_installable(e))
+            .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+            .cloned();
+        let pinned_withdrawn = || {
+            candidates
+                .iter()
+                .filter(|e| e.yanked && entry_block_reason(e).is_none())
+                .filter(|e| withdrawn_pin_allows(e, exact_pin, lock_pin))
+                .max_by(|a, b| cmp_semver_str(&a.version, &b.version))
+                .cloned()
+        };
+        let Some(matched) = best.or_else(pinned_withdrawn) else {
+            for e in &candidates {
+                if let Some(reason) = entry_block_reason(e) {
+                    security_blocks.push((e.clone(), reason, security_page_url(reg, e)));
+                }
+            }
+            let yanked_reasons: Vec<String> = candidates
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{}@{} ({}: {})",
+                        e.name,
+                        e.version,
+                        if entry_block_reason(e).is_some() {
+                            "blocked for security"
+                        } else {
+                            "yanked"
+                        },
+                        entry_block_reason(e)
+                            .or_else(|| e.yank_reason.clone())
+                            .unwrap_or_else(|| "no reason provided".to_string())
+                    )
+                })
+                .collect();
+            failover_errors.push(format!("{}: {}", reg.display(), yanked_reasons.join(", ")));
+            continue;
+        };
+        let warnings = install_warnings(reg, entries, &candidates, &matched, lock_pin);
+
+        let advisories = fetch_package_advisories(reg, &matched.name);
+        if let Some((reason, link)) = check_advisory_block_in(reg, &matched, &advisories) {
+            security_blocks.push((matched.clone(), reason.clone(), link));
+            failover_errors.push(format!(
+                "{}: {}@{} blocked by security advisory ({})",
+                reg.display(),
+                matched.name,
+                matched.version,
+                reason
+            ));
+            continue;
+        }
+
+        let cache_dir = base_dir.join(".kollyx").join("cache");
+        let cached_path =
+            cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version));
+        let mut cached_hit = false;
+        let pkg_bytes = if !matched.blake3.is_empty()
+            && let Ok(bytes) = fs::read(&cached_path)
+            && blake3_hex(&blake3_bytes(&bytes)) == matched.blake3
+            && matched
+                .sha256
+                .as_deref()
+                .is_none_or(|exp| exp.is_empty() || sha256_hex(&sha256_bytes(&bytes)) == exp)
+        {
+            cached_hit = true;
+            bytes
+        } else {
+            match fetch_package_bytes(reg, &matched.name, &matched.version) {
+                Ok(b) => b,
+                Err(e) => {
+                    failover_errors.push(format!("{}: {}", reg.display(), e.message));
+                    continue;
+                }
+            }
+        };
+
+        let actual_blake3 = blake3_hex(&blake3_bytes(&pkg_bytes));
+        if !matched.blake3.is_empty() && actual_blake3 != matched.blake3 {
+            failover_errors.push(format!(
+                "{}: BLAKE3 mismatch (expected {}, got {})",
+                reg.display(),
+                matched.blake3,
+                actual_blake3
+            ));
+            continue;
+        }
+        if let Some(expected_sha) = &matched.sha256 {
+            let actual_sha = sha256_hex(&sha256_bytes(&pkg_bytes));
+            if !expected_sha.is_empty() && actual_sha != *expected_sha {
+                failover_errors.push(format!(
+                    "{}: SHA-256 mismatch (expected {}, got {})",
+                    reg.display(),
+                    expected_sha,
+                    actual_sha
+                ));
+                continue;
+            }
+        }
+
+        let unwrapped_bytes = match unwrap_vlypkg_payload(&pkg_bytes) {
+            Ok((p, _)) => p,
+            Err(e) => {
+                failover_errors.push(format!(
+                    "{}: invalid `.vlypkg` container ({})",
+                    reg.display(),
+                    e
+                ));
+                continue;
+            }
+        };
+
+        let plain_pkg_bytes = if matched.encrypted {
+            let dk_owned;
+            let dk_ref = if let Some(dk) = kem_secret_key {
+                dk
+            } else {
+                let default_kem = default_pqc_key_dir(base_dir).join("ml-kem-768.key");
+                if !default_kem.exists() {
+                    return Err(Diagnostic::error(
+                        "E0984",
+                        "kollyx install",
+                        Span::NONE,
+                        format!(
+                            "package `{}@{}` is encrypted with ML-KEM-768, but no local key was found at `{}`",
+                            matched.name,
+                            matched.version,
+                            default_kem.display()
+                        ),
+                    )
+                    .with_hint("pass `--kem-key <path/to/ml-kem-768.key>`"));
+                }
+                dk_owned = load_ml_kem_secret_key(&default_kem)?;
+                &dk_owned
+            };
+            decrypt_package_with_kem_key(&unwrapped_bytes, &matched.kem_recipients, dk_ref)?
+        } else {
+            unwrapped_bytes
+        };
+
+        let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
+            Ok(t) => t,
+            Err(e) => {
+                failover_errors.push(format!("{}: corrupt `.vlypkg` ({})", reg.display(), e));
+                continue;
+            }
+        };
+        let extracted = extract_ustar_archive(&tar_bytes);
+
+        let install_dir = pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
+            .join(&matched.version);
+        if !is_valid_pkg_name(&matched.name)
+            || matched.version.contains("..")
+            || matched.version.contains(['/', '\\'])
+        {
+            return Err(Diagnostic::error(
+                "E0971",
+                "kollyx install",
+                Span::NONE,
+                format!(
+                    "unsafe package identity `{}@{}`",
+                    matched.name, matched.version
+                ),
+            ));
+        }
+
+        let mut effective_only = opts.only.clone();
+        if required_by.is_none() {
+            for s in spec_only {
+                if !effective_only.contains(s) {
+                    effective_only.push(s.clone());
+                }
+            }
+        }
+        let to_extract: Vec<(String, Vec<u8>)> = if effective_only.is_empty() {
+            extracted.clone()
+        } else {
+            select_sparse_files(&extracted, &effective_only, &matched.name)?
+                .into_iter()
+                .map(|(p, c)| (p.clone(), c.clone()))
+                .collect()
+        };
+
+        for (rel_path, _) in &to_extract {
+            if is_dangerous_package_file(rel_path) {
+                return Err(Diagnostic::error(
+                    "E0979",
+                    "kollyx install",
+                    Span::NONE,
+                    format!(
+                        "blocked potentially dangerous executable/script `{}` inside `.vlypkg` `{}`",
+                        rel_path, matched.name
+                    ),
+                ));
+            }
+        }
+
+        let mut deps_map = matched.dependencies.clone();
+        if deps_map.is_empty()
+            && let Some((_, klx_bytes)) = extracted.iter().find(|(p, _)| p == "kollyx.klx")
+        {
+            let klx_src = String::from_utf8_lossy(klx_bytes);
+            deps_map = parse_klx_dependencies_fallback(&klx_src);
+        }
+
+        return Ok(PreparedPackage {
+            reg_idx,
+            matched,
+            actual_blake3,
+            pkg_bytes,
+            cached_hit,
+            warnings,
+            files_to_write: to_extract,
+            deps_map,
+            install_dir,
+            req_ver,
+        });
+    }
+
+    if !security_blocks.is_empty() {
+        let (entry, reason, link) = &security_blocks[0];
+        let mut diag = Diagnostic::error(
+            "E0986",
+            "kollyx install",
+            Span::NONE,
+            format!(
+                "`{}@{}` is blocked for security reasons: {}",
+                entry.name, entry.version, reason
+            ),
+        )
+        .with_hint(format!(
+            "a security block applies even when the version is pinned in `{}`; pin another version of `{}`",
+            LOCKFILE, entry.name
+        ));
+        if let Some(link) = link {
+            diag = diag.with_note(format!("details: {}", link));
+        }
+        return Err(diag);
+    }
+
+    let mut diag = Diagnostic::error(
+        "E0973",
+        "kollyx install",
+        Span::NONE,
+        format!(
+            "package `{}`{} could not be installed from any registry/mirror",
+            name,
+            req_ver
+                .as_ref()
+                .map(|v| format!("@{}", v))
+                .unwrap_or_default()
+        ),
+    )
+    .with_hint("run `kollyx search` or pass `--mirror <url|local>`");
+    if !failover_errors.is_empty() {
+        diag = diag.with_note(format!("mirror errors: {}", failover_errors.join(" | ")));
+    }
+    Err(diag)
 }
 
 /// `Some(reason)` when the registry must never serve `e`: a security block by its publisher,
