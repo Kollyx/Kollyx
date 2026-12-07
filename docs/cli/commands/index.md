@@ -32,6 +32,7 @@ Running `kollyx` with no command is the same as `kollyx build`. A path can also 
 | [`fmt`](fmt.md) | `format` | Format `.klx`, `.tex`, and `.bib` files. |
 | [`prove`](prove.md) | | Check a `.kxp` proof file with the native kernel. |
 | [`graph`](graph.md) | | Print the theorem dependency graph. |
+| [`diff`](diff.md) | | Compare Atlas/API symbols, `@verify` checks, `.kxp` proofs, and PDF/HTML impact against a Git ref. |
 | [`doctor`](doctor.md) | | Check project spec, native proof cache, and external tools on `PATH`. |
 | [`lsp`](lsp.md) | | Run the built-in Language Server Protocol server over stdio (`.klx` and `.kxp`). |
 

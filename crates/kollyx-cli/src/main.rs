@@ -1,5 +1,6 @@
 #![allow(clippy::result_large_err)]
 
+mod diff;
 mod login;
 mod lsp;
 mod unit_tests;
@@ -69,6 +70,7 @@ enum Command {
     Graph,
     Lock,
     DataLock,
+    Diff,
     Doctor,
     Pdf,
     Prove,
@@ -86,6 +88,7 @@ struct CliArgs {
     explicit_file: bool,
     init_template: Option<String>,
     init_dir: Option<PathBuf>,
+    diff_base: Option<String>,
     journal: Option<String>,
     title: Option<String>,
     author: Option<String>,
@@ -172,6 +175,7 @@ impl Default for CliArgs {
             explicit_file: false,
             init_template: None,
             init_dir: None,
+            diff_base: None,
             journal: None,
             title: None,
             author: None,
@@ -417,6 +421,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 cfg.command = Command::Doctor;
                 cfg.online = false;
             }
+            "diff" => {
+                cfg.command = Command::Diff;
+                cfg.online = false;
+            }
             "pdf" => cfg.command = Command::Pdf,
             "prove" => {
                 cfg.command = Command::Prove;
@@ -457,10 +465,10 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
             }
             unknown_cmd => {
                 let cmds = [
-                    "build", "init", "doc", "bundle", "capsule", "publish", "install", "outdated",
-                    "update", "audit", "info", "search", "yank", "registry", "keygen", "trust",
-                    "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph", "lock",
-                    "pdf", "prove", "login", "logout", "help",
+                    "build", "init", "doc", "diff", "bundle", "capsule", "publish", "install",
+                    "outdated", "update", "audit", "info", "search", "yank", "registry", "keygen",
+                    "trust", "cite", "watch", "fmt", "check", "syntax", "lint", "urls", "graph",
+                    "lock", "pdf", "prove", "login", "logout", "help",
                 ];
                 let mut diag = Diagnostic::error(
                     "E0010",
@@ -471,7 +479,7 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
                 if let Some(closest) = suggest_closest(unknown_cmd, cmds) {
                     diag = diag.with_hint(format!("did you mean `kollyx {}`?", closest));
                 } else {
-                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `audit`, `info`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
+                    diag = diag.with_hint("available subcommands: `build`, `init`, `doc`, `diff`, `bundle`, `capsule`, `publish`, `install`, `outdated`, `update`, `audit`, `info`, `search`, `yank`, `registry`, `keygen`, `trust`, `cite`, `watch`, `fmt`, `check`, `syntax`, `lint`, `urls`, `graph`, `lock`, `pdf`, `prove`, `login`, `logout`, `help`");
                 }
                 return Err(diag);
             }
@@ -479,6 +487,15 @@ fn parse_cli_args() -> Result<CliArgs, Diagnostic> {
     }
 
     while let Some(arg) = args.next() {
+        if cfg.command == Command::Diff && !arg.starts_with('-') {
+            if arg.ends_with(".klx") {
+                cfg.file = PathBuf::from(arg);
+                cfg.explicit_file = true;
+            } else if cfg.diff_base.is_none() {
+                cfg.diff_base = Some(arg);
+            }
+            continue;
+        }
         apply_flag(&mut cfg, &arg, &mut args)?;
     }
 
@@ -1285,6 +1302,7 @@ COMMANDS:\n  \
   lint     Run academic, LaTeX typography, mathematical rigor, and .klx DSL linter (--fix, --explain)\n  \
   urls     Check live online connectivity (HTTP/HTTPS) of all providers, mirrors, and URLs in .klx\n  \
   graph    Emit theorem dependency DAG from \\ref inside proof blocks (dot|mermaid|json)\n  \
+  diff     Compare Atlas/API symbols, @verify checks, .kxp proofs, and target impact against a git ref\n  \
   lock     Resolve scientific providers (arxiv, doi, isbn, hal, oeis) and write kollyx.lock\n\n\
 OPTIONS:\n  \
   -f, --file <PATH>       Path to .klx or .tex file [default: kollyx.klx]\n  \
@@ -1417,6 +1435,7 @@ fn locate_klx_file(args: &CliArgs) -> Result<PathBuf, (Diagnostic, String)> {
             Command::Graph => "graph",
             Command::Lock => "lock",
             Command::DataLock => "data lock",
+            Command::Diff => "diff",
             Command::Doctor => "doctor",
             Command::Pdf => "pdf",
             Command::Prove => "prove",
@@ -2460,6 +2479,14 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
+    if args.command == Command::Diff {
+        let base_ref = args.diff_base.as_deref().unwrap_or("HEAD");
+        let report = diff::compute_project_diff(base_ref, &args.file, base_dir)
+            .map_err(|d| (d, String::new()))?;
+        print!("{}", diff::format_diff_text(&report));
+        return Ok(false);
+    }
+
     if args.command == Command::Watch {
         let watch_cfg = WatchConfig {
             klx_file: args.file.clone(),
@@ -3277,6 +3304,7 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
         | Command::Login
         | Command::Logout
         | Command::DataLock
+        | Command::Diff
         | Command::Doctor
         | Command::Cite
         | Command::UnitTest => unreachable!(),
