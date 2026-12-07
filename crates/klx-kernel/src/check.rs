@@ -367,25 +367,8 @@ impl<'a> Checker<'a> {
         };
         match shape {
             Some(Term::Lam { domain, body }) => {
-                let expected = match expected.as_ref() {
-                    ValueKind::Pi(_, _) => expected.clone(),
-                    _ => self.whnf(term, expected)?,
-                };
-                if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
-                    self.infer_sort(domain)?;
-                    let domain_value = self.eval(domain)?;
-                    self.require_equal(domain, &domain_value, expected_domain)?;
-                    let var = self.fresh_var(self.locals.len());
-                    let eb_body = expected_body.body();
-                    let body_ty =
-                        if self.kernel.is_closed(eb_body) && expected_body.has_no_universes() {
-                            self.eval(eb_body)?
-                        } else {
-                            self.apply(term, expected_body, var.clone())?
-                        };
-                    return self.with_local(domain, domain_value, var, |checker| {
-                        checker.check(body, &body_ty)
-                    });
+                if let Some(res) = self.try_check_lam_chain(term, domain, body, expected) {
+                    return res;
                 }
             }
             Some(Term::Let { ty, value, body }) => {
@@ -396,6 +379,133 @@ impl<'a> Checker<'a> {
 
         let inferred = self.infer(term)?;
         self.require_equal(term, &inferred, expected)
+    }
+
+    fn try_check_lam_chain(
+        &mut self,
+        first_term: TermId,
+        first_domain: TermId,
+        first_body: TermId,
+        first_expected: &Value,
+    ) -> Option<Result<(), Error>> {
+        let base_len = self.locals.len();
+        let saved_env = core::mem::take(&mut self.env);
+        self.env = saved_env.clone();
+
+        let mut pushed = 0usize;
+        let mut cur_term = first_term;
+        let mut cur_domain = first_domain;
+        let mut cur_body = first_body;
+        let mut cur_expected = first_expected.clone();
+        let mut last_domain: Option<(TermId, Value)> = None;
+
+        let res: Option<Result<(), Error>> = loop {
+            if pushed > 0 {
+                let eff_depth = self.kernel.depth.get() + pushed;
+                if eff_depth >= self.kernel.max_depth {
+                    break Some(Err(self.too_deep(cur_term)));
+                }
+                if (pushed & 15) == 0 {
+                    let used = crate::stack_position().abs_diff(self.kernel.stack_base.get());
+                    if used + pushed * 256 > self.kernel.stack_budget {
+                        break Some(Err(self.too_deep(cur_term)));
+                    }
+                }
+            }
+
+            let expected_pi = match cur_expected.as_ref() {
+                ValueKind::Pi(_, _) => cur_expected.clone(),
+                _ => match self.whnf(cur_term, &cur_expected) {
+                    Ok(v) => v,
+                    Err(e) => break Some(Err(e)),
+                },
+            };
+            let ValueKind::Pi(expected_domain, expected_body) = expected_pi.as_ref() else {
+                if pushed == 0 {
+                    break None;
+                }
+                let inferred = match self.infer(cur_term) {
+                    Ok(v) => v,
+                    Err(e) => break Some(Err(e)),
+                };
+                break Some(self.require_equal(cur_term, &inferred, &expected_pi));
+            };
+
+            let domain_value = if let Some((ref ld_id, ref ld_val)) = last_domain
+                && *ld_id == cur_domain
+            {
+                ld_val.clone()
+            } else {
+                if let Err(e) = self.infer_sort(cur_domain) {
+                    break Some(Err(e));
+                }
+                let dv = match self.eval(cur_domain) {
+                    Ok(v) => v,
+                    Err(e) => break Some(Err(e)),
+                };
+                if self.kernel.is_closed(cur_domain) {
+                    last_domain = Some((cur_domain, dv.clone()));
+                }
+                dv
+            };
+
+            if let Err(e) = self.require_equal(cur_domain, &domain_value, expected_domain) {
+                break Some(Err(e));
+            }
+
+            let var = self.fresh_var(self.locals.len());
+            let eb_body = expected_body.body();
+            let next_expected =
+                if self.kernel.is_closed(eb_body) && expected_body.has_no_universes() {
+                    if let Some(&Term::Pi {
+                        domain: pi_dom,
+                        codomain: pi_cod,
+                    }) = self.kernel.term(eb_body)
+                        && self.kernel.is_closed(pi_dom)
+                    {
+                        let next_dom = match self.eval(pi_dom) {
+                            Ok(v) => v,
+                            Err(e) => break Some(Err(e)),
+                        };
+                        Rc::new(ValueKind::Pi(
+                            next_dom,
+                            Closure::new(pi_cod, &Env::default(), &None),
+                        ))
+                    } else {
+                        match self.eval(eb_body) {
+                            Ok(v) => v,
+                            Err(e) => break Some(Err(e)),
+                        }
+                    }
+                } else {
+                    match self.apply(cur_term, expected_body, var.clone()) {
+                        Ok(v) => v,
+                        Err(e) => break Some(Err(e)),
+                    }
+                };
+
+            self.local_types.push(domain_value.clone());
+            self.locals.push(Local {
+                annotation: cur_domain,
+                ty: domain_value,
+            });
+            self.env = self.env.push(var);
+            pushed += 1;
+
+            if let Some(&Term::Lam { domain, body }) = self.kernel.term(cur_body) {
+                cur_term = cur_body;
+                cur_domain = domain;
+                cur_body = body;
+                cur_expected = next_expected;
+                continue;
+            }
+            break Some(self.check(cur_body, &next_expected));
+        };
+
+        self.locals.truncate(base_len);
+        self.local_types.truncate(base_len);
+        self.env = saved_env;
+        res
     }
 
     fn with_let<T>(
