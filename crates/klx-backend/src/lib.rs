@@ -1,5 +1,6 @@
 #![allow(clippy::result_large_err)]
 
+pub mod atlas_assets;
 pub mod bundle;
 pub mod capsule;
 pub mod credentials;

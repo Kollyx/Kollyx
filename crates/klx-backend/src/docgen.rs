@@ -2835,6 +2835,7 @@ fn render_atlas_html_shell(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/png" href="data:image/png;base64,{favicon_b64}" />
 <title>{head_title}</title>
 <script>
 window.MathJax = {{
@@ -2891,6 +2892,10 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
   background: var(--bg); border-bottom: 1px solid var(--border);
 }}
 .atlas-brand {{ display: flex; align-items: center; gap: 0.75rem; font-weight: 700; font-size: 1rem; color: var(--fg); text-decoration: none; }}
+.atlas-logo {{ height: 26px; width: auto; display: block; }}
+.atlas-logo-dark {{ display: none; }}
+:root[data-theme="dark"] .atlas-logo-light {{ display: none; }}
+:root[data-theme="dark"] .atlas-logo-dark {{ display: block; }}
 .atlas-badge {{ font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; padding: 0.15rem 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--code-pill-fg); }}
 .atlas-top-actions {{ display: flex; align-items: center; gap: 0.5rem; }}
 .atlas-btn {{
@@ -2998,6 +3003,8 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 <body>
 <header class="atlas-topbar">
   <a class="atlas-brand" href="{root_prefix}index.html">
+    <img class="atlas-logo atlas-logo-light" src="data:image/png;base64,{logo_light_b64}" alt="Atlas" />
+    <img class="atlas-logo atlas-logo-dark" src="data:image/png;base64,{logo_dark_b64}" alt="Atlas" />
     <span>{atlas_title}</span>
     <span class="atlas-badge">DOCS</span>
   </a>
@@ -3072,6 +3079,9 @@ renderMermaid();
         default_mode = escape_html_atlas(&atlas.default_mode),
         theme = escape_html_atlas(&atlas.theme),
         head_title = escape_html_atlas(head_title),
+        favicon_b64 = crate::atlas_assets::ATLAS_FAVICON_B64,
+        logo_light_b64 = crate::atlas_assets::ATLAS_LOGO_LIGHT_B64,
+        logo_dark_b64 = crate::atlas_assets::ATLAS_LOGO_DARK_B64,
         atlas_title = escape_html_atlas(&atlas.title),
         page_heading = escape_html_atlas(page_heading),
         breadcrumb = escape_html_atlas(breadcrumb),
@@ -3740,5 +3750,8 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
             render_inline_markdown("Constants (`let`)"),
             "Constants (<code>let</code>)"
         );
+        assert!(crate::atlas_assets::ATLAS_FAVICON_B64.starts_with("iVBOR"));
+        assert!(crate::atlas_assets::ATLAS_LOGO_LIGHT_B64.starts_with("iVBOR"));
+        assert!(crate::atlas_assets::ATLAS_LOGO_DARK_B64.starts_with("iVBOR"));
     }
 }
