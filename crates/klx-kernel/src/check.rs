@@ -24,6 +24,8 @@ pub(crate) struct Checker<'a> {
     closed_types: Vec<Option<Value>>,
     /// Values of closed terms, by arena index (same reasoning: no locals).
     closed_values: RefCell<Vec<Option<Value>>>,
+    /// Universe levels of closed sort-annotated terms, by arena index.
+    closed_sorts: Vec<Option<Level>>,
 }
 
 struct Local {
@@ -46,6 +48,7 @@ impl<'a> Checker<'a> {
             env: Env::default(),
             closed_types: Vec::new(),
             closed_values: RefCell::new(Vec::new()),
+            closed_sorts: Vec::new(),
         }
     }
 
@@ -90,13 +93,25 @@ impl<'a> Checker<'a> {
     }
 
     pub(crate) fn infer_sort(&mut self, term: TermId) -> Result<Level, Error> {
+        let closed = self.kernel.is_closed(term);
+        if closed && let Some(Some(level)) = self.closed_sorts.get(term.index) {
+            return Ok(level.clone());
+        }
         let ty = self.infer(term)?;
         let ty = match ty.as_ref() {
             ValueKind::Sort(_) => ty,
             _ => self.whnf(term, &ty)?,
         };
         match ty.as_ref() {
-            ValueKind::Sort(level) => Ok(level.clone()),
+            ValueKind::Sort(level) => {
+                if closed {
+                    if self.closed_sorts.len() <= term.index {
+                        self.closed_sorts.resize(term.index + 1, None);
+                    }
+                    self.closed_sorts[term.index] = Some(level.clone());
+                }
+                Ok(level.clone())
+            }
             _ => {
                 let found = self.describe(&ty);
                 Err(self.error(term, ErrorKind::ExpectedSort { found }))
@@ -134,26 +149,22 @@ impl<'a> Checker<'a> {
     }
 
     fn infer_step(&mut self, term: TermId) -> Result<Value, Error> {
-        // Constants are handled in place: cloning their name and universe
-        // arguments on every step was an allocation per visited node.
-        let syntax = match self.kernel.term(term) {
-            None => return Err(self.error(term, ErrorKind::ForeignTerm)),
-            Some(Term::Const { name, levels }) => return self.infer_const(term, name, levels),
-            Some(other) => other.clone(),
-        };
-        match syntax {
-            Term::Var(index) => self
+        match self.kernel.term(term) {
+            None => Err(self.error(term, ErrorKind::ForeignTerm)),
+            Some(Term::Const { name, levels }) => self.infer_const(term, name, levels),
+            Some(&Term::Var(index)) => self
                 .locals
                 .iter()
                 .rev()
                 .nth(index)
                 .map(|local| local.ty.clone())
                 .ok_or_else(|| self.error(term, ErrorKind::UnboundVariable(index))),
-            Term::Sort(level) => {
+            Some(Term::Sort(level)) => {
+                let level = level.clone();
                 self.check_level(term, &level)?;
                 Ok(Rc::new(ValueKind::Sort(level.succ())))
             }
-            Term::Pi { domain, codomain } => {
+            Some(&Term::Pi { domain, codomain }) => {
                 let domain_level = self.infer_sort(domain)?;
                 let domain_value = self.eval(domain)?;
                 let var = fresh(self.locals.len());
@@ -162,7 +173,7 @@ impl<'a> Checker<'a> {
                 })?;
                 Ok(Rc::new(ValueKind::Sort(domain_level.imax(codomain_level))))
             }
-            Term::Lam { domain, body } => {
+            Some(&Term::Lam { domain, body }) => {
                 self.infer_sort(domain)?;
                 let domain_value = self.eval(domain)?;
                 let var = fresh(self.locals.len());
@@ -175,7 +186,7 @@ impl<'a> Checker<'a> {
                     Closure::new(codomain, &self.env, &None),
                 )))
             }
-            Term::App { function, argument } => {
+            Some(&Term::App { function, argument }) => {
                 let function_ty = self.infer(function)?;
                 let function_ty = match function_ty.as_ref() {
                     ValueKind::Pi(_, _) => function_ty,
@@ -202,10 +213,10 @@ impl<'a> Checker<'a> {
                 let argument_value = lazy(argument, &self.env);
                 self.apply(argument, codomain, argument_value)
             }
-            Term::Let { ty, value, body } => {
+            Some(&Term::Let { ty, value, body }) => {
                 self.with_let(ty, value, |checker| checker.infer(body))
             }
-            Term::NatLit(_) => {
+            Some(Term::NatLit(_)) => {
                 if !self.kernel.nat_literals_available() {
                     return Err(self.error(term, ErrorKind::NatLiteralsUnavailable));
                 }
@@ -214,7 +225,6 @@ impl<'a> Checker<'a> {
                     levels: Rc::from([]),
                 })))
             }
-            Term::Const { .. } => unreachable!("constants are inferred in place"),
         }
     }
 

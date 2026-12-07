@@ -178,9 +178,14 @@ impl Kernel {
     /// Counts one nested step; fails once the step bound or the stack budget is reached.
     pub(crate) fn enter(&self) -> Result<(), TooDeep> {
         let depth = self.depth.get();
-        let used = crate::stack_position().abs_diff(self.stack_base.get());
-        if depth >= self.max_depth || used > self.stack_budget {
+        if depth >= self.max_depth {
             return Err(TooDeep);
+        }
+        if (depth & 15) == 0 {
+            let used = crate::stack_position().abs_diff(self.stack_base.get());
+            if used > self.stack_budget {
+                return Err(TooDeep);
+            }
         }
         self.depth.set(depth + 1);
         Ok(())
