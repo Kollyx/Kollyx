@@ -26,6 +26,8 @@ pub(crate) struct Checker<'a> {
     closed_values: RefCell<Vec<Option<Value>>>,
     /// Universe levels of closed sort-annotated terms, by arena index.
     closed_sorts: Vec<Option<Level>>,
+    /// Cached neutral variable values indexed by de Bruijn level.
+    fresh_vars: Vec<Value>,
 }
 
 struct Local {
@@ -49,7 +51,15 @@ impl<'a> Checker<'a> {
             closed_types: Vec::new(),
             closed_values: RefCell::new(Vec::new()),
             closed_sorts: Vec::new(),
+            fresh_vars: Vec::new(),
         }
+    }
+
+    fn fresh_var(&mut self, level: usize) -> Value {
+        while self.fresh_vars.len() <= level {
+            self.fresh_vars.push(fresh(self.fresh_vars.len()));
+        }
+        self.fresh_vars[level].clone()
     }
 
     pub(crate) fn infer_closed(&mut self, term: TermId) -> Result<TermId, Error> {
@@ -167,7 +177,7 @@ impl<'a> Checker<'a> {
             Some(&Term::Pi { domain, codomain }) => {
                 let domain_level = self.infer_sort(domain)?;
                 let domain_value = self.eval(domain)?;
-                let var = fresh(self.locals.len());
+                let var = self.fresh_var(self.locals.len());
                 let codomain_level = self.with_local(domain, domain_value, var, |checker| {
                     checker.infer_sort(codomain)
                 })?;
@@ -176,7 +186,7 @@ impl<'a> Checker<'a> {
             Some(&Term::Lam { domain, body }) => {
                 self.infer_sort(domain)?;
                 let domain_value = self.eval(domain)?;
-                let var = fresh(self.locals.len());
+                let var = self.fresh_var(self.locals.len());
                 let codomain = self.with_local(domain, domain_value.clone(), var, |checker| {
                     let body_ty = checker.infer(body)?;
                     checker.type_in_scope(body, &body_ty)
@@ -259,7 +269,15 @@ impl<'a> Checker<'a> {
     }
 
     fn check(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
-        self.step(term, |checker| checker.check_step(term, expected))
+        match self.kernel.term(term) {
+            Some(Term::Lam { .. }) | Some(Term::Let { .. }) => {
+                self.step(term, |checker| checker.check_step(term, expected))
+            }
+            _ => {
+                let inferred = self.infer(term)?;
+                self.require_equal(term, &inferred, expected)
+            }
+        }
     }
 
     fn check_step(&mut self, term: TermId, expected: &Value) -> Result<(), Error> {
@@ -286,7 +304,7 @@ impl<'a> Checker<'a> {
                     self.infer_sort(domain)?;
                     let domain_value = self.eval(domain)?;
                     self.require_equal(domain, &domain_value, expected_domain)?;
-                    let var = fresh(self.locals.len());
+                    let var = self.fresh_var(self.locals.len());
                     let eb_body = expected_body.body();
                     let body_ty =
                         if self.kernel.is_closed(eb_body) && expected_body.has_no_universes() {
@@ -324,7 +342,7 @@ impl<'a> Checker<'a> {
 
     /// Opens a binder of type `ty` (a fresh variable), for walking telescopes.
     pub(crate) fn push_local(&mut self, annotation: TermId, ty: Value) {
-        let var = fresh(self.locals.len());
+        let var = self.fresh_var(self.locals.len());
         self.local_types.push(ty.clone());
         self.locals.push(Local { annotation, ty });
         self.env = self.env.push(var);
