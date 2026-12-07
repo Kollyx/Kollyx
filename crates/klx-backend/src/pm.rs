@@ -1321,11 +1321,11 @@ impl Default for InstallOptions {
     }
 }
 
-fn select_sparse_files<'a>(
-    extracted: &'a [(String, Vec<u8>)],
+fn select_sparse_files<'a, B: AsRef<[u8]>>(
+    extracted: &'a [(String, B)],
     only: &[String],
     pkg_name: &str,
-) -> Result<Vec<&'a (String, Vec<u8>)>, Diagnostic> {
+) -> Result<Vec<&'a (String, B)>, Diagnostic> {
     let mut selected: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut matched_any_slice = false;
 
@@ -1374,7 +1374,7 @@ fn select_sparse_files<'a>(
         if !(cur.ends_with(".kxp") || cur.ends_with(".klx")) {
             continue;
         }
-        let text = String::from_utf8_lossy(bytes);
+        let text = String::from_utf8_lossy(bytes.as_ref());
         let parent_dir = Path::new(&cur).parent().unwrap_or_else(|| Path::new(""));
         for imp in extract_relative_imports(&text) {
             let joined = parent_dir.join(&imp);
@@ -1953,7 +1953,7 @@ fn prepare_package_install(
                 continue;
             }
         };
-        let extracted = extract_ustar_archive(&tar_bytes);
+        let extracted = extract_ustar_slices(&tar_bytes);
 
         let install_dir = pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
             .join(&matched.version);
@@ -1981,11 +1981,14 @@ fn prepare_package_install(
             }
         }
         let to_extract: Vec<(String, Vec<u8>)> = if effective_only.is_empty() {
-            extracted.clone()
+            extracted
+                .iter()
+                .map(|(p, c)| (p.clone(), c.to_vec()))
+                .collect()
         } else {
             select_sparse_files(&extracted, &effective_only, &matched.name)?
                 .into_iter()
-                .map(|(p, c)| (p.clone(), c.clone()))
+                .map(|(p, c)| (p.clone(), c.to_vec()))
                 .collect()
         };
 
@@ -5746,7 +5749,7 @@ fn decode_dist_sym(br: &mut BitReader, code: u16) -> Result<usize, String> {
     Ok(base + add)
 }
 
-pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub fn extract_ustar_slices(tar: &[u8]) -> Vec<(String, &[u8])> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 512 <= tar.len() {
@@ -5764,11 +5767,18 @@ pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
         if pos + size > tar.len() {
             break;
         }
-        out.push((name, tar[pos..pos + size].to_vec()));
+        out.push((name, &tar[pos..pos + size]));
         let rem = size % 512;
         pos += size + if rem == 0 { 0 } else { 512 - rem };
     }
     out
+}
+
+pub fn extract_ustar_archive(tar: &[u8]) -> Vec<(String, Vec<u8>)> {
+    extract_ustar_slices(tar)
+        .into_iter()
+        .map(|(name, bytes)| (name, bytes.to_vec()))
+        .collect()
 }
 
 /// Returns `true` if `rel_path` has a native executable, shared library, or OS script
