@@ -91,7 +91,10 @@ impl<'a> Checker<'a> {
 
     pub(crate) fn infer_sort(&mut self, term: TermId) -> Result<Level, Error> {
         let ty = self.infer(term)?;
-        let ty = self.whnf(term, &ty)?;
+        let ty = match ty.as_ref() {
+            ValueKind::Sort(_) => ty,
+            _ => self.whnf(term, &ty)?,
+        };
         match ty.as_ref() {
             ValueKind::Sort(level) => Ok(level.clone()),
             _ => {
@@ -174,12 +177,24 @@ impl<'a> Checker<'a> {
             }
             Term::App { function, argument } => {
                 let function_ty = self.infer(function)?;
-                let function_ty = self.whnf(function, &function_ty)?;
+                let function_ty = match function_ty.as_ref() {
+                    ValueKind::Pi(_, _) => function_ty,
+                    _ => self.whnf(function, &function_ty)?,
+                };
                 let ValueKind::Pi(domain, codomain) = function_ty.as_ref() else {
                     let found = self.describe(&function_ty);
                     return Err(self.error(function, ErrorKind::ExpectedFunction { found }));
                 };
                 self.check(argument, domain)?;
+                let cod_body = codomain.body();
+                if let Some(Term::Var(idx)) = self.kernel.term(cod_body)
+                    && *idx > 0
+                {
+                    return Ok(codomain.env_var(*idx - 1).clone());
+                }
+                if self.kernel.is_closed(cod_body) && codomain.has_no_universes() {
+                    return self.eval(cod_body);
+                }
                 // The result type is instantiated with a deferred argument: it is
                 // evaluated only if the type actually mentions it, at most once.
                 // Evaluating it eagerly re-evaluated the whole argument at every
@@ -253,13 +268,22 @@ impl<'a> Checker<'a> {
         };
         match shape {
             Some(Term::Lam { domain, body }) => {
-                let expected = self.whnf(term, expected)?;
+                let expected = match expected.as_ref() {
+                    ValueKind::Pi(_, _) => expected.clone(),
+                    _ => self.whnf(term, expected)?,
+                };
                 if let ValueKind::Pi(expected_domain, expected_body) = expected.as_ref() {
                     self.infer_sort(domain)?;
                     let domain_value = self.eval(domain)?;
                     self.require_equal(domain, &domain_value, expected_domain)?;
                     let var = fresh(self.locals.len());
-                    let body_ty = self.apply(term, expected_body, var.clone())?;
+                    let eb_body = expected_body.body();
+                    let body_ty =
+                        if self.kernel.is_closed(eb_body) && expected_body.has_no_universes() {
+                            self.eval(eb_body)?
+                        } else {
+                            self.apply(term, expected_body, var.clone())?
+                        };
                     return self.with_local(domain, domain_value, var, |checker| {
                         checker.check(body, &body_ty)
                     });
@@ -328,7 +352,14 @@ impl<'a> Checker<'a> {
     /// only ever evaluated in `self.env` again — never quoted on its own — so
     /// let-bound variables it may mention stay bound.
     fn type_in_scope(&mut self, term: TermId, ty: &Value) -> Result<TermId, Error> {
-        let ty = &self.force(term, ty)?;
+        let forced;
+        let ty = match ty.as_ref() {
+            ValueKind::Lazy(_) => {
+                forced = self.force(term, ty)?;
+                &forced
+            }
+            _ => ty,
+        };
         if let ValueKind::Pi(domain, codomain) = ty.as_ref()
             && let Some(body) = codomain.body_in(&self.env)
         {
@@ -410,7 +441,7 @@ impl<'a> Checker<'a> {
         found: &Value,
         expected: &Value,
     ) -> Result<(), Error> {
-        if self.convert(term, found, expected)? {
+        if Rc::ptr_eq(found, expected) || self.convert(term, found, expected)? {
             return Ok(());
         }
         let expected = self.describe(expected);

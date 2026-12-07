@@ -153,6 +153,18 @@ impl Closure {
         (self.universes.is_none() && self.env.same_as(env)).then_some(self.body)
     }
 
+    pub(crate) fn body(&self) -> TermId {
+        self.body
+    }
+
+    pub(crate) fn has_no_universes(&self) -> bool {
+        self.universes.is_none()
+    }
+
+    pub(crate) fn env_var(&self, outer_index: usize) -> &Value {
+        self.env.get(outer_index)
+    }
+
     pub(crate) fn apply(&self, kernel: &Kernel, argument: Value) -> Result<Value, TooDeep> {
         kernel.eval(self.body, &self.env.push(argument), &self.universes)
     }
