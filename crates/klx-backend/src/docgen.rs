@@ -4152,13 +4152,13 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
 
     #[test]
     fn atlas_executes_klx_eval_blocks_and_embeds_svg_and_fragments() {
-        let md = "```klx,eval\n# let base = 10;\n@ans = base + 32;\n@curve = plot(kind: \"line\", title: \"Growth\", data: [[0, 0], [1, 2], [2, 8]]);\n```\n";
+        let md = "```klx,eval\n# let d = 42 m;\n@ans = si(d);\n@curve = plot(kind: \"line\", title: \"Growth\", data: [[0, 0], [1, 2], [2, 8]]);\n```\n";
         let html = render_markdown_to_html(md);
         assert!(html.contains("class=\"atlas-eval-output\""), "{html}");
         assert!(html.contains("<svg"), "{html}");
         assert!(html.contains("@ans"), "{html}");
         assert!(html.contains("42"), "{html}");
-        assert!(!html.contains("let base = 10;"), "{html}");
+        assert!(!html.contains("let d = 42 m;"), "{html}");
 
         let tex = render_markdown_to_latex(md);
         assert!(

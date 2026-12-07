@@ -99,6 +99,7 @@ fn handle_rpc_message<W: Write>(
                 r#""completionProvider":{"triggerCharacters":[".",":","@"]},"#,
                 r#""hoverProvider":true,"#,
                 r#""definitionProvider":true,"#,
+                r#""codeActionProvider":true,"#,
                 r#""documentSymbolProvider":true,"#,
                 r#""documentFormattingProvider":true},"#,
                 r#""serverInfo":{"name":"kollyx-lsp","version":"0.1.0"}}"#
@@ -218,6 +219,25 @@ fn handle_rpc_message<W: Write>(
                         r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
                         id_val.to_json(),
                         def_json
+                    ),
+                );
+            }
+        }
+        "textDocument/codeAction" => {
+            let actions_json = params
+                .and_then(|p| {
+                    let uri = p.get("textDocument")?.get("uri")?.as_str()?;
+                    let text = state.docs.get(uri)?;
+                    Some(code_actions_for_request(uri, text, p))
+                })
+                .unwrap_or_else(|| "[]".to_string());
+            if let Some(id_val) = id {
+                let _ = write_lsp_message(
+                    writer,
+                    &format!(
+                        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                        id_val.to_json(),
+                        actions_json
                     ),
                 );
             }
@@ -468,6 +488,19 @@ fn collect_diagnostics(uri: &str, text: &str) -> Vec<String> {
                     &e.message,
                 ));
                 break;
+            }
+        }
+        if !ev.plan.verify_suites.is_empty() {
+            let cas = klx_analyze::run_symbolic_verifications(&ev.plan, &file_str);
+            for d in &cas.diagnostics {
+                diags.push(diag_json(
+                    text,
+                    d.span.start,
+                    d.span.end,
+                    1,
+                    d.code,
+                    &d.message,
+                ));
             }
         }
     }
@@ -835,6 +868,50 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
         }
     }
 
+    // Hover inside `@verify` blocks (dimensional analysis & Symbolic CAS results)
+    for st in &prog.statements {
+        if let Stmt::Verify(v) = st
+            && ((offset >= v.span.start && offset <= v.span.end) || v.name == bare)
+        {
+            let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let ctx = EvalContext {
+                disable_compute: true,
+                ..EvalContext::default()
+            };
+            let mut ev = Evaluator::new(ctx, base_dir, &file_str);
+            for s in &prog.statements {
+                let _ = ev.eval_stmt(s, None);
+            }
+            let cas = klx_analyze::run_symbolic_verifications(&ev.plan, &file_str);
+            let suite_checks: Vec<_> = cas
+                .results
+                .iter()
+                .filter(|r| r.suite_name == v.name)
+                .collect();
+            if !suite_checks.is_empty() {
+                let passed = suite_checks.iter().filter(|r| r.passed).count();
+                let mut lines = vec![format!(
+                    "**@verify `{}`** ({}/{} passed)",
+                    v.name,
+                    passed,
+                    suite_checks.len()
+                )];
+                for chk in suite_checks {
+                    let mark = if chk.passed { "✓" } else { "✗" };
+                    lines.push(format!(
+                        "- {mark} `[{}]` **{}**: {}",
+                        chk.category, chk.check_name, chk.detail
+                    ));
+                }
+                let md = lines.join("\n");
+                return Some(format!(
+                    r#"{{"contents":{{"kind":"markdown","value":"{}"}}}}"#,
+                    json_escape(&md)
+                ));
+            }
+        }
+    }
+
     // Check imported `.kxp` symbols
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut ev = Evaluator::new(EvalContext::default(), base_dir, &file_str);
@@ -866,6 +943,66 @@ fn hover_document(uri: &str, text: &str, line: usize, ch: usize) -> Option<Strin
     }
 
     None
+}
+
+fn code_actions_for_request(uri: &str, text: &str, params: &JsonVal) -> String {
+    let mut actions = Vec::new();
+    let is_kxp = uri_to_path(uri).extension().and_then(|e| e.to_str()) == Some("kxp");
+
+    if let Some(diags) = params
+        .get("context")
+        .and_then(|c| c.get("diagnostics"))
+        .and_then(|d| d.as_arr())
+    {
+        for diag in diags {
+            let code = diag.get("code").and_then(|v| v.as_str()).unwrap_or("");
+            let msg = diag.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(range) = diag.get("range") else {
+                continue;
+            };
+            let Some(end_pos) = range.get("end") else {
+                continue;
+            };
+            let el = end_pos.get("line").and_then(|v| v.as_u64()).unwrap_or(0);
+            let ec = end_pos
+                .get("character")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+
+            if msg.contains("expected ';'") || msg.contains("missing ';'") {
+                actions.push(format!(
+                    r#"{{"title":"Insert missing ';'","kind":"quickfix","edit":{{"changes":{{"{}":[{{"range":{{"start":{{"line":{el},"character":{ec}}},"end":{{"line":{el},"character":{ec}}}}},"newText":";"}}]}}}}}}"#,
+                    json_escape(uri)
+                ));
+            }
+            if code == "E0423" {
+                actions.push(format!(
+                    r#"{{"title":"Add dimensionless variable entry to `vars`","kind":"quickfix","edit":{{"changes":{{"{}":[{{"range":{{"start":{{"line":{el},"character":{ec}}},"end":{{"line":{el},"character":{ec}}}}},"newText":" /* declare unit in vars: {{ ... }} */"}}]}}}}}}"#,
+                    json_escape(uri)
+                ));
+            }
+        }
+    }
+
+    if is_kxp
+        && let Some(range) = params.get("range")
+        && let Some(start) = range.get("start")
+    {
+        let sl = start.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        if let Some(line_str) = text.lines().nth(sl)
+            && let Some(col) = line_str.find("sorry")
+        {
+            for tactic in ["assumption", "decide", "ring"] {
+                let end_col = col + "sorry".len();
+                actions.push(format!(
+                    r#"{{"title":"Replace 'sorry' with '{tactic}'","kind":"quickfix","edit":{{"changes":{{"{}":[{{"range":{{"start":{{"line":{sl},"character":{col}}},"end":{{"line":{sl},"character":{end_col}}}}},"newText":"{tactic}"}}]}}}}}}"#,
+                    json_escape(uri)
+                ));
+            }
+        }
+    }
+
+    format!("[{}]", actions.join(","))
 }
 
 fn location_json(uri: &str, text: &str, start: usize, end: usize) -> String {
@@ -1384,6 +1521,42 @@ infixl 65 "⊕" => add;
         assert!(
             def_kxp.contains("file:///proof.kxp") && def_kxp.contains(r#""line":0"#),
             "{def_kxp}"
+        );
+
+        // Hover inside @verify block showing physical dimension + CAS diagnostics on E0423
+        let verify_ok = "let g = 9.81 m/s^2;\n@verify phys {\n    units newton { equation: \"F = m * a\"; vars: { F: \"N\"; m: \"kg\"; a: \"m/s^2\"; }; }\n}\n";
+        let verify_diags = collect_diagnostics("file:///phys.klx", verify_ok);
+        assert!(verify_diags.is_empty(), "{verify_diags:?}");
+        let verify_hover = hover_document("file:///phys.klx", verify_ok, 2, 12).unwrap();
+        assert!(
+            verify_hover.contains("@verify `phys`") && verify_hover.contains("m·kg·s^-2"),
+            "{verify_hover}"
+        );
+
+        let verify_bad = "@verify phys {\n    units bad { equation: \"E = m * v\"; vars: { E: \"J\"; m: \"kg\"; v: \"m/s\"; }; }\n}\n";
+        let bad_diags = collect_diagnostics("file:///bad.klx", verify_bad);
+        assert!(
+            bad_diags.iter().any(|d| d.contains("E0423")),
+            "{bad_diags:?}"
+        );
+
+        // Code actions for missing ';' / E0423 and .kxp `sorry`
+        let ca_params = JsonVal::parse(
+            r#"{"textDocument":{"uri":"file:///bad.klx"},"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":4}},"context":{"diagnostics":[{"code":"E0423","message":"dimension mismatch","range":{"start":{"line":1,"character":4},"end":{"line":1,"character":10}}}]}}"#,
+        )
+        .unwrap();
+        let ca_json = code_actions_for_request("file:///bad.klx", verify_bad, &ca_params);
+        assert!(ca_json.contains("vars"), "{ca_json}");
+
+        let sorry_kxp = "claim t(x: Flag): Flag {\n    sorry;\n}\n";
+        let kxp_ca_params = JsonVal::parse(
+            r#"{"textDocument":{"uri":"file:///s.kxp"},"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":9}},"context":{"diagnostics":[]}}"#,
+        )
+        .unwrap();
+        let kxp_ca = code_actions_for_request("file:///s.kxp", sorry_kxp, &kxp_ca_params);
+        assert!(
+            kxp_ca.contains("assumption") && kxp_ca.contains("decide"),
+            "{kxp_ca}"
         );
     }
 }
