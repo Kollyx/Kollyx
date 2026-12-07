@@ -103,6 +103,7 @@ enum DocBlock {
     },
     TColorBox {
         title: Option<String>,
+        colframe: Option<String>,
         body: String,
     },
     DisplayMath {
@@ -703,9 +704,15 @@ fn parse_document_blocks(
                     "tcolorbox" => {
                         flush_para(&mut para_buf, &mut blocks);
                         let (opt_kv, clean_body) = extract_optional_bracket(env_body);
-                        let title = opt_kv.and_then(|kv| extract_kv_option(&kv, "title"));
+                        let title = opt_kv
+                            .as_deref()
+                            .and_then(|kv| extract_kv_option(kv, "title"));
+                        let colframe = opt_kv
+                            .as_deref()
+                            .and_then(|kv| extract_kv_option(kv, "colframe"));
                         blocks.push(DocBlock::TColorBox {
                             title,
+                            colframe,
                             body: clean_body.to_string(),
                         });
                         pos = next_pos;
@@ -1618,8 +1625,12 @@ impl<'a> PageEngine<'a> {
                 DocBlock::Proof { body } => {
                     self.render_proof_block(body);
                 }
-                DocBlock::TColorBox { title, body } => {
-                    self.render_tcolorbox(title.as_deref(), body);
+                DocBlock::TColorBox {
+                    title,
+                    colframe,
+                    body,
+                } => {
+                    self.render_tcolorbox(title.as_deref(), colframe.as_deref(), body);
                 }
                 DocBlock::DisplayMath {
                     formula,
@@ -1947,7 +1958,16 @@ impl<'a> PageEngine<'a> {
         self.cursor_y = box_bottom - 10.0;
     }
 
-    fn render_tcolorbox(&mut self, title: Option<&str>, body: &str) {
+    fn render_tcolorbox(&mut self, title: Option<&str>, colframe: Option<&str>, body: &str) {
+        let (fill_rgb, frame_rgb) = match colframe.map(|s| s.trim().to_ascii_lowercase()).as_deref()
+        {
+            Some("note" | "blue") => ((0.955, 0.975, 0.996), (0.035, 0.412, 0.855)),
+            Some("tip" | "green") => ((0.945, 0.984, 0.957), (0.102, 0.498, 0.216)),
+            Some("important" | "purple") => ((0.969, 0.953, 0.996), (0.510, 0.314, 0.875)),
+            Some("warning" | "amber" | "yellow") => ((0.996, 0.976, 0.929), (0.604, 0.404, 0.0)),
+            Some("caution" | "red") => ((0.996, 0.953, 0.957), (0.812, 0.133, 0.180)),
+            _ => ((0.965, 0.976, 0.992), (0.18, 0.36, 0.68)),
+        };
         let atoms = self.tokenize_inline_atoms(body, FontId::Roman, self.base_size);
         let cw = self.active_col_width();
         let inner_w = cw - 22.0;
@@ -1964,12 +1984,12 @@ impl<'a> PageEngine<'a> {
 
         {
             let canvas = self.current_canvas();
-            canvas.set_fill_rgb(0.965, 0.976, 0.992);
+            canvas.set_fill_rgb(fill_rgb.0, fill_rgb.1, fill_rgb.2);
             canvas.fill_rect(col_x, box_bottom, cw, total_h);
-            canvas.set_stroke_rgb(0.18, 0.36, 0.68);
+            canvas.set_stroke_rgb(frame_rgb.0, frame_rgb.1, frame_rgb.2);
             canvas.stroke_rect(col_x, box_bottom, cw, total_h, 0.9);
             if let Some(t) = title {
-                canvas.set_fill_rgb(0.18, 0.36, 0.68);
+                canvas.set_fill_rgb(frame_rgb.0, frame_rgb.1, frame_rgb.2);
                 canvas.fill_rect(col_x, box_top - title_h, cw, title_h);
                 canvas.set_fill_rgb(1.0, 1.0, 1.0);
                 canvas.draw_text(

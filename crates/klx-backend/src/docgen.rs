@@ -2389,10 +2389,11 @@ pub fn render_markdown_to_latex(md: &str) -> String {
                     body_lines.push(trailing);
                 }
                 body_lines.extend_from_slice(&quote_lines[1..]);
-                let _ = kind;
-                out.push_str(&format!("\\begin{{quote}}\n\\textbf{{[{label}]}}\\par\n"));
-                out.push_str(&render_markdown_to_latex(&body_lines.join("\n")));
-                out.push_str("\\end{quote}\n\n");
+                let body_tex = render_markdown_to_latex(&body_lines.join("\n"));
+                out.push_str(&format!(
+                    "\\begin{{tcolorbox}}[title={label}, colframe={kind}]\n{}\n\\end{{tcolorbox}}\n\n",
+                    body_tex.trim()
+                ));
             } else {
                 out.push_str("\\begin{quote}\n");
                 out.push_str(&render_markdown_to_latex(&quote_lines.join("\n")));
@@ -3726,8 +3727,19 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
         assert!(!html.contains("javascript:alert(1)"), "{html}");
 
         let tex = render_markdown_to_latex(md);
-        for label in ["Note", "Tip", "Important", "Warning", "Caution"] {
-            assert!(tex.contains(&format!("\\textbf{{[{label}]}}")), "{tex}");
+        for (kind, label) in [
+            ("note", "Note"),
+            ("tip", "Tip"),
+            ("important", "Important"),
+            ("warning", "Warning"),
+            ("caution", "Caution"),
+        ] {
+            assert!(
+                tex.contains(&format!(
+                    "\\begin{{tcolorbox}}[title={label}, colframe={kind}]"
+                )),
+                "{tex}"
+            );
         }
         assert!(tex.contains("\\texttt{Ctrl+S}"), "{tex}");
         assert!(tex.contains("\\textbf{HTML}"), "{tex}");
