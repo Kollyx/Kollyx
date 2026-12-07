@@ -3863,7 +3863,7 @@ atlas rich_atlas {
 
         let html = fs::read_to_string(dir.join("dist/rich/index.html")).unwrap();
         assert!(html.contains(r#"<h1 id="architecture">Architecture</h1>"#));
-        assert!(html.contains("Filter docs..."));
+        assert!(html.contains("Search symbols & docs..."));
         assert!(html.contains("Copy page"));
         assert!(html.contains("On this page"));
         assert!(html.contains("<strong>Flow</strong>"));
