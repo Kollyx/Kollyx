@@ -3989,13 +3989,16 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
             "main.klx",
         )
         .expect("parse");
-        let plan = Evaluator::new()
-            .eval_program(&program, &EvalContext::default())
+        let plan = Evaluator::new(EvalContext::default(), ".", "main.klx")
+            .eval_program(&program)
             .expect("eval");
         let idx_json = build_atlas_search_index_json(Some(&plan), &[], &[]);
-        assert!(idx_json.contains("\"title\":\"fn square\""), "{idx_json}");
         assert!(
-            idx_json.contains("\"url\":\"index.html#fn-square\""),
+            idx_json.contains("\"title\":\"fn square(x: int)\""),
+            "{idx_json}"
+        );
+        assert!(
+            idx_json.contains("\"url\":\"index.html#fn-square-x-int\""),
             "{idx_json}"
         );
     }
