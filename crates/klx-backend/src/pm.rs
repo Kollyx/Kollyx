@@ -1554,13 +1554,7 @@ pub fn install_packages_with_options(
 
     let indexed_entries: Vec<HashMap<&str, Vec<&KpmEntry>>> = available_indices
         .iter()
-        .map(|(_, entries)| {
-            let mut map: HashMap<&str, Vec<&KpmEntry>> = HashMap::new();
-            for e in entries {
-                map.entry(e.name.as_str()).or_default().push(e);
-            }
-            map
-        })
+        .map(|(_, entries)| index_entries_ref_by_name(entries))
         .collect();
 
     let mut reports = Vec::new();
@@ -2822,6 +2816,7 @@ pub fn audit_lockfile(
         }
     };
 
+    let entries_by_name = index_entries_ref_by_name(&entries);
     let mut findings = Vec::new();
     let mut packages_audited = 0usize;
 
@@ -2831,9 +2826,9 @@ pub fn audit_lockfile(
             continue;
         }
 
-        let Some(entry) = entries
-            .iter()
-            .find(|e| e.name == lp.name && e.version == lp.version)
+        let Some(entry) = entries_by_name
+            .get(lp.name.as_str())
+            .and_then(|list| list.iter().copied().find(|e| e.version == lp.version))
         else {
             findings.push(AuditFinding {
                 package: lp.name.clone(),
@@ -4757,30 +4752,341 @@ fn parse_registry_index_json(raw: &str) -> Vec<KpmEntry> {
         .collect()
 }
 
-/// Parses a registry `/v1/packages/<name>/advisories` JSON payload.
+/// Indexes registry entries by package name for `O(1)` lookups.
+pub fn index_entries_by_name(entries: Vec<KpmEntry>) -> HashMap<String, Vec<KpmEntry>> {
+    let mut map: HashMap<String, Vec<KpmEntry>> = HashMap::new();
+    for entry in entries {
+        map.entry(entry.name.clone()).or_default().push(entry);
+    }
+    map
+}
+
+fn index_entries_ref_by_name(entries: &[KpmEntry]) -> HashMap<&str, Vec<&KpmEntry>> {
+    let mut map: HashMap<&str, Vec<&KpmEntry>> = HashMap::new();
+    for entry in entries {
+        map.entry(entry.name.as_str()).or_default().push(entry);
+    }
+    map
+}
+
+fn scan_json_str_end(s: &str, quote_start: usize) -> usize {
+    let mut esc = false;
+    for (rel, ch) in s[quote_start + 1..].char_indices() {
+        if esc {
+            esc = false;
+        } else if ch == '\\' {
+            esc = true;
+        } else if ch == '"' {
+            return quote_start + 1 + rel + 1;
+        }
+    }
+    s.len()
+}
+
+fn scan_json_compound_end(s: &str, start: usize, open_ch: char, close_ch: char) -> usize {
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    for (rel, ch) in s[start..].char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if ch == '\\' && in_str {
+            esc = true;
+            continue;
+        }
+        if ch == '"' {
+            in_str = !in_str;
+        } else if !in_str {
+            if ch == open_ch {
+                depth += 1;
+            } else if ch == close_ch {
+                depth -= 1;
+                if depth == 0 {
+                    return start + rel + 1;
+                }
+            }
+        }
+    }
+    s.len()
+}
+
+/// Scans a JSON object in a single pass, invoking `on_field(key, raw_value)` for each top-level field.
+fn scan_json_object_fields<'a>(obj: &'a str, mut on_field: impl FnMut(&'a str, &'a str)) {
+    let Some(open) = obj.find('{') else {
+        return;
+    };
+    let mut i = open + 1;
+    let bytes = obj.as_bytes();
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'}' {
+            break;
+        }
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let key_end_with_quote = scan_json_str_end(obj, i);
+        let key = &obj[i + 1..key_end_with_quote.saturating_sub(1)];
+        i = key_end_with_quote;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b':' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let val_end = match bytes[i] {
+            b'"' => scan_json_str_end(obj, i),
+            b'{' => scan_json_compound_end(obj, i, '{', '}'),
+            b'[' => scan_json_compound_end(obj, i, '[', ']'),
+            _ => {
+                let mut j = i;
+                while j < bytes.len()
+                    && bytes[j] != b','
+                    && bytes[j] != b'}'
+                    && !bytes[j].is_ascii_whitespace()
+                {
+                    j += 1;
+                }
+                j
+            }
+        };
+        on_field(key, &obj[i..val_end]);
+        i = val_end;
+    }
+}
+
+fn parse_json_str_val(val: &str) -> Option<String> {
+    let rest = val.trim_start();
+    if !rest.starts_with('"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut esc = false;
+    for ch in rest[1..].chars() {
+        if esc {
+            out.push(ch);
+            esc = false;
+        } else if ch == '\\' {
+            esc = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn parse_json_str_array_val(val: &str) -> Vec<String> {
+    let Some(open) = val.find('[') else {
+        return Vec::new();
+    };
+    let Some(close) = val[open..].rfind(']') else {
+        return Vec::new();
+    };
+    let inner = &val[open + 1..open + close];
+    inner
+        .split(',')
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn parse_json_str_map_val(val: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(open) = val.find('{') else {
+        return map;
+    };
+    let Some(close) = val[open..].rfind('}') else {
+        return map;
+    };
+    let inner = &val[open + 1..open + close];
+    for pair in inner.split(',') {
+        if let Some((k, v)) = pair.split_once(':') {
+            let clean_k = k.trim().trim_matches('"').to_string();
+            let clean_v = v.trim().trim_matches('"').to_string();
+            if !clean_k.is_empty() {
+                map.insert(clean_k, clean_v);
+            }
+        }
+    }
+    map
+}
+
+fn parse_json_str_list_map_val(val: &str) -> BTreeMap<String, Vec<String>> {
+    let mut map = BTreeMap::new();
+    let Some(open_brace) = val.find('{') else {
+        return map;
+    };
+    let Some(end_brace) = val[open_brace..].rfind('}') else {
+        return map;
+    };
+    let body = &val[open_brace + 1..open_brace + end_brace];
+    let mut cur = 0usize;
+    while let Some(rel) = body[cur..].find('"') {
+        let k_start = cur + rel + 1;
+        let Some(k_end_rel) = body[k_start..].find('"') else {
+            break;
+        };
+        let k = body[k_start..k_start + k_end_rel].to_string();
+        let after_k = &body[k_start + k_end_rel + 1..];
+        let Some(lb) = after_k.find('[') else {
+            break;
+        };
+        let Some(rb) = after_k[lb + 1..].find(']') else {
+            break;
+        };
+        let arr_body = &after_k[lb + 1..lb + 1 + rb];
+        let mut vals = Vec::new();
+        for part in arr_body.split(',') {
+            let trimmed = part.trim();
+            if let Some(s) = trimmed.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                vals.push(s.to_string());
+            }
+        }
+        map.insert(k, vals);
+        cur = k_start + k_end_rel + 1 + lb + 1 + rb + 1;
+    }
+    map
+}
+
+fn parse_kem_recipients_val(val: &str) -> Vec<KemRecipientSlot> {
+    let mut out = Vec::new();
+    let Some(lb) = val.find('[') else {
+        return out;
+    };
+    let Some(rb) = val[lb + 1..].rfind(']') else {
+        return out;
+    };
+    let arr = &val[lb + 1..lb + 1 + rb];
+    let mut cursor = 0usize;
+    while let Some(o_start_rel) = arr[cursor..].find('{') {
+        let o_start = cursor + o_start_rel;
+        let Some(o_end_rel) = arr[o_start..].find('}') else {
+            break;
+        };
+        let slot_obj = &arr[o_start..o_start + o_end_rel + 1];
+        let mut key_id = None;
+        let mut kem_ct_hex = None;
+        let mut wrapped_cek_hex = None;
+        scan_json_object_fields(slot_obj, |k, v| match k {
+            "key_id" => key_id = parse_json_str_val(v),
+            "kem_ct" => kem_ct_hex = parse_json_str_val(v),
+            "wrapped_cek" => wrapped_cek_hex = parse_json_str_val(v),
+            _ => {}
+        });
+        if let (Some(key_id), Some(kem_ct_hex), Some(wrapped_cek_hex)) =
+            (key_id, kem_ct_hex, wrapped_cek_hex)
+        {
+            out.push(KemRecipientSlot {
+                key_id,
+                kem_ct_hex,
+                wrapped_cek_hex,
+            });
+        }
+        cursor = o_start + o_end_rel + 1;
+    }
+    out
+}
+
+/// Parses a registry `/v1/packages/<name>/advisories` JSON payload in a single pass per object.
 pub fn parse_advisories_json(raw: &str) -> Vec<SecurityAdvisory> {
     split_json_array_objects(raw, "advisories")
         .into_iter()
         .map(|obj| {
-            let locations = split_json_array_objects(obj, "locations")
-                .into_iter()
-                .map(|loc| SecurityAdvisoryLocation {
-                    path: extract_json_str(loc, "path").unwrap_or_default(),
-                    version: extract_json_str(loc, "version").unwrap_or_default(),
-                    line: extract_json_usize(loc, "line"),
-                    column: extract_json_usize(loc, "column"),
-                })
-                .collect();
+            let mut id = String::new();
+            let mut kind = "vulnerability".to_string();
+            let mut title = String::new();
+            let mut cve_ids = Vec::new();
+            let mut severity = String::new();
+            let mut affected_versions = None;
+            let mut patched_version = None;
+            let mut locations = Vec::new();
+            let mut is_private = false;
+
+            scan_json_object_fields(obj, |k, v| match k {
+                "id" => {
+                    if let Some(s) = parse_json_str_val(v) {
+                        id = s;
+                    }
+                }
+                "kind" => {
+                    if let Some(s) = parse_json_str_val(v) {
+                        kind = s;
+                    }
+                }
+                "title" => {
+                    if let Some(s) = parse_json_str_val(v) {
+                        title = s;
+                    }
+                }
+                "cve_ids" => cve_ids = parse_json_str_array_val(v),
+                "severity" => {
+                    if let Some(s) = parse_json_str_val(v) {
+                        severity = s;
+                    }
+                }
+                "affected_versions" => affected_versions = parse_json_str_val(v),
+                "patched_version" => patched_version = parse_json_str_val(v),
+                "is_private" => is_private = v.trim() == "true",
+                "locations" => {
+                    let wrapped = format!("{{\"locations\":{}}}", v);
+                    locations = split_json_array_objects(&wrapped, "locations")
+                        .into_iter()
+                        .map(|loc| {
+                            let mut path = String::new();
+                            let mut version = String::new();
+                            let mut line = None;
+                            let mut column = None;
+                            scan_json_object_fields(loc, |lk, lv| match lk {
+                                "path" => {
+                                    if let Some(s) = parse_json_str_val(lv) {
+                                        path = s;
+                                    }
+                                }
+                                "version" => {
+                                    if let Some(s) = parse_json_str_val(lv) {
+                                        version = s;
+                                    }
+                                }
+                                "line" => line = lv.trim().parse().ok(),
+                                "column" => column = lv.trim().parse().ok(),
+                                _ => {}
+                            });
+                            SecurityAdvisoryLocation {
+                                path,
+                                version,
+                                line,
+                                column,
+                            }
+                        })
+                        .collect();
+                }
+                _ => {}
+            });
+
             SecurityAdvisory {
-                id: extract_json_str(obj, "id").unwrap_or_default(),
-                kind: extract_json_str(obj, "kind").unwrap_or_else(|| "vulnerability".to_string()),
-                title: extract_json_str(obj, "title").unwrap_or_default(),
-                cve_ids: extract_json_str_array(obj, "cve_ids"),
-                severity: extract_json_str(obj, "severity").unwrap_or_default(),
-                affected_versions: extract_json_str(obj, "affected_versions"),
-                patched_version: extract_json_str(obj, "patched_version"),
+                id,
+                kind,
+                title,
+                cve_ids,
+                severity,
+                affected_versions,
+                patched_version,
                 locations,
-                is_private: extract_json_bool(obj, "is_private").unwrap_or(false),
+                is_private,
             }
         })
         .collect()
@@ -4823,82 +5129,83 @@ fn compute_standalone_slices(payload: &[(String, Vec<u8>)]) -> BTreeMap<String, 
     slices
 }
 
-fn extract_json_str_list_map(obj: &str, key: &str) -> BTreeMap<String, Vec<String>> {
-    let mut map = BTreeMap::new();
-    let needle = format!("\"{}\"", key);
-    let Some(pos) = obj.find(&needle) else {
-        return map;
-    };
-    let rest = &obj[pos + needle.len()..];
-    let Some(colon) = rest.find(':') else {
-        return map;
-    };
-    let after_colon = rest[colon + 1..].trim_start();
-    if !after_colon.starts_with('{') {
-        return map;
-    }
-    let Some(end_brace) = after_colon.find('}') else {
-        return map;
-    };
-    let body = &after_colon[1..end_brace];
-    let mut cur = 0usize;
-    while let Some(rel) = body[cur..].find('"') {
-        let k_start = cur + rel + 1;
-        let Some(k_end_rel) = body[k_start..].find('"') else {
-            break;
-        };
-        let k = body[k_start..k_start + k_end_rel].to_string();
-        let after_k = &body[k_start + k_end_rel + 1..];
-        let Some(lb) = after_k.find('[') else {
-            break;
-        };
-        let Some(rb) = after_k[lb + 1..].find(']') else {
-            break;
-        };
-        let arr_body = &after_k[lb + 1..lb + 1 + rb];
-        let mut vals = Vec::new();
-        for part in arr_body.split(',') {
-            let trimmed = part.trim();
-            if let Some(s) = trimmed.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
-                vals.push(s.to_string());
+fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
+    let mut name: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut kind: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut description = String::new();
+    let mut authors = Vec::new();
+    let mut license: Option<String> = None;
+    let mut homepage = None;
+    let mut keywords = Vec::new();
+    let mut blake3 = String::new();
+    let mut sha256 = None;
+    let mut size_bytes = 0usize;
+    let mut formal_coverage_pct = 0usize;
+    let mut cas_passed = 0usize;
+    let mut cas_total = 0usize;
+    let mut dependencies = BTreeMap::new();
+    let mut slices = BTreeMap::new();
+    let mut yanked = false;
+    let mut yank_reason = None;
+    let mut yank_pqc_sig = None;
+    let mut yank_kind = None;
+    let mut security_status = None;
+    let mut blocked_reason = None;
+    let mut encrypted = false;
+    let mut kem_alg = None;
+    let mut kem_recipients = Vec::new();
+    let mut pqc_alg = None;
+    let mut pqc_pubkey = None;
+    let mut pqc_sig = None;
+
+    scan_json_object_fields(obj, |k, v| match k {
+        "name" => name = parse_json_str_val(v),
+        "version" => version = parse_json_str_val(v),
+        "kind" => kind = parse_json_str_val(v),
+        "title" => title = parse_json_str_val(v),
+        "description" => {
+            if let Some(s) = parse_json_str_val(v) {
+                description = s;
             }
         }
-        map.insert(k, vals);
-        cur = k_start + k_end_rel + 1 + lb + 1 + rb + 1;
-    }
-    map
-}
+        "authors" => authors = parse_json_str_array_val(v),
+        "license" => license = parse_json_str_val(v),
+        "homepage" => homepage = parse_json_str_val(v),
+        "keywords" => keywords = parse_json_str_array_val(v),
+        "blake3" => {
+            if let Some(s) = parse_json_str_val(v) {
+                blake3 = s;
+            }
+        }
+        "sha256" => sha256 = parse_json_str_val(v),
+        "size_bytes" => size_bytes = v.trim().parse().unwrap_or(0),
+        "formal_coverage_pct" => formal_coverage_pct = v.trim().parse().unwrap_or(0),
+        "cas_passed" => cas_passed = v.trim().parse().unwrap_or(0),
+        "cas_total" => cas_total = v.trim().parse().unwrap_or(0),
+        "dependencies" => dependencies = parse_json_str_map_val(v),
+        "slices" => slices = parse_json_str_list_map_val(v),
+        "yanked" => yanked = v.trim() == "true",
+        "yank_reason" => yank_reason = parse_json_str_val(v),
+        "yank_pqc_sig" => yank_pqc_sig = parse_json_str_val(v),
+        "yank_kind" => yank_kind = parse_json_str_val(v),
+        "security_status" => security_status = parse_json_str_val(v),
+        "blocked_reason" => blocked_reason = parse_json_str_val(v),
+        "encrypted" => encrypted = v.trim() == "true",
+        "kem_alg" => kem_alg = parse_json_str_val(v),
+        "kem_recipients" => kem_recipients = parse_kem_recipients_val(v),
+        "pqc_alg" => pqc_alg = parse_json_str_val(v),
+        "pqc_pubkey" => pqc_pubkey = parse_json_str_val(v),
+        "pqc_sig" => pqc_sig = parse_json_str_val(v),
+        _ => {}
+    });
 
-fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
-    let name = extract_json_str(obj, "name")?;
-    let version = extract_json_str(obj, "version").unwrap_or_else(|| "0.1.0".to_string());
-    let kind = extract_json_str(obj, "kind").unwrap_or_else(|| "package".to_string());
-    let title = extract_json_str(obj, "title").unwrap_or_else(|| name.clone());
-    let description = extract_json_str(obj, "description").unwrap_or_default();
-    let authors = extract_json_str_array(obj, "authors");
-    let license = extract_json_str(obj, "license").unwrap_or_else(|| "MIT".to_string());
-    let homepage = extract_json_str(obj, "homepage");
-    let keywords = extract_json_str_array(obj, "keywords");
-    let blake3 = extract_json_str(obj, "blake3").unwrap_or_default();
-    let sha256 = extract_json_str(obj, "sha256");
-    let size_bytes = extract_json_usize(obj, "size_bytes").unwrap_or(0);
-    let formal_coverage_pct = extract_json_usize(obj, "formal_coverage_pct").unwrap_or(0);
-    let cas_passed = extract_json_usize(obj, "cas_passed").unwrap_or(0);
-    let cas_total = extract_json_usize(obj, "cas_total").unwrap_or(0);
-    let dependencies = extract_json_str_map(obj, "dependencies");
-    let slices = extract_json_str_list_map(obj, "slices");
-    let yanked = obj.contains("\"yanked\": true") || obj.contains("\"yanked\":true");
-    let yank_reason = extract_json_str(obj, "yank_reason");
-    let yank_pqc_sig = extract_json_str(obj, "yank_pqc_sig");
-    let yank_kind = extract_json_str(obj, "yank_kind");
-    let security_status = extract_json_str(obj, "security_status");
-    let blocked_reason = extract_json_str(obj, "blocked_reason");
-    let encrypted = obj.contains("\"encrypted\": true") || obj.contains("\"encrypted\":true");
-    let kem_alg = extract_json_str(obj, "kem_alg");
-    let kem_recipients = extract_kem_recipients(obj);
-    let pqc_alg = extract_json_str(obj, "pqc_alg");
-    let pqc_pubkey = extract_json_str(obj, "pqc_pubkey");
-    let pqc_sig = extract_json_str(obj, "pqc_sig");
+    let name = name?;
+    let version = version.unwrap_or_else(|| "0.1.0".to_string());
+    let kind = kind.unwrap_or_else(|| "package".to_string());
+    let title = title.unwrap_or_else(|| name.clone());
+    let license = license.unwrap_or_else(|| "MIT".to_string());
 
     Some(KpmEntry {
         name,
@@ -4931,41 +5238,6 @@ fn parse_single_entry_json(obj: &str) -> Option<KpmEntry> {
         pqc_pubkey,
         pqc_sig,
     })
-}
-
-fn extract_kem_recipients(obj: &str) -> Vec<KemRecipientSlot> {
-    let mut out = Vec::new();
-    let Some(pos) = obj.find("\"kem_recipients\"") else {
-        return out;
-    };
-    let Some(open) = obj[pos..].find('[') else {
-        return out;
-    };
-    let Some(close) = obj[pos + open..].find(']') else {
-        return out;
-    };
-    let arr = &obj[pos + open..pos + open + close + 1];
-    let mut cursor = 0usize;
-    while let Some(o_rel) = arr[cursor..].find('{') {
-        let o_start = cursor + o_rel;
-        let Some(o_end_rel) = arr[o_start..].find('}') else {
-            break;
-        };
-        let slot_obj = &arr[o_start..o_start + o_end_rel + 1];
-        if let (Some(key_id), Some(kem_ct_hex), Some(wrapped_cek_hex)) = (
-            extract_json_str(slot_obj, "key_id"),
-            extract_json_str(slot_obj, "kem_ct"),
-            extract_json_str(slot_obj, "wrapped_cek"),
-        ) {
-            out.push(KemRecipientSlot {
-                key_id,
-                kem_ct_hex,
-                wrapped_cek_hex,
-            });
-        }
-        cursor = o_start + o_end_rel + 1;
-    }
-    out
 }
 
 fn find_json_field_value<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
@@ -5006,68 +5278,6 @@ fn extract_json_str(obj: &str, key: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn extract_json_usize(obj: &str, key: &str) -> Option<usize> {
-    let digits: String = find_json_field_value(obj, key)?
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
-}
-
-fn extract_json_bool(obj: &str, key: &str) -> Option<bool> {
-    let rest = find_json_field_value(obj, key)?.trim_start();
-    if rest.starts_with("true") {
-        Some(true)
-    } else if rest.starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
-    let Some(after_colon) = find_json_field_value(obj, key) else {
-        return Vec::new();
-    };
-    let Some(open) = after_colon.find('[') else {
-        return Vec::new();
-    };
-    let Some(close) = after_colon[open..].find(']') else {
-        return Vec::new();
-    };
-    let inner = &after_colon[open + 1..open + close];
-    inner
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn extract_json_str_map(obj: &str, key: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let Some(after_colon) = find_json_field_value(obj, key) else {
-        return map;
-    };
-    let Some(open) = after_colon.find('{') else {
-        return map;
-    };
-    let Some(close) = after_colon[open..].find('}') else {
-        return map;
-    };
-    let inner = &after_colon[open + 1..open + close];
-    for pair in inner.split(',') {
-        if let Some((k, v)) = pair.split_once(':') {
-            let clean_k = k.trim().trim_matches('"').to_string();
-            let clean_v = v.trim().trim_matches('"').to_string();
-            if !clean_k.is_empty() && !clean_v.is_empty() {
-                map.insert(clean_k, clean_v);
-            }
-        }
-    }
-    map
 }
 
 pub(crate) fn parse_klx_dependencies_fallback(klx_src: &str) -> BTreeMap<String, String> {
