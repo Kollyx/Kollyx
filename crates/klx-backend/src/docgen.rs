@@ -2152,7 +2152,7 @@ pub fn render_atlas_markdown(atlas: &AtlasTarget, plan: &BuildPlan, base_dir: &P
     let extra = collect_atlas_input_entries(atlas, base_dir);
     if !extra.is_empty() {
         out.push_str("\n## Input Directory Documentation\n\n");
-        for e in extra {
+        for e in &extra {
             out.push_str(&format!(
                 "### `{}`\n\n{}\n\n- Source: `{}`\n\n",
                 e.heading, e.body, e.source_file
@@ -2527,7 +2527,7 @@ pub fn render_atlas_latex_body(
     let extra = collect_atlas_input_entries(atlas, base_dir);
     if !extra.is_empty() {
         tex.push_str("\\section{Input Documentation}\n");
-        for e in extra {
+        for e in &extra {
             tex.push_str(&format!(
                 "\\subsection{{{}}}\n{}\n\n",
                 escape_tex_atlas(&e.heading),
@@ -2552,6 +2552,133 @@ pub fn render_atlas_latex_body(
         }
     }
     tex
+}
+
+fn escape_json_atlas(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn summarize_atlas_snippet(text: &str) -> String {
+    let clean = strip_html_tags_simple(text);
+    let compact: String = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for (idx, ch) in compact.chars().enumerate() {
+        if idx >= 110 {
+            out.push_str("...");
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn build_atlas_search_index_json(
+    plan: Option<&BuildPlan>,
+    extra: &[AtlasDocEntry],
+    pages: &[AtlasInputPage],
+) -> String {
+    let mut entries = Vec::new();
+    let push_entry = |entries: &mut Vec<String>, title: &str, kind: &str, url: &str, snip: &str| {
+        entries.push(format!(
+            "{{\"title\":\"{}\",\"kind\":\"{}\",\"url\":\"{}\",\"snippet\":\"{}\"}}",
+            escape_json_atlas(title),
+            escape_json_atlas(kind),
+            escape_json_atlas(url),
+            escape_json_atlas(&summarize_atlas_snippet(snip)),
+        ));
+    };
+
+    if let Some(p) = plan {
+        if let Some(module_doc) = &p.module_doc {
+            push_entry(
+                &mut entries,
+                "Overview",
+                "overview",
+                "index.html#overview",
+                module_doc,
+            );
+        }
+        for item in &p.item_docs {
+            let card_id = format!(
+                "{}-{}",
+                slugify_atlas_heading(&item.kind),
+                slugify_atlas_heading(&item.name)
+            );
+            let doc = item
+                .doc
+                .as_deref()
+                .map(strip_hidden_doctest_lines)
+                .unwrap_or_default();
+            push_entry(
+                &mut entries,
+                &format!("{} {}", item.kind, item.name),
+                &item.kind,
+                &format!("index.html#{card_id}"),
+                &doc,
+            );
+        }
+    }
+
+    for e in extra {
+        let entry_id = format!("input-{}", slugify_atlas_heading(&e.heading));
+        push_entry(
+            &mut entries,
+            &e.heading,
+            "doc",
+            &format!("index.html#{entry_id}"),
+            &e.body,
+        );
+    }
+
+    for page in pages {
+        let page_url = format!("{}.html", page.rel_stem);
+        push_entry(&mut entries, &page.title, "page", &page_url, &page.markdown);
+        let mut rest = page.html_body.as_str();
+        while let Some(pos) = rest.find("<h2 id=\"") {
+            let after = &rest[pos + 8..];
+            let Some(id_end) = after.find('"') else {
+                break;
+            };
+            let id = &after[..id_end];
+            let Some(tag_close) = after[id_end..].find('>') else {
+                break;
+            };
+            let content_start = &after[id_end + tag_close + 1..];
+            let Some(h_end) = content_start.find("</h2>") else {
+                break;
+            };
+            let heading = strip_html_tags_simple(&content_start[..h_end]);
+            if !heading.is_empty() {
+                push_entry(
+                    &mut entries,
+                    &heading,
+                    "section",
+                    &format!("{page_url}#{id}"),
+                    &page.title,
+                );
+            }
+            rest = &content_start[h_end + 5..];
+        }
+    }
+
+    format!("[{}]", entries.join(","))
 }
 
 fn build_atlas_sidebar_html(
@@ -2705,7 +2832,7 @@ pub fn render_atlas_html(
         main_html.push_str(
             "<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n",
         );
-        for e in extra {
+        for e in &extra {
             let entry_id = format!("input-{}", slugify_atlas_heading(&e.heading));
             let _ = writeln!(
                 main_html,
@@ -2747,6 +2874,8 @@ pub fn render_atlas_html(
         String::new()
     };
 
+    let search_index_json = build_atlas_search_index_json(Some(plan), &extra, &pages);
+
     Ok(render_atlas_html_shell(
         atlas,
         &atlas.title,
@@ -2757,6 +2886,7 @@ pub fn render_atlas_html(
         &sidebar_nav,
         &on_this_page,
         &main_html,
+        &search_index_json,
         &custom_css,
     ))
 }
@@ -2766,6 +2896,17 @@ pub fn render_atlas_page_html(
     atlas: &AtlasTarget,
     page: &AtlasInputPage,
     all_pages: &[AtlasInputPage],
+    base_dir: &Path,
+) -> Result<String, Diagnostic> {
+    render_atlas_page_html_with_plan(atlas, page, all_pages, None, base_dir)
+}
+
+/// Renders an individual HTML page with full API search index from `plan` when available.
+pub fn render_atlas_page_html_with_plan(
+    atlas: &AtlasTarget,
+    page: &AtlasInputPage,
+    all_pages: &[AtlasInputPage],
+    plan: Option<&BuildPlan>,
     base_dir: &Path,
 ) -> Result<String, Diagnostic> {
     let custom_css = load_atlas_custom_styles(atlas, base_dir)?;
@@ -2781,6 +2922,7 @@ pub fn render_atlas_page_html(
     };
     let breadcrumb = format!("Docs › {}", page.rel_stem.replace('/', " › "));
     let full_title = format!("{} — {}", page.title, atlas.title);
+    let search_index_json = build_atlas_search_index_json(plan, &[], all_pages);
     Ok(render_atlas_html_shell(
         atlas,
         &full_title,
@@ -2791,6 +2933,7 @@ pub fn render_atlas_page_html(
         &sidebar_nav,
         &on_this_page,
         &main_html,
+        &search_index_json,
         &custom_css,
     ))
 }
@@ -2806,6 +2949,7 @@ fn render_atlas_html_shell(
     sidebar_nav: &str,
     on_this_page: &str,
     main_html: &str,
+    search_index_json: &str,
     styles: &LoadedAtlasStyles,
 ) -> String {
     let mode_buttons: String = atlas
@@ -2920,6 +3064,15 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
   background: var(--surface); color: var(--fg); font-size: 0.85rem; outline: none;
 }}
 .atlas-filter:focus {{ border-color: var(--accent); }}
+.atlas-search-results {{ display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.85rem; max-height: 50vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 0.35rem; background: var(--bg); }}
+.atlas-search-results[hidden] {{ display: none; }}
+.atlas-search-item {{ display: flex; flex-direction: column; gap: 0.15rem; padding: 0.45rem 0.55rem; border-radius: 6px; text-decoration: none; color: var(--fg); }}
+.atlas-search-item:hover {{ background: var(--accent-soft); }}
+.atlas-search-head {{ display: flex; align-items: center; gap: 0.4rem; }}
+.atlas-search-kind {{ font-size: 0.68rem; text-transform: uppercase; font-weight: 700; padding: 0.08rem 0.35rem; border-radius: 4px; background: var(--code-pill-bg); color: var(--code-pill-fg); }}
+.atlas-search-title {{ font-size: 0.84rem; font-weight: 600; }}
+.atlas-search-snippet {{ font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.atlas-search-empty {{ font-size: 0.8rem; color: var(--muted); padding: 0.45rem 0.55rem; }}
 .atlas-nav-link {{
   display: block; padding: 0.38rem 0.65rem; border-radius: 6px;
   color: var(--muted); text-decoration: none; font-size: 0.875rem; margin-bottom: 2px;
@@ -3016,7 +3169,8 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 </header>
 <div class="atlas-shell">
   <aside class="atlas-left">
-    <input type="search" class="atlas-filter" placeholder="Filter docs..." oninput="filterAtlasNav(this.value)" />
+    <input type="search" class="atlas-filter" placeholder="Search symbols & docs... (/)" oninput="filterAtlasNav(this.value)" onkeydown="if(event.key==='Enter'){{const first=document.querySelector('#atlas-search-results .atlas-search-item');if(first){{window.location.href=first.getAttribute('href');}}}}" />
+    <div id="atlas-search-results" class="atlas-search-results" hidden></div>
     <nav id="atlas-sidebar-nav">{sidebar_nav}</nav>
   </aside>
   <main class="atlas-center">
@@ -3032,13 +3186,76 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
   </main>
   {right_toc}
 </div>
+<script id="atlas-search-index" type="application/json">{search_index_json}</script>
 <script>
+const __atlasRootPrefix = "{root_prefix}";
+let __atlasSearchIndex = null;
+function getAtlasSearchIndex() {{
+  if (__atlasSearchIndex !== null) return __atlasSearchIndex;
+  try {{
+    const raw = document.getElementById('atlas-search-index')?.textContent || '[]';
+    __atlasSearchIndex = JSON.parse(raw);
+  }} catch (_) {{
+    __atlasSearchIndex = [];
+  }}
+  return __atlasSearchIndex;
+}}
+document.addEventListener('keydown', (e) => {{
+  if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName || '')) {{
+    e.preventDefault();
+    document.querySelector('.atlas-filter')?.focus();
+  }}
+}});
 window.filterAtlasNav = (q) => {{
   const needle = (q || '').trim().toLowerCase();
   document.querySelectorAll('#atlas-sidebar-nav .atlas-nav-link').forEach((el) => {{
     const label = el.dataset.navLabel || el.textContent.toLowerCase();
     el.style.display = (!needle || label.includes(needle)) ? '' : 'none';
   }});
+  const box = document.getElementById('atlas-search-results');
+  if (!box) return;
+  if (!needle) {{
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }}
+  const matches = getAtlasSearchIndex()
+    .filter((item) => {{
+      const hay = (item.title + ' ' + item.kind + ' ' + item.snippet).toLowerCase();
+      return hay.includes(needle);
+    }})
+    .slice(0, 12);
+  box.replaceChildren();
+  if (matches.length === 0) {{
+    const empty = document.createElement('div');
+    empty.className = 'atlas-search-empty';
+    empty.textContent = 'No matching symbols or pages.';
+    box.appendChild(empty);
+  }} else {{
+    for (const item of matches) {{
+      const a = document.createElement('a');
+      a.className = 'atlas-search-item';
+      a.href = __atlasRootPrefix + item.url;
+      const head = document.createElement('div');
+      head.className = 'atlas-search-head';
+      const kind = document.createElement('span');
+      kind.className = 'atlas-search-kind';
+      kind.textContent = item.kind;
+      const title = document.createElement('span');
+      title.className = 'atlas-search-title';
+      title.textContent = item.title;
+      head.append(kind, title);
+      a.appendChild(head);
+      if (item.snippet) {{
+        const snip = document.createElement('div');
+        snip.className = 'atlas-search-snippet';
+        snip.textContent = item.snippet;
+        a.appendChild(snip);
+      }}
+      box.appendChild(a);
+    }}
+  }}
+  box.hidden = false;
 }};
 window.copyAtlasCode = (btn) => {{
   const code = btn.closest('.atlas-codeblock')?.querySelector('code')?.textContent || '';
@@ -3094,6 +3311,7 @@ renderMermaid();
         sidebar_nav = sidebar_nav,
         right_toc = right_toc,
         main_html = main_html,
+        search_index_json = search_index_json,
     )
 }
 
@@ -3765,5 +3983,20 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
         assert!(crate::atlas_assets::ATLAS_FAVICON_B64.starts_with("iVBOR"));
         assert!(crate::atlas_assets::ATLAS_LOGO_LIGHT_B64.starts_with("iVBOR"));
         assert!(crate::atlas_assets::ATLAS_LOGO_DARK_B64.starts_with("iVBOR"));
+
+        let program = parse_str(
+            "/// Squares `x` cleanly.\nfn square(x: int) { return x * x; }\n",
+            "main.klx",
+        )
+        .expect("parse");
+        let plan = Evaluator::new()
+            .eval_program(&program, &EvalContext::default())
+            .expect("eval");
+        let idx_json = build_atlas_search_index_json(Some(&plan), &[], &[]);
+        assert!(idx_json.contains("\"title\":\"fn square\""), "{idx_json}");
+        assert!(
+            idx_json.contains("\"url\":\"index.html#fn-square\""),
+            "{idx_json}"
+        );
     }
 }

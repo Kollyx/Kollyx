@@ -772,7 +772,13 @@ fn compile_atlas(
                 }
                 OutputFormat::WebPaper => {
                     let page_html_path = out_dir.join(format!("{}.html", page.rel_stem));
-                    let html = docgen::render_atlas_page_html(atlas, page, &input_pages, base_dir)?;
+                    let html = docgen::render_atlas_page_html_with_plan(
+                        atlas,
+                        page,
+                        &input_pages,
+                        Some(plan),
+                        base_dir,
+                    )?;
                     write_file_checked(&page_html_path, html.as_bytes())?;
                     artifacts.push(EmittedArtifact {
                         target_name: atlas.name.clone(),
