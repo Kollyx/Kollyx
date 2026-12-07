@@ -2353,10 +2353,14 @@ pub fn render_markdown_to_latex(md: &str) -> String {
             let hashes = 1 + rest.chars().take_while(|&c| c == '#').count();
             if hashes <= 6 {
                 let heading_text = trimmed[hashes..].trim();
-                out.push_str(&format!(
-                    "\\subsubsection*{{{}}}\n\n",
-                    render_inline_markdown_to_latex(heading_text)
-                ));
+                let rendered = render_inline_markdown_to_latex(heading_text);
+                match hashes {
+                    1 | 2 => out.push_str(&format!("\\subsubsection*{{{rendered}}}\n\n")),
+                    3 | 4 => out.push_str(&format!("\\paragraph{{{rendered}}}\n\n")),
+                    _ => out.push_str(&format!(
+                        "\\noindent\\textbf{{{rendered}}}\\par\\medskip\n\n"
+                    )),
+                }
                 i += 1;
                 continue;
             }
@@ -2670,7 +2674,7 @@ pub fn render_atlas_html(
             "<section id=\"{}\"><h2 id=\"{}\">{}</h2>",
             sec_id,
             sec_id,
-            escape_html_atlas(title)
+            render_inline_markdown(title)
         );
         for item in items {
             let doc = item
@@ -2678,10 +2682,16 @@ pub fn render_atlas_html(
                 .as_deref()
                 .map(strip_hidden_doctest_lines)
                 .unwrap_or_else(|| "Undocumented.".to_string());
+            let card_id = format!(
+                "{}-{}",
+                slugify_atlas_heading(&item.kind),
+                slugify_atlas_heading(&item.name)
+            );
             let _ = writeln!(
                 main_html,
-                "<article class=\"atlas-card\"><h3><code>{} {}</code></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
+                "<article class=\"atlas-card\" id=\"{card_id}\"><h3><code>{} {}</code><a class=\"atlas-anchor\" href=\"#{card_id}\" aria-label=\"Link to {}\">#</a></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
                 escape_html_atlas(&item.kind),
+                escape_html_atlas(&item.name),
                 escape_html_atlas(&item.name),
                 render_markdown_to_html(&doc),
                 escape_html_atlas(&item.file.replace('\\', "/"))
@@ -2695,9 +2705,11 @@ pub fn render_atlas_html(
             "<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n",
         );
         for e in extra {
+            let entry_id = format!("input-{}", slugify_atlas_heading(&e.heading));
             let _ = writeln!(
                 main_html,
-                "<article class=\"atlas-card\"><h3>{}</h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
+                "<article class=\"atlas-card\" id=\"{entry_id}\"><h3>{}<a class=\"atlas-anchor\" href=\"#{entry_id}\" aria-label=\"Link to {}\">#</a></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
+                escape_html_atlas(&e.heading),
                 escape_html_atlas(&e.heading),
                 render_markdown_to_html(&e.body),
                 escape_html_atlas(&e.source_file)
@@ -2927,6 +2939,9 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 .atlas-onthispage li a {{ display: block; padding: 0.25rem 0 0.25rem 0.85rem; font-size: 0.82rem; color: var(--muted); text-decoration: none; }}
 .atlas-onthispage li a:hover {{ color: var(--accent); }}
 .atlas-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }}
+.atlas-card h3 {{ display: flex; align-items: center; gap: 0.45rem; margin-top: 0; }}
+.atlas-anchor {{ opacity: 0; color: var(--muted); text-decoration: none; font-weight: 400; font-size: 0.9em; transition: opacity 0.15s ease; }}
+.atlas-card h3:hover .atlas-anchor, .atlas-anchor:focus {{ opacity: 1; color: var(--accent); text-decoration: none; }}
 .atlas-doc h2 {{ margin-top: 2rem; font-size: 1.35rem; }}
 .atlas-doc h3 {{ margin-top: 1.4rem; font-size: 1.1rem; }}
 .atlas-doc a {{ color: var(--accent); text-decoration: none; }}
@@ -3709,5 +3724,21 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
         assert!(!tex.contains("<details>"), "{tex}");
         assert!(!tex.contains("<summary>"), "{tex}");
         assert!(!tex.contains("<kbd>"), "{tex}");
+    }
+
+    #[test]
+    fn atlas_latex_heading_levels_and_inline_html_section_titles() {
+        let tex = render_markdown_to_latex("# Top\n\n### Mid\n\n##### Small\n");
+        assert!(tex.contains("\\subsubsection*{Top}"), "{tex}");
+        assert!(tex.contains("\\paragraph{Mid}"), "{tex}");
+        assert!(
+            tex.contains("\\noindent\\textbf{Small}\\par\\medskip"),
+            "{tex}"
+        );
+
+        assert_eq!(
+            render_inline_markdown("Constants (`let`)"),
+            "Constants (<code>let</code>)"
+        );
     }
 }
