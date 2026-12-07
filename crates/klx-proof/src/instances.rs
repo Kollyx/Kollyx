@@ -147,6 +147,37 @@ impl Elab {
         }
     }
 
+    fn ensure_instances_indexed(&mut self) {
+        if self.instances_indexed_len >= self.instances.len() {
+            return;
+        }
+        for idx in self.instances_indexed_len..self.instances.len() {
+            let name = self.instances[idx].clone();
+            let head_class = self.sigs.get(&name).and_then(|sig| {
+                let mut cur: &Tm = &sig.ty;
+                while let Tm::Pi(_, _, _, cod) = cur {
+                    cur = cod;
+                }
+                while let Tm::App(head, _) = cur {
+                    cur = head;
+                }
+                match cur {
+                    Tm::Const(cname, _) if self.classes.contains(cname) => Some(cname.clone()),
+                    _ => None,
+                }
+            });
+            if let Some(cname) = head_class {
+                self.instances_by_class
+                    .entry(cname)
+                    .or_default()
+                    .push((idx, name));
+            } else {
+                self.instances_fallback.push((idx, name));
+            }
+        }
+        self.instances_indexed_len = self.instances.len();
+    }
+
     /// A term of class type `goal` in `ctx`: a local hypothesis or a declared instance.
     pub(crate) fn synthesize(&mut self, ctx: &Ctx, goal: &V, depth: usize) -> Option<Tm> {
         if depth > MAX_DEPTH {
@@ -163,10 +194,26 @@ impl Elab {
                 return Some(Tm::Var(level - 1 - i));
             }
         }
-        for instance in self.instances.clone().iter().rev() {
+        self.ensure_instances_indexed();
+        let candidates: Vec<String> = if self.instances_fallback.is_empty() {
+            self.instances_by_class
+                .get(&class)
+                .map(|v| v.iter().rev().map(|(_, n)| n.clone()).collect())
+                .unwrap_or_default()
+        } else {
+            let mut merged: Vec<(usize, String)> = self
+                .instances_by_class
+                .get(&class)
+                .cloned()
+                .unwrap_or_default();
+            merged.extend(self.instances_fallback.iter().cloned());
+            merged.sort_by_key(|(idx, _)| *idx);
+            merged.into_iter().rev().map(|(_, n)| n).collect()
+        };
+        for instance in candidates {
             let found = self.attempt(|this| {
                 let (mut term, mut ty) = this
-                    .infer_name(ctx, instance, Span::default())
+                    .infer_name(ctx, &instance, Span::default())
                     .map_err(|_| ())?;
                 let mut premises = Vec::new();
                 loop {

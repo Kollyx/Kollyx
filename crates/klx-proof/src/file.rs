@@ -775,4 +775,22 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn embedded_std_all_snapshot_matches_current_stdlib_sources() {
+        let tour = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join("stdlib.kxp");
+        let order = modules_in_check_order(&tour).unwrap();
+        let std_prefix_len = order
+            .iter()
+            .take_while(|(id, _)| matches!(id, ModuleId::Standard(_)))
+            .count();
+        assert!(std_prefix_len > 0);
+        let restored = cache::load_embedded_std_snapshot(&order[..std_prefix_len]);
+        assert!(
+            restored.is_some(),
+            "stdlib/all.snapshot is stale or missing: run `cargo run -p klx-proof --features std --example gen_stdlib_snapshot --release`"
+        );
+    }
 }

@@ -177,6 +177,10 @@ pub struct Elab {
     pub classes: alloc::collections::BTreeSet<String>,
     /// Definitions declared with `instance`, in declaration order.
     pub instances: Vec<String>,
+    /// Lazily indexed instances grouped by target class name for fast lookup.
+    pub(crate) instances_by_class: BTreeMap<String, Vec<(usize, String)>>,
+    pub(crate) instances_fallback: Vec<(usize, String)>,
+    pub(crate) instances_indexed_len: usize,
     /// Instance arguments waiting for instance search.
     pub(crate) pending_instances: Vec<crate::instances::Pending>,
     /// Lemmas marked `@[simp]`, in declaration order.
@@ -217,6 +221,9 @@ impl Elab {
             universe_names: Vec::new(),
             classes: alloc::collections::BTreeSet::new(),
             instances: Vec::new(),
+            instances_by_class: BTreeMap::new(),
+            instances_fallback: Vec::new(),
+            instances_indexed_len: 0,
             pending_instances: Vec::new(),
             simp_lemmas: Vec::new(),
             local_values: BTreeMap::new(),
