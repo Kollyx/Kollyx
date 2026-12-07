@@ -1692,7 +1692,10 @@ fn render_latex_document(
     )
 }
 
-fn convert_plots(plan: &BuildPlan, dark_mode: bool) -> BTreeMap<String, klx_pdf::PlotSpec> {
+pub(crate) fn convert_plots(
+    plan: &BuildPlan,
+    dark_mode: bool,
+) -> BTreeMap<String, klx_pdf::PlotSpec> {
     let mut out = BTreeMap::new();
     for (id, p) in &plan.plots {
         let kind = match p.kind {

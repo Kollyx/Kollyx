@@ -229,6 +229,109 @@ fn parse_fence_attrs(info: &str) -> Option<(bool, bool, bool)> {
     }
 }
 
+fn is_klx_eval_fence(lang: &str) -> bool {
+    parse_fence_attrs(lang).is_some()
+        && lang
+            .split([',', ' ', '\t'])
+            .map(str::trim)
+            .any(|tok| tok == "eval")
+}
+
+fn evaluate_atlas_klx_block(code: &str) -> Result<BuildPlan, String> {
+    let mut eval_src = String::with_capacity(code.len());
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        if trimmed == "#" {
+            eval_src.push('\n');
+        } else if let Some(rest) = trimmed.strip_prefix("# ") {
+            eval_src.push_str(rest);
+            eval_src.push('\n');
+        } else {
+            eval_src.push_str(line);
+            eval_src.push('\n');
+        }
+    }
+    let prog = klx_syntax::parse_str(&eval_src, "atlas-eval.klx")
+        .map_err(|d| format!("{}: {}", d.code, d.message))?;
+    Evaluator::new(EvalContext::default(), ".", "atlas-eval.klx")
+        .eval_program(&prog)
+        .map_err(|d| format!("{}: {}", d.code, d.message))
+}
+
+fn render_klx_eval_output_html(code: &str) -> String {
+    match evaluate_atlas_klx_block(code) {
+        Ok(plan) => {
+            let mut body = String::new();
+            let plots = crate::convert_plots(&plan, false);
+            for spec in plots.values() {
+                let svg = klx_pdf::render_plot_to_svg(spec);
+                body.push_str("<div class=\"atlas-eval-plot\">");
+                body.push_str(&svg);
+                body.push_str("</div>");
+            }
+            for (name, frag) in &plan.fragments {
+                let tex = frag.tex.trim();
+                if tex.starts_with("\\klxplot{") {
+                    continue;
+                }
+                let rendered = if tex.contains('\\') || tex.contains('$') {
+                    klx_pdf::render_mixed_tex_to_html(tex, "")
+                } else {
+                    format!("<code>{}</code>", escape_html_atlas(tex))
+                };
+                let _ = write!(
+                    body,
+                    "<div class=\"atlas-eval-frag\"><span class=\"atlas-eval-name\">@{}</span> = {}</div>",
+                    escape_html_atlas(name),
+                    rendered
+                );
+            }
+            if body.is_empty() {
+                String::new()
+            } else {
+                format!("<div class=\"atlas-eval-output\">{body}</div>\n")
+            }
+        }
+        Err(err) => format!(
+            "<div class=\"atlas-eval-error\"><strong>Eval error:</strong> {}</div>\n",
+            escape_html_atlas(&err)
+        ),
+    }
+}
+
+fn render_klx_eval_output_latex(code: &str) -> String {
+    match evaluate_atlas_klx_block(code) {
+        Ok(plan) => {
+            let mut lines = Vec::new();
+            for plot in plan.plots.values() {
+                lines.push(format!(
+                    "\\textbf{{[Plot]}} {}",
+                    escape_tex_atlas(&plot.title)
+                ));
+            }
+            for (name, frag) in &plan.fragments {
+                let tex = frag.tex.trim();
+                if tex.starts_with("\\klxplot{") {
+                    continue;
+                }
+                lines.push(format!("\\texttt{{@{}}}: {}", escape_tex_atlas(name), tex));
+            }
+            if lines.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\\begin{{tcolorbox}}[title=Evaluated Output, colframe=tip]\n{}\n\\end{{tcolorbox}}\n\n",
+                    lines.join("\n\n")
+                )
+            }
+        }
+        Err(err) => format!(
+            "\\begin{{tcolorbox}}[title=Eval Error, colframe=caution]\n{}\n\\end{{tcolorbox}}\n\n",
+            escape_tex_atlas(&err)
+        ),
+    }
+}
+
 fn strip_hidden_doctest_lines(markdown: &str) -> String {
     let mut out = Vec::new();
     let mut in_klx_fence = false;
@@ -1544,24 +1647,46 @@ pub fn render_markdown_to_html(md: &str) -> String {
             if i < lines.len() {
                 i += 1;
             }
+            let is_eval = is_klx_eval_fence(lang);
             let joined = body.join("\n");
+            let display_code = if is_eval {
+                body.iter()
+                    .copied()
+                    .filter(|l| {
+                        let t = l.trim_start();
+                        !(t == "#" || t.starts_with("# "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                joined.clone()
+            };
             if lang.eq_ignore_ascii_case("mermaid") {
                 out.push_str("<div class=\"mermaid\">\n");
-                out.push_str(&escape_html_atlas(&joined));
+                out.push_str(&escape_html_atlas(&display_code));
                 out.push_str("\n</div>\n");
             } else {
-                let display_lang = if lang.is_empty() { "text" } else { lang };
+                let display_lang = if is_eval {
+                    "klx"
+                } else if lang.is_empty() {
+                    "text"
+                } else {
+                    lang
+                };
                 out.push_str("<div class=\"atlas-codeblock\"><div class=\"atlas-codehead\"><span class=\"atlas-dots\"><i></i><i></i><i></i></span><span class=\"atlas-lang\">");
                 out.push_str(&escape_html_atlas(display_lang));
                 out.push_str("</span><button type=\"button\" class=\"atlas-copy-btn\" onclick=\"copyAtlasCode(this)\">Copy</button></div><pre><code");
                 if !lang.is_empty() {
                     out.push_str(" class=\"language-");
-                    out.push_str(&escape_html_atlas(lang));
+                    out.push_str(&escape_html_atlas(display_lang));
                     out.push('"');
                 }
                 out.push('>');
-                out.push_str(&highlight_atlas_code(display_lang, &joined));
+                out.push_str(&highlight_atlas_code(display_lang, &display_code));
                 out.push_str("</code></pre></div>\n");
+                if is_eval {
+                    out.push_str(&render_klx_eval_output_html(&joined));
+                }
             }
             continue;
         }
@@ -2314,12 +2439,29 @@ pub fn render_markdown_to_latex(md: &str) -> String {
             if i < lines.len() {
                 i += 1;
             }
+            let is_eval = is_klx_eval_fence(lang);
+            let joined = body.join("\n");
+            let display_code = if is_eval {
+                body.iter()
+                    .copied()
+                    .filter(|l| {
+                        let t = l.trim_start();
+                        !(t == "#" || t.starts_with("# "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                joined.clone()
+            };
             if lang.eq_ignore_ascii_case("mermaid") {
                 out.push_str("\\noindent\\textbf{[Mermaid Diagram]}\n");
             }
             out.push_str("\\begin{verbatim}\n");
-            out.push_str(&body.join("\n"));
+            out.push_str(&display_code);
             out.push_str("\n\\end{verbatim}\n\n");
+            if is_eval {
+                out.push_str(&render_klx_eval_output_latex(&joined));
+            }
             continue;
         }
 
@@ -3115,6 +3257,11 @@ body {{ margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; bac
 .atlas-copy-btn:hover {{ color: var(--fg); border-color: var(--accent); }}
 .atlas-codeblock pre {{ margin: 0; padding: 0.9rem 1rem; overflow-x: auto; background: transparent; }}
 .atlas-codeblock pre code {{ background: transparent; color: var(--fg); padding: 0; font-size: 0.86rem; }}
+.atlas-eval-output {{ margin: -0.5rem 0 1rem; padding: 0.85rem 1rem; border: 1px solid var(--border); border-left: 4px solid #1a7f37; border-radius: 0 0 8px 8px; background: var(--surface); display: flex; flex-direction: column; gap: 0.5rem; }}
+.atlas-eval-plot svg {{ max-width: 100%; height: auto; display: block; }}
+.atlas-eval-frag {{ font-size: 0.88rem; }}
+.atlas-eval-name {{ font-weight: 700; color: var(--accent); }}
+.atlas-eval-error {{ margin: -0.5rem 0 1rem; padding: 0.75rem 1rem; border: 1px solid #cf222e; border-radius: 0 0 8px 8px; background: rgba(207, 34, 46, 0.08); color: #cf222e; font-size: 0.85rem; }}
 .tok-kw {{ color: var(--tok-kw); font-weight: 600; }}
 .tok-type {{ color: var(--tok-type); }}
 .tok-str {{ color: var(--tok-str); }}
@@ -4001,5 +4148,24 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
             idx_json.contains("\"url\":\"index.html#fn-square-x-int\""),
             "{idx_json}"
         );
+    }
+
+    #[test]
+    fn atlas_executes_klx_eval_blocks_and_embeds_svg_and_fragments() {
+        let md = "```klx,eval\n# let base = 10;\n@ans = base + 32;\n@curve = plot(kind: \"line\", title: \"Growth\", data: [[0, 0], [1, 2], [2, 8]]);\n```\n";
+        let html = render_markdown_to_html(md);
+        assert!(html.contains("class=\"atlas-eval-output\""), "{html}");
+        assert!(html.contains("<svg"), "{html}");
+        assert!(html.contains("@ans"), "{html}");
+        assert!(html.contains("42"), "{html}");
+        assert!(!html.contains("let base = 10;"), "{html}");
+
+        let tex = render_markdown_to_latex(md);
+        assert!(
+            tex.contains("\\begin{tcolorbox}[title=Evaluated Output, colframe=tip]"),
+            "{tex}"
+        );
+        assert!(tex.contains("Growth"), "{tex}");
+        assert!(tex.contains("42"), "{tex}");
     }
 }
