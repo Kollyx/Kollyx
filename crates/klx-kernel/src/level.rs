@@ -2,7 +2,7 @@ use alloc::{boxed::Box, collections::BTreeMap};
 use core::fmt;
 
 /// A universe level. Parameters are numbered from zero in declaration order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Level {
     Zero,
     Param(usize),

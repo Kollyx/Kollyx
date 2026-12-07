@@ -39,6 +39,7 @@ use alloc::{
 use core::{
     cell::Cell,
     fmt,
+    hash::{Hash, Hasher},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -52,7 +53,7 @@ pub struct TermId {
 }
 
 /// Kernel syntax with de Bruijn indices, where index zero refers to the latest binder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
     Var(usize),
     Sort(Level),
@@ -102,6 +103,8 @@ pub const DEFAULT_MAX_DEPTH: usize = 100_000;
 pub struct Kernel {
     arena: usize,
     terms: Vec<Term>,
+    /// Open-addressing hash-cons table mapping `Term` -> index in `terms` (`u32::MAX` = empty).
+    term_hash_table: Vec<u32>,
     /// Per term: one more than its largest free de Bruijn index (0 = closed).
     loose: Vec<usize>,
     globals: BTreeMap<String, Declaration>,
@@ -131,6 +134,39 @@ pub struct Kernel {
 pub(crate) fn stack_position() -> usize {
     let marker = 0u8;
     core::hint::black_box(&marker) as *const u8 as usize
+}
+
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ (b as u64)).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517cc1b727220a95);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517cc1b727220a95);
+    }
+}
+
+#[inline]
+fn hash_term(term: &Term) -> u64 {
+    let mut h = FxHasher(0);
+    term.hash(&mut h);
+    h.finish()
 }
 
 /// How a declaration takes part in definitional equality.
@@ -209,6 +245,7 @@ impl Kernel {
         Self {
             arena,
             terms: Vec::new(),
+            term_hash_table: Vec::new(),
             loose: Vec::new(),
             globals: BTreeMap::new(),
             inductives: BTreeMap::new(),
@@ -246,16 +283,56 @@ impl Kernel {
         self.max_depth
     }
 
-    /// Allocates syntax. Typing and scope are checked when the term is used.
+    /// Allocates syntax with hash-consing: structurally identical terms in the
+    /// same arena share a single [`TermId`] and all closed-term caches.
     pub fn alloc(&mut self, term: Term) -> TermId {
+        if (self.terms.len() + 1) * 10 >= self.term_hash_table.len() * 7 {
+            let new_cap = (self.term_hash_table.len() * 2).max(64);
+            self.rehash_terms(new_cap);
+        }
+        let mask = self.term_hash_table.len() - 1;
+        let mut slot = (hash_term(&term) as usize) & mask;
+        loop {
+            let existing = self.term_hash_table[slot];
+            if existing == u32::MAX {
+                break;
+            }
+            if self.terms[existing as usize] == term {
+                return TermId {
+                    arena: self.arena,
+                    index: existing as usize,
+                };
+            }
+            slot = (slot + 1) & mask;
+        }
+        let index = self.terms.len();
         let id = TermId {
             arena: self.arena,
-            index: self.terms.len(),
+            index,
         };
         let loose = self.loose_range_of(&term);
         self.terms.push(term);
         self.loose.push(loose);
+        if let Ok(idx_u32) = u32::try_from(index) {
+            self.term_hash_table[slot] = idx_u32;
+        }
         id
+    }
+
+    fn rehash_terms(&mut self, new_cap: usize) {
+        let mut table = alloc::vec![u32::MAX; new_cap];
+        let mask = new_cap - 1;
+        for (idx, term) in self.terms.iter().enumerate() {
+            let Ok(idx_u32) = u32::try_from(idx) else {
+                break;
+            };
+            let mut slot = (hash_term(term) as usize) & mask;
+            while table[slot] != u32::MAX {
+                slot = (slot + 1) & mask;
+            }
+            table[slot] = idx_u32;
+        }
+        self.term_hash_table = table;
     }
 
     /// One more than the largest de Bruijn index free in `term` (zero when the
