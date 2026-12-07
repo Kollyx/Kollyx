@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -2236,37 +2237,47 @@ pub fn render_atlas_html(
     let mut main_html = String::new();
 
     if let Some(module_doc) = &plan.module_doc {
-        main_html.push_str(&format!(
-            "<section id=\"overview\"><h2 id=\"overview-heading\">Overview</h2><div class=\"atlas-doc\">{}</div></section>\n",
+        let _ = writeln!(
+            main_html,
+            "<section id=\"overview\"><h2 id=\"overview-heading\">Overview</h2><div class=\"atlas-doc\">{}</div></section>",
             render_markdown_to_html(module_doc)
-        ));
+        );
+    }
+
+    let mut items_by_kind: HashMap<&str, Vec<_>> = HashMap::new();
+    for item in &plan.item_docs {
+        items_by_kind
+            .entry(item.kind.as_str())
+            .or_default()
+            .push(item);
     }
 
     for (kind, title) in KIND_SECTIONS {
-        let items: Vec<_> = plan.item_docs.iter().filter(|d| d.kind == *kind).collect();
-        if items.is_empty() {
+        let Some(items) = items_by_kind.get(kind) else {
             continue;
-        }
+        };
         let sec_id = format!("sec-{}", kind);
-        main_html.push_str(&format!(
-            "<section id=\"{}\"><h2 id=\"{}\">{}</h2>\n",
+        let _ = writeln!(
+            main_html,
+            "<section id=\"{}\"><h2 id=\"{}\">{}</h2>",
             sec_id,
             sec_id,
             escape_html_atlas(title)
-        ));
+        );
         for item in items {
             let doc = item
                 .doc
                 .as_deref()
                 .map(strip_hidden_doctest_lines)
                 .unwrap_or_else(|| "Undocumented.".to_string());
-            main_html.push_str(&format!(
-                "<article class=\"atlas-card\"><h3><code>{} {}</code></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>\n",
+            let _ = writeln!(
+                main_html,
+                "<article class=\"atlas-card\"><h3><code>{} {}</code></h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
                 escape_html_atlas(&item.kind),
                 escape_html_atlas(&item.name),
                 render_markdown_to_html(&doc),
                 escape_html_atlas(&item.file.replace('\\', "/"))
-            ));
+            );
         }
         main_html.push_str("</section>\n");
     }
@@ -2276,12 +2287,13 @@ pub fn render_atlas_html(
             "<section id=\"input-docs\"><h2 id=\"input-docs\">Input Documentation</h2>\n",
         );
         for e in extra {
-            main_html.push_str(&format!(
-                "<article class=\"atlas-card\"><h3>{}</h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>\n",
+            let _ = writeln!(
+                main_html,
+                "<article class=\"atlas-card\"><h3>{}</h3><div class=\"atlas-doc\">{}</div><small>{}</small></article>",
                 escape_html_atlas(&e.heading),
                 render_markdown_to_html(&e.body),
                 escape_html_atlas(&e.source_file)
-            ));
+            );
         }
         main_html.push_str("</section>\n");
     }
@@ -2296,11 +2308,12 @@ pub fn render_atlas_html(
                     .description
                     .as_deref()
                     .unwrap_or("Mathematical operator / symbol");
-                main_html.push_str(&format!(
-                    "<li><code>{}</code> — {}</li>\n",
+                let _ = writeln!(
+                    main_html,
+                    "<li><code>{}</code> — {}</li>",
                     escape_html_atlas(sym),
                     escape_html_atlas(desc)
-                ));
+                );
             }
         }
         main_html.push_str("</ul></section>\n");
