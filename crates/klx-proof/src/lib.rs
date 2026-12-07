@@ -41,8 +41,9 @@ use klx_kernel::Kernel;
 
 #[cfg(feature = "std")]
 pub use file::{
-    CheckedFile, FileError, Located, LocatedWarning, ProofSource, ProveOptions, check_file,
-    check_file_with, check_file_with_session, proof_cache_dir,
+    CheckedFile, FileError, Located, LocatedWarning, ProofSource, ProveOptions,
+    build_embedded_std_snapshot, check_file, check_file_with, check_file_with_session,
+    proof_cache_dir,
 };
 
 /// Returns all embedded `std:*` module names and sources for lockfile fingerprinting.

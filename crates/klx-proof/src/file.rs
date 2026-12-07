@@ -253,6 +253,9 @@ pub struct ProveOptions {
     /// snapshot in the cache directory (see [`proof_cache_dir`]). Without it,
     /// every module is elaborated and checked by the kernel from source.
     pub use_cache: bool,
+    /// Serialize a pre-checked snapshot into [`CheckedFile::snapshot`] for
+    /// `.vlypkg` packaging.
+    pub emit_snapshot: bool,
 }
 
 impl Default for ProveOptions {
@@ -266,6 +269,7 @@ impl Default for ProveOptions {
         });
         Self {
             use_cache: !disabled,
+            emit_snapshot: false,
         }
     }
 }
@@ -398,6 +402,14 @@ fn check_file_on_this_thread(
         session = cached;
         result.declarations = declarations;
         restored_len = std_prefix_len;
+    } else if options.use_cache
+        && std_prefix_len > 0
+        && let Some((cached, declarations)) =
+            cache::load_embedded_std_snapshot(&order[..std_prefix_len])
+    {
+        session = cached;
+        result.declarations = declarations;
+        restored_len = std_prefix_len;
     }
     session.set_stack_budget(stack_budget);
     let mut errors = Vec::new();
@@ -459,7 +471,9 @@ fn check_file_on_this_thread(
         }
     }
     if errors.is_empty() {
-        result.snapshot = session.write_snapshot(&result.declarations).ok();
+        if options.emit_snapshot {
+            result.snapshot = session.write_snapshot(&result.declarations).ok();
+        }
         Ok((result, session))
     } else {
         Err(FileError {
@@ -554,6 +568,60 @@ mod cache {
         Some(bytes)
     }
 
+    const EMBEDDED_STD_ALL_SNAPSHOT: &[u8] = include_bytes!("../stdlib/all.snapshot");
+
+    fn std_modules_digest(modules: &[(ModuleId, Module)]) -> [u8; 16] {
+        let mut parts: Vec<&[u8]> = vec![VERSION.as_bytes(), b"std"];
+        for (id, module) in modules {
+            match id {
+                ModuleId::Standard(name) => {
+                    parts.push(b"std");
+                    parts.push(name.as_bytes());
+                }
+                ModuleId::Local(_) => {
+                    parts.push(b"local");
+                }
+            }
+            parts.push(module.source.text.as_bytes());
+        }
+        let mut out = [0u8; 16];
+        out[..8].copy_from_slice(&fnv(1, &parts).to_le_bytes());
+        out[8..].copy_from_slice(&fnv(2, &parts).to_le_bytes());
+        out
+    }
+
+    pub(super) fn load_embedded_std_snapshot(
+        modules: &[(ModuleId, Module)],
+    ) -> Option<(Session, Vec<Checked>)> {
+        let raw = EMBEDDED_STD_ALL_SNAPSHOT;
+        if raw.len() <= 24 {
+            return None;
+        }
+        let (digest, rest) = raw.split_at(16);
+        if digest != std_modules_digest(modules) {
+            return None;
+        }
+        let (body, checksum) = rest.split_at(rest.len() - 8);
+        if fnv(3, &[body]).to_le_bytes() != checksum {
+            return None;
+        }
+        Session::read_snapshot(body).ok()
+    }
+
+    pub(super) fn encode_embedded_std_snapshot(
+        modules: &[(ModuleId, Module)],
+        session: &Session,
+        declarations: &[Checked],
+    ) -> Result<Vec<u8>, String> {
+        let body = session
+            .write_snapshot(declarations)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut out = std_modules_digest(modules).to_vec();
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&fnv(3, &[&body]).to_le_bytes());
+        Ok(out)
+    }
+
     impl SnapshotCache {
         pub(super) fn for_modules(kind: &str, modules: &[(ModuleId, Module)]) -> Option<Self> {
             let executable = executable_fingerprint()?;
@@ -625,6 +693,34 @@ mod cache {
     }
 }
 
+/// Elaborates the `std:*` prefix of `path` and returns an encoded embedded snapshot
+/// suitable for `crates/klx-proof/stdlib/all.snapshot`.
+pub fn build_embedded_std_snapshot(path: &Path) -> Result<Vec<u8>, FileError> {
+    let order = modules_in_check_order(path)?;
+    let std_prefix_len = order
+        .iter()
+        .take_while(|(id, _)| matches!(id, ModuleId::Standard(_)))
+        .count();
+    let mut session = Session::new();
+    session.set_stack_budget(PROOF_STACK_BUDGET);
+    let mut declarations_all = Vec::new();
+    for (_, module) in &order[..std_prefix_len] {
+        let (decls, errs) = session.check_declarations_recovering(&module.declarations);
+        if !errs.is_empty() {
+            let located = errs.into_iter().map(|e| module.located(e)).collect();
+            return Err(FileError {
+                errors: located,
+                declarations: declarations_all,
+            });
+        }
+        declarations_all.extend(decls);
+    }
+    Ok(
+        cache::encode_embedded_std_snapshot(&order[..std_prefix_len], &session, &declarations_all)
+            .expect("snapshot encoding"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,12 +745,22 @@ mod tests {
         )
         .unwrap();
 
-        let opts = ProveOptions { use_cache: true };
+        let opts = ProveOptions {
+            use_cache: true,
+            ..Default::default()
+        };
         let order = modules_in_check_order(&main).unwrap();
         let deps_cache = cache::SnapshotCache::for_modules("deps", &order[..order.len() - 1]);
         assert!(deps_cache.is_some());
 
-        let checked = check_file_with(&main, ProveOptions { use_cache: true }).unwrap();
+        let checked = check_file_with(
+            &main,
+            ProveOptions {
+                use_cache: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert!(checked.declarations.iter().any(|d| d.name == "ok"));
 
         // Re-running with edited root must preserve `private_decls` encapsulation from cached helper.

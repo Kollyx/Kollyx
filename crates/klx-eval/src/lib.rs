@@ -1754,8 +1754,14 @@ impl Evaluator {
         let checked = match self.plan.native_proofs.entry(path) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let proof =
-                    klx_proof::check_file(entry.key()).map_err(|cause| error(cause.to_string()))?;
+                let proof = klx_proof::check_file_with(
+                    entry.key(),
+                    klx_proof::ProveOptions {
+                        emit_snapshot: true,
+                        ..klx_proof::ProveOptions::default()
+                    },
+                )
+                .map_err(|cause| error(cause.to_string()))?;
                 entry.insert(proof)
             }
         };
