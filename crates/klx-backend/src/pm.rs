@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -1551,6 +1551,49 @@ pub fn install_packages_with_options(
         ));
     }
 
+    let indexed_entries: Vec<HashMap<&str, Vec<&KpmEntry>>> = available_indices
+        .iter()
+        .map(|(_, entries)| {
+            let mut map: HashMap<&str, Vec<&KpmEntry>> = HashMap::new();
+            for e in entries {
+                map.entry(e.name.as_str()).or_default().push(e);
+            }
+            map
+        })
+        .collect();
+    let mut advisory_cache: HashMap<(usize, String), Vec<SecurityAdvisory>> = HashMap::new();
+
+    if queue.len() > 1 {
+        let mut jobs: Vec<(usize, String, &KpmRegistry)> = Vec::new();
+        for (reg_idx, (reg, _)) in available_indices.iter().enumerate() {
+            if matches!(reg, KpmRegistry::RemoteHttp(_)) {
+                for (pkg_name, _, _) in &queue {
+                    if indexed_entries[reg_idx].contains_key(pkg_name.as_str()) {
+                        jobs.push((reg_idx, pkg_name.clone(), reg));
+                    }
+                }
+            }
+        }
+        if !jobs.is_empty() {
+            let fetched: Vec<(usize, String, Vec<SecurityAdvisory>)> =
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = jobs
+                        .into_iter()
+                        .map(|(reg_idx, pkg_name, reg)| {
+                            scope.spawn(move || {
+                                let advs = fetch_package_advisories(reg, &pkg_name);
+                                (reg_idx, pkg_name, advs)
+                            })
+                        })
+                        .collect();
+                    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                });
+            for (reg_idx, pkg_name, advs) in fetched {
+                advisory_cache.insert((reg_idx, pkg_name), advs);
+            }
+        }
+    }
+
     let mut reports = Vec::new();
     let mut resolved_versions: BTreeMap<String, String> = BTreeMap::new();
 
@@ -1588,10 +1631,13 @@ pub fn install_packages_with_options(
                     .is_none_or(|req| semver_matches(&lp.version, req))
             });
 
-        for (reg, entries) in &available_indices {
-            let candidates: Vec<KpmEntry> = entries
+        for (reg_idx, (reg, entries)) in available_indices.iter().enumerate() {
+            let Some(name_entries) = indexed_entries[reg_idx].get(name.as_str()) else {
+                continue;
+            };
+            let candidates: Vec<KpmEntry> = name_entries
                 .iter()
-                .filter(|e| e.name == name)
+                .copied()
                 .filter(|e| {
                     req_ver
                         .as_deref()
@@ -1664,7 +1710,10 @@ pub fn install_packages_with_options(
             };
             let warnings = install_warnings(reg, entries, &candidates, &matched, lock_pin);
 
-            if let Some((reason, link)) = check_advisory_block(reg, &matched) {
+            let advisories = advisory_cache
+                .entry((reg_idx, matched.name.clone()))
+                .or_insert_with(|| fetch_package_advisories(reg, &matched.name));
+            if let Some((reason, link)) = check_advisory_block_in(reg, &matched, advisories) {
                 security_blocks.push((matched.clone(), reason.clone(), link));
                 failover_errors.push(format!(
                     "{}: {}@{} blocked by security advisory ({})",
@@ -1676,11 +1725,27 @@ pub fn install_packages_with_options(
                 continue;
             }
 
-            let pkg_bytes = match fetch_package_bytes(reg, &matched.name, &matched.version) {
-                Ok(b) => b,
-                Err(e) => {
-                    failover_errors.push(format!("{}: {}", reg.display(), e.message));
-                    continue;
+            let cache_dir = base_dir.join(".kollyx").join("cache");
+            let cached_path =
+                cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version));
+            let mut cached_hit = false;
+            let pkg_bytes = if !matched.blake3.is_empty()
+                && let Ok(bytes) = fs::read(&cached_path)
+                && blake3_hex(&blake3_bytes(&bytes)) == matched.blake3
+                && matched
+                    .sha256
+                    .as_deref()
+                    .is_none_or(|exp| exp.is_empty() || sha256_hex(&sha256_bytes(&bytes)) == exp)
+            {
+                cached_hit = true;
+                bytes
+            } else {
+                match fetch_package_bytes(reg, &matched.name, &matched.version) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        failover_errors.push(format!("{}: {}", reg.display(), e.message));
+                        continue;
+                    }
                 }
             };
 
@@ -1762,12 +1827,8 @@ pub fn install_packages_with_options(
             };
 
             // Cache downloaded `.vlypkg` container inside `<project>/.kollyx/cache/`
-            let cache_dir = base_dir.join(".kollyx").join("cache");
-            if fs::create_dir_all(&cache_dir).is_ok() {
-                let _ = fs::write(
-                    cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version)),
-                    &pkg_bytes,
-                );
+            if !cached_hit && fs::create_dir_all(&cache_dir).is_ok() {
+                let _ = fs::write(&cached_path, &pkg_bytes);
             }
 
             let tar_bytes = match decompress_gzip(&plain_pkg_bytes) {
@@ -2104,16 +2165,19 @@ fn format_advisory_block_reason(adv: &SecurityAdvisory) -> String {
     parts.join(" — ")
 }
 
-fn check_advisory_block(reg: &KpmRegistry, e: &KpmEntry) -> Option<(String, Option<String>)> {
-    let advisories = fetch_package_advisories(reg, &e.name);
-    let matched: Vec<SecurityAdvisory> = advisories
-        .into_iter()
+fn check_advisory_block_in(
+    reg: &KpmRegistry,
+    e: &KpmEntry,
+    advisories: &[SecurityAdvisory],
+) -> Option<(String, Option<String>)> {
+    let matched: Vec<&SecurityAdvisory> = advisories
+        .iter()
         .filter(|adv| advisory_affects_version(adv, &e.version))
         .collect();
-    let first = matched.first()?;
+    let first = *matched.first()?;
     let reason = matched
         .iter()
-        .map(format_advisory_block_reason)
+        .map(|adv| format_advisory_block_reason(adv))
         .collect::<Vec<_>>()
         .join("; ");
     let link = advisory_page_url(reg, e, first);
@@ -4666,11 +4730,26 @@ fn extract_kem_recipients(obj: &str) -> Vec<KemRecipientSlot> {
     out
 }
 
+fn find_json_field_value<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let mut search_from = 0usize;
+    while let Some(rel) = obj[search_from..].find(key) {
+        let start = search_from + rel;
+        let end = start + key.len();
+        let has_open_quote = start > 0 && obj.as_bytes()[start - 1] == b'"';
+        let has_close_quote = obj.as_bytes().get(end) == Some(&b'"');
+        if has_open_quote && has_close_quote {
+            let trimmed = obj[end + 1..].trim_start();
+            if let Some(after_colon) = trimmed.strip_prefix(':') {
+                return Some(after_colon);
+            }
+        }
+        search_from = end;
+    }
+    None
+}
+
 fn extract_json_str(obj: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{}\"", key);
-    let pos = obj.find(&pat)? + pat.len();
-    let colon = obj[pos..].find(':')? + pos + 1;
-    let rest = obj[colon..].trim_start();
+    let rest = find_json_field_value(obj, key)?.trim_start();
     if !rest.starts_with('"') {
         return None;
     }
@@ -4692,10 +4771,7 @@ fn extract_json_str(obj: &str, key: &str) -> Option<String> {
 }
 
 fn extract_json_usize(obj: &str, key: &str) -> Option<usize> {
-    let pat = format!("\"{}\"", key);
-    let pos = obj.find(&pat)? + pat.len();
-    let colon = obj[pos..].find(':')? + pos + 1;
-    let digits: String = obj[colon..]
+    let digits: String = find_json_field_value(obj, key)?
         .trim_start()
         .chars()
         .take_while(|c| c.is_ascii_digit())
@@ -4704,10 +4780,7 @@ fn extract_json_usize(obj: &str, key: &str) -> Option<usize> {
 }
 
 fn extract_json_bool(obj: &str, key: &str) -> Option<bool> {
-    let pat = format!("\"{}\"", key);
-    let pos = obj.find(&pat)? + pat.len();
-    let colon = obj[pos..].find(':')? + pos + 1;
-    let rest = obj[colon..].trim_start();
+    let rest = find_json_field_value(obj, key)?.trim_start();
     if rest.starts_with("true") {
         Some(true)
     } else if rest.starts_with("false") {
@@ -4718,17 +4791,16 @@ fn extract_json_bool(obj: &str, key: &str) -> Option<bool> {
 }
 
 fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
-    let pat = format!("\"{}\"", key);
-    let Some(pos) = obj.find(&pat) else {
+    let Some(after_colon) = find_json_field_value(obj, key) else {
         return Vec::new();
     };
-    let Some(open) = obj[pos..].find('[') else {
+    let Some(open) = after_colon.find('[') else {
         return Vec::new();
     };
-    let Some(close) = obj[pos + open..].find(']') else {
+    let Some(close) = after_colon[open..].find(']') else {
         return Vec::new();
     };
-    let inner = &obj[pos + open + 1..pos + open + close];
+    let inner = &after_colon[open + 1..open + close];
     inner
         .split(',')
         .map(|s| s.trim().trim_matches('"').to_string())
@@ -4738,17 +4810,16 @@ fn extract_json_str_array(obj: &str, key: &str) -> Vec<String> {
 
 fn extract_json_str_map(obj: &str, key: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let pat = format!("\"{}\"", key);
-    let Some(pos) = obj.find(&pat) else {
+    let Some(after_colon) = find_json_field_value(obj, key) else {
         return map;
     };
-    let Some(open) = obj[pos..].find('{') else {
+    let Some(open) = after_colon.find('{') else {
         return map;
     };
-    let Some(close) = obj[pos + open..].find('}') else {
+    let Some(close) = after_colon[open..].find('}') else {
         return map;
     };
-    let inner = &obj[pos + open + 1..pos + open + close];
+    let inner = &after_colon[open + 1..open + close];
     for pair in inner.split(',') {
         if let Some((k, v)) = pair.split_once(':') {
             let clean_k = k.trim().trim_matches('"').to_string();
