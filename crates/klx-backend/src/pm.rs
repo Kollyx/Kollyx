@@ -1529,14 +1529,43 @@ pub fn install_packages_with_options(
         ));
     }
 
-    // Fetch index from every reachable registry in the failover chain
+    // Fetch index from every reachable registry in the failover chain (in parallel when > 1)
     let mut available_indices: Vec<(&KpmRegistry, Vec<KpmEntry>)> = Vec::new();
     let mut last_err: Option<Diagnostic> = None;
-    for reg in registries {
-        match fetch_registry_index(reg) {
-            Ok(entries) if !entries.is_empty() => available_indices.push((reg, entries)),
-            Ok(_) => {}
-            Err(e) => last_err = Some(e),
+    if registries.len() <= 1 {
+        for reg in registries {
+            match fetch_registry_index(reg) {
+                Ok(entries) if !entries.is_empty() => available_indices.push((reg, entries)),
+                Ok(_) => {}
+                Err(e) => last_err = Some(e),
+            }
+        }
+    } else {
+        let fetched: Vec<Result<Vec<KpmEntry>, Diagnostic>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = registries
+                .iter()
+                .map(|reg| scope.spawn(move || fetch_registry_index(reg)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(Diagnostic::error(
+                            "E0977",
+                            "kollyx install",
+                            Span::NONE,
+                            "registry fetch thread panicked",
+                        ))
+                    })
+                })
+                .collect()
+        });
+        for (reg, res) in registries.iter().zip(fetched) {
+            match res {
+                Ok(entries) if !entries.is_empty() => available_indices.push((reg, entries)),
+                Ok(_) => {}
+                Err(e) => last_err = Some(e),
+            }
         }
     }
 
@@ -1667,31 +1696,38 @@ pub fn install_packages_with_options(
                 )
             })?;
 
-            let cache_dir = base_dir.join(".kollyx").join("cache");
-            if !prep.cached_hit && fs::create_dir_all(&cache_dir).is_ok() {
-                let cached_path = cache_dir.join(pkg_flat_archive_filename(
-                    &prep.matched.name,
-                    &prep.matched.version,
-                ));
-                let _ = fs::write(&cached_path, &prep.pkg_bytes);
-            }
+            let files_extracted = if prep.already_installed {
+                fs::read_dir(&prep.install_dir)
+                    .map(|it| it.count())
+                    .unwrap_or(0)
+            } else {
+                let cache_dir = base_dir.join(".kollyx").join("cache");
+                if !prep.cached_hit && fs::create_dir_all(&cache_dir).is_ok() {
+                    let cached_path = cache_dir.join(pkg_flat_archive_filename(
+                        &prep.matched.name,
+                        &prep.matched.version,
+                    ));
+                    let _ = fs::write(&cached_path, &prep.pkg_bytes);
+                }
 
-            fs::create_dir_all(&prep.install_dir)
-                .map_err(|e| Diagnostic::file_error("E0971", &prep.install_dir, &e))?;
-            let mut files_extracted = 0usize;
-            for (rel_path, content) in &prep.files_to_write {
-                let Ok(out_p) =
-                    klx_syntax::resolve_contained_write_path(&prep.install_dir, rel_path)
-                else {
-                    continue;
-                };
-                if let Some(parent) = out_p.parent() {
-                    let _ = fs::create_dir_all(parent);
+                fs::create_dir_all(&prep.install_dir)
+                    .map_err(|e| Diagnostic::file_error("E0971", &prep.install_dir, &e))?;
+                let mut count = 0usize;
+                for (rel_path, content) in &prep.files_to_write {
+                    let Ok(out_p) =
+                        klx_syntax::resolve_contained_write_path(&prep.install_dir, rel_path)
+                    else {
+                        continue;
+                    };
+                    if let Some(parent) = out_p.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if fs::write(&out_p, content).is_ok() {
+                        count += 1;
+                    }
                 }
-                if fs::write(&out_p, content).is_ok() {
-                    files_extracted += 1;
-                }
-            }
+                count
+            };
 
             let mut dep_labels = Vec::new();
             let parent_label = format!("{}@{}", prep.matched.name, prep.matched.version);
@@ -1735,6 +1771,7 @@ struct PreparedPackage {
     actual_blake3: String,
     pkg_bytes: Vec<u8>,
     cached_hit: bool,
+    already_installed: bool,
     warnings: Vec<InstallWarning>,
     files_to_write: Vec<(String, Vec<u8>)>,
     deps_map: BTreeMap<String, String>,
@@ -1859,6 +1896,63 @@ fn prepare_package_install(
             continue;
         }
 
+        let install_dir = pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
+            .join(&matched.version);
+        if !is_valid_pkg_name(&matched.name)
+            || matched.version.contains("..")
+            || matched.version.contains(['/', '\\'])
+        {
+            return Err(Diagnostic::error(
+                "E0971",
+                "kollyx install",
+                Span::NONE,
+                format!(
+                    "unsafe package identity `{}@{}`",
+                    matched.name, matched.version
+                ),
+            ));
+        }
+
+        let mut effective_only = opts.only.clone();
+        if required_by.is_none() {
+            for s in spec_only {
+                if !effective_only.contains(s) {
+                    effective_only.push(s.clone());
+                }
+            }
+        }
+
+        // Fast path: if lockfile already matches version + blake3 and `.kollyx/packages/`
+        // is already extracted (and not a sparse `--only` install), skip download & decompression.
+        if effective_only.is_empty()
+            && let Some(lp) = lock_pin
+            && lp.version == matched.version
+            && !matched.blake3.is_empty()
+            && lp.blake3 == matched.blake3
+            && install_dir.is_dir()
+            && fs::read_dir(&install_dir).is_ok_and(|mut it| it.next().is_some())
+        {
+            let mut deps_map = matched.dependencies.clone();
+            if deps_map.is_empty()
+                && let Ok(klx_src) = fs::read_to_string(install_dir.join("kollyx.klx"))
+            {
+                deps_map = parse_klx_dependencies_fallback(&klx_src);
+            }
+            return Ok(PreparedPackage {
+                reg_idx,
+                actual_blake3: matched.blake3.clone(),
+                matched,
+                pkg_bytes: Vec::new(),
+                cached_hit: true,
+                already_installed: true,
+                warnings,
+                files_to_write: Vec::new(),
+                deps_map,
+                install_dir,
+                req_ver,
+            });
+        }
+
         let cache_dir = base_dir.join(".kollyx").join("cache");
         let cached_path =
             cache_dir.join(pkg_flat_archive_filename(&matched.name, &matched.version));
@@ -1955,31 +2049,6 @@ fn prepare_package_install(
         };
         let extracted = extract_ustar_slices(&tar_bytes);
 
-        let install_dir = pkg_rel_path(&base_dir.join(".kollyx").join("packages"), &matched.name)
-            .join(&matched.version);
-        if !is_valid_pkg_name(&matched.name)
-            || matched.version.contains("..")
-            || matched.version.contains(['/', '\\'])
-        {
-            return Err(Diagnostic::error(
-                "E0971",
-                "kollyx install",
-                Span::NONE,
-                format!(
-                    "unsafe package identity `{}@{}`",
-                    matched.name, matched.version
-                ),
-            ));
-        }
-
-        let mut effective_only = opts.only.clone();
-        if required_by.is_none() {
-            for s in spec_only {
-                if !effective_only.contains(s) {
-                    effective_only.push(s.clone());
-                }
-            }
-        }
         let to_extract: Vec<(String, Vec<u8>)> = if effective_only.is_empty() {
             extracted
                 .iter()
@@ -2020,6 +2089,7 @@ fn prepare_package_install(
             actual_blake3,
             pkg_bytes,
             cached_hit,
+            already_installed: false,
             warnings,
             files_to_write: to_extract,
             deps_map,
@@ -2498,10 +2568,14 @@ pub fn check_outdated_packages(
     let (deps, _) = collect_registry_deps(plan, base_dir)?;
     let lock = read_lockfile(base_dir);
     let (entries, reg_used) = search_registry_with_mirrors(None, registries)?;
+    let entries_by_name = index_entries_ref_by_name(&entries);
 
     let mut packages = Vec::new();
     for (name, req) in deps {
-        let mut versions: Vec<&KpmEntry> = entries.iter().filter(|e| e.name == name).collect();
+        let mut versions: Vec<&KpmEntry> = entries_by_name
+            .get(name.as_str())
+            .cloned()
+            .unwrap_or_default();
         versions.sort_by(|a, b| cmp_semver_str(&a.version, &b.version));
 
         let current = lock.get(&name).map(|lp| lp.version.clone());
@@ -4109,14 +4183,14 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
 // HTTP Client Helpers (Pure Rust std::net::TcpStream)
 // ============================================================================
 
-const INDEX_CACHE_TTL_SECS: u64 = 60;
+const HTTP_CACHE_TTL_SECS: u64 = 60;
 
-fn index_cache_dir() -> PathBuf {
+fn http_disk_cache_dir(subdir: &str) -> PathBuf {
     let base = env::var_os("USERPROFILE")
         .and_then(|v| sanitize_env_path(&v))
         .or_else(|| env::var_os("HOME").and_then(|v| sanitize_env_path(&v)))
         .unwrap_or_else(env::temp_dir);
-    base.join(".kollyx").join("cache").join("index")
+    base.join(".kollyx").join("cache").join(subdir)
 }
 
 fn unix_now_secs() -> u64 {
@@ -4126,9 +4200,9 @@ fn unix_now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn read_index_cache(base_url: &str) -> Option<(u64, Option<String>, Vec<u8>)> {
-    let dir = index_cache_dir();
-    let key = blake3_hex(&blake3_bytes(base_url.as_bytes()));
+fn read_http_disk_cache(subdir: &str, key_input: &str) -> Option<(u64, Option<String>, Vec<u8>)> {
+    let dir = http_disk_cache_dir(subdir);
+    let key = blake3_hex(&blake3_bytes(key_input.as_bytes()));
     let body = fs::read(dir.join(format!("{key}.json"))).ok()?;
     let meta = fs::read_to_string(dir.join(format!("{key}.meta"))).ok()?;
     let mut lines = meta.lines();
@@ -4141,52 +4215,62 @@ fn read_index_cache(base_url: &str) -> Option<(u64, Option<String>, Vec<u8>)> {
     Some((fetched_at, etag, body))
 }
 
-fn write_index_cache(base_url: &str, fetched_at: u64, etag: Option<&str>, body: &[u8]) {
-    let dir = index_cache_dir();
+fn write_http_disk_cache(
+    subdir: &str,
+    key_input: &str,
+    fetched_at: u64,
+    etag: Option<&str>,
+    body: &[u8],
+) {
+    let dir = http_disk_cache_dir(subdir);
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let key = blake3_hex(&blake3_bytes(base_url.as_bytes()));
+    let key = blake3_hex(&blake3_bytes(key_input.as_bytes()));
     let _ = fs::write(dir.join(format!("{key}.json")), body);
     let meta = format!("{fetched_at}\n{}\n", etag.unwrap_or(""));
     let _ = fs::write(dir.join(format!("{key}.meta")), meta);
+}
+
+fn fetch_cached_http_body(subdir: &str, cache_key: &str, url: &str) -> Result<Vec<u8>, Diagnostic> {
+    let bypass_cache = env::var_os("KOLLYX_NO_INDEX_CACHE")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let now = unix_now_secs();
+    let cached = if bypass_cache {
+        None
+    } else {
+        read_http_disk_cache(subdir, cache_key)
+    };
+    if let Some((fetched_at, _, ref body)) = cached
+        && now.saturating_sub(fetched_at) < HTTP_CACHE_TTL_SECS
+    {
+        return Ok(body.clone());
+    }
+    let etag = cached.as_ref().and_then(|(_, e, _)| e.as_deref());
+    match http_get_conditional(url, etag)? {
+        ConditionalHttpResponse::NotModified => {
+            if let Some((_, etag, body)) = cached {
+                write_http_disk_cache(subdir, cache_key, now, etag.as_deref(), &body);
+                return Ok(body);
+            }
+            http_get_bytes(url)
+        }
+        ConditionalHttpResponse::Ok { body, etag } => {
+            if !bypass_cache {
+                write_http_disk_cache(subdir, cache_key, now, etag.as_deref(), &body);
+            }
+            Ok(body)
+        }
+    }
 }
 
 fn fetch_registry_index(registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
     match registry {
         KpmRegistry::LocalDir(dir) => Ok(load_local_registry_index(&dir.join("index.json"))),
         KpmRegistry::RemoteHttp(base_url) => {
-            let bypass_cache = env::var_os("KOLLYX_NO_INDEX_CACHE")
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            let now = unix_now_secs();
-            let cached = if bypass_cache {
-                None
-            } else {
-                read_index_cache(base_url)
-            };
-            if let Some((fetched_at, _, ref body)) = cached
-                && now.saturating_sub(fetched_at) < INDEX_CACHE_TTL_SECS
-            {
-                return Ok(parse_registry_index_json(&String::from_utf8_lossy(body)));
-            }
-            let etag = cached.as_ref().and_then(|(_, e, _)| e.as_deref());
             let url = format!("{}/api/index.json", base_url);
-            match http_get_conditional(&url, etag)? {
-                ConditionalHttpResponse::NotModified => {
-                    if let Some((_, etag, body)) = cached {
-                        write_index_cache(base_url, now, etag.as_deref(), &body);
-                        return Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)));
-                    }
-                    let body = http_get_bytes(&url)?;
-                    Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
-                }
-                ConditionalHttpResponse::Ok { body, etag } => {
-                    if !bypass_cache {
-                        write_index_cache(base_url, now, etag.as_deref(), &body);
-                    }
-                    Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
-                }
-            }
+            let body = fetch_cached_http_body("index", base_url, &url)?;
+            Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
         }
     }
 }
@@ -4207,7 +4291,7 @@ fn fetch_package_advisories(registry: &KpmRegistry, name: &str) -> Vec<SecurityA
         }
         KpmRegistry::RemoteHttp(base_url) => {
             let url = advisories_endpoint_url(base_url, name);
-            match http_get_bytes(&url) {
+            match fetch_cached_http_body("advisories", &url, &url) {
                 Ok(body) => parse_advisories_json(&String::from_utf8_lossy(&body)),
                 Err(_) => Vec::new(),
             }
@@ -5502,7 +5586,13 @@ pub fn decompress_gzip(gz: &[u8]) -> Result<Vec<u8>, String> {
     }
 
     let deflate_slice = &gz[pos..gz.len() - 8];
-    let out = inflate_deflate(deflate_slice)?;
+    let isize_hint = u32::from_le_bytes([
+        gz[gz.len() - 4],
+        gz[gz.len() - 3],
+        gz[gz.len() - 2],
+        gz[gz.len() - 1],
+    ]) as usize;
+    let out = inflate_deflate_with_hint(deflate_slice, isize_hint.min(MAX_DECOMPRESSED_BYTES))?;
 
     let expected_crc = u32::from_le_bytes([
         gz[gz.len() - 8],
@@ -5562,9 +5652,9 @@ impl<'a> BitReader<'a> {
 
 const MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024; // 256 MiB anti-gzip-bomb limit
 
-fn inflate_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+fn inflate_deflate_with_hint(data: &[u8], capacity_hint: usize) -> Result<Vec<u8>, String> {
     let mut br = BitReader::new(data);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(capacity_hint);
 
     loop {
         let bfinal = br.read_bit()?;
