@@ -2569,6 +2569,7 @@ pub fn check_outdated_packages(
     let lock = read_lockfile(base_dir);
     let (entries, reg_used) = search_registry_with_mirrors(None, registries)?;
     let entries_by_name = index_entries_ref_by_name(&entries);
+    let reg_ref = registries.iter().find(|r| r.display() == reg_used);
 
     let mut packages = Vec::new();
     for (name, req) in deps {
@@ -2578,21 +2579,33 @@ pub fn check_outdated_packages(
             .unwrap_or_default();
         versions.sort_by(|a, b| cmp_semver_str(&a.version, &b.version));
 
+        let advisories = reg_ref
+            .map(|r| fetch_package_advisories(r, &name))
+            .unwrap_or_default();
+
         let current = lock.get(&name).map(|lp| lp.version.clone());
         let current_entry = current
             .as_deref()
             .and_then(|v| versions.iter().copied().find(|e| e.version == v));
 
+        let is_advisory_free = |e: &KpmEntry| {
+            advisories
+                .iter()
+                .all(|adv| !advisory_affects_version(adv, &e.version))
+        };
+
         let wanted = versions
             .iter()
             .copied()
-            .filter(|e| is_installable(e) && semver_matches(&e.version, &req))
+            .filter(|e| {
+                is_installable(e) && is_advisory_free(e) && semver_matches(&e.version, &req)
+            })
             .max_by(|a, b| cmp_semver_str(&a.version, &b.version));
 
         let latest_installable = versions
             .iter()
             .copied()
-            .filter(|e| is_installable(e))
+            .filter(|e| is_installable(e) && is_advisory_free(e))
             .max_by(|a, b| cmp_semver_str(&a.version, &b.version));
 
         let newest_overall = versions
@@ -2618,6 +2631,21 @@ pub fn check_outdated_packages(
             _ => false,
         };
 
+        let latest_blocked_reason = latest.and_then(|e| {
+            entry_block_reason(e).or_else(|| {
+                reg_ref
+                    .and_then(|r| check_advisory_block_in(r, e, &advisories))
+                    .map(|(reason, _)| reason)
+            })
+        });
+        let current_blocked_reason = current_entry.and_then(|e| {
+            entry_block_reason(e).or_else(|| {
+                reg_ref
+                    .and_then(|r| check_advisory_block_in(r, e, &advisories))
+                    .map(|(reason, _)| reason)
+            })
+        });
+
         packages.push(OutdatedPackage {
             name,
             requirement: req,
@@ -2628,10 +2656,10 @@ pub fn check_outdated_packages(
             latest_yanked: latest.is_some_and(|e| e.yanked),
             latest_yank_kind: latest.and_then(|e| e.yank_kind.clone()),
             latest_security_status: latest.and_then(|e| e.security_status.clone()),
-            latest_blocked_reason: latest.and_then(entry_block_reason),
+            latest_blocked_reason,
             current_yanked: current_entry.is_some_and(|e| e.yanked),
             current_security_status: current_entry.and_then(|e| e.security_status.clone()),
-            current_blocked_reason: current_entry.and_then(entry_block_reason),
+            current_blocked_reason,
         });
     }
 
@@ -3002,6 +3030,19 @@ pub fn audit_lockfile(
                 link: sec_link.clone(),
             }),
             _ => {}
+        }
+
+        for adv in fetch_package_advisories(reg_used_ref, &lp.name) {
+            if advisory_affects_version(&adv, &lp.version) {
+                findings.push(AuditFinding {
+                    package: lp.name.clone(),
+                    version: lp.version.clone(),
+                    severity: AuditSeverity::Error,
+                    code: "SEC-ADVISORY".to_string(),
+                    message: format_advisory_block_reason(&adv),
+                    link: advisory_page_url(reg_used_ref, entry, &adv).or_else(|| sec_link.clone()),
+                });
+            }
         }
 
         let entry_key_id = entry
@@ -7375,5 +7416,87 @@ mod tests {
         let second = http_get_conditional(&url, Some("\"v1\"")).unwrap();
         assert!(matches!(second, ConditionalHttpResponse::NotModified));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn audit_and_outdated_detect_security_advisories_without_downloading() {
+        let tmp_root =
+            std::env::temp_dir().join(format!("klx_audit_adv_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let reg_dir = tmp_root.join("reg");
+        let app_dir = tmp_root.join("app");
+        fs::create_dir_all(&reg_dir).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        fs::write(
+            reg_dir.join("index.json"),
+            r#"{"packages":[
+              {"name":"@acme/algebra","version":"0.1.4","kind":"package","blake3":"aa","security_status":"clean"},
+              {"name":"@acme/algebra","version":"0.1.5","kind":"package","blake3":"bb","security_status":"clean"}
+            ]}"#,
+        )
+        .unwrap();
+
+        let adv_path = pkg_rel_path(&reg_dir.join("v1").join("packages"), "@acme/algebra")
+            .join("advisories.json");
+        fs::create_dir_all(adv_path.parent().unwrap()).unwrap();
+        fs::write(
+            &adv_path,
+            r#"{"advisories":[{
+              "id":"5badc4d9-0785-4143-ab41-28e49e961755",
+              "kind":"vulnerability",
+              "title":"Unsound ring simplification",
+              "cve_ids":["CVE-2026-1234"],
+              "severity":"critical",
+              "patched_version":"0.1.5",
+              "affected_versions":"<= 0.1.4",
+              "is_private":false
+            }]}"#,
+        )
+        .unwrap();
+
+        fs::write(
+            app_dir.join("vellyum.toml"),
+            "[dependencies]\n\"@acme/algebra\" = \"^0.1.0\"\n",
+        )
+        .unwrap();
+        update_kpm_lockfile(
+            &app_dir,
+            &[InstallReport {
+                name: "@acme/algebra".to_string(),
+                version: "0.1.4".to_string(),
+                requested_req: Some("^0.1.0".to_string()),
+                kind: "package".to_string(),
+                blake3: "aa".to_string(),
+                pqc_verified: false,
+                pqc_key_id: None,
+                registry_used: reg_dir.display().to_string(),
+                install_dir: app_dir.join(".kollyx/packages/@acme/algebra/0.1.4"),
+                files_extracted: 0,
+                dependencies: vec![],
+                warnings: vec![],
+            }],
+        );
+
+        let reg = KpmRegistry::LocalDir(reg_dir);
+        let audit = audit_lockfile(std::slice::from_ref(&reg), &app_dir, None).unwrap();
+        assert_eq!(audit.findings.len(), 1);
+        assert_eq!(audit.findings[0].code, "SEC-ADVISORY");
+        assert!(audit.findings[0].message.contains("CVE-2026-1234"));
+        assert!(audit.findings[0].message.contains("patched in 0.1.5"));
+
+        let outdated = check_outdated_packages(None, std::slice::from_ref(&reg), &app_dir).unwrap();
+        assert_eq!(outdated.packages.len(), 1);
+        let pkg = &outdated.packages[0];
+        assert_eq!(pkg.current.as_deref(), Some("0.1.4"));
+        assert_eq!(pkg.latest.as_deref(), Some("0.1.5"));
+        assert!(
+            pkg.current_blocked_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("CVE-2026-1234"))
+        );
+        assert!(pkg.latest_blocked_reason.is_none());
+
+        let _ = fs::remove_dir_all(&tmp_root);
     }
 }

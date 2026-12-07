@@ -2179,6 +2179,9 @@ fn run(args: &mut CliArgs) -> Result<bool, (Diagnostic, String)> {
                 {
                     notes.push(format!("current:security={sec}"));
                 }
+                if let Some(reason) = &p.current_blocked_reason {
+                    notes.push(format!("current:VULNERABLE ({reason})"));
+                }
                 if notes.is_empty() {
                     if p.current == p.latest {
                         notes.push("up-to-date".to_string());

@@ -128,6 +128,7 @@ kollyx audit --strict --format json
 | `SEC-YANK` | Error | Locked version was yanked with `yank_kind = "security"`. |
 | `SEC-SUSPICIOUS` | Error | Registry malware scan flagged `security_status = "suspicious"`. |
 | `SEC-BLOCKED` | Error | Registry entry carries a `blocked_reason`. |
+| `SEC-ADVISORY` | Error | Locked version matches a published advisory in `/v1/packages/:scope/:package/advisories` (reports severity, CVEs, patched version, and link). |
 | `DIGEST-MISMATCH` | Error | Locked BLAKE3 digest differs from the registry `index.json` digest. |
 | `TRUST-REVOKED` | Error | Matching key in `trusted_keys.toml` is marked `mode = "revoked"`. |
 | `TRUST-MISMATCH` | Error | Registry `SLH-DSA` signing key differs from the pinned key in `trusted_keys.toml`. |

@@ -16,6 +16,7 @@ kollyx audit [--registry <url|dir>] [--mirror <url|dir>]... [--trust-store <toml
 | `SEC-BLOCKED` | Error | Version has `blocked_reason` set by the registry. |
 | `SEC-YANK` | Error | Version was yanked with `yank_kind = "security"`. |
 | `SEC-SUSPICIOUS` | Error | Registry malware scan flagged `security_status = "suspicious"`. |
+| `SEC-ADVISORY` | Error | Version matches a published vulnerability advisory from `/v1/packages/:scope/:package/advisories` (with CVE IDs and advisory link). |
 | `DIGEST-MISMATCH` | Error | Locked BLAKE3 digest in `vellyum.lock` differs from `index.json`. |
 | `TRUST-REVOKED` | Error | Signing key is marked `mode = "revoked"` in `trusted_keys.toml`. |
 | `TRUST-MISMATCH` | Error | Registry signing key does not match the pinned key in `trusted_keys.toml`. |
