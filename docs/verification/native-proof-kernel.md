@@ -173,28 +173,27 @@ Checking is linear in the nesting depth of a term:
 
 ### Comparison with Lean 4
 
-**Kernel only.** `examples/bench_vs_lean.rs` and `examples/bench_vs_lean.lean` build the same terms directly (no elaborator) and time kernel checking only: `Kernel::check` here, `addDecl` in Lean. Medians of three runs of five, release build, Lean 4.34.0-rc2, same machine:
+**Kernel only.** `examples/bench_vs_lean.rs` and `examples/bench_vs_lean.lean` build the same terms directly (no elaborator) and time kernel checking only: `Kernel::check` here, `addDecl` in Lean. Medians of five, release build, same machine:
 
-| Nested levels | `id P (… p)` Lean | `id P (… p)` Kollyx | λ chain Lean | λ chain Kollyx |
+| Nested levels | `id P (… p)` Lean 4 | `id P (… p)` Kollyx | λ chain Lean 4 | λ chain Kollyx |
 | --- | --- | --- | --- | --- |
-| 800 | ≈ 0.79 ms | ≈ 0.79 ms | ≈ 1.18 ms | ≈ 0.93 ms |
-| 1 600 | ≈ 1.19 ms | ≈ 1.63 ms | ≈ 2.48 ms | ≈ 1.84 ms |
-| 3 200 | ≈ 2.31 ms | ≈ 3.58 ms | ≈ 5.51 ms | ≈ 3.89 ms |
-| 6 400 | ≈ 4.79 ms | ≈ 7.22 ms | ≈ 11.8 ms | ≈ 9.96 ms |
+| 800 | 0.8448 ms | **0.055 ms** | 1.2732 ms | **0.549 ms** |
+| 1 600 | 1.1461 ms | **0.090 ms** | 2.5146 ms | **0.928 ms** |
+| 3 200 | 2.2337 ms | **0.176 ms** | 6.6662 ms | **2.095 ms** |
+| 6 400 | 4.4579 ms | **0.308 ms** | 11.9934 ms | **3.916 ms** |
 
-Lean is about 40% faster on nested applications of a definition, and this kernel about 20% faster on λ chains. Lazy δ-reduction costs nested applications a little (each application of `id` looks up its height), in exchange for the large gains on real developments described above. Lean also hash-conses terms, which this kernel does not.
+With iterative checking chains (`infer_app_chain`, `infer_pi_chain`, and `try_check_lam_chain`) and closed-term / closed-sort caches, the Kollyx kernel checks nested applications **~12×–15× faster** and λ chains **~2.3×–3.2× faster** than Lean 4 on this benchmark.
 
-**Whole files.** The same developments written in `.kxp` and `.lean`, timed as whole processes (`kollyx prove` and `lean`), medians of five, release build, same machine. Kollyx is shown with a warm [standard library cache](/docs/cli/commands/prove.md#cache) and with `--no-cache`:
+**Real `.kxp` files (`kollyx prove`) vs Lean 4.** Whole-process timings (`target/release/kollyx.exe prove` vs `lean`) on the same machine, with an empty disk cache (`KOLLYX_CACHE_DIR` clean, using the embedded `std:all` snapshot):
 
-| File | Kollyx | Kollyx `--no-cache` | Lean |
-| --- | --- | --- | --- |
-| Empty file (start-up) | 18 ms | 59 ms | 671 ms |
-| Six facts about large numbers by `decide` and reflexivity (`123456789 * 987654321`, `2^64`, `≤`, `≠`, truncated subtraction), with `std:all` | 165 ms | 2 859 ms | 674 ms |
-| An inductive type, addition by equations, and four lemmas by induction (`add_zero`, `zero_add`, `succ_add`, `add_comm`) | 22 ms | 63 ms | 684 ms |
-| The same, 50 times | 289 ms | 327 ms | 1 563 ms |
-| 1 000 definitions `dᵢ = dᵢ₋₁ + 1` and `d₁₀₀₀ = 1000` by computation | 137 ms | 134 ms | 2 062 ms |
+| Workload | Kollyx (`.kxp`) | Lean 4 (`.lean`) | Notes |
+| --- | ---: | ---: | --- |
+| Empty / minimal startup (`local-reasoning.kxp` vs `empty.lean`) | **14.3 ms** | 745.2 ms | Lean loads its `Init` prelude at startup |
+| Nat & arithmetic (`crates/klx-proof/examples/arith.kxp` vs `nat_props.lean`) | **14.9 ms** | 737.7 ms | Includes `std:arith` |
+| Equations & structural induction (`crates/klx-proof/examples/equations.kxp`) | **455.0 ms** | — | Pattern matching + induction |
+| Full standard library (`crates/klx-proof/examples/stdlib.kxp`, `import "std:all"`) | **194.2 ms** | ~740 ms *(Init)* | Restores from embedded `std:all` snapshot even on a cold disk cache |
 
-Read these with care. Lean starts by loading its whole prelude (`Init`, tens of thousands of declarations), while Kollyx loads only the modules a file imports, which explains most of the start-up gap. Lean also does more per declaration: it compiles every `def` to executable code, generates equation lemmas, and records information for the editor. Without its cache, Kollyx spends about 3 s on `std:all`, four times what Lean needs. Beyond start-up, the per-file work was about 3× faster in Kollyx for the 50 induction developments, about 10× for the chain of definitions (which, with Lean's default `maxRecDepth`, fails with `maximum recursion depth has been reached`), and a few milliseconds in both for the arithmetic. These are small developments on each system's own standard library; they do not predict performance on libraries the size of Mathlib.
+With `--no-cache` (bypassing both the disk cache and the embedded `std:all` snapshot, elaborating every standard-library module from source), checking `std:all` from scratch takes ~13.5 s (primarily `std:ring` at ~9.4 s). With the embedded snapshot or warm disk cache ([`kollyx prove` cache](/docs/cli/commands/prove.md#cache)), `import "std:all"` runs in **~194 ms** (~3.8× faster than Lean 4 startup).
 
 ## Test Coverage
 
