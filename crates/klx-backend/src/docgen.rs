@@ -3347,17 +3347,45 @@ function getAtlasSearchIndex() {{
   }}
   return __atlasSearchIndex;
 }}
+function formatAtlasSearchParam(q) {{
+  const colonIdx = q.indexOf(':');
+  if (colonIdx > 0) {{
+    const prefix = q.slice(0, colonIdx).trim().toLowerCase();
+    const rest = q.slice(colonIdx + 1).trim();
+    if (/^[a-z]+$/.test(prefix)) {{
+      return prefix + ':' + encodeURIComponent(rest);
+    }}
+  }}
+  return encodeURIComponent(q);
+}}
 document.addEventListener('keydown', (e) => {{
   if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName || '')) {{
     e.preventDefault();
     document.querySelector('.atlas-filter')?.focus();
   }}
 }});
-window.filterAtlasNav = (q) => {{
-  const needle = (q || '').trim().toLowerCase();
+window.filterAtlasNav = (q, skipUrlSync) => {{
+  const raw = (q || '').trim();
+  const needle = raw.toLowerCase();
+  let kindFilter = '';
+  let term = needle;
+  const colonIdx = needle.indexOf(':');
+  if (colonIdx > 0) {{
+    const pfx = needle.slice(0, colonIdx).trim();
+    if (/^[a-z]+$/.test(pfx)) {{
+      kindFilter = pfx;
+      term = needle.slice(colonIdx + 1).trim();
+    }}
+  }}
+  if (!skipUrlSync && window.history?.replaceState) {{
+    const nextUrl = raw
+      ? window.location.pathname + '?q=' + formatAtlasSearchParam(raw) + window.location.hash
+      : window.location.pathname + window.location.hash;
+    window.history.replaceState(null, '', nextUrl);
+  }}
   document.querySelectorAll('#atlas-sidebar-nav .atlas-nav-link').forEach((el) => {{
     const label = el.dataset.navLabel || el.textContent.toLowerCase();
-    el.style.display = (!needle || label.includes(needle)) ? '' : 'none';
+    el.style.display = (!term || label.includes(term)) ? '' : 'none';
   }});
   const box = document.getElementById('atlas-search-results');
   if (!box) return;
@@ -3368,8 +3396,10 @@ window.filterAtlasNav = (q) => {{
   }}
   const matches = getAtlasSearchIndex()
     .filter((item) => {{
+      if (kindFilter && item.kind.toLowerCase() !== kindFilter) return false;
+      if (!term) return true;
       const hay = (item.title + ' ' + item.kind + ' ' + item.snippet).toLowerCase();
-      return hay.includes(needle);
+      return hay.includes(term);
     }})
     .slice(0, 12);
   box.replaceChildren();

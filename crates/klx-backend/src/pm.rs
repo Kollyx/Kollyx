@@ -3876,13 +3876,8 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
     let first_line = header_str.lines().next().unwrap_or("GET / HTTP/1.1");
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_string();
-    let path = parts
-        .next()
-        .unwrap_or("/")
-        .split('?')
-        .next()
-        .unwrap_or("/")
-        .to_string();
+    let raw_path = parts.next().unwrap_or("/").to_string();
+    let path = raw_path.split('?').next().unwrap_or("/").to_string();
 
     let content_len = header_str
         .lines()
@@ -4018,9 +4013,10 @@ fn handle_registry_request(mut stream: TcpStream, reg_dir: &Path) {
         return;
     }
 
-    if path == "/" {
+    if let Some((kind_filter, query)) = parse_registry_portal_route(&raw_path) {
         let entries = load_local_registry_index(&reg_dir.join("index.json"));
-        let html = render_registry_portal_html(&entries);
+        let filtered = filter_registry_entries(&entries, kind_filter, &query);
+        let html = render_registry_portal_html(&filtered, kind_filter, &query);
         write_http_response(
             &mut stream,
             "200 OK",
@@ -4101,7 +4097,101 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
     let _ = stream.write_all(body);
 }
 
-fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
+fn decode_query_component(s: &str) -> String {
+    let mut bytes = Vec::with_capacity(s.len());
+    let raw = s.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'+' {
+            bytes.push(b' ');
+            i += 1;
+        } else if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let (Some(hi), Some(lo)) = (
+                (raw[i + 1] as char).to_digit(16),
+                (raw[i + 2] as char).to_digit(16),
+            )
+        {
+            bytes.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn parse_registry_portal_route(raw_target: &str) -> Option<(Option<&'static str>, String)> {
+    let (path_part, query_part) = raw_target
+        .split_once('?')
+        .map_or((raw_target, ""), |(p, q)| (p, q));
+    let mut kind_filter = match path_part {
+        "/" | "/search" => None,
+        "/packages" => Some("package"),
+        "/papers" => Some("paper"),
+        _ => return None,
+    };
+    let mut q_val = String::new();
+    for pair in query_part.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let decoded = decode_query_component(v);
+        match k {
+            "q" => q_val = decoded,
+            "kind" | "type" => match decoded.trim().to_ascii_lowercase().as_str() {
+                "pkg" | "package" => kind_filter = Some("package"),
+                "paper" => kind_filter = Some("paper"),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let trimmed = q_val.trim().to_string();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("pkg:")
+        .or_else(|| lower.strip_prefix("package:"))
+    {
+        kind_filter = Some("package");
+        let offset = trimmed.len() - rest.len();
+        q_val = trimmed[offset..].trim().to_string();
+    } else if let Some(rest) = lower.strip_prefix("paper:") {
+        kind_filter = Some("paper");
+        let offset = trimmed.len() - rest.len();
+        q_val = trimmed[offset..].trim().to_string();
+    } else {
+        q_val = trimmed;
+    }
+    Some((kind_filter, q_val))
+}
+
+fn filter_registry_entries(
+    entries: &[KpmEntry],
+    kind_filter: Option<&str>,
+    query: &str,
+) -> Vec<KpmEntry> {
+    let needle = query.trim().to_ascii_lowercase();
+    entries
+        .iter()
+        .filter(|e| kind_filter.is_none_or(|k| e.kind.eq_ignore_ascii_case(k)))
+        .filter(|e| {
+            needle.is_empty()
+                || e.name.to_ascii_lowercase().contains(&needle)
+                || e.title.to_ascii_lowercase().contains(&needle)
+                || e.description.to_ascii_lowercase().contains(&needle)
+                || e.authors
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains(&needle))
+        })
+        .cloned()
+        .collect()
+}
+
+fn render_registry_portal_html(
+    entries: &[KpmEntry],
+    kind_filter: Option<&str>,
+    query: &str,
+) -> String {
     let mut cards = String::new();
     for e in entries {
         let badge_cls = if e.kind == "paper" {
@@ -4213,10 +4303,54 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
   <header>
     <h1>📦 Kollyx Package &amp; Paper Registry</h1>
     <div class="sub">Vellyum registry for reusable <code>.klx</code> packages, preprints, PDFs, and verified proofs</div>
+    <form class="search-bar" onsubmit="return submitVellyumSearch(event)" style="display:flex;gap:0.5rem;margin-top:1rem;flex-wrap:wrap;">
+      <select id="vly-kind" style="background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:6px;padding:0.45rem 0.65rem;">
+        <option value="" {sel_all}>All</option>
+        <option value="packages" {sel_pkg}>Packages</option>
+        <option value="papers" {sel_paper}>Papers</option>
+      </select>
+      <input id="vly-q" type="search" value="{query_val}" placeholder="Search packages or papers (e.g. kstd or pkg:kstd)..." style="flex:1;min-width:220px;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:6px;padding:0.45rem 0.75rem;" />
+      <button type="submit" class="btn">Search</button>
+    </form>
   </header>
   <main>{cards}</main>
+  <script>
+  function submitVellyumSearch(e) {{
+    e.preventDefault();
+    const kindSel = document.getElementById('vly-kind').value;
+    let q = (document.getElementById('vly-q').value || '').trim();
+    if (q.toLowerCase().startsWith('pkg:')) {{
+      window.location.href = '/packages' + (q.slice(4).trim() ? '?q=' + encodeURIComponent(q.slice(4).trim()) : '');
+      return false;
+    }}
+    if (q.toLowerCase().startsWith('paper:')) {{
+      window.location.href = '/papers' + (q.slice(6).trim() ? '?q=' + encodeURIComponent(q.slice(6).trim()) : '');
+      return false;
+    }}
+    const base = kindSel ? '/' + kindSel : (q ? '/search' : '/');
+    window.location.href = q ? base + '?q=' + encodeURIComponent(q) : base;
+    return false;
+  }}
+  </script>
 </body>
-</html>"#
+</html>"#,
+        sel_all = if kind_filter.is_none() {
+            "selected"
+        } else {
+            ""
+        },
+        sel_pkg = if kind_filter == Some("package") {
+            "selected"
+        } else {
+            ""
+        },
+        sel_paper = if kind_filter == Some("paper") {
+            "selected"
+        } else {
+            ""
+        },
+        query_val = html_esc(query),
+        cards = cards
     )
 }
 
@@ -7498,5 +7632,29 @@ mod tests {
         assert!(pkg.latest_blocked_reason.is_none());
 
         let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn parses_friendly_registry_search_urls() {
+        assert_eq!(
+            parse_registry_portal_route("/packages?q=kstd"),
+            Some((Some("package"), "kstd".to_string()))
+        );
+        assert_eq!(
+            parse_registry_portal_route("/search?q=pkg%3Akstd"),
+            Some((Some("package"), "kstd".to_string()))
+        );
+        assert_eq!(
+            parse_registry_portal_route("/search?q=pkg:kstd"),
+            Some((Some("package"), "kstd".to_string()))
+        );
+        assert_eq!(
+            parse_registry_portal_route("/papers?q=adic"),
+            Some((Some("paper"), "adic".to_string()))
+        );
+        assert_eq!(
+            parse_registry_portal_route("/"),
+            Some((None, String::new()))
+        );
     }
 }
