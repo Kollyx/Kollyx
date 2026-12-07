@@ -82,19 +82,41 @@ pub fn check_token(token: &str) -> Result<(), String> {
 
 /// Saves (or replaces) the token for `registry_url`.
 pub fn save_token(registry_url: &str, token: &str) -> Result<(), CredentialError> {
+    save_token_with(registry_url, token, platform::save)
+}
+
+fn save_token_with(
+    registry_url: &str,
+    token: &str,
+    write_fn: impl FnOnce(&str, &str) -> Result<(), CredentialError>,
+) -> Result<(), CredentialError> {
     let token = token.trim();
     check_token(token).map_err(CredentialError::Failed)?;
-    platform::save(&registry_key(registry_url), token)
+    write_fn(&registry_key(registry_url), token)
 }
 
 /// The stored token for `registry_url`, if any.
 pub fn load_token(registry_url: &str) -> Result<Option<String>, CredentialError> {
-    platform::load(&registry_key(registry_url))
+    load_token_with(registry_url, platform::load)
+}
+
+fn load_token_with(
+    registry_url: &str,
+    read_fn: impl FnOnce(&str) -> Result<Option<String>, CredentialError>,
+) -> Result<Option<String>, CredentialError> {
+    read_fn(&registry_key(registry_url))
 }
 
 /// Removes the stored token for `registry_url`. Returns whether one existed.
 pub fn delete_token(registry_url: &str) -> Result<bool, CredentialError> {
-    platform::delete(&registry_key(registry_url))
+    delete_token_with(registry_url, platform::delete)
+}
+
+fn delete_token_with(
+    registry_url: &str,
+    delete_fn: impl FnOnce(&str) -> Result<bool, CredentialError>,
+) -> Result<bool, CredentialError> {
+    delete_fn(&registry_key(registry_url))
 }
 
 /// The token to send to `registry_url`: the explicit `--token`, then
@@ -607,15 +629,54 @@ mod tests {
         );
     }
 
-    /// Writes, reads, replaces and deletes a token in the real store. It runs
-    /// on Windows (Credential Manager is always present) and elsewhere only
-    /// with `KOLLYX_TEST_CREDENTIAL_STORE=1`, since a CI machine may have no
-    /// unlocked keychain or Secret Service.
     #[test]
+    fn round_trips_a_token_through_an_in_memory_store() {
+        let mut store = std::collections::HashMap::<String, String>::new();
+        let registry = "https://kollyx-test.invalid/";
+
+        assert_eq!(
+            load_token_with(registry, |k| Ok(store.get(k).cloned())).unwrap(),
+            None
+        );
+        save_token_with(registry, "first-token", |k, v| {
+            store.insert(k.to_string(), v.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            load_token_with(registry, |k| Ok(store.get(k).cloned()))
+                .unwrap()
+                .as_deref(),
+            Some("first-token")
+        );
+        save_token_with(registry, "second-token", |k, v| {
+            store.insert(k.to_string(), v.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            load_token_with(registry.trim_end_matches('/'), |k| Ok(store
+                .get(k)
+                .cloned()))
+            .unwrap()
+            .as_deref(),
+            Some("second-token")
+        );
+        assert!(delete_token_with(registry, |k| Ok(store.remove(k).is_some())).unwrap());
+        assert!(!delete_token_with(registry, |k| Ok(store.remove(k).is_some())).unwrap());
+        assert_eq!(
+            load_token_with(registry, |k| Ok(store.get(k).cloned())).unwrap(),
+            None
+        );
+        assert!(save_token_with(registry, "   ", |_, _| Ok(())).is_err());
+    }
+
+    /// Writes, reads, replaces and deletes a token in the real OS store. Ignored
+    /// by default because sandboxed/headless environments may deny access to the
+    /// Windows Credential Manager, macOS Keychain, or Linux Secret Service.
+    #[test]
+    #[ignore = "requires interactive OS credential store access; run with --ignored"]
     fn round_trips_a_token_through_the_system_store() {
-        if !cfg!(windows) && std::env::var("KOLLYX_TEST_CREDENTIAL_STORE").as_deref() != Ok("1") {
-            return;
-        }
         let registry = format!("https://kollyx-test-{}.invalid/", std::process::id());
         let _ = delete_token(&registry);
         assert_eq!(load_token(&registry).unwrap(), None);
