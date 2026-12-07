@@ -4590,7 +4590,15 @@ fn curl_post(
         .map_err(|e| fail(format!("could not stage the request body: {e}")))?;
 
     let mut cmd = Command::new("curl");
-    cmd.args(["-fsSL", "--max-time", "30", "-X", "POST"]);
+    cmd.args([
+        "-fsSL",
+        "--noproxy",
+        "127.0.0.1,localhost",
+        "--max-time",
+        "30",
+        "-X",
+        "POST",
+    ]);
     for h in headers {
         cmd.arg("-H").arg(h);
     }
