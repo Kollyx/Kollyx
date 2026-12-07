@@ -571,8 +571,13 @@ mod cache {
     const EMBEDDED_STD_ALL_SNAPSHOT: &[u8] = include_bytes!("../stdlib/all.snapshot");
 
     fn std_modules_digest(modules: &[(ModuleId, Module)]) -> [u8; 16] {
+        // Normalize CRLF -> LF so the embedded snapshot matches across Windows and Unix checkouts.
+        let normalized: Vec<String> = modules
+            .iter()
+            .map(|(_, module)| module.source.text.replace("\r\n", "\n"))
+            .collect();
         let mut parts: Vec<&[u8]> = vec![VERSION.as_bytes(), b"std"];
-        for (id, module) in modules {
+        for ((id, _), norm_src) in modules.iter().zip(&normalized) {
             match id {
                 ModuleId::Standard(name) => {
                     parts.push(b"std");
@@ -582,7 +587,7 @@ mod cache {
                     parts.push(b"local");
                 }
             }
-            parts.push(module.source.text.as_bytes());
+            parts.push(norm_src.as_bytes());
         }
         let mut out = [0u8; 16];
         out[..8].copy_from_slice(&fnv(1, &parts).to_le_bytes());
