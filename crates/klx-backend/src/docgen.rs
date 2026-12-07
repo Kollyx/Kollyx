@@ -1353,16 +1353,16 @@ fn starts_with_safe_block_html(trimmed: &str) -> bool {
     if trimmed.starts_with("<!--") {
         return trimmed.contains("-->");
     }
-    let Some((_, consumed)) = parse_safe_html_tag(trimmed) else {
+    if parse_safe_html_tag(trimmed).is_none() {
         return false;
-    };
+    }
     let tag_head = trimmed[1..]
         .trim_start_matches('/')
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
         .to_ascii_lowercase();
-    is_allowed_block_html_tag(&tag_head) && trimmed[consumed..].trim().is_empty()
+    is_allowed_block_html_tag(&tag_head)
 }
 
 fn parse_github_callout(first_line: &str) -> Option<(&'static str, &'static str, &str)> {
@@ -1375,10 +1375,10 @@ fn parse_github_callout(first_line: &str) -> Option<(&'static str, &'static str,
         ("[!CAUTION]", "caution", "Caution"),
     ];
     for &(marker, kind, label) in KINDS {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-                return Some((kind, label, rest.trim()));
-            }
+        if let Some(rest) = trimmed.strip_prefix(marker)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            return Some((kind, label, rest.trim()));
         }
     }
     None
