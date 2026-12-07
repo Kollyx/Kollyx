@@ -751,20 +751,138 @@ impl<'a> MathParser<'a> {
     }
 }
 
+/// Strips LaTeX formatting wrappers, unescapes special characters, and normalizes
+/// common accents/dashes into plain text for headings, TOC entries, and labels.
 pub fn clean_tex_text(s: &str) -> String {
-    s.replace("\\acute{e}", "é")
-        .replace("\\'e", "é")
-        .replace("\\'{e}", "é")
-        .replace("\\`e", "è")
-        .replace("\\\"u", "ü")
-        .replace("\\\"o", "ö")
-        .replace("\\\"a", "ä")
-        .replace("\\c{c}", "ç")
-        .replace("\\~a", "ã")
-        .replace("\\~o", "õ")
-        .replace("---", "—")
-        .replace("--", "–")
-        .replace(['{', '}'], "")
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0;
+
+    while pos < s.len() {
+        let rest = &s[pos..];
+
+        if let Some((accent, len)) = match_tex_accent(rest) {
+            out.push_str(accent);
+            pos += len;
+            continue;
+        }
+        if rest.starts_with("---") {
+            out.push('—');
+            pos += 3;
+            continue;
+        }
+        if rest.starts_with("--") {
+            out.push('–');
+            pos += 2;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('\\') {
+            if let Some(ch) = after.chars().next()
+                && matches!(ch, '_' | '&' | '%' | '$' | '#' | '{' | '}')
+            {
+                out.push(ch);
+                pos += 1 + ch.len_utf8();
+                continue;
+            }
+            if let Some((replacement, consumed)) = unwrap_tex_command(after) {
+                out.push_str(&replacement);
+                pos += 1 + consumed;
+                continue;
+            }
+            out.push('\\');
+            pos += 1;
+            continue;
+        }
+        if rest.starts_with('{') || rest.starts_with('}') {
+            pos += 1;
+            continue;
+        }
+
+        let ch = rest.chars().next().expect("non-empty slice");
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+
+    out
+}
+
+fn match_tex_accent(rest: &str) -> Option<(&'static str, usize)> {
+    const ACCENTS: &[(&str, &str)] = &[
+        ("\\acute{e}", "é"),
+        ("\\'{e}", "é"),
+        ("\\'e", "é"),
+        ("\\`{e}", "è"),
+        ("\\`e", "è"),
+        ("\\\"{u}", "ü"),
+        ("\\\"u", "ü"),
+        ("\\\"{o}", "ö"),
+        ("\\\"o", "ö"),
+        ("\\\"{a}", "ä"),
+        ("\\\"a", "ä"),
+        ("\\c{c}", "ç"),
+        ("\\~{a}", "ã"),
+        ("\\~a", "ã"),
+        ("\\~{o}", "õ"),
+        ("\\~o", "õ"),
+    ];
+    ACCENTS
+        .iter()
+        .find(|(pat, _)| rest.starts_with(pat))
+        .map(|(pat, rep)| (*rep, pat.len()))
+}
+
+fn unwrap_tex_command(after_slash: &str) -> Option<(String, usize)> {
+    let cmd_len = after_slash
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(after_slash.len());
+    if cmd_len == 0 {
+        return None;
+    }
+    let cmd = &after_slash[..cmd_len];
+    let tail = &after_slash[cmd_len..];
+
+    match cmd {
+        "textbackslash" => {
+            if let Some((arg, after)) = read_braced(tail.trim_start())
+                && arg.is_empty()
+            {
+                return Some(("\\".to_string(), after_slash.len() - after.len()));
+            }
+            let consumed = if tail.starts_with(' ') {
+                cmd_len + 1
+            } else {
+                cmd_len
+            };
+            Some(("\\".to_string(), consumed))
+        }
+        "textasciitilde" => {
+            if let Some((arg, after)) = read_braced(tail.trim_start())
+                && arg.is_empty()
+            {
+                return Some(("~".to_string(), after_slash.len() - after.len()));
+            }
+            Some(("~".to_string(), cmd_len))
+        }
+        "textasciicircum" => {
+            if let Some((arg, after)) = read_braced(tail.trim_start())
+                && arg.is_empty()
+            {
+                return Some(("^".to_string(), after_slash.len() - after.len()));
+            }
+            Some(("^".to_string(), cmd_len))
+        }
+        "texttt" | "textbf" | "textit" | "emph" | "textrm" | "textsf" | "textsc" | "textmd"
+        | "textnormal" | "textup" | "textsl" | "underline" | "text" | "mbox" | "code" | "url"
+        | "mathrm" | "mathbf" | "mathit" | "mathsf" | "mathtt" => {
+            let (arg, after) = read_braced(tail.trim_start())?;
+            Some((clean_tex_text(&arg), after_slash.len() - after.len()))
+        }
+        "href" | "textcolor" | "texorpdfstring" => {
+            let (_, mid) = read_braced(tail.trim_start())?;
+            let (arg2, after) = read_braced(mid.trim_start())?;
+            Some((clean_tex_text(&arg2), after_slash.len() - after.len()))
+        }
+        _ => None,
+    }
 }
 
 /// Lays out a sequence of `MathNode`s horizontally with Knuth-style inter-atom operator spacing.
@@ -1241,5 +1359,35 @@ fn draw_vector_delim(
             });
         }
         DelimKind::None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_tex_text;
+
+    #[test]
+    fn cleans_tex_wrappers_and_escapes_for_toc_and_headings() {
+        assert_eq!(
+            clean_tex_text("Constants (\\texttt{let})"),
+            "Constants (let)"
+        );
+        assert_eq!(clean_tex_text("SCALE\\_FACTOR"), "SCALE_FACTOR");
+        assert_eq!(
+            clean_tex_text("\\textbf{\\texttt{SCALE\\_FACTOR}}"),
+            "SCALE_FACTOR"
+        );
+        assert_eq!(
+            clean_tex_text("A \\& B \\% C \\$ D \\# E \\{x\\} \\textbackslash{}y"),
+            "A & B % C $ D # E {x} \\y"
+        );
+        assert_eq!(
+            clean_tex_text("\\'{e} \\c{c} \\~a --- -- {grouped}"),
+            "é ç ã — – grouped"
+        );
+        assert_eq!(
+            clean_tex_text("\\href{https://example.com}{Docs \\texttt{v2}}"),
+            "Docs v2"
+        );
     }
 }
