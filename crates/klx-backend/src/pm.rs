@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use klx_analyze::DocumentIndex;
 use klx_eval::{BuildPlan, PackageKind, TargetIr};
@@ -4027,12 +4028,84 @@ fn render_registry_portal_html(entries: &[KpmEntry]) -> String {
 // HTTP Client Helpers (Pure Rust std::net::TcpStream)
 // ============================================================================
 
+const INDEX_CACHE_TTL_SECS: u64 = 60;
+
+fn index_cache_dir() -> PathBuf {
+    let base = env::var_os("USERPROFILE")
+        .and_then(|v| sanitize_env_path(&v))
+        .or_else(|| env::var_os("HOME").and_then(|v| sanitize_env_path(&v)))
+        .unwrap_or_else(env::temp_dir);
+    base.join(".kollyx").join("cache").join("index")
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn read_index_cache(base_url: &str) -> Option<(u64, Option<String>, Vec<u8>)> {
+    let dir = index_cache_dir();
+    let key = blake3_hex(&blake3_bytes(base_url.as_bytes()));
+    let body = fs::read(dir.join(format!("{key}.json"))).ok()?;
+    let meta = fs::read_to_string(dir.join(format!("{key}.meta"))).ok()?;
+    let mut lines = meta.lines();
+    let fetched_at = lines.next()?.trim().parse::<u64>().ok()?;
+    let etag = lines
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some((fetched_at, etag, body))
+}
+
+fn write_index_cache(base_url: &str, fetched_at: u64, etag: Option<&str>, body: &[u8]) {
+    let dir = index_cache_dir();
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let key = blake3_hex(&blake3_bytes(base_url.as_bytes()));
+    let _ = fs::write(dir.join(format!("{key}.json")), body);
+    let meta = format!("{fetched_at}\n{}\n", etag.unwrap_or(""));
+    let _ = fs::write(dir.join(format!("{key}.meta")), meta);
+}
+
 fn fetch_registry_index(registry: &KpmRegistry) -> Result<Vec<KpmEntry>, Diagnostic> {
     match registry {
         KpmRegistry::LocalDir(dir) => Ok(load_local_registry_index(&dir.join("index.json"))),
         KpmRegistry::RemoteHttp(base_url) => {
-            let body = http_get_bytes(&format!("{}/api/index.json", base_url))?;
-            Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
+            let bypass_cache = env::var_os("KOLLYX_NO_INDEX_CACHE")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            let now = unix_now_secs();
+            let cached = if bypass_cache {
+                None
+            } else {
+                read_index_cache(base_url)
+            };
+            if let Some((fetched_at, _, ref body)) = cached
+                && now.saturating_sub(fetched_at) < INDEX_CACHE_TTL_SECS
+            {
+                return Ok(parse_registry_index_json(&String::from_utf8_lossy(body)));
+            }
+            let etag = cached.as_ref().and_then(|(_, e, _)| e.as_deref());
+            let url = format!("{}/api/index.json", base_url);
+            match http_get_conditional(&url, etag)? {
+                ConditionalHttpResponse::NotModified => {
+                    if let Some((_, etag, body)) = cached {
+                        write_index_cache(base_url, now, etag.as_deref(), &body);
+                        return Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)));
+                    }
+                    let body = http_get_bytes(&url)?;
+                    Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
+                }
+                ConditionalHttpResponse::Ok { body, etag } => {
+                    if !bypass_cache {
+                        write_index_cache(base_url, now, etag.as_deref(), &body);
+                    }
+                    Ok(parse_registry_index_json(&String::from_utf8_lossy(&body)))
+                }
+            }
         }
     }
 }
@@ -4163,9 +4236,27 @@ fn publish_over_http(
     Ok(())
 }
 
-pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+enum ConditionalHttpResponse {
+    NotModified,
+    Ok { body: Vec<u8>, etag: Option<String> },
+}
+
+fn parse_http_status_code(hdr_block: &str) -> Option<u16> {
+    hdr_block
+        .lines()
+        .next()?
+        .split_whitespace()
+        .nth(1)?
+        .parse::<u16>()
+        .ok()
+}
+
+fn http_get_conditional(
+    url: &str,
+    if_none_match: Option<&str>,
+) -> Result<ConditionalHttpResponse, Diagnostic> {
     if url.starts_with("https://") {
-        return curl_get_bytes(url);
+        return curl_get_conditional(url, if_none_match);
     }
 
     let (host_port, path) = parse_http_host_and_path(url)?;
@@ -4177,9 +4268,13 @@ pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
             format!("failed to connect to `{}`: {}", url, e),
         )
     })?;
+    let inm_hdr = match if_none_match {
+        Some(tag) => format!("If-None-Match: {}\r\n", tag),
+        None => String::new(),
+    };
     let req = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-        path, host_port
+        "GET {} HTTP/1.1\r\nHost: {}\r\n{}Connection: close\r\n\r\n",
+        path, host_port, inm_hdr
     );
     stream
         .write_all(req.as_bytes())
@@ -4197,7 +4292,11 @@ pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
         )
     })?;
     let hdr = String::from_utf8_lossy(&resp[..pos]);
-    if !hdr.starts_with("HTTP/1.1 200") && !hdr.starts_with("HTTP/1.0 200") {
+    let status = parse_http_status_code(&hdr).unwrap_or(0);
+    if status == 304 {
+        return Ok(ConditionalHttpResponse::NotModified);
+    }
+    if status != 200 {
         return Err(Diagnostic::error(
             "E0977",
             "kollyx kpm",
@@ -4209,21 +4308,52 @@ pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
             ),
         ));
     }
-    Ok(resp[pos + 4..].to_vec())
+    let etag = extract_http_header(&hdr, "etag");
+    Ok(ConditionalHttpResponse::Ok {
+        body: resp[pos + 4..].to_vec(),
+        etag,
+    })
 }
 
-fn curl_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
-    let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "20", url])
-        .output()
-        .map_err(|e| {
-            Diagnostic::error(
-                "E0977",
-                "kollyx kpm",
-                Span::NONE,
-                format!("failed to invoke `curl` for `{}`: {}", url, e),
-            )
-        })?;
+pub(crate) fn http_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
+    match http_get_conditional(url, None)? {
+        ConditionalHttpResponse::Ok { body, .. } => Ok(body),
+        ConditionalHttpResponse::NotModified => Err(Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!("unexpected 304 Not Modified for `{}`", url),
+        )),
+    }
+}
+
+fn curl_get_conditional(
+    url: &str,
+    if_none_match: Option<&str>,
+) -> Result<ConditionalHttpResponse, Diagnostic> {
+    let hdr_path = env::temp_dir().join(format!(
+        "klx_curl_hdr_{}_{}.txt",
+        std::process::id(),
+        unix_now_secs()
+    ));
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sSL", "--max-time", "20", "-D"]);
+    cmd.arg(&hdr_path);
+    if let Some(tag) = if_none_match {
+        cmd.args(["-H", &format!("If-None-Match: {}", tag)]);
+    }
+    cmd.arg(url);
+    let output = cmd.output().map_err(|e| {
+        let _ = fs::remove_file(&hdr_path);
+        Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!("failed to invoke `curl` for `{}`: {}", url, e),
+        )
+    })?;
+    let hdr_raw = fs::read_to_string(&hdr_path).unwrap_or_default();
+    let _ = fs::remove_file(&hdr_path);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(Diagnostic::error(
@@ -4233,7 +4363,32 @@ fn curl_get_bytes(url: &str) -> Result<Vec<u8>, Diagnostic> {
             format!("HTTPS GET `{}` failed: {}", url, stderr.trim()),
         ));
     }
-    Ok(output.stdout)
+    let last_hdr = hdr_raw
+        .rsplit("\r\n\r\n")
+        .chain(hdr_raw.rsplit("\n\n"))
+        .find(|b| b.trim_start().starts_with("HTTP/"))
+        .unwrap_or(&hdr_raw);
+    let status = parse_http_status_code(last_hdr).unwrap_or(200);
+    if status == 304 {
+        return Ok(ConditionalHttpResponse::NotModified);
+    }
+    if !(200..300).contains(&status) {
+        return Err(Diagnostic::error(
+            "E0977",
+            "kollyx kpm",
+            Span::NONE,
+            format!(
+                "HTTPS GET `{}` returned `{}`",
+                url,
+                last_hdr.lines().next().unwrap_or("error")
+            ),
+        ));
+    }
+    let etag = extract_http_header(last_hdr, "etag");
+    Ok(ConditionalHttpResponse::Ok {
+        body: output.stdout,
+        etag,
+    })
 }
 
 /// The curl configuration that carries the bearer token. It is fed to
@@ -6775,5 +6930,49 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn conditional_index_cache_uses_etag_and_304() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if idx == 0 {
+                    let body = r#"{"packages":[{"name":"@acme/cached","version":"1.0.0","kind":"package","blake3":"aa"}]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else {
+                    assert!(req.contains("If-None-Match: \"v1\""), "{req}");
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        });
+
+        let url = format!("http://{}/api/index.json", addr);
+        let first = http_get_conditional(&url, None).unwrap();
+        match first {
+            ConditionalHttpResponse::Ok { body, etag } => {
+                assert_eq!(etag.as_deref(), Some("\"v1\""));
+                let entries = parse_registry_index_json(&String::from_utf8_lossy(&body));
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].name, "@acme/cached");
+            }
+            ConditionalHttpResponse::NotModified => panic!("expected 200 OK on first fetch"),
+        }
+
+        let second = http_get_conditional(&url, Some("\"v1\"")).unwrap();
+        assert!(matches!(second, ConditionalHttpResponse::NotModified));
+        handle.join().unwrap();
     }
 }
