@@ -174,15 +174,7 @@ impl<'a> Checker<'a> {
                 self.check_level(term, &level)?;
                 Ok(Rc::new(ValueKind::Sort(level.succ())))
             }
-            Some(&Term::Pi { domain, codomain }) => {
-                let domain_level = self.infer_sort(domain)?;
-                let domain_value = self.eval(domain)?;
-                let var = self.fresh_var(self.locals.len());
-                let codomain_level = self.with_local(domain, domain_value, var, |checker| {
-                    checker.infer_sort(codomain)
-                })?;
-                Ok(Rc::new(ValueKind::Sort(domain_level.imax(codomain_level))))
-            }
+            Some(&Term::Pi { domain, codomain }) => self.infer_pi_chain(term, domain, codomain),
             Some(&Term::Lam { domain, body }) => {
                 self.infer_sort(domain)?;
                 let domain_value = self.eval(domain)?;
@@ -212,6 +204,106 @@ impl<'a> Checker<'a> {
                 })))
             }
         }
+    }
+
+    fn infer_pi_chain(
+        &mut self,
+        first_term: TermId,
+        first_domain: TermId,
+        first_codomain: TermId,
+    ) -> Result<Value, Error> {
+        let base_len = self.locals.len();
+        let saved_env = core::mem::take(&mut self.env);
+        self.env = saved_env.clone();
+
+        let mut pi_nodes: Vec<(TermId, Level)> = Vec::new();
+        let mut last_domain: Option<(TermId, Level, Value)> = None;
+        let mut cur_term = first_term;
+        let mut cur_domain = first_domain;
+        let mut cur_codomain = first_codomain;
+
+        let res: Result<Value, Error> = (|| {
+            let mut cur_level = loop {
+                if !pi_nodes.is_empty() {
+                    let eff_depth = self.kernel.depth.get() + pi_nodes.len();
+                    if eff_depth >= self.kernel.max_depth {
+                        return Err(self.too_deep(cur_term));
+                    }
+                    if (pi_nodes.len() & 15) == 0 {
+                        let used = crate::stack_position().abs_diff(self.kernel.stack_base.get());
+                        if used + pi_nodes.len() * 256 > self.kernel.stack_budget {
+                            return Err(self.too_deep(cur_term));
+                        }
+                    }
+                }
+
+                let (domain_level, domain_value) = if let Some((ref ld_id, ref ld_lvl, ref ld_val)) =
+                    last_domain
+                    && *ld_id == cur_domain
+                {
+                    (ld_lvl.clone(), ld_val.clone())
+                } else {
+                    let dl = self.infer_sort(cur_domain)?;
+                    let dv = self.eval(cur_domain)?;
+                    if self.kernel.is_closed(cur_domain) {
+                        last_domain = Some((cur_domain, dl.clone(), dv.clone()));
+                    }
+                    (dl, dv)
+                };
+
+                pi_nodes.push((cur_term, domain_level));
+                let var = self.fresh_var(self.locals.len());
+                self.local_types.push(domain_value.clone());
+                self.locals.push(Local {
+                    annotation: cur_domain,
+                    ty: domain_value,
+                });
+                self.env = self.env.push(var);
+
+                let cod_cached = self.kernel.is_closed(cur_codomain)
+                    && matches!(self.closed_sorts.get(cur_codomain.index), Some(Some(_)));
+                if !cod_cached
+                    && let Some(&Term::Pi { domain, codomain }) = self.kernel.term(cur_codomain)
+                {
+                    cur_term = cur_codomain;
+                    cur_domain = domain;
+                    cur_codomain = codomain;
+                    continue;
+                }
+                break self.infer_sort(cur_codomain)?;
+            };
+
+            if self.kernel.is_closed(first_term) {
+                if self.closed_types.len() <= first_term.index {
+                    self.closed_types.resize(first_term.index + 1, None);
+                }
+                if self.closed_sorts.len() <= first_term.index {
+                    self.closed_sorts.resize(first_term.index + 1, None);
+                }
+            }
+
+            let mut top_ty = Rc::new(ValueKind::Sort(cur_level.clone()));
+            while let Some((pi_node, dom_level)) = pi_nodes.pop() {
+                cur_level = dom_level.imax(cur_level);
+                top_ty = Rc::new(ValueKind::Sort(cur_level.clone()));
+                if self.kernel.is_closed(pi_node) {
+                    if self.closed_sorts.len() <= pi_node.index {
+                        self.closed_sorts.resize(pi_node.index + 1, None);
+                    }
+                    self.closed_sorts[pi_node.index] = Some(cur_level.clone());
+                    if self.closed_types.len() <= pi_node.index {
+                        self.closed_types.resize(pi_node.index + 1, None);
+                    }
+                    self.closed_types[pi_node.index] = Some(top_ty.clone());
+                }
+            }
+            Ok(top_ty)
+        })();
+
+        self.locals.truncate(base_len);
+        self.local_types.truncate(base_len);
+        self.env = saved_env;
+        res
     }
 
     fn infer_app_chain(
