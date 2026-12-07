@@ -613,6 +613,7 @@ pub(crate) struct Import {
 /// the file. An error in the imports stops parsing.
 type Parsed = (Vec<Import>, Vec<Decl>, Vec<ElabError>);
 
+#[cfg(feature = "std")]
 pub(crate) fn parse_imports(src: &str) -> Result<Vec<Import>, ElabError> {
     let mut parser = Parser {
         toks: lex(src)?,
