@@ -3607,7 +3607,7 @@ Inside <strong>HTML</strong> and <a href="https://example.com" onclick="alert(1)
             );
         }
         assert!(
-            html.contains("<blockquote><p>Regular quote.</p></blockquote>"),
+            html.contains("<blockquote><p>Regular quote.</p>\n</blockquote>"),
             "{html}"
         );
         assert!(html.contains("<kbd>Ctrl+S</kbd>"), "{html}");
